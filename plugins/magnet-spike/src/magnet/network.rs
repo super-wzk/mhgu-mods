@@ -1,5 +1,5 @@
 //! Replay the firing hunter's magnetic shot and confirmed magnetic evade.
-use super::{MARK_FRAMES, Projectile, mark_clock_running};
+use super::{MARK_FRAMES, Projectile, SHOT_JOINT, mark_clock_running, offset_shot_origin};
 use crate::{
     STYLE,
     fx::{EvadeFlash, RepelEffect},
@@ -176,7 +176,7 @@ pub(crate) extern "C" fn receive(event: &PositionEvent) {
     };
     let area = unsafe { hunter::area(actor) };
     let same_area = unsafe { hunter::local().is_some_and(|local| hunter::area(local) == area) };
-    if !same_area {
+    if !same_area && control != EVADE {
         return;
     }
     if control == EVADE && (payload & AREA_MASK) >> AREA_SHIFT != u32::from(area) {
@@ -191,7 +191,9 @@ pub(crate) extern "C" fn receive(event: &PositionEvent) {
                 .is_none_or(|last| matches!(serial.wrapping_sub(last) & SERIAL_MASK, 1..=31))
             {
                 replay.last_evade = Some(serial);
-                replay.evade_flash = unsafe { EvadeFlash::emit(actor, area) };
+                if same_area {
+                    replay.evade_flash = unsafe { EvadeFlash::emit(actor, area) };
+                }
             }
             return;
         }
@@ -203,8 +205,11 @@ pub(crate) extern "C" fn receive(event: &PositionEvent) {
         } else if (replay.launches | replay.stops) & bit == 0 {
             replay.launches |= bit;
             let position = unsafe { movement::position(actor) };
-            let muzzle = unsafe { particle::joint_position(actor, 12) }.unwrap_or(position);
-            let origin = core::array::from_fn(|i| event.position[i] + (muzzle[i] - position[i]));
+            let joint = unsafe { particle::joint_position(actor, SHOT_JOINT) }.unwrap_or(position);
+            let joint = core::array::from_fn(|i| event.position[i] + (joint[i] - position[i]));
+            // GU 1FFFF4 writes the packet's yaw here before dispatching the event.
+            let yaw = unsafe { ((actor + 5280) as *const u16).read() };
+            let origin = offset_shot_origin(joint, yaw);
             replay
                 .shots
                 .push(Projectile::new(serial, area, origin, direction(payload)));

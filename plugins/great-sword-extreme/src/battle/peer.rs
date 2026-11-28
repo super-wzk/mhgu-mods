@@ -26,13 +26,34 @@ pub(super) fn publish(actor: u32, level: u8) {
     LEVEL.store(u32::from(level), Relaxed);
     OWNER.store(actor, Relaxed);
 }
+
+impl Battle {
+    unsafe fn model_level(&self, actor: u32, state: u8) -> Option<u8> {
+        (self.owner == actor
+            && self.cursor.state == state
+            && self.charging
+            && self.equip == unsafe { read(actor, 5060) }
+            && self.packed == unsafe { read(actor, 1204) })
+            .then_some(self.level)
+    }
+}
+
 pub(crate) unsafe fn model_charge(actor: u32) -> Option<u8> {
     let (group, slot) = unsafe { action::current(actor) };
-    if !action::custom_id(group, slot).is_some_and(charge_state) {
+    let state = action::custom_id(group, slot).filter(|&state| charge_state(state))?;
+    // GU may redraw between accepting a new action and starting its pose.
+    if unsafe { read::<u8>(actor, 5) } == 0 {
         return None;
     }
     if OWNER.load(Relaxed) == actor {
-        return Some(LEVEL.load(Relaxed) as u8);
+        if CONTROL.0.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let level = unsafe { &*CONTROL.1.get() }
+            .as_ref()
+            .and_then(|battle| unsafe { battle.model_level(actor, state) });
+        CONTROL.0.store(false, Ordering::Release);
+        return level;
     }
     let roster = unsafe { Roster::current() }?;
     let index = roster.peer_index(actor)?;
@@ -41,7 +62,9 @@ pub(crate) unsafe fn model_charge(actor: u32) -> Option<u8> {
     }
     let mut level = None;
     PEERS.update(index, actor, |saved, _| {
-        level = saved.as_ref().map(|b| b.level)
+        level = saved
+            .as_ref()
+            .and_then(|battle| unsafe { battle.model_level(actor, state) });
     });
     level
 }

@@ -1,0 +1,105 @@
+//! Choose the saved hunter's weapon before GU queues the preview parts.
+use super::{gu, read, records, request_mesh, resource, set};
+use mhgu_sdk::{sync::Shared, weapon::EquipmentModel};
+use resource::Load;
+
+// During 276478 the retail rebuild can temporarily clear the weapon record.
+static APPLYING: Shared<(u32, Option<EquipmentModel>)> = Shared::new((0, None));
+pub(super) fn during_apply<T>(
+    actor: u32,
+    model: Option<EquipmentModel>,
+    apply: impl FnOnce() -> T,
+) -> T {
+    let previous = APPLYING.with(|saved| core::mem::replace(saved, (actor, model)));
+    let result = apply();
+    APPLYING.with(|saved| *saved = previous);
+    result
+}
+
+// Only the current preview hunter owns these two native part slots.
+static REQUESTS: Shared<[Option<(u32, u32)>; 2]> = Shared::new([None; 2]);
+
+unsafe fn selection(actor: u32) -> Option<EquipmentModel> {
+    let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
+    if manager == 0
+        || unsafe { actor != read(manager + 44) || read(actor + 5060) != manager + 12508 }
+    {
+        return None;
+    }
+    APPLYING
+        .with(|saved| (saved.0 == actor).then_some(saved.1).flatten())
+        .or_else(|| records::copied(manager + 12508)?.title_model())
+}
+
+unsafe fn supply(part: u32, index: usize, mesh: u32) {
+    // 289670 consumes +4996 and releases the pending reference after binding.
+    // Expanded models contain both hands. Slot 8 only detaches the old part.
+    unsafe {
+        gu!(0x3071f8, part, if index == 0 { mesh } else { 0 });
+        gu!(0x307238, part, 0);
+        gu!(0x307278, part, 0);
+        for track in 0..4 {
+            gu!(0x3072b8, part, 0, track);
+        }
+        gu!(0x3072f8, part, 0);
+        if index == 0 {
+            gu!(0x306e98, part, 4);
+        } else {
+            set(part, 4988, u32::MAX);
+            gu!(0x306e98, part, 5);
+        }
+    }
+}
+
+#[forge::hook(offset = 0x2875c0)]
+unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
+    if !(7..=8).contains(&slot) || unsafe { read(actor + 5064) } != 2 {
+        return original!(actor, slot, number);
+    }
+    let index = (slot - 7) as usize;
+    let part = unsafe { read(actor + 9092 + 4 * slot) };
+    let custom = number != u32::MAX
+        && part != 0
+        && unsafe { selection(actor) }
+            .is_some_and(|model| !matches!(request_mesh(model), Load::Missing));
+    REQUESTS.with(|jobs| jobs[index] = custom.then_some((actor, part)));
+    if custom {
+        // 2899FC already accepted the request. 288954 still waits for the
+        // body (and for the main part before the offhand) before preparation.
+        0
+    } else {
+        original!(actor, slot, number)
+    }
+}
+
+#[forge::hook(offset = 0x288d10)]
+unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
+    if !(7..=8).contains(&slot) || unsafe { read(actor + 5064) } != 2 {
+        return original!(actor, slot, part);
+    }
+    let index = (slot - 7) as usize;
+    if REQUESTS.with(|jobs| jobs[index]) != Some((actor, part)) {
+        return original!(actor, slot, part);
+    }
+    let state = unsafe { selection(actor) }.map_or(Load::Missing, request_mesh);
+    if matches!(state, Load::Pending) {
+        return 0;
+    }
+    REQUESTS.with(|jobs| jobs[index] = None);
+    if let Load::Ready(mesh) = state {
+        unsafe { supply(part, index, mesh) };
+    } else {
+        // Request the retail resources if the expanded request failed or the
+        // displayed slot changed. Stage 2 waits for those tickets as usual.
+        unsafe {
+            gu!(0x306e98, part, 2);
+            gu!(0x2875c0, actor, slot, read(part + 4988));
+        }
+    }
+    0
+}
+
+pub(super) fn install(base: u32) {
+    forge::install_hook!(base, request);
+    forge::install_hook!(base, prepare);
+}

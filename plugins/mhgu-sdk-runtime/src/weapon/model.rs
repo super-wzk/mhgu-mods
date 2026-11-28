@@ -6,6 +6,7 @@ use mhgu_sdk::weapon::EquipmentModel;
 use mhgu_sdk::weapon::style::hunter;
 
 mod part_motion;
+mod title;
 
 static PREVIEW: AtomicU16 = AtomicU16::new(0);
 
@@ -18,8 +19,17 @@ unsafe fn read(addr: u32) -> u32 {
 }
 
 pub(super) fn mesh(model: EquipmentModel) -> Option<u32> {
-    resource::load(0x2124df0, model.archive)?;
-    resource::load(0x21251c8, model.model)
+    match request_mesh(model) {
+        resource::Load::Ready(mesh) => Some(mesh),
+        _ => None,
+    }
+}
+
+fn request_mesh(model: EquipmentModel) -> resource::Load {
+    match resource::request(0x2124df0, model.archive) {
+        resource::Load::Ready(_) => resource::request(0x21251c8, model.model),
+        status => status,
+    }
 }
 
 unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEquipment> {
@@ -39,16 +49,34 @@ unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEqu
     }
 }
 
-#[forge::hook(offset = 0x303790)]
+// GU reapplies the copied equipment while constructing its preview hunter.
+#[forge::hook(offset = 0x276478)]
+unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
+    unsafe {
+        let manager = read(forge::mem::text_addr() + 0x1885b58);
+        if manager == 0 || source != manager + 12508 || actor != read(manager + 44) {
+            return original!(kind, actor, source);
+        }
+        let Some(weapon) = records::copied(source) else {
+            return original!(kind, actor, source);
+        };
+        let result = title::during_apply(actor, weapon.title_model(), || original!(kind, actor, source));
+        // An unavailable retail row is replaced from a temporary record by
+        // 26E964. Keep the save slot's weapon identity through that rebuild.
+        records::store(source + 24, Some(weapon));
+        result
+    }
+}
+
+// uPlParts' weapon vtable uses 3077F0 as its update entry.
+#[forge::hook(offset = 0x3077f0)]
 unsafe fn update_preview_weapon(part: u32) -> u32 {
     unsafe {
         let actor = read(part + 48);
         let manager = read(forge::mem::text_addr() + 0x1885b58);
         if actor == 0
             || manager == 0
-            || !(read(actor + 5060) == manager + 13884
-                || (read(actor + 5060) == manager + 12508
-                    && records::display(manager + 12508).is_some()))
+            || read(actor + 5060) != manager + 13884
             || read(actor + 9120) != part
             || !mhgu_sdk::service::on_game_thread()
         {
@@ -76,13 +104,7 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
             ];
             gu!(0x307f18, part, args.as_ptr() as u32);
         }
-        // GU skips the part update while a card mannequin's pose gate is
-        // closed. Use the normal part update for the registered primary mesh.
-        let flags = read(actor + 5068);
-        set(actor, 5068, flags & !0x10);
-        let out = original!(part);
-        set(actor, 5068, read(actor + 5068) | (flags & 0x10));
-        out
+        original!(part)
     }
 }
 
@@ -137,7 +159,9 @@ unsafe fn hit_joint(actor: u32, joint: i32) -> u32 {
 
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, bind);
+    forge::install_hook!(base, apply_preview_equipment);
     forge::install_hook!(base, update_preview_weapon);
     forge::install_hook!(base, hit_joint);
+    title::install(base);
     part_motion::install(base);
 }

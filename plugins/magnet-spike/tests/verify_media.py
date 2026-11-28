@@ -2,6 +2,7 @@
 from collections import defaultdict, Counter
 from pathlib import Path
 import struct
+import math
 import subprocess
 
 from unicorn.arm_const import UC_ARM_REG_SP
@@ -161,4 +162,48 @@ def verify_effect_tracks(g, sounds):
                 g.run(address, clock, latch, actor, clip, pose)
                 assert layers == expected, (wet, clip, frame, layers, expected)
             assert [s[2] for s in sounds[first:] if s[1]=='blade'] == [13] * int(accent), (wet, clip)
+    # The evaluated root can lag the logical position and facing, and GU
+    # joint 0 (the hips) can be elsewhere again. Capture the shipped proof.
+    def second_swing(_, emitted, handle, group):
+        layer = g.get(g.cpu.reg_read(UC_ARM_REG_SP))
+        proofs[layer] = struct.unpack("<3f", g.cpu.mem_read(emitted + 304, 12)), struct.unpack(
+            "<3f", g.cpu.mem_read(emitted + 160, 12))
+        return 1
+
+    g.cpu.hook_del(g.traps.pop(0x3267D0))
+    g.stub(0x3267D0, second_swing)
+    g.cpu.mem_write(actor + 64, struct.pack("<3f", -500., 90., 200.))
+    for yaw in (45, 135, 225):
+        a = math.radians(yaw)
+        c, s = math.cos(a), math.sin(a)
+        g.cpu.mem_write(actor + 176, struct.pack("<16f", c,0,-s,0, 0,1,0,0, s,0,c,0, 15,35,25,1))
+        for clip, frame, bank, key, (x,y,z) in (
+            (1051, 48, 4038, 5, (-40,120,50)), (1045, 52, 4037, 31, (0,20,120)),
+        ):
+            proofs = {}
+            g.cpu.mem_write(clock, bytes(16))
+            g.cpu.mem_write(pose, struct.pack("<5fI", frame, frame + 1, 999., 0., 0., 0))
+            g.run(address, clock, latch, actor, clip, pose)
+            first, count = routes[selectors[bank,key]]
+            for layer in range(first, first + count):
+                point, angles = proofs[layer]
+                assert math.dist(point, (15+c*x+s*z,35+y,25-s*x+c*z)) < .001
+                assert abs((angles[1] - yaw + 180) % 360 - 180) < .01, (clip,yaw,angles)
+    sample_native, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
+                      if "12native_media" in line and line.split()[-1].endswith("8Playback6sample")]
+    # 81222BB2/81222C46 use node zero's translation with the hunter's
+    # logical yaw, independently of the evaluated root's orientation.
+    g.cpu.mem_write(actor + 4076, struct.pack("<H", 0x4000))
+    for boost, selector, offset in ((0, 64, (0,140,70)), (1, 79, (0,110,50))):
+        proofs = {}
+        g.put(clock, 0)
+        g.cpu.mem_write(pose, struct.pack("<5fI", 62., 64., 999., 0., 0., 0))
+        g.run(sample_native, clock, actor, 11, 1045, pose, 0, boost, 0, 0, latch)
+        first, count = routes[selectors[4037,selector]]
+        for layer in range(first, first + count):
+            point, angles = proofs[layer]
+            _, height, forward = offset
+            assert math.dist(point, (15+forward,35+height,25)) < .001, (selector, point)
+            assert angles == (0.,90.,0.), (selector, angles)
+    print("Second swing flashes on 1051/1045 follow the evaluated root at three headings")
     print("962 motion FX rows in 167 clips matched on dry ground and water, including once-per-action wrist sounds", flush=True)

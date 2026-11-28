@@ -1,9 +1,10 @@
 //! Inventory operations called by GU's sale, arrange and decoration controllers.
+use super::super::{comparison_color, stat_color};
 use super::{GRID, box_size, for_save, gu, inventory, projected, row, set};
 use super::{panel_owner, read, scope};
 use crate::{
     save::{CHARACTER, INVENTORY_LIMIT},
-    weapon::{decorations, records, sets, trade},
+    weapon::{decorations, icon, records, sets, trade},
 };
 use mhgu_sdk::weapon::WeaponInstance;
 
@@ -272,6 +273,78 @@ unsafe fn preview_part(dest: u32, part: u32, slot: u32, flags: u32) -> u32 {
     original!(dest, part, slot, flags)
 }
 
+const COMPARISON_RECORD: u32 = 168;
+
+// GU copies one part into the window and frees the two preview aggregates.
+// The part destructor and the next DADF0 copy clear this association.
+#[forge::hook(offset = 0x62a7dc)]
+unsafe fn prepare_skill_comparison(panel: u32, before: u32, after: u32, part: u32) -> u32 {
+    let result = original!(panel, before, after, part);
+    if part == 0 && before != 0 && after != 0 {
+        records::assign(panel + COMPARISON_RECORD, unsafe { records::display(before) });
+    }
+    result
+}
+
+#[forge::hook(offset = 0x62a408)]
+unsafe fn draw_skill_comparison(panel: u32) -> u32 {
+    let Some(weapon) = (unsafe { records::for_record(panel + COMPARISON_RECORD) }) else {
+        return original!(panel);
+    };
+
+    // 62A408 gates its entire draw on a catalogue row. Use the same GU
+    // widgets and the rows already calculated by 62A7DC for this weapon.
+    unsafe {
+        let base = forge::mem::text_addr();
+        let messages = read(base, 0x1899220);
+        let skills = read(base, 0x1896c20);
+        let skill_table = read(skills, 316);
+        let skill_names = read(base, 0x1896c28);
+        gu!(0x56ea08, panel, 21, 1, weapon.definition.name.as_ptr() as u32);
+        stat_color(panel, 21, 1, 0);
+        gu!(0x56ea08, panel, 21, 5, gu!(0x55bc4c, messages, 1, 72));
+        icon::equipment(panel, 21, 3, weapon.definition);
+        icon::equipment(panel, 21, 4, weapon.definition);
+
+        let count = u32::from(read::<u8>(panel, 212));
+        for i in 0..12 {
+            let group = read(base, 0x1638e54 + 4 * i);
+            let row = 96 + 6 * i;
+            let skill = u32::from(read::<u16>(panel, row));
+            if i >= count || skill == 0 {
+                for part in 1..=3 {
+                    gu!(0x56e530, panel, group, part, 0);
+                }
+                continue;
+            }
+            let descriptor = gu!(0x4cf018, skill_table, skill);
+            let name = gu!(0xb84114, skill_names, 2 * read::<u32>(descriptor, 4));
+            gu!(0x56ea08, panel, group, 1, name);
+            stat_color(panel, group, 1, 0);
+
+            let before = i32::from(read::<i16>(panel, row + 2));
+            let after = i32::from(read::<i16>(panel, row + 4));
+            if skill == 203 {
+                let label = gu!(0x55bc4c, messages, 1, 74);
+                for (part, active) in [(2, before > 0), (3, after > 0)] {
+                    if active {
+                        gu!(0x56ea08, panel, group, part, label);
+                        stat_color(panel, group, part, 4);
+                    } else {
+                        gu!(0x56e530, panel, group, part, 0);
+                    }
+                }
+            } else {
+                gu!(0x56fe88, panel, group, 2, before as u32, 0, 0);
+                gu!(0x56fe88, panel, group, 3, after as u32, 0, 0);
+                stat_color(panel, group, 2, 0);
+                stat_color(panel, group, 3, comparison_color(after, Some(before), 0));
+            }
+        }
+    }
+    0
+}
+
 #[forge::hook(offset = 0x5b90a8)]
 unsafe fn sale_label(panel: u32, name: u32, price: u32, color: u32) -> u32 {
     if let Some(owner) = panel_owner(panel)
@@ -290,6 +363,8 @@ unsafe fn sale_label(panel: u32, name: u32, price: u32, color: u32) -> u32 {
 
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, preview_part);
+    forge::install_hook!(base, prepare_skill_comparison);
+    forge::install_hook!(base, draw_skill_comparison);
     forge::install_hook!(base, sale_label);
     forge::install_hook!(base, price);
     forge::install_hook!(base, sell);

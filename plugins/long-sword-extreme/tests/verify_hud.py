@@ -351,6 +351,30 @@ def replay(g, actor, begin, tick, set_action, drawn, target, shape):
     assert cell() >= 60, cell()
     drawn[0] = 1
 
+    # All three tiers spend their gauge once on entering the attack. No
+    # contact, including on the low/mid lead-in clips, is needed to clear it.
+    for tier, contacts, lead_end in ((76, 1, 16), (83, 14, 14), (84, 27, None)):
+        begin(0)
+        vertical_slash()
+        for _ in range(contacts - 1):
+            g.run(g.hooks[0x119F574], actor, hit, target, 1)
+        set_action(1, 0)
+        draw()
+        assert cell() > 0
+        assert tick(0, common=1 << 8) == tier
+        draw()
+        assert cell() == 0
+        if lead_end is not None:
+            block("f", actor + 1284, lead_end)
+            assert tick(lead_end) == tier
+        block("f", actor + 1284, 226.)
+        for frame in (60., 62., 146., 202., 226.):
+            tick(frame)
+            draw()
+            assert cell() == 0
+        assert g.half(actor + 9478) == 1
+        assert tick(0, common=1 << 8) == -0x8000
+
     # Lose ownership of the HUD, then rebind the same widget.
     weapon_vt = g.get(actor)
     g.put(actor, 0x1749A88)
@@ -371,4 +395,4 @@ def replay(g, actor, begin, tick, set_action, drawn, target, shape):
     for helper in (*math_imports, 0xA4EB9C, 0xA3E3B0, 0x541624, 0x541844, 0x542AA0,
                    0x8826FC, 0x882760, 0x93EFF4):
         g.cpu.hook_del(g.traps.pop(helper))
-    print("GU LS HUD: two strikes, Focus/Slow, no duplicate spirit gain, rendered fill and stock restoration passed")
+    print("GU LS HUD: strike gains, Focus/Slow, three whiff spends, rendered fill and stock restoration passed")

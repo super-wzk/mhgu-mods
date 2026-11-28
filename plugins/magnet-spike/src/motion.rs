@@ -1,6 +1,6 @@
 use crate::{program::Mode, sound};
 use mhfz_sdk::{
-    action::{Cursor, Step},
+    action::{Cursor, Step, Time},
     effects::MotionClock,
     motion::{DrawnRoll, MotionBanks},
 };
@@ -311,4 +311,18 @@ pub unsafe fn play_step(
     particles.seek(step.clip, cursor.time.frame);
     audio.seek(step.clip, cursor.time.frame);
     Some(packed)
+}
+
+pub(super) unsafe fn observe_step(actor: u32, time: &mut Time, sample: action::MotionFrame) -> bool {
+    // GU 954640 sets bit 2 for clips with a negative LMT loop frame. A
+    // backward sample while blending or on a one-shot clip is not a loop.
+    let blend = sample.blend * 0.5;
+    if sample.frame < time.frame
+        && (blend > 0. || unsafe { ((actor + 1212) as *const u32).read() } & 4 != 0)
+    {
+        time.frame = sample.frame;
+        time.blend = blend;
+        return false;
+    }
+    time.observe(sample.frame, blend)
 }

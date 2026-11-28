@@ -69,6 +69,7 @@ impl Hold {
 
 struct Pending {
     ticket: Ticket,
+    center: [f32; 3],
     remaining: f32,
     confirmed: bool,
 }
@@ -150,6 +151,7 @@ impl Network {
         };
         self.pending = Some(Pending {
             ticket,
+            center,
             remaining: WAIT,
             confirmed: false,
         });
@@ -225,6 +227,12 @@ impl Network {
                 peer.last_end = Some(ticket);
                 return;
             }
+        } else if peer.held.as_ref().is_some_and(|held| {
+            held.ticket == ticket && !held.ended && held.target.locally_owned() && held.target.active()
+        }) {
+            self.outgoing
+                .push(ticket.packet(MonsterCommand::Confirm, [0.; 3]));
+            return;
         }
         if peer
             .last_serial
@@ -252,24 +260,30 @@ impl Network {
     ) -> Option<(GroundHold, Ticket)> {
         let pending = self.pending.as_mut()?;
         pending.remaining -= frames;
-        let monster = scene.find_spawn(pending.ticket.spawn);
-        if !landing
-            || scene.area() != pending.ticket.area
-            || pending.remaining <= 0.
-            || monster
-                .as_ref()
-                .and_then(|monster| monster.network_controller())
-                != Some(pending.ticket.member)
-        {
+        if !landing || scene.area() != pending.ticket.area || pending.remaining <= 0. {
             self.cancel_pending();
             return None;
+        }
+        let Some((monster, member)) = scene
+            .find_spawn(pending.ticket.spawn)
+            .filter(|monster| !monster.locally_owned())
+            .and_then(|monster| monster.network_controller().map(|member| (monster, member)))
+        else {
+            self.cancel_pending();
+            return None;
+        };
+        if pending.ticket.member != member {
+            // GU can transfer the monster while the caster is waiting for
+            // confirmation. Preserve the original landing and its timeout.
+            pending.ticket.member = member;
+            pending.confirmed = false;
+            self.outgoing
+                .push(pending.ticket.packet(MonsterCommand::Request, pending.center));
         }
         if !pending.confirmed {
             return None;
         }
-        let target = monster
-            .filter(|monster| !monster.locally_owned())?
-            .observe_ground_hold()?;
+        let target = monster.observe_ground_hold()?;
         let ticket = pending.ticket;
         self.pending = None;
         Some((target, ticket))
@@ -303,11 +317,16 @@ impl Network {
         };
         // The caster may cancel after GU changes the controller but before
         // this console runs its first collision update as the new controller.
+        let ended = peer.last_end == Some(ticket);
+        if !ended && peer.request.as_ref().is_some_and(|request| request.ticket == ticket) {
+            self.outgoing
+                .push(ticket.packet(MonsterCommand::Confirm, [0.; 3]));
+        }
         peer.held = Some(Hosted {
             ticket,
             target,
             elapsed: hold.elapsed,
-            ended: peer.last_end == Some(ticket),
+            ended,
         });
         peer.last_serial = Some(hold.serial);
         peer.request = None;

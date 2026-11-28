@@ -73,6 +73,10 @@ pub(super) fn bind() -> bool {
 }
 
 extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> RestrainedContact {
+    let (group, slot) = unsafe { action::current(actor) };
+    if !matches!(action::custom_id(group, slot), Some(105 | 157)) {
+        return RestrainedContact::Reject;
+    }
     let Some(roster) = (unsafe { remote::Roster::current() }) else {
         return RestrainedContact::Reject;
     };
@@ -239,12 +243,16 @@ struct BoundMonster {
 }
 
 impl BoundMonster {
-    fn emit(&self, monster: &Monster<'_>, pulse: bool, aura: bool) {
+    fn emit(&self, scene: &HurtScene<'_>, monster: &Monster<'_>, pulse: bool, aura: bool) {
         if pulse {
             self.effects.pulse(monster, self.joint);
         }
-        if aura && let Some(point) = monster.joint_position(self.joint) {
-            self.effects.aura(point);
+        // FZ 81142A04 probes from 200 units above the joint and emits at the returned height.
+        if aura
+            && let Some([x, y, z]) = monster.joint_position(self.joint)
+            && let Some(ground_y) = scene.surface_height([x, y + 200., z])
+        {
+            self.effects.aura([x, ground_y, z]);
         }
     }
 }
@@ -765,7 +773,7 @@ impl Meters {
                 meter.sent = None;
             }
         }
-        self.update_effects(&monsters, area, pulse, aura);
+        self.update_effects(scene, &monsters, pulse, aura);
         outgoing
     }
 
@@ -793,11 +801,12 @@ impl Meters {
 
     fn update_effects(
         &mut self,
+        scene: &HurtScene<'_>,
         monsters: &[Option<Monster<'_>>],
-        area: u8,
         pulse: bool,
         aura: bool,
     ) {
+        let area = scene.area();
         let monsters = || monsters.iter().flatten();
         self.effects.retain(|saved| {
             if saved.area != area {
@@ -827,7 +836,7 @@ impl Meters {
                 });
                 self.effects.last().unwrap()
             };
-            effect.emit(monster, pulse, aura);
+            effect.emit(scene, monster, pulse, aura);
         }
     }
 }

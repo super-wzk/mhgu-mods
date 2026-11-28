@@ -3,7 +3,7 @@ use crate::magnet::ATTRACT_LIMIT;
 use mhgu_sdk::{
     combat::collision::hurt::Target,
     geometry::Bearing,
-    weapon::style::{action, movement, particle},
+    weapon::style::{action, hunter, movement, particle},
 };
 
 // FZ 8121FEC2 offsets the flight destination from the raw mark.
@@ -14,6 +14,10 @@ const SPEED: f32 = 90. / 2.;
 const ACCELERATION_FRAMES: f32 = 5. * 2.;
 const GRAVITY: f32 = -2.3 / 4.;
 const MAX_GUIDED_FRAMES: f32 = ATTRACT_LIMIT / SPEED + ACCELERATION_FRAMES;
+// Longer than the longest guided ascent and ballistic fall to launch height.
+const MAX_AIRBORNE_FRAMES: f32 = 8. * 60.;
+// FZ 8121F57C keeps two 30 Hz ticks of immunity while event 9 is active.
+const AIRBORNE_PROTECTION: f32 = 4.;
 
 #[derive(Default)]
 pub(super) struct AxisMotion {
@@ -72,12 +76,21 @@ enum Phase {
     Landed,
 }
 
+pub(super) enum FlightStep {
+    Airborne,
+    Landed,
+    Recover(Option<[f32; 3]>),
+}
+
 pub(super) struct Flight {
     target: Option<Target>,
     phase: Phase,
     direction: [f32; 3],
     velocity: [f32; 3],
     elapsed: f32,
+    takeoff: [f32; 3],
+    takeoff_area: u8,
+    airborne_frames: f32,
     vertical: AxisMotion,
     fall_speed: f32,
     fall_ticks: f32,
@@ -100,21 +113,24 @@ fn displacement(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
 }
 
 impl Flight {
-    pub fn attraction(target: Target) -> Self {
-        Self::new(Some(target), Phase::Windup)
+    pub unsafe fn attraction(actor: u32, target: Target) -> Self {
+        unsafe { Self::new(actor, Some(target), Phase::Windup) }
     }
 
-    pub fn bind_drop() -> Self {
-        Self::new(None, Phase::DropWindup)
+    pub unsafe fn bind_drop(actor: u32) -> Self {
+        unsafe { Self::new(actor, None, Phase::DropWindup) }
     }
 
-    fn new(target: Option<Target>, phase: Phase) -> Self {
+    unsafe fn new(actor: u32, target: Option<Target>, phase: Phase) -> Self {
         Self {
             target,
             phase,
             direction: [0.; 3],
             velocity: [0.; 3],
             elapsed: 0.,
+            takeoff: unsafe { movement::position(actor) },
+            takeoff_area: unsafe { hunter::area(actor) },
+            airborne_frames: 0.,
             vertical: AxisMotion::new(),
             fall_speed: 0.,
             fall_ticks: 0.,
@@ -147,10 +163,14 @@ impl Flight {
         }
     }
 
-    pub fn event(&mut self, id: u16, value: u16) {
+    pub unsafe fn event(&mut self, actor: u32, id: u16, value: u16) {
         match id {
             1 if value == 3 && self.phase == Phase::DropWindup => self.phase = Phase::Drop,
-            9 => self.evade_until_landing = true,
+            9 => {
+                self.evade_until_landing = true;
+                // FZ refreshes the timer as soon as the opening events run.
+                unsafe { movement::grant_evade_invulnerability(actor, AIRBORNE_PROTECTION) };
+            }
             25 => {
                 self.fall_speed = -f32::from(value as u8) / 10.;
                 self.fall_ticks = 0.;
@@ -194,18 +214,22 @@ impl Flight {
         Some((bearing, displacement(origin, point)))
     }
 
-    /// True after floor contact, or if the mark disappears before takeoff.
-    pub unsafe fn advance(&mut self, actor: u32, state: u8, forward: &mut AxisMotion) -> bool {
+    pub unsafe fn advance(
+        &mut self,
+        actor: u32,
+        state: u8,
+        forward: &mut AxisMotion,
+    ) -> FlightStep {
         if self.phase == Phase::Landed {
-            return true;
+            return FlightStep::Landed;
         }
         let elapsed = unsafe { movement::motion_frames(actor) };
         if !elapsed.is_finite() || elapsed <= 0. {
-            return false;
+            return FlightStep::Airborne;
         }
-        if self.evade_until_landing {
-            // Event 9 (81225D52) keeps at least two FZ ticks of immunity.
-            unsafe { movement::grant_evade_invulnerability(actor, 4.) };
+        self.airborne_frames += elapsed;
+        if self.evade_until_landing && state != 73 {
+            unsafe { movement::grant_evade_invulnerability(actor, AIRBORNE_PROTECTION) };
         }
         let can_land = self.landing_delay == 0.;
         self.landing_delay = (self.landing_delay - elapsed).max(0.);
@@ -213,7 +237,7 @@ impl Flight {
             // 8121F57C applies event 25 even before event 1 enables landing.
             let distance = self.fall_distance(elapsed);
             unsafe { movement::displace_vertical(actor, distance) };
-            return false;
+            return FlightStep::Airborne;
         }
         let start = self.phase == Phase::Windup;
         if start || self.phase == Phase::Guided {
@@ -224,6 +248,8 @@ impl Flight {
             if let Some((bearing, mut delta)) = guidance {
                 if start {
                     delta[1] = delta[1].max(-0.176327 * bearing.distance);
+                    self.takeoff = origin;
+                    self.takeoff_area = unsafe { hunter::area(actor) };
                     unsafe { action::start_airborne_weapon_state(actor) };
                 }
                 let distance = length(delta);
@@ -246,14 +272,14 @@ impl Flight {
                 self.phase = Phase::Guided;
                 if start {
                     // The initialization tick only prepares the direction.
-                    return false;
+                    return FlightStep::Airborne;
                 }
                 let t = (self.elapsed / ACCELERATION_FRAMES).min(1.);
                 self.velocity = self.direction.map(|value| value * SPEED * t * (2. - t));
                 self.elapsed += elapsed;
             } else if start {
                 self.phase = Phase::Landed;
-                return true;
+                return FlightStep::Landed;
             } else {
                 self.coast();
             }
@@ -284,9 +310,26 @@ impl Flight {
         self.velocity = step.velocity;
         if step.landed {
             self.phase = Phase::Landed;
-        } else if step.blocked && self.phase != Phase::Drop {
+            return FlightStep::Landed;
+        }
+        // GU's floor query can keep missing after flying outside a walkable
+        // surface. Leave the private action before it can fall indefinitely.
+        let height = unsafe { movement::position(actor) }[1];
+        if !height.is_finite()
+            || height < self.takeoff[1] - ATTRACT_LIMIT
+            || self.airborne_frames >= MAX_AIRBORNE_FRAMES
+        {
+            let same_area = unsafe { hunter::area(actor) } == self.takeoff_area;
+            return FlightStep::Recover(same_area.then_some(self.takeoff));
+        }
+        // In FZ the hammer checks the floor at 812240BA, before 8121F57C
+        // can refresh event 9. The slash checks after the refresh.
+        if self.evade_until_landing && state == 73 {
+            unsafe { movement::grant_evade_invulnerability(actor, AIRBORNE_PROTECTION) };
+        }
+        if step.blocked && self.phase != Phase::Drop {
             self.coast();
         }
-        step.landed
+        FlightStep::Airborne
     }
 }

@@ -74,6 +74,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         return g.half(actor + 9482) - 0x8000
 
     stub(0x53A06C, motion)
+    stub(0x2B6E5C, lambda *_: set_action(1, 0))
     stub(0x27F678, lambda p, *_: (g.half(p + 5132) - 0x4000) & 65535)
     for addr in (0x27D5C4, 0x3A5ED0, 0x5584A0, 0x27F728):
         stub(addr, lambda *_: 0)
@@ -540,6 +541,69 @@ def replay(g, actor, descriptor, set_action, allow_transition):
 
     from verify_hud import replay as replay_hud
     replay_hud(g, actor, begin, tick, set_action, drawn, target, shape)
+
+    # Read the shipped root track and feed it through GU's native transform.
+    # FZ 81732638 transforms each authored carrier delta by the live facing.
+    lmt = (Path(__file__).resolve().parents[1] /
+           "dist/long-sword-extreme/romfs/nativeNX/player/mot/frontier_ls/4.lmt").read_bytes()
+    header, = struct.unpack_from("<I", lmt, 8 + 4 * 48)
+    table, count = struct.unpack_from("<2I", lmt, header)
+    root = next(at for at in range(table, table + 36 * count, 36) if lmt[at + 3] == 255)
+    keys, = struct.unpack_from("<I", lmt, root + 12)
+    bounds, = struct.unpack_from("<I", lmt, root + 32)
+    spans = struct.unpack_from("<3f", lmt, bounds)
+    lows = struct.unpack_from("<3f", lmt, bounds + 16)
+    source_root = {
+        0: (10.6875, 0., 41.1875), 30: (2.81, 0., 129.454), 52: (10.082, 0., 152.758),
+        62: (-12.835, 0., 76.185), 146: (-41.989, 0., 436.980), 226: (-46.187, 0., 401.310),
+    }
+
+    def world_root(frame):
+        x, y, z = source_root[frame]
+        if frame <= 62:
+            return x, y, z
+        turn_x, _, turn_z = source_root[62]
+        if frame <= 146:
+            return 2 * turn_x - x, y, 2 * turn_z - z
+        end_x, _, end_z = source_root[146]
+        return x + 2 * (turn_x - end_x), y, z + 2 * (turn_z - end_z)
+
+    def root_sample(owner, output, *_):
+        assert owner == actor
+        frame, = struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))
+        values = struct.unpack_from("<3H", lmt, keys + 8 * int(frame))
+        g.cpu.mem_write(output, struct.pack("<3f", *(
+            low + width * value / 65535. for low, width, value in zip(lows, spans, values))))
+
+    stub(0x956FC8, root_sample)
+    g.cpu.mem_write(actor + 96, struct.pack("<3f", 1., 1., 1.))
+    g.cpu.mem_write(actor + 4352, bytes(12))
+    for tier, entry, lead_end in ((76, 52, 16), (83, 30, 14), (84, 0, None)):
+        for delta in (1, 2):
+            begin(tier)
+            if lead_end:
+                put_float(actor + 1284, lead_end)
+                tick(lead_end)
+            assert motions[-1][:2] == (1448, entry)
+            put_float(actor + 28, delta)
+            put_float(actor + 1284, 226.)
+            g.cpu.mem_write(actor + 64, bytes(12))
+            for start in range(entry, 226, delta):
+                tick(start)
+                assert g.half(actor + 4076) == (0x8000 if 62 <= start < 146 else 0)
+                end = start + delta
+                put_float(actor + 1280, end)
+                for register in (arm.UC_ARM_REG_S0, arm.UC_ARM_REG_S1):
+                    g.cpu.reg_write(register, 0x3F800000)
+                g.run(0x53A5BC, actor)
+                if end in source_root:
+                    expected = tuple(a-b for a,b in zip(world_root(end), world_root(entry)))
+                    actual = tuple(number(actor + offset) for offset in (64, 68, 72))
+                    assert math.dist(actual, expected) < .05, (tier, delta, end, actual, expected)
+            tick(226)
+            assert g.half(actor + 9478) == 1 and g.half(actor + 4076) == 0
+    g.cpu.hook_del(g.traps.pop(0x956FC8))
+    print("GU release: all tiers follow the source world-space root through both turns at 30/60 Hz")
 
     # Mark a live monster part through the actual primary hit callback. At
     # collision-pass time a GU damage action must discard the mark. A voluntary

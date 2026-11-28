@@ -120,7 +120,17 @@ impl Playback {
                     Kind::Sound(13) => sound::motion_accent(actor, accent, joint as u32, offset),
                     Kind::Sound(cue) => sound::at(actor, cue, position(actor, joint, offset).0),
                     Kind::World(bank, selector) => {
-                        let (mut point, yaw) = fx::root_offset(actor, offset);
+                        let (mut point, yaw) = if bank == 4037 && matches!(selector, 64 | 79) {
+                            // 81222B38/81222BCC add a yaw-rotated offset to node zero.
+                            let (world, yaw) = particle::world_offset(actor, offset);
+                            let origin = mhgu_sdk::weapon::style::movement::position(actor);
+                            let point = fx::model_root(actor).map_or(world, |root| {
+                                core::array::from_fn(|i| root[12 + i] + (world[i] - origin[i]))
+                            });
+                            (point, yaw)
+                        } else {
+                            fx::root_offset(actor, offset)
+                        };
                         if (bank, selector) == (4037, 40) {
                             // 81223B2E traces from 200 above the actor's forward point.
                             let Some((floor, _)) = particle::ground_heights(actor, point) else {

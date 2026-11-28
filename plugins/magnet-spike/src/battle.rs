@@ -1,7 +1,7 @@
 use crate::{
     bind::BindInput,
     combat,
-    flight::{AxisMotion, Flight},
+    flight::{AxisMotion, Flight, FlightStep},
     fx,
     magnet::{self, AimedMark, MarkRange},
     motion, program, sound,
@@ -305,7 +305,6 @@ struct Battle {
     timers: StateTimers,
     mode: program::Mode,
     cursor: Option<Cursor>,
-    aim: Option<[f32; 3]>,
     flight: Option<Flight>,
     forward: AxisMotion,
     audio: MotionClock,
@@ -349,7 +348,6 @@ impl Battle {
             Self::events(
                 actor,
                 cursor,
-                &mut self.aim,
                 self.flight.as_mut(),
                 &mut self.forward,
                 &mut self.evade,
@@ -362,7 +360,6 @@ impl Battle {
     unsafe fn events(
         actor: u32,
         cursor: &mut Cursor,
-        aim: &mut Option<[f32; 3]>,
         mut flight: Option<&mut Flight>,
         forward: &mut AxisMotion,
         evade: &mut Evade,
@@ -404,10 +401,7 @@ impl Battle {
                     let preset = if value <= 2 { usize::from(value) } else { 0 };
                     mhfz_sdk::camera::start(actor, program::parameter(preset));
                 }
-                4 if value == 1 => {
-                    let direction = aim.take().unwrap_or_else(|| magnet::aim(actor));
-                    magnet::launch(actor, direction);
-                }
+                4 if value == 1 => magnet::launch(actor),
                 4 if value == 3 && state == 98 => magnet::begin_bind(actor, late),
                 39 if matches!(state, 105 | 157) => {
                     if let Some([x, _, z]) = magnet::bind_finisher_target(actor) {
@@ -420,7 +414,7 @@ impl Battle {
                 }
                 43 if matches!(state, 105 | 157) => {
                     if magnet::bind_finisher_target(actor).is_some() {
-                        combat::bind_finisher(actor, bonus);
+                        combat::bind_finisher(actor, bonus, 0.);
                     }
                 }
                 6 => {
@@ -441,7 +435,7 @@ impl Battle {
                 42 => *evade = Evade::Open(f32::from(value) * 2. - late),
                 _ => {
                     if let Some(flight) = flight.as_deref_mut() {
-                        flight.event(event, value);
+                        flight.event(actor, event, value);
                     }
                 }
             });
@@ -458,7 +452,7 @@ impl Battle {
             }
             if program::is_bind_drop(id) {
                 action::start_weapon_state(actor);
-                self.flight = Some(Flight::bind_drop());
+                self.flight = Some(Flight::bind_drop(actor));
             } else if !program::is_attraction(id) && program::flight_landing(id).is_some() {
                 let Some(flight) = self.flight.as_mut().filter(|flight| flight.launched()) else {
                     self.finish(actor);
@@ -475,7 +469,9 @@ impl Battle {
                         return true;
                     };
                     match range {
-                        MarkRange::Attract => self.flight = Some(Flight::attraction(aim.target)),
+                        MarkRange::Attract => {
+                            self.flight = Some(Flight::attraction(actor, aim.target))
+                        }
                         // FZ 81220328 faces the mark once. GU applies the
                         // backward movement from clip 1429 or 1444's root track.
                         MarkRange::Repel => movement::set_facing(actor, aim.yaw),
@@ -490,14 +486,9 @@ impl Battle {
             self.timers = StateTimers::new();
             self.mode = self.mode.for_state(id);
             // 8121F010 calls 81220B34 on entry to both shot states.
-            self.aim = matches!(id, 82 | 84).then(|| {
-                let direction = magnet::aim(actor);
-                let bearing = Bearing::between_xz((0., 0.), (direction[0], direction[2]));
-                if bearing.distance > 0. {
-                    movement::set_facing(actor, bearing.yaw.units());
-                }
-                direction
-            });
+            if matches!(id, 82 | 84) {
+                magnet::lock_shot_aim(actor);
+            }
             self.forward = AxisMotion::new();
             self.guard_hits = 0;
             self.motion_accent = false;
@@ -671,21 +662,19 @@ impl Battle {
             cursor.time.frame += elapsed.max(0.);
             false
         } else {
-            cursor.time.observe(sample.frame, sample.blend * 0.5)
+            unsafe { motion::observe_step(actor, &mut cursor.time, sample) }
         };
         unsafe {
             Self::events(
                 actor,
                 cursor,
-                &mut self.aim,
                 self.flight.as_mut(),
                 &mut self.forward,
                 &mut self.evade,
                 &mut self.timers,
             )
         };
-        // FZ 81224140 starts movement at 34 in either flight clip. Launch
-        // and its follow-ups stay airborne until GU reports floor contact.
+        // FZ 81224140 starts movement at 34 in either flight clip.
         let drives_flight = if program::is_attraction(state) {
             launch_clip && cursor.time.frame >= 34.
         } else {
@@ -694,9 +683,23 @@ impl Battle {
         if let (Some(flight), Some(landing)) =
             (self.flight.as_mut().filter(|_| drives_flight), landing)
         {
-            if unsafe { flight.advance(actor, state, &mut self.forward) } {
-                unsafe { self.branch(actor, u16::from(landing)) };
-                return true;
+            match unsafe { flight.advance(actor, state, &mut self.forward) } {
+                FlightStep::Airborne => {}
+                FlightStep::Landed => {
+                    unsafe { self.branch(actor, u16::from(landing)) };
+                    return true;
+                }
+                FlightStep::Recover(position) => unsafe {
+                    if position.is_some_and(|point| movement::recover_airborne(actor, point))
+                        || !movement::roll_off_ledge(actor)
+                    {
+                        self.finish(actor);
+                    } else {
+                        self.cursor = None;
+                        self.flight = None;
+                    }
+                    return true;
+                },
             }
             if launch_clip
                 && !in_coast_pose
@@ -925,7 +928,6 @@ static LOCAL: Shared<Battle> = Shared::new(Battle {
     timers: StateTimers::new(),
     mode: program::Mode::Slash,
     cursor: None,
-    aim: None,
     flight: None,
     forward: AxisMotion::new(),
     audio: MotionClock::new(),
@@ -1061,10 +1063,14 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             motion::set_mode(0, program::Mode::Slash);
             return PASS;
         };
-        if unsafe { battle.tick(actor, input) } {
-            0
-        } else {
-            PASS
+        let handled = unsafe { battle.tick(actor, input) };
+        let (group, slot) = unsafe { action::current(actor) };
+        if matches!(
+            action::custom_id(group, slot),
+            Some(106..=108 | 116 | 117 | 158)
+        ) {
+            unsafe { movement::defer_stamina_recovery(actor) };
         }
+        if handled { 0 } else { PASS }
     })
 }

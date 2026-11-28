@@ -173,6 +173,22 @@ pub unsafe fn advance_airborne(
     }
 }
 
+/// Return to an airborne action's saved takeoff position and attempt native landing.
+///
+/// # Safety
+/// The actor must be the live local hunter in the same area as the saved position.
+pub unsafe fn recover_airborne(actor: u32, position: [f32; 3]) -> bool {
+    unsafe {
+        let hunter = Object::at(actor).unwrap();
+        hunter.set(Field::at(64), position);
+        // GU 2E8B04 sweeps from here. A correction is not part of that sweep.
+        hunter.set(Field::at(4096), position);
+        hunter.set(Field::at(4112), [0f32; 3]);
+        hunter.set(Field::at(4128), [0f32; 3]);
+        action::land(actor)
+    }
+}
+
 /// Adjust stamina through GU's continuous drain or discrete evade cost.
 ///
 /// # Safety
@@ -367,14 +383,17 @@ pub unsafe fn command_stick_yaw(actor: u32) -> Option<u16> {
     }
 }
 
-fn camera_view() -> Option<[f32; 3]> {
-    use crate::memory::{Field, Object, singleton};
+fn camera_eye_and_view() -> Option<([f32; 3], [f32; 3])> {
     unsafe {
         let camera = Object::at(singleton(0x2126504)?.get(Field::at(84)))?;
         let eye = camera.get::<[f32; 3]>(Field::at(64));
         let target = camera.get::<[f32; 3]>(Field::at(96));
-        Some(core::array::from_fn(|i| target[i] - eye[i]))
+        Some((eye, core::array::from_fn(|i| target[i] - eye[i])))
     }
+}
+
+fn camera_view() -> Option<[f32; 3]> {
+    camera_eye_and_view().map(|(_, view)| view)
 }
 
 /// The active world camera's normalized look direction.
@@ -382,9 +401,17 @@ fn camera_view() -> Option<[f32; 3]> {
 /// # Safety
 /// Call on GU's game thread while controlling the local hunter.
 pub unsafe fn camera_direction() -> Option<[f32; 3]> {
-    let view = camera_view()?;
+    unsafe { camera_center_ray() }.map(|(_, direction)| direction)
+}
+
+/// The active camera's eye and the unit ray through the center of the HUD.
+///
+/// # Safety
+/// Call on GU's game thread while controlling the local hunter.
+pub unsafe fn camera_center_ray() -> Option<([f32; 3], [f32; 3])> {
+    let (eye, view) = camera_eye_and_view()?;
     let length = libm::sqrtf(view.into_iter().map(|x| x * x).sum());
-    (length.is_finite() && length > 0.).then(|| view.map(|x| x / length))
+    (length.is_finite() && length > 0.).then(|| (eye, view.map(|x| x / length)))
 }
 
 /// Project a world point to an offset from the center of GU's 1280×720 HUD.

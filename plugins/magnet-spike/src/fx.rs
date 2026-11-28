@@ -96,13 +96,11 @@ impl BoundEffects {
         Self(EffectUnits::new())
     }
 
-    pub(super) fn aura(&self, [x, y, z]: [f32; 3]) {
+    pub(super) fn aura(&self, point: [f32; 3]) {
         unsafe {
-            BANK.emit_tracked(
-                Route::BindAura as usize,
-                Anchor::World([x, y + 200., z], 0),
-                |unit| self.0.track(unit),
-            )
+            BANK.emit_tracked(Route::BindAura as usize, Anchor::World(point, 0), |unit| {
+                self.0.track(unit)
+            })
         };
     }
 
@@ -294,7 +292,15 @@ pub(super) unsafe fn motion(
                 }
             }
         } else {
-            if joint >= 0 {
+            if joint == -1 && event.kind == 6 {
+                // 817BD590 snapshots FZ node zero, including its evaluated transform.
+                if let Some(root) = unsafe { model_root(actor) } {
+                    point = particle::transform_offset(&root, offset);
+                    if event.mode == 0 {
+                        angles = mhfz_sdk::effects::world_pose_angles(&root);
+                    }
+                }
+            } else if joint >= 0 {
                 let Some(matrix) = (unsafe { particle::joint_matrix(actor, joint as u32) }) else {
                     continue;
                 };
@@ -323,7 +329,14 @@ pub(super) unsafe fn motion(
                     continue;
                 }
             }
-            if event.kind == 1 {
+            if event.kind == 6 && joint == -1 && event.mode == 0 {
+                // world_pose_angles decomposes the basis as Ry * Rx * Rz.
+                Anchor::ScaledWorld {
+                    position: point,
+                    angles,
+                    scale: 1.,
+                }
+            } else if event.kind == 1 {
                 // 817BCEF4 passes the selector as a percentage to 81F977FC.
                 Anchor::ScaledWorld {
                     position: point,
@@ -534,6 +547,12 @@ impl RepelEffect {
             BANK.emit(Route::RepelFlash as usize, Anchor::World(mark, 0));
         }
     }
+}
+
+// GU C1628 returns actor+176 for the model root. Logical joint 0 is the hips.
+pub(super) unsafe fn model_root(actor: u32) -> Option<[f32; 16]> {
+    let root = unsafe { ((actor + 176) as *const [f32; 16]).read_unaligned() };
+    (root[15] == 1.).then_some(root)
 }
 
 pub(super) unsafe fn root_offset(actor: u32, offset: [f32; 3]) -> ([f32; 3], u16) {

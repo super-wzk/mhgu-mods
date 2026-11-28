@@ -325,6 +325,7 @@ def verify(sdk_last):
     g.cpu.hook_del(g.traps.pop(0x276278))
     verify_equipment(g, api)
     verify_notes(g)
+    verify_decoration_comparison(g)
 
 
 def verify_member_icon(g, manager):
@@ -645,6 +646,142 @@ def verify_status_panels():
     print("GU equipment details: identity, stats, comparison and Handicraft markers passed")
 
 
+def verify_combat_sharpness(g, actor, eq, curves):
+    # Use the Lv.8 curve with GU's quest initialization, wear and HUD widget.
+    table = (Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table/kireajiData.kad").read_bytes()
+    entries = g.alloc(20 * 15)
+    saved_curves = g.get(curves + 100), g.get(curves + 108)
+    g.put(curves + 100, 15)
+    g.put(curves + 108, entries)
+    g.cpu.mem_write(entries + 14 * 20 + 4, table[8 + 14 * 14:8 + 15 * 14])
+    vtable, noop, panel = g.alloc(2224), g.alloc(4), g.alloc(84)
+    g.cpu.mem_write(vtable, bytes(g.cpu.mem_read(0x174D838, 2224)))
+    g.put(actor, vtable)
+    g.put(actor + 5068, 1)
+    for slot in (308, 884, 940, 1260):
+        g.put(vtable + slot, noop)
+    g.stub(noop, lambda *_: 0)
+    stubs = (0x281998, 0x30225C, 0x2864C4, 0x546C74)
+    for address in stubs:
+        g.stub(address, lambda *_: 0)
+    handicraft = None
+    g.stub(0xE0DA0, lambda _, skill, *__: int(skill == handicraft))
+    fallback_category = bytes(g.cpu.mem_read(eq + 1236, 1))
+    level = g.run(0xE173C, eq + 4, 14)
+    try:
+        for fallback in (7, 4, 5, 6, 10, 14):
+            if fallback == 14:
+                # Keep the real Quest14 virtual that reads the stock stat 30.
+                g.put(vtable + 508, g.get(0x17515EC + 508))
+            g.cpu.mem_write(eq + 1236, bytes([fallback]))
+            g.cpu.mem_write(eq + 828, bytes(2))
+            g.run(0x29B7D4, actor)
+            assert (g.get(actor + 10100), g.get(actor + 10104)) == (400, 400), fallback
+            g.run(0x62BB0C, panel)
+            assert g.get(panel + 80) == 1000022, (fallback, g.get(panel + 80))  # White.
+            assert g.run(g.get(vtable + 508), actor) == 5
+            for cost, remaining, grade in ((-40, 360, 4), (-50, 310, 3), (450, 400, 5)):
+                g.run(0x2AD288, actor, cost & 0xffffffff, 1)
+                assert g.get(actor + 10100) == remaining
+                assert g.run(g.get(vtable + 508), actor) == grade
+                g.run(0x62BB0C, panel)
+                assert g.get(panel + 80) == 1000017 + grade
+        for handicraft, maximum in ((84, 425), (83, 450)):
+            g.run(0x29B7D4, actor)
+            assert g.get(actor + 10104) == maximum
+        handicraft = None
+
+        stock = g.alloc(1376)
+        g.put(vtable + 508, g.get(0x174D838 + 508))
+        g.cpu.mem_write(stock + 1236, b"\x0a")
+        g.put(actor + 5060, stock)
+        g.run(0x29B7D4, actor)
+        assert g.run(0x27C7EC, actor, 2) == 1
+        assert g.get(actor + 10100) == 150 and g.get(actor + 5104) == 0
+        g.run(0x2AD288, actor, 0xffffffff, 1)
+        assert g.get(actor + 10100) == 150
+        g.put(vtable + 508, g.get(0x17515EC + 508))
+        g.cpu.mem_write(stock + 860, struct.pack("<H", 3))
+        assert g.run(g.get(vtable + 508), actor) == 3  # The stock class still reads stat 30.
+    finally:
+        g.put(actor + 5060, eq)
+        g.put(actor + 5068, 0)
+        g.put(actor, 0)
+        g.cpu.mem_write(eq + 1236, fallback_category)
+        g.cpu.mem_write(eq + 828, struct.pack("<H", level))
+        g.put(curves + 100, saved_curves[0])
+        g.put(curves + 108, saved_curves[1])
+        for address in (*stubs, 0xE0DA0, noop):
+            g.cpu.hook_del(g.traps.pop(address))
+
+
+def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
+    # The title reads the physical slot before GU selects an active character.
+    if header is None:
+        header = bytearray(636)
+        struct.pack_into("<HH", header, 272, 15, 1)
+        header[576] = 8
+        data = json.loads(character_save({}))
+        data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 3}},
+                                     "equipped": 1, "sets": {}}
+        sidecar = json.dumps(data).encode()
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
+    def register():
+        plugin = g.load(PLUGIN, 0x9200000)
+        for callback in ("forge_onLoad", "forge_onInit"):
+            g.run(plugin[callback], MANAGER)
+    if not late_registration:
+        register()
+    manager, reader, data, ui, scene = (g.alloc(n) for n in (40032, 200, 800, 2048, 1728))
+    g.put(0x1885B58, manager)
+    g.put(0x188C76C, reader)
+    g.put(reader + 40, data)
+    g.put(reader + 44, 1)
+    g.cpu.mem_write(data + 4, b"\1")
+    g.put(data + 16, 128)
+    g.cpu.mem_write(data + 128, bytes(header))
+    g.put(ui + 112, scene)
+    for address in (0x522A94, 0x67B3A4, 0x3DF760, 0x681A78, 0x26E580):
+        g.stub(address, lambda *_: 0)
+    g.stub(0x13EFDD0, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    g.stub(0x13EFD7C, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
+    # Supply neutral armor tints in the absence of the retail armor database.
+    g.stub(0x26F228, lambda out, *_: g.put(out, 0))
+    g.run(0x67F9D8, ui, until=0x4AC3BC)  # First occupied slot, before camera setup.
+    assert g.cpu.mem_read(ui + 61, 1) == b"\0" and g.get(scene + 36) == 2
+    g.run(0x4AC7E8, scene)  # Save slot -> preview aggregate -> scene and back.
+
+    if late_registration:
+        register()
+    hunter, part, resources, table, request = (g.alloc(n) for n in (14000, 5152, 4, 64, 4))
+    g.put(manager + 44, hunter)
+    g.put(hunter + 5060, manager + 12508)
+    g.put(hunter + 5064, 2)
+    g.put(hunter + 9120, part)
+    g.put(part + 48, hunter)
+    g.put(part + 4984, 1)
+    g.put(0x2126A64, resources)
+    g.put(resources, table)
+    g.put(table + 48, request)
+    requested, stock = [], []
+    archive, mesh = g.alloc(128), g.alloc(128)
+    def lookup(_, kind, path, flags):
+        requested.append((kind, g.string(path)))
+        return archive if kind == 0x2124DF0 else mesh
+    g.stub(request, lookup)
+    g.stub(g.originals[0x2875C0], lambda *args: stock.append(args))
+    assert g.run(0x2899FC, hunter, 7, 1)
+    assert requested == [(0x2124DF0, r"arc\frontier\magnet_spike")] and not stock
+    g.put(archive + 80, 1)
+    g.run(0x288D10, hunter, 7, part)
+    assert requested[-1] == (0x21251C8, r"weapon\frontier\magnet_spike\wk451")
+    g.put(mesh + 80, 1)
+    g.stub(0x887648, lambda *_: 0)
+    g.run(0x288D10, hunter, 7, part)
+    assert g.get(part + 4996) == mesh and not stock
+    print(f"Cold character selection requested the saved weapon first (late registration={late_registration})")
+
+
 def verify_equipment(g, api):
     register, base, level = (g.get(api + offset) for offset in (20, 24, 28))
     # A second model of the same class, with different stats at Lv.1 and Lv.2.
@@ -729,6 +866,28 @@ def verify_equipment(g, api):
     g.run(0xDEE34,eq+4)
     assert g.half(skills)==11 and g.cpu.mem_read(skills+2,1)==bytes([4])
     assert bytes(g.cpu.mem_read(eq+24,44))==original_record
+    # Load the actual skill-detail window with the same selected weapon. Its
+    # weapon column is a separate native skill table built from a cEquip copy.
+    view = g.alloc(2896)
+    shown = view + 120
+    g.cpu.mem_write(view + 76, b"\x7f")
+    for i in range(7):
+        g.put(shown + 64 + 44 * i, g.alloc(44))
+    g.put(shown + 396, g.alloc(1032))
+    g.put(shown + 400, g.alloc(908))
+    g.put(shown + 1060, g.alloc(908))
+    g.stub(0x13EFF20, lambda dst, n, value, *_: g.cpu.mem_write(dst, bytes([value & 255]) * n))
+    g.stub(0x13EFDD0, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    breakdown = g.get(shown + 396)
+    for retail_category in (7, 0):
+        g.cpu.mem_write(eq + 28, struct.pack("<H", retail_category))
+        g.run(0x631430, view, eq)
+        assert g.half(breakdown + 6) == 11
+        assert g.cpu.mem_read(breakdown + 8, 8) == bytes((4, 0, 0, 0, 0, 0, 0, 4))
+        assert g.half(eq + 28) == retail_category and g.half(eq + 34) == 2640
+    g.cpu.mem_write(eq + 28, original_record[4:6])
+    g.cpu.hook_del(g.traps.pop(0x13EFF20))
+    verify_combat_sharpness(g, actor, eq, curves)
     # GU E1EEC applies Handicraft to the level derived by DEE34, then caps at 12.
     for skill, expected in ((0, 10), (84, 11), (83, 12)):
         words = g.get(eq + 396) + 988
@@ -750,7 +909,6 @@ def verify_equipment(g, api):
         g.put(select_manager + 44 + slot * 4, 1)
         g.cpu.mem_write(file_data + 4 + slot, bytes([1]))
         g.put(file_data + 16 + 4 * slot, 128)
-    g.stub(0x13EFDD0, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
     native_weapon = file_data + 128 + 268
     g.cpu.mem_write(native_weapon + 4, struct.pack("<HH", 7, 1))
     g.cpu.mem_write(native_weapon + 10, struct.pack("<3H", 2640, 0, 0))
@@ -814,6 +972,7 @@ def verify_equipment(g, api):
     binds = []
     vt, bind = g.alloc(96), g.alloc(4)
     g.put(part, vt)
+    g.put(vt + 40, g.get(0x1752088 + 40))  # GU's live weapon part update.
     g.put(vt+88, bind)
     g.stub(bind, lambda owner, mesh, *_: binds.append((owner, mesh)) or g.put(owner + 240, mesh))
     g.stub(0x13EFF20, lambda dst, n, value, *_: g.cpu.mem_write(dst, bytes([value & 255]) * n))
@@ -833,16 +992,135 @@ def verify_equipment(g, api):
     assert binds[-1] == (part, stock)
 
     # Hold the native fallback constant while hovering a different character.
-    title_actor = g.alloc(14000)
+    title_actor, title_scene = g.alloc(14000), g.alloc(1680)
     title = manager + 12508
     g.put(manager + 44, title_actor)
+    g.put(title_actor, 0x17491BC)
     g.put(title_actor + 5060, title)
+    g.put(title_actor + 5064, 2)  # GU 2761E0 constructs preview role 2.
+    g.put(title_actor + 9120, part)
     g.put(part + 48, title_actor)
-    for slot, expected_mesh in ((1, resources[requests[1]]), (2, stock)):
-        assert g.run(0x3E1208, select_manager, slot, preview_eq)
-        g.run(0x274488, manager, preview_eq)
-        g.run(0x307F18, part, args)
-        assert binds[-1] == (part, expected_mesh)
+    update_part = g.get(vt + 40)
+    ready = resources[requests[1]]
+    assert g.run(0x3E1208, select_manager, 1, preview_eq)
+    g.run(0x274488, manager, preview_eq)
+    # 275A68 gives the new title actor this aggregate, then 276478 reapplies
+    # each part. If the saved retail weapon is unavailable, GU substitutes a
+    # native default using a temporary record before loading the model.
+    def invalid_title_weapon(_, record, *__):
+        return int(record == title + 24 and g.half(record + 6) == 1)
+
+    g.stub(0x26EC84, invalid_title_weapon)
+    preview_borders = [
+        address for address in (0xDEE34, 0xE1BBC, 0xE1E7C, 0xE1EEC, 0xE1FE4, 0x2899FC, 0x286318)
+        if address not in g.traps
+    ]
+    for address in preview_borders:
+        g.stub(address, lambda *_: 0)
+    g.run(0x276478, 0, title_actor, title)
+    for address in (*preview_borders, 0x26EC84):
+        g.cpu.hook_del(g.traps.pop(address))
+    assert g.half(title + 30) == 0
+    assert g.run(0xDB028, title + 24) == 4
+    # Start at GU's actual part request, then advance its preparation and bind
+    # states. Neither an inventory selection nor a part-update callback is needed.
+    native_queue = []
+    refs = []
+    reference_callbacks = [pc for pc in (0x887648, 0x887660) if pc not in g.traps]
+    for pc in reference_callbacks:
+        g.stub(pc, lambda resource, *_, pc=pc: refs.append((pc, resource)))
+    queue = g.originals[0x2875C0]
+    g.stub(queue, lambda owner, slot, number, *_: native_queue.append((owner, slot, number)))
+    g.put(vt + 20, g.get(0x1752088 + 20))
+    g.put(part + 4992, 0xffffffff)
+    g.put(part + 4984, 1)
+    g.put(part + 240, 0)
+    archive_ready = resources[requests[0]]
+    g.put(archive_ready + 80, 0)
+    g.put(ready + 80, 0)
+    before = len(binds)
+    assert g.run(0x2899FC, title_actor, 7, 1) == 1
+    assert native_queue == []
+    g.run(0x288954, title_actor)
+    assert g.get(part + 4984) == 3
+    g.run(0x288954, title_actor)  # Torso not present yet.
+    assert g.get(part + 4984) == 3 and not g.get(part + 4996)
+    body = g.alloc(5152)
+    g.put(title_actor + 9092, body)
+    g.put(body + 4984, 1)
+    for archive_flags, model_flags in ((0, 0), (1, 0), (1, 1)):
+        g.put(archive_ready + 80, archive_flags)
+        g.put(ready + 80, model_flags)
+        g.run(0x288954, title_actor)
+        assert len(binds) == before
+        assert g.get(part + 4984) == (4 if model_flags else 3)
+    assert g.get(part + 4996) == ready
+    # A native binding pass outside the SDK startup-thread override still
+    # receives the expanded rModel in its very first call.
+    g.run(0x288954, title_actor)
+    assert g.get(part + 4984) == 5
+    g.thread += 4
+    g.run(0x288954, title_actor)
+    g.thread -= 4
+    assert binds[before:] == [(part, ready)] and g.get(part + 240) == ready
+    if len(reference_callbacks) == 2:
+        assert [pc for pc, ref in refs if ref == ready] == [0x887648, 0x887660]
+    assert native_queue == []
+    # Retained model already available on a subsequent visit.
+    g.put(part + 4984, 1)
+    assert g.run(0x2899FC, title_actor, 7, 1) == 1
+    for stage in (3, 4):
+        g.run(0x288954, title_actor)
+        assert g.get(part + 4984) == stage
+    assert g.get(part + 4996) == ready
+    # The optional secondary model of a two-part fallback must stay detached.
+    offhand = g.alloc(5152)
+    g.put(title_actor + 9124, offhand)
+    g.put(offhand, vt)
+    g.put(offhand + 48, title_actor)
+    g.put(offhand + 4984, 1)
+    g.cpu.mem_write(title + 1236, b"\1")
+    assert g.run(0x2899FC, title_actor, 8, 1) == 1
+    g.run(0x288954, title_actor)
+    assert g.get(offhand + 4984) == 3
+    g.put(part + 4984, 1)  # Primary preparation finished; offhand can proceed.
+    g.run(0x288954, title_actor)
+    assert g.get(offhand + 4984) == 5 and g.get(offhand + 4988) == 0xffffffff
+    assert g.get(offhand + 4996) == 0 and native_queue == []
+    g.put(title_actor + 9124, 0)
+    g.cpu.mem_write(title + 1236, b"\0")
+    # A canceled load hands the exact original request back to the game once.
+    g.put(part + 4984, 1)
+    g.put(ready + 80, 0)
+    assert g.run(0x2899FC, title_actor, 7, 17) == 1
+    g.run(0x288954, title_actor)
+    g.put(ready + 80, 0x10)
+    g.run(0x288954, title_actor)
+    assert native_queue == [(title_actor, 7, 17)] and g.get(part + 4984) == 2
+    g.put(ready + 80, 1)
+
+    # The cursor moves while the old mesh is pending. No previous slot's
+    # mesh may win after the new character is already selected.
+    g.put(part + 4984, 1)
+    g.put(ready + 80, 0)
+    assert g.run(0x2899FC, title_actor, 7, 21) == 1
+    g.run(0x288954, title_actor)
+    assert g.run(0x3E1208, select_manager, 2, preview_eq)
+    g.run(0x4AFF78, title_scene, preview_eq, 0)
+    g.run(0x274488, manager, title_scene + 292)
+    g.put(ready + 80, 1)
+    g.run(0x288954, title_actor)
+    assert native_queue == [(title_actor, 7, 17), (title_actor, 7, 21)]
+    g.put(part + 4984, 1)
+    assert g.run(0x2899FC, title_actor, 7, 1) == 1
+    assert native_queue[-1] == (title_actor, 7, 1)
+    g.run(0x307F18, part, args)
+    g.run(update_part, part)
+    assert g.get(part + 240) == stock
+    g.cpu.hook_del(g.traps.pop(queue))
+    for pc in reference_callbacks:
+        g.cpu.hook_del(g.traps.pop(pc))
+    print("Title preload: first request, pending ARC/model, native first bind, offhand, failure and stock slot passed")
     g.put(manager + 44, 0)
     g.put(part + 48, actor)
 
@@ -878,6 +1156,7 @@ def verify_equipment(g, api):
     g.put(preview + 24, card)
     g.put(preview + 28, eq)
     g.put(manager + 48, mannequin)
+    g.put(mannequin, 0x17491BC)
     g.put(mannequin + 5060, manager + 13884)
     g.put(mannequin + 5064, 4)
     g.put(part + 48, mannequin)
@@ -894,21 +1173,18 @@ def verify_equipment(g, api):
     assert binds[-1] == (part, resources[requests[1]])
     g.put(mannequin + 9120, part)
     g.put(mannequin + 5068, 0x11)
-    seen = []
-    g.stub(g.originals[0x303790], lambda *_: seen.append(g.get(mannequin + 5068)))
-    g.run(0x303790, part)
-    assert seen == [1] and g.get(mannequin + 5068) == 0x11
     # Cold open: GU binds the fallback while the extension mesh is pending.
     # The card must replace it on its next update once load flags become ready.
     ready = resources[requests[1]]
     g.put(ready + 80, 0)
     g.run(g.hooks[0x307F18], part, args)
     assert g.get(part + 240) == stock
-    g.run(0x303790, part)
+    g.run(update_part, part)
     assert g.get(part + 240) == stock
     g.put(ready + 80, 1)
-    g.run(0x303790, part)
+    g.run(update_part, part)
     assert g.get(part + 240) == ready
+    assert g.get(mannequin + 5068) == 0x11
     # A copy received from another hunter resolves its stamped weapon even
     # though the native identity comparison rejects it as the local card.
     copy = g.alloc(6328)
@@ -920,13 +1196,84 @@ def verify_equipment(g, api):
     g.run(0x15FADC, preview)
     g.run(g.hooks[0x307F18], part, args)
     assert binds[-1] == (part, ready)
-    seen.clear()
     g.run(0x2744BC, manager, 0, eq)
     g.run(g.hooks[0x307F18], part, args)
     assert binds[-1] == (part, stock)
-    g.run(0x303790, part)
-    assert seen == [0x11]
+    g.run(update_part, part)
+    assert g.get(part + 240) == stock
+    g.cpu.hook_del(g.traps.pop(0x26E600))
 
+
+
+def verify_decoration_comparison(g):
+    # Give the second jewel a negative contribution and use GU's tally for
+    # both preview records. Their native fallback has a third, distinct jewel.
+    gems = g.get(g.get(0x18583A8) + 44)
+    g.cpu.mem_write(g.get(gems + 108) + 12 + 7, b"\xff")
+    equipped = g.get(0x1885B58) + 124
+    before, after, stock = (g.alloc(1376) for _ in range(3))
+    saved = json.loads(g.files[SAVE])
+    saved["data"]["inventory"]["instances"]["1"]["upgrade"] = 7
+    g.cpu.mem_write(equipped + 34, struct.pack("<3H", 2640, 0, 0))
+    for preview, jewel in ((before, 2638), (after, 2639)):
+        saved["data"]["inventory"]["decorations"] = {"1": [jewel, 0, 0]}
+        g.files[SAVE] = json.dumps(saved).encode()
+        select_character(g, 0)
+        g.put(preview + 64, g.alloc(44))
+        g.run(0x26E600, preview, equipped)
+        g.run(0xDDD48, preview + 24)
+    g.put(stock + 64, g.alloc(44))
+    g.cpu.mem_write(stock + 28, struct.pack("<5H", 14, 1, 0, 2640, 0))
+    g.run(0xDDD48, stock + 24)
+
+    # Run the retail comparison setup and redraw. Stub only the localized
+    # tables and widget boundaries, including a valid stock series for ID 1.
+    panel, series, methods, message, descriptor = (g.alloc(n) for n in (240, 4, 192, 16, 8))
+    g.cpu.mem_write(message, b"GU text\0")
+    g.put(series, methods)
+    g.put(methods + 188, 0x55BC4C)
+    text, numbers, colors, icons = {}, {}, {}, {}
+    for address, stub in {
+        0x13C208: lambda _catalog, tag, item, _unused: series if (tag, item) == (14, 1) else 0,
+        0x4CF018: lambda *_: descriptor,
+        0x55BC4C: lambda *_: message,
+        0xB84114: lambda *_: message,
+        0x560E90: lambda _palette, color, *_: color,
+        0x560EF0: lambda *_: 0,
+        0x56EA08: lambda _, group, part, label: text.update({(group, part): g.string(label)}),
+        0x56FE88: lambda _, group, part, value: numbers.update({(group, part): value}),
+        0x56E6FC: lambda _, group, part, color: colors.update({(group, part): color}),
+        0x56E6A8: lambda _, group, part, _atlas: icons.update(
+            {(group, part): g.get(g.cpu.reg_read(UC_ARM_REG_SP))}
+        ),
+        g.originals[0x56E810]: lambda *_: 0,
+        g.originals[0x56EA38]: lambda *_: 0,
+    }.items():
+        if address in g.traps:
+            g.cpu.hook_del(g.traps.pop(address))
+        g.stub(address, stub)
+
+    first_row = g.get(0x1638E54)
+    for category, item in ((0, 0), (14, 0xFFFF), (14, 1)):
+        header = struct.pack("<HH", category, item)
+        for preview in (before, after):
+            g.cpu.mem_write(preview + 28, header)
+        g.run(0x62A7DC, panel, before, after, 0)
+        row = struct.unpack("<Hhh", g.cpu.mem_read(panel + 96, 6))
+        assert row == (11, 3, -1), row
+        numbers.clear()
+        icons.clear()
+        g.run(0x62A3F0, panel)
+        drawn = tuple(numbers.get((first_row, part)) for part in (2, 3))
+        assert drawn == (3, 0xFFFFFFFF), (category, item, drawn)
+        assert colors[first_row, 3] == 3  # Decrease uses GU's comparison color.
+        assert text[21, 1] == NAME and [icons[21, part] for part in (3, 4)] == [ICON, ICON]
+        assert bytes(g.cpu.mem_read(equipped + 34, 6)) == struct.pack("<3H", 2640, 0, 0)
+
+    g.run(0x62A7DC, panel, stock, stock, 0)
+    g.run(0x62A3F0, panel)
+    assert text[21, 1] == "GU text"
+    assert numbers[first_row, 2] == numbers[first_row, 3] == 7
 
 
 def verify_action_tables():
@@ -986,10 +1333,12 @@ def verify_turn_table():
 
 
 if __name__ == "__main__":
+    verify_cold_title(late_registration=False)
+    verify_cold_title(late_registration=True)
     verify_room_icons()
     verify_status_panels()
     verify_action_tables()
     verify_turn_table()
     verify(sdk_last=False)
     verify(sdk_last=True)
-    print("Magnet Spike NRO: icons, native trade, stats, skills, pause manual and model binding passed")
+    print("Magnet Spike NRO: icons, trade, stats, decoration comparison, manual and model binding passed")

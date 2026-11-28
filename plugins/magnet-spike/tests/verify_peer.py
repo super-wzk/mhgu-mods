@@ -1,5 +1,6 @@
 """Use GU equipment and action packets to replay Magnet Spike on another hunter."""
 
+import math
 import struct
 
 from unicorn.arm_const import UC_ARM_REG_SP
@@ -549,6 +550,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     shot_packet, shot_events, (spawn_shot, stop_shot, visuals), mark_data = shot_data
     first_sound = len(sounds)
     receive(second, shot_packet)
+    g.put(second + 4076, 0)
     frame(second, 0.)
     frame(second, 2., next_frame=4.)
     frame(second, 6., next_frame=8.)
@@ -556,6 +558,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     frame(second, 12.)
     frame(second, 12.)
     assert [cue for owner, _, cue, _ in sounds[first_sound:] if owner == second] == [8, 74, 9]
+    assert sounds[-1] == (second, "blade", 9, (47., 120., 50.)), sounds[-1]
 
     stub(0x3267D0, spawn_shot)
     stub(0x32A400, stop_shot)
@@ -564,7 +567,7 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     g.cpu.mem_write(first + 64, struct.pack("<3f", 10., 0., 0.))
     g.cpu.mem_write(second + 64, bytes(12))
     hit_origin = struct.unpack_from("<3f", shot_events[0], 16)
-    origin = tuple(a + b for a, b in zip(hit_origin, (15., 100., 50.)))
+    origin = tuple(a + b for a, b in zip(hit_origin, (37., 120., 50.)))
     hp_before = g.get(status + 880)
     position(first, shot_events[0])
     position(first, shot_events[0])
@@ -581,6 +584,18 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     position(first, shot_events[0])
     assert not visuals() and g.get(status + 880) == hp_before
     assert g.half(second + 9482) == 0x8000 + 84
+
+    # The sender faced +X. The receiver still draws this hunter facing +Z.
+    # Replay the offset with the yaw carried by the native position packet.
+    assert struct.unpack_from("<H", shot_events[2], 32)[0] == 0x4000
+    g.put(second + 4076, 0)
+    position(second, shot_events[2])
+    root = struct.unpack_from("<3f", shot_events[2], 16)
+    origin = tuple(a + b for a, b in zip(root, (25., 120., 28.)))
+    assert [i for i, _ in visuals()] == list(range(8))
+    assert all(math.dist(point, origin) < 0.001 for _, point in visuals()), visuals()
+    position(second, shot_events[3])
+    assert not visuals()
 
     # Sloped shots use the sender's signed pitch. Changing area retires the
     # effect even if its final packet is missing.
@@ -656,10 +671,12 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     observe(0.)
     assert not repel_effects
     observe(2.)
-    assert [effect[:3] for effect in repel_effects[4:]] == (
-        [(i, first + 600, (60., 0., 60.)) for i in range(105, 126)]
-        + [(i, 0, mark_point) for i in range(126, 142)]
-    )
+    assert [effect[:3] for effect in repel_effects[4:25]] == [
+        (i, first + 600, (60., 0., 60.)) for i in range(105, 126)
+    ]
+    mark_layers = repel_effects[25:]
+    assert [(i, parent) for i, parent, _, _ in mark_layers] == [(i, 0) for i in range(126, 142)]
+    assert all(math.dist(point, mark_point) < 0.001 for _, _, point, _ in mark_layers)
     observe(2.)
     assert [entry[0] for entry in repel_effects[41:]] == list(range(126, 142))
     assert g.get(status + 880) == hp_before
@@ -781,6 +798,28 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     assert len(units) == 25
     g.cpu.mem_write(second + 4180, b"\0")
     position(second, later)
+    assert len(units) == 25
+
+    # Keep tracking a peer's sequence while their valid evasions play in
+    # another area. More than half the wire range can pass before they return.
+    def evade_packet(serial, area):
+        packet = bytearray(later)
+        packed = (flags & ~0x3ff0f) | (serial & 15) | (serial & 48) << 4 | area << 10
+        struct.pack_into("<I", packet, 44, packed)
+        return bytes(packet)
+
+    g.cpu.mem_write(second + 4180, b"\x01")
+    for serial in range(3, 36):
+        position(second, evade_packet(serial, 1))
+    assert len(units) == 25
+    g.cpu.mem_write(second + 4180, b"\0")
+    returned = evade_packet(36, 0)
+    position(second, returned)
+    position(second, returned)
+    assert len(units) == 50
+    g.cpu.mem_write(second + 4180, b"\x01")
+    observe(2.)
+    g.cpu.mem_write(second + 4180, b"\0")
     assert len(units) == 25
 
     # A replaced native record invalidates its SDK equipment identity even if

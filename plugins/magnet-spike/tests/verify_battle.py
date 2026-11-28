@@ -7,7 +7,10 @@ import struct
 import sys
 
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_SP
+from unicorn.arm_const import (
+    UC_ARM_REG_R1, UC_ARM_REG_R4, UC_ARM_REG_R7, UC_ARM_REG_R8,
+    UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_SP,
+)
 
 from verify_magnet_spike import PLUGIN, REPO, ROOT
 from verify_media import verify_audio, verify_gauge, verify_effect_tracks
@@ -514,6 +517,13 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
     def put_float(offset, value):
         g.cpu.mem_write(actor + offset, struct.pack("<f", value))
 
+    def recover_stamina():
+        # The actual GU passive-recovery branch, including its countdown.
+        g.cpu.reg_write(UC_ARM_REG_R4, actor)
+        g.cpu.reg_write(UC_ARM_REG_R7, actor + 9478)
+        g.cpu.reg_write(UC_ARM_REG_R8, actor + 10057)
+        g.run(0x29DBDC, until=0x29DE64)
+
     saved_position = bytes(g.cpu.mem_read(actor + 64, 12))
     saved_delta = at(28)
     put_float(28, 2.)
@@ -569,6 +579,31 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
         (False, ((107, 1493), (108, 1494), (106, 1464))),
         (True, ((116, 1480), (117, 1481), (158, 1447))),
     ):
+        for delay in (1., 2.):
+            for button, (state, clip) in zip((Y, A, B), steps):
+                reset()
+                put_float(28, delay)
+                if impact:
+                    tick(SPECIAL, native_pad=True)
+                    tick(frame=99., ended=True)
+                put_float(10092, 0.)
+                press(button)
+                expect(state, clip)
+                assert at(5088) == 940.
+                recover_stamina()
+                assert at(5088) == 940., (state, delay, at(5088))
+                for frame in (2., 2., 4., 12., 20.):
+                    tick(frame=frame)
+                    recover_stamina()
+                    assert at(5088) == 940., (state, delay, frame, at(5088))
+                tick(frame=110., ended=True)
+                assert g.half(actor + 9478) == 1
+                for _ in range(3):
+                    tick()
+                    recover_stamina()
+                assert at(5088) > 940., (state, delay, at(5088))
+        put_float(28, 2.)
+
         reset()
         if impact:
             tick(SPECIAL, native_pad=True)
@@ -665,6 +700,8 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
                 assert at(72) == start
                 tick(frame=84.)
                 assert at(5296) == 1.
+
+    print("GU magnetic evades: native stamina stays spent until both forms exit at 30/60 Hz")
 
     # Cancel a custom attack through native 1:6 and ask GU to encode the
     # public roll, then buffer a roll attack before frame 40.
@@ -1373,6 +1410,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     caster_effects = []
     stopped = []
     stopped_caster = []
+    ground_probes = []
+    special_surface = -100001.
+    g.put(0x21270E0, g.get(0x21270E0) or g.alloc(4))
     monster_parent, get_parent = g.alloc(16), g.alloc(4)
     g.put(g.get(monster) + 304, get_parent)
     g.put(monster + 1172, g.alloc(160))
@@ -1409,10 +1449,19 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
         units = {unit for _, _, unit in caster_effects}
         (stopped_caster if unit in units else stopped).append(unit)
 
+    def ground(_, owner, point, previous):
+        assert owner and point == previous
+        ground_probes.append((owner, struct.unpack("<3f", g.cpu.mem_read(point, 12))))
+        sp = g.cpu.reg_read(UC_ARM_REG_SP)
+        g.cpu.mem_write(g.get(sp + 4), struct.pack("<f", -60.))
+        g.cpu.mem_write(g.get(sp + 8) + 20, struct.pack("<f", special_surface))
+        return 1
+
     for address, callback in (
         (lookup, lambda owner, joint, *_: pose if (owner, joint) == (monster, 5) else 0),
         (0x3267D0, submit),
         (0x32A400, stop),
+        (0x18192C, ground),
         (g.originals[COLLISION_PASS], lambda *_: 3),
     ):
         if address in g.traps:
@@ -1764,9 +1813,10 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     lens(400., 50.)
     # This landing holds at hunt frame 240, a world aura boundary. The
     # attached pulse first appears at frame 256 and repeats at 288.
-    assert [(layer, parent, point) for layer, parent, _, point, _ in bound_effects] == [
-        (layer, 0, (864., 230., 40.)) for layer in range(499, 506)
-    ]
+    assert [(layer, parent, pos) for layer, parent, _, pos, _ in bound_effects] == [
+        (layer, 0, (864., -60., 40.)) for layer in range(499, 506)
+    ], bound_effects
+    assert ground_probes[-1:] == [(actor, (864., 230., 40.))]
     panel(struggle)
     collide(0.)
     assert len(bound_effects) == 7
@@ -2100,14 +2150,23 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
         panel(struggle)
 
     def replica_effects(receive, start, stop):
+        nonlocal special_surface
         equipment = g.get(actor + 5060)
         g.put(actor + 5060, g.alloc(1376))  # The observer uses a GU weapon.
         before = len(bound_effects)
         before_caster = len(caster_effects)
         receive(start)
+        special_surface = 25.
         collide(60.)
-        assert {layer for layer, _, _, _, _ in bound_effects[before:]} == set(range(499, 519))
-        active_units = {unit for _, _, _, _, unit in bound_effects[before:]}
+        special_surface = -100001.
+        active = bound_effects[before:]
+        assert [(layer, pos) for layer, parent, _, pos, _ in active if not parent] == [
+            (layer, (100., 25., 40.)) for layer in range(499, 506)
+        ]
+        assert {(layer, parent, joint) for layer, parent, joint, _, _ in active if parent} == {
+            (layer, monster_parent, 5) for layer in range(506, 519)
+        }
+        active_units = {unit for _, _, _, _, unit in active}
         before_release = len(bound_effects)
         before_stop = len(stopped)
         receive(stop)
@@ -2135,7 +2194,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
 
     snapshot = verify_bind_snapshot(g, actor, monster, status, arm_snapshot, contacts, collide, pulses)
     verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing, collide, panel,
-                         set_action, tick, caster_effects, orbit)
+                         set_action, tick, caster_effects, orbit, motion_effects)
     g.run(g.hooks[INIT_HUNTER], actor)
     g.put(quests + 164, 0)
     g.stub(g.originals[0x9A828], lambda *_: 0)
@@ -2336,7 +2395,7 @@ def verify_bind_snapshot(g, actor, monster, status, arm, contacts, collide, puls
 
 
 def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing, collide, panel,
-                         set_action, tick, caster_effects, orbit):
+                         set_action, tick, caster_effects, orbit, motion_effects):
     network, room, actions, unique = (g.alloc(size) for size in (1604, 240, 48, 48))
     saved_network = g.get(0x18843F0)
     g.put(0x18843F0, network)
@@ -2399,6 +2458,15 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     request, = commands
     assert request[9] == 0 and request[33:35] == b"\1\1"
     assert struct.unpack_from("<3f", request, 36) == (0., 30., 40.)
+    redirected_request = bytearray(request)
+    redirected_request[34] = 2
+    redirected_request = bytes(redirected_request)
+    g.run(0xB161C, monster, 2)
+    collide(2.)
+    assert commands[-1] == redirected_request
+    g.run(0xB161C, monster, 1)
+    collide(2.)
+    assert commands[-1] == request
     assert not monster_actions
     before_caster = len(caster_effects)
 
@@ -2534,7 +2602,15 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0xB161C, monster, 2)
         actions_before = len(monster_actions)
         if not cancel_before_update:
+            before_confirm = len(commands)
+            receive(redirected_request)
             collide(2.)
+            adopted_confirm, = commands[before_confirm:]
+            assert adopted_confirm[9] == 2 and adopted_confirm[33:35] == b"\2\0"
+            assert adopted_confirm[28:30] == request[28:30]
+            receive(redirected_request)
+            collide(2.)
+            assert commands[before_confirm:] == [adopted_confirm, adopted_confirm]
             assert len(monster_actions) == actions_before
             assert g.cpu.mem_read(status + 24076, 4) == remaining
             assert snapshots[-1][9] == 2
@@ -2551,56 +2627,140 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         assert struct.unpack_from("<I", snapshots[-1], 24)[0] == 1 << 16
         g.run(0x76AFC, monster, 0, 0)
 
-    def replay_finisher(state, contact_frame):
+    assets = ROOT / "target/assets"
+    selectors = {(b, s): route for b, s, route in struct.iter_unpack(
+        "<3H", (assets / "frontier_ms_selectors.bin").read_bytes())}
+    first, count = struct.unpack_from("<2H", (assets / "frontier_ms_routes.bin").read_bytes(),
+                                      4 * selectors[4037, 93])
+    impact_selectors = range(first, first + count)
+
+    # Keep the native monster filters, contact list and damage dispatch.
+    # This scene has no other hunters or cats in the intersection pass.
+    accept = g.alloc(4)
+    g.stub(accept, lambda *_: 1)
+    monster_vt = g.get(monster)
+    previous_accept = g.get(monster_vt + 836)
+    g.put(monster_vt + 836, accept)
+    scene_stubs = [pc for pc in (0x17260C, 0x276748, 0x258FFC) if pc not in g.traps]
+    for pc in scene_stubs:
+        g.stub(pc, lambda *_: 0)
+
+    def queue_finisher(state):
         set_action(WEAPON, 0x8000 + state)
         packet = capture_action(g, actor)
         g.put(actor + 5060, manager + 7004)
         g.cpu.mem_write(wire, packet)
         g.run(0x1FF308, wire, actor)
-        blades = [actor + offset for offset in (12320, 12504)]
         for blade in blades:
             g.run(0x1687A8, blade)
-        serial = None
-        for frame in (0., 163., 164., 183., 184., 184.):
-            g.cpu.mem_write(actor + 1280, struct.pack("<f", frame))
-            g.cpu.mem_write(actor + 1276, struct.pack("<f", frame + 2.))
-            g.cpu.mem_write(actor + 1206, b"\0")
-            g.run(WEAPON_DISPATCH, actor)
-            assert g.half(actor + 1204) == 1488
-            hits = [blade for blade in blades if g.half(blade + 56) == 600]
-            assert len(hits) == int(frame >= contact_frame), (frame, hits)
-            if hits:
-                strike, = hits
-                if serial is None:
-                    serial = g.half(strike + 52)
-                assert g.half(strike + 52) == serial
-        return strike
+        sample(12., 4.)
+        return packet
 
-    # A replica retains the ordinary frame. The same monster's new controller
-    # uses event 44, then skips the duplicate event 43 on this console.
-    g.run(g.hooks[INIT_HUNTER], successor)
-    g.run(0xB161C, monster, 1)
-    receive(start, actions)
-    receive(hold_aged)
-    g.cpu.mem_write(status + 24076, remaining)
-    replay_finisher(105, 184.)
-    g.run(0xB161C, monster, 2)
-    collide(2.)
-    assert struct.unpack_from("<If", snapshots[-1], 36) == (hold_id, 66.), (
-        snapshots[-1], g.get(status + 24076), g.half(monster + 29664),
-    )
-    strike = replay_finisher(157, 164.)
-    for _ in range(3):
-        g.run(0x16919C, strike)
-    g.put(collision + 10288, 0)
-    assert g.run(0x1696FC, strike) == 1
-    xyz = g.cpu.mem_read(collision + 8248, 12)
-    g.run(0x9D67C, monster)
-    g.cpu.mem_write(collision + 28, struct.pack("<B3xf", 1, 2.) + bytes(xyz))
-    g.run(0x16C0C0, collision, strike, monster)
-    assert g.half(status + 1160) > 0
-    g.run(0x97DDC, monster)
-    assert g.half(monster + 29664) == 0xA70A and g.half(status + 942) == 33
+    def sample(frame, blend=0.):
+        g.cpu.mem_write(actor + 1268, struct.pack("<6f", blend, 1., frame + 2., frame, 559., 0.))
+        g.cpu.mem_write(actor + 1206, b"\0")
+        g.run(0x282DA8, actor)  # Retail hunter dispatch selects the weapon vtable entry.
+        assert g.half(actor + 1204) == 1488
+        return [blade for blade in blades if g.half(blade + 56) == 600]
+
+    blades = [actor + offset for offset in (12320, 12504)]
+    layer_flags = g.get(actor + 1212)
+    g.put(actor + 1212, layer_flags | 4)  # GU 954640 marks the 1488 LMT as non-looping.
+    for state, handoff_frame in ((105, 0.), (157, 190.)):
+        g.run(g.hooks[INIT_HUNTER], successor)
+        g.run(0xB161C, monster, 1)
+        receive(start, actions)
+        receive(hold_aged)
+        g.cpu.mem_write(status + 24076, remaining)
+        impact_start = len(motion_effects)
+        action_packet = queue_finisher(state)
+        if handoff_frame:
+            # Observers play the animation. The very same playback can gain
+            # ownership after the regular frame without restarting the action.
+            for frame in (14., 164., 184., handoff_frame):
+                assert sample(frame) == []
+        g.run(0xB161C, monster, 2)
+        collide(2.)
+        assert struct.unpack_from("<If", snapshots[-1], 36) == (hold_id, 66.)
+        if handoff_frame:
+            assert sample(160.) == []
+            strike, = sample(handoff_frame)
+            assert struct.unpack("<2f", g.cpu.mem_read(strike + 92, 8)) == (0., 28.)
+        else:
+            # Lower samples during blend and after a pose resync cannot
+            # consume later events as if the non-looping clip had wrapped.
+            assert sample(2., 2.) == []
+            assert sample(52.) == []
+            assert sample(48.) == []
+            assert sample(163.) == []
+            # A GU layer correction during the accepted action used to leave
+            # the remote cursor stuck forever before the damage event.
+            g.cpu.mem_write(actor + 1204, struct.pack("<H", 1001))
+            assert sample(163.) == []
+            strike, = sample(165.)
+            for _ in range(3):
+                g.run(0x16919C, strike)
+        serial = g.half(strike + 52)
+        for frame in (max(187., handoff_frame), 181., max(188., handoff_frame)):
+            assert sample(frame) == [strike] and g.half(strike + 52) == serial
+        # A repeated native entry flag for this same restrained hunter must
+        # neither restart the clip nor issue a second damage serial.
+        g.cpu.mem_write(wire, action_packet)
+        g.run(0x1FF308, wire, actor)
+        assert sample(192.) == [strike] and g.half(strike + 52) == serial
+        impact_layers = [layer for layer, *_ in motion_effects[impact_start:] if layer in impact_selectors]
+        assert len(impact_layers) == 2 * len(impact_selectors), (state, impact_layers)
+        assert all(impact_layers.count(layer) == 2 for layer in impact_selectors)
+
+        g.put(collision + 10288, 0)
+        assert g.run(0x1696FC, strike) == 1
+        hp = g.get(status + 880)
+        g.run(0x9D67C, monster)
+        # A captive outside the weapon sphere must still take the contact.
+        g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2., 9300., 45., -1200.))
+        saved_list = g.get(collision + 8224)
+        g.put(collision + 8224, 0)
+        g.run(0x1696E4, strike)
+        assert g.get(collision + 8224) == strike
+        g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 1, 0))
+        g.run(0x16B15C, collision)
+        assert g.half(status + 1160) == 0
+        g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", WEAPON, 0x8000 + state))
+        g.run(0x16B15C, collision)
+        damage = g.half(status + 1160)
+        assert damage > 0
+        action_count = len(monster_actions)
+        g.run(0x97DDC, monster)
+        assert g.get(status + 880) == hp - damage
+        assert g.half(monster + 29664) == 0xA70A and g.half(status + 942) == 33
+        assert g.get(status + 24076) == 0
+        assert len(monster_actions) > action_count
+        topple = monster_actions[-1]
+        assert topple[9] == 2 and topple[89:91] == b"\x0a\xa7"
+        assert struct.unpack_from("<I", topple, 60)[0] == hp - damage
+        g.run(0x9D67C, monster)
+        g.run(0x16B15C, collision)
+        g.put(collision + 8224, saved_list)
+        assert g.half(status + 1160) == 0
+        collide(2.)
+
+        # The native monster action carries both the HP and the topple to peers.
+        member[0] = 1
+        g.run(0xB161C, monster, 2)
+        g.cpu.mem_write(monster + 29664, b"\x0a\x1f")
+        g.put(status + 880, hp)
+        g.cpu.mem_write(status + 24076, remaining)
+        receive(topple, actions)
+        assert g.get(status + 880) == hp - damage
+        assert g.half(monster + 29664) == 0xA70A and g.get(status + 24076) == 0
+        member[0] = 2
+        g.run(0xB161C, monster, 2)
+        g.run(0x76AFC, monster, 0, 0)
+    g.put(actor + 1212, layer_flags)
+    print("Peer finishers 105/157: layer recovery, skipped impact, one damage serial and replicated HP/topple passed")
+    g.put(monster_vt + 836, previous_accept)
+    for pc in scene_stubs:
+        g.cpu.hook_del(g.traps.pop(pc))
 
     g.cpu.hook_del(g.traps.pop(transport))
     g.cpu.mem_write(status + 424, b"\0")
@@ -2981,8 +3141,16 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     camera_manager, camera = g.alloc(128), g.alloc(128)
     g.put(0x2126504, camera_manager)
     g.put(camera_manager + 84, camera)
-    put_vec(camera + 64, 0., 0., 0.)
-    put_vec(camera + 96, 0., 0., 1000.)
+
+    def look(direction, eye=None):
+        eye = position(camera + 64) if eye is None else eye
+        put_vec(camera + 64, *eye)
+        put_vec(camera + 96, *(p + v for p, v in zip(eye, direction)))
+
+    # Start with no parallax so the packet and part-mark fixtures can share
+    # the same exact coordinates. A separate shot below exercises parallax.
+    look((0., 0., 1000.), (47., 120., -1000.))
+    put_vec(camera + 60, 90.)
 
     # Keep the engine's monster and joint lookup, sphere expansion and
     # sphere/capsule intersection. Isolate background and scene scheduling.
@@ -2996,7 +3164,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     g.cpu.mem_write(status + 438, struct.pack("<H", 0x1234))
     g.cpu.mem_write(status + 23744, b"\7")
     pose, resolve_joint = g.alloc(64), g.alloc(4)
-    matrix(pose, 25., 100., 1100.)
+    matrix(pose, 47., 120., 1100.)
     joints = []
     g.put(monster_vt + 208, resolve_joint)
     def part_joint(owner, bone, *_):
@@ -3006,13 +3174,22 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     g.cpu.mem_write(hurt, struct.pack("<7H", 5, 0, 0, 0, 0, 0, 3))
     put_vec(hurt + 16, 65., 0., 0., 0.)
 
-    rays = []
+    rays, aim_rays = [], []
+    aim_wall = None
     wall = False
     water = None
     g.put(0x21270E0, g.alloc(4))
     def terrain(owner, start, end, area, *_):
         assert owner == actor and area == 0
-        rays.append((position(start), position(end)))
+        segment = position(start), position(end)
+        if math.dist(*segment) > 510.:
+            aim_rays.append(segment)
+            if aim_wall is not None:
+                result = g.get(g.cpu.reg_read(UC_ARM_REG_SP))
+                put_vec(result, *aim_wall)
+                return 1
+            return 0
+        rays.append(segment)
         return wall
     g.stub(0x49C0C, terrain)
     def surface(_, owner, point, previous):
@@ -3067,13 +3244,13 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     first_sound = len(sounds)
     tick(A, held=held, native_pad=True)
     assert g.half(actor + 9482) == 0x8000 + 84
-    put_vec(camera + 60, 90.)
     sight, = [pos for _, frame, pos in meter(artwork=True) if frame == 507]
     assert sight == (616., 336.), sight
     shot_packet = capture_action(g, actor)
-    put_vec(camera + 96, 0., 0., -1000.)
-    assert any(frame == 507 for _, frame, _ in meter(artwork=True))
-    put_vec(camera + 96, 1000., 0., 0.)
+    look((0., 0., -1000.))
+    assert not any(frame == 507 for _, frame, _ in meter(artwork=True))
+    look((1000., 0., 0.))
+    joints.clear()  # Initial aim used the monster's hurt volumes.
     tick(frame=2., next_frame=4.)
     tick(frame=6., next_frame=8.)  # Rotating before the cue cannot redirect the shot saved on entry.
     tick(frame=11.)
@@ -3087,15 +3264,17 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     tick(frame=12.)
     assert len(events) == 1
     assert [cue for _, bank, cue, _ in sounds[first_sound:]] == [8, 74, 9]
-    assert sounds[-1] == (actor, "blade", 9, (25., 100., 50.))
-    assert visuals() == [(i, (25., 100., 50.)) for i in range(8)]
+    assert sounds[-1] == (actor, "blade", 9, (47., 120., 50.)), sounds[-1]
+    assert visuals() == [(i, (47., 120., 50.)) for i in range(8)]
     update()
-    assert rays == [((25., 100., 50.), (25., 100., 550.))], rays
-    assert visuals() == [(i, (25., 100., 550.)) for i in range(8)]
+    assert rays == [((47., 120., 50.), (47., 120., 550.))], rays
+    assert visuals() == [(i, (47., 120., 550.)) for i in range(8)]
     update()
-    assert rays[-1] == ((25., 100., 550.), (25., 100., 1050.)), rays
+    assert rays[-1] == ((47., 120., 550.), (47., 120., 1050.)), rays
     assert len(events) == 2
     assert joints.count((monster, 5)) == 4, joints  # Sweep, attach and sample the mark.
+    look((0., 0., 1000.))
+
     def aimed_frames():
         original = g.get(actor + 5116)
         g.put(actor + 5116, original | ZL)
@@ -3104,7 +3283,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
         return frames
     assert meter()[1] == 1 and 547 in aimed_frames()
     hit_point = visuals()[0][1]
-    assert hit_point[:2] == (25., 100.) and 1000. <= hit_point[2] <= 1100.
+    assert hit_point[:2] == (47., 120.) and 1000. <= hit_point[2] <= 1100.
     assert visuals() == [(i, hit_point) for i in range(8, 13)]
     assert len(mark_events) == 1
     assert struct.unpack_from("<3f", mark_events[0], 24) == (0., 0., hit_point[2] - 1100.)
@@ -3145,15 +3324,20 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     set_action(1, 0)
     tick(SPECIAL, native_pad=True)
     tick(frame=99., ended=True)
+    look((1000., 0., 0.), (-1000., 120., 28.))
     tick(A, held=held, native_pad=True)
+    joints.clear()
     assert g.half(actor + 9482) == 0x8000 + 82
     tick(frame=13.)
     update()
     assert not rays
     tick(frame=14.)
+    owner, bank, cue, point = sounds[-1]
+    assert (owner, bank, cue) == (actor, "blade", 9) and math.dist(point, (25., 120., 28.)) < 0.001
     wall = True
     update()
-    assert rays == [((25., 100., 50.), (525., 100., 50.))], rays
+    (start, end), = rays
+    assert start == point and math.dist(end, (525., 120., 28.)) < 0.001, rays
     assert not visuals()
     update()
     assert len(rays) == 1 and not joints
@@ -3167,12 +3351,14 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     matrix(pose, 500., 100., 50.)
     tick(frame=60., ended=True)
     tick(A, held=held, native_pad=True)
+    joints.clear()
     tick(frame=14.)
     clock = g.get(0x2126764) + 104
     put_vec(clock, 0.)
     update()
     assert not rays and not joints
-    assert visuals() == [(i, (25., 100., 50.)) for i in range(8)]
+    assert [i for i, _ in visuals()] == list(range(8))
+    assert all(at == point for _, at in visuals())
     put_vec(clock, 2.)
     update()
     assert len(rays) == 1 and joints == [(monster, 5)] * 3
@@ -3190,9 +3376,10 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     assert not visuals()
 
     water = 110.
-    put_vec(camera + 96, 0., -1000., 1000.)
+    look((0., -1000., 1000.), (47., 1120., -950.))
     tick(frame=60., ended=True)
     tick(A, held=held, native_pad=True)
+    joints.clear()
     tick(frame=14.)
     update()
     assert len(rays) == 1 and not joints
@@ -3213,6 +3400,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     g.put(vtable + 768, land_entry)
     rate = 1.
     landings = []
+    floor_policy = lambda _point: True
 
     def movement_rate(owner, *_):
         assert owner == actor
@@ -3220,6 +3408,8 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
 
     def floor(owner, height, *_):
         assert owner == actor
+        if not floor_policy(position(actor + 64)):
+            return 0
         put_vec(height, 0.)
         return 1
 
@@ -3234,7 +3424,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     put_vec(actor + 28, 2.)
     put_vec(actor + 64, 0., 0., 0.)
     put_vec(actor + 5088, 1000.)
-    put_vec(camera + 96, 0., 0., 1000.)
+    look((0., 0., 1000.), (47., 120., -1000.))
     contacts = (actor + 12320, actor + 12504)
     for contact in contacts:
         g.run(0x1687A8, contact)
@@ -3244,9 +3434,12 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
 
     def aerial_x(frame):
         put_vec(actor + 1280, frame)
+        put_vec(actor + 11072, 0.)  # The attraction's opening evade has expired.
         pad.poll(X)
         pad.dispatch()
         result = state()  # Must enter the attack on this poll, before release.
+        assert position(actor + 11072)[0] == 4.
+        assert g.run(0x2A680C, actor) == 1
         pad.poll(0)
         return result
 
@@ -3278,7 +3471,10 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     def mark_at(distance, shot_frame, *, side=False):
         point = (distance, 100., 50.) if side else (25., 100., distance)
         matrix(pose, *point)
-        put_vec(camera + 96, *(1000., 0., 0.) if side else (0., 0., 1000.))
+        if side:
+            look((1000., 0., 0.), (-1000., 120., 28.))
+        else:
+            look((0., 0., 1000.), (47., 120., -1000.))
         set_action(1, 0)
         tick(A, held=held, native_pad=True)
         tick(frame=shot_frame)
@@ -3499,9 +3695,14 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     tick(frame=56.)
     assert math.isclose(position(actor + 64)[1], y - 80. - 80. * 0.97 - 6., abs_tol=0.001)
     put_vec(actor + 64, steered[0], 0.25, steered[2])
+    put_vec(actor + 11072, 2.)
     tick(frame=58.)
     assert state() == 0x8000 + 60 and g.half(actor + 1204) == 1015
     assert position(actor + 64)[1] == 0. and configure[-1] == 0
+    assert position(actor + 11072)[0] == 4.  # FZ slash refreshes before ground contact.
+    put_vec(actor + 11072, 0.)  # Let the last airborne refresh expire.
+    tick(frame=2.)
+    assert g.run(0x2A680C, actor) == 0
     set_action(4, 14)
     pad.poll(0)
 
@@ -3573,12 +3774,16 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     put_vec(actor + 64, x, 160., z)
     tick(frame=50.)
     assert state() == 0x8000 + 73 and position(actor + 64)[1] == 110.
+    put_vec(actor + 11072, 2.)
     tick(frame=52.)
     assert state() == 0x8000 + 74 and g.half(actor + 1204) == 1014
     assert position(actor + 64)[1] == 0.
+    assert position(actor + 11072)[0] == 2.  # FZ hammer checks the floor first.
     g.run(0x1687A8, contacts[0])
+    put_vec(actor + 11072, 0.)
     tick(frame=8.)
     assert g.half(contacts[0] + 56) == 120
+    assert g.run(0x2A680C, actor) == 0
     set_action(4, 14)
     pad.poll(0)
 
@@ -3668,6 +3873,63 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     g.cpu.hook_del(watch_cost)
     g.put(vtable + 940, stock_cue)
     g.put(0x188AD90, stock_quest)
+
+    # A high part on a massive monster can guide the player out over a void.
+    # The native floor only succeeds again at the saved takeoff position.
+    put_vec(clock, 3200.)
+    update()
+    put_vec(clock, 2.)
+    for recover_at_launch in (True, False):
+        put_vec(actor + 64, 0., 0., 0.)
+        put_vec(actor + 5088, 1000.)
+        mark_at(2200., 12.)
+        matrix(pose, 25., 3250., 2200.)
+        assert attract() == 0x8000 + 68
+        floor_policy = lambda point: recover_at_launch and point == (0., 0., 0.)
+        highest = 0.
+        for frame in range(34, 520, 2):
+            if not recover_at_launch and frame >= 150:
+                # Prevent the depth cutoff from masking the time cutoff.
+                x, _, z = position(actor + 64)
+                put_vec(actor + 64, x, 3000., z)
+            coast = g.half(actor + 1204) == 1461
+            tick(frame=frame % 24 if coast else min(frame, 85.))
+            highest = max(highest, position(actor + 64)[1])
+            if state() != 0x8000 + 68:
+                break
+        assert highest > 2000.
+        expected = (1, 0) if recover_at_launch else (4, 14)
+        assert (g.half(actor + 9478), state()) == expected
+        assert position(actor + 64) == position(actor + 4096) == (0., 0., 0.)
+        assert position(actor + 4112) == position(actor + 4128) == (0., 0., 0.)
+        floor_policy = lambda _point: True
+
+    # The center ray hits geometry just ahead of, and well off the muzzle axis.
+    # Rotating the camera during windup moves the drawn sight, not the lock.
+    aim_wall = (112., 162., 550.)
+    look((0., 0., 1000.), (112., 162., -900.))
+    set_action(1, 0)
+    aim_queries = len(aim_rays)
+    tick(A, held=held, native_pad=True)
+    assert len(aim_rays) == aim_queries + 1 and aim_rays[-1][0][:2] == aim_wall[:2]
+    assert [pos for _, image, pos in meter(artwork=True) if image in (507, 547, 548)] == [(616., 336.)]
+    look((100., 50., 1000.))
+    sight, = [pos for _, image, pos in meter(artwork=True) if image in (507, 547, 548)]
+    assert math.dist(sight, (616., 336.)) > 25.
+    rays.clear()
+    tick(frame=12.)
+    assert len(aim_rays) == aim_queries + 1
+    wall = True
+    update()
+    wall = False
+    aim_wall = None
+    (start, end), = rays
+    delta = tuple(point - origin for point, origin in zip((112., 162., 550.), start))
+    expected = tuple(origin + 500. * axis / math.hypot(*delta) for origin, axis in zip(start, delta))
+    assert start == (47., 120., 50.) and math.dist(end, expected) < .001, (start, end)
+    assert not any(selector < 8 for selector, _ in visuals())
+    print("GU Magnet Spike: off-axis shot convergence and both no-floor recovery exits passed")
+
     set_action(1, 0)
     tick(SPECIAL, native_pad=True)
     tick(frame=99., ended=True)

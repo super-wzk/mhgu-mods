@@ -63,7 +63,7 @@ pub(super) unsafe fn charge(actor: u32) {
 pub(super) unsafe fn shot(actor: u32) {
     // 811659F8 plays we13 request 9 when the shot enters the scene.
     unsafe {
-        if let Some(position) = particle::joint_position(actor, 12) {
+        if let Some(position) = crate::magnet::shot_origin(actor) {
             BANKS[0].play_at(actor, 9, position);
         } else {
             BANKS[0].play(actor, 9);

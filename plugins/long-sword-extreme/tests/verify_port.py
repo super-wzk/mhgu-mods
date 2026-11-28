@@ -259,6 +259,20 @@ def source():
         events = records(state,2,"<HBB4H")
         assert [r[-1] for r in events if r[-2] == 17] == strikes
         assert sum(r[-2] == 25 for r in events) == 1
+        assert [(r[3], r[-1]) for r in events if r[-2] == 3] == [(62, 0x8000), (146, 0x8000)]
+    heading = 0x2345
+    fz.c.mem_write(player + 14, struct.pack("<H", heading))
+    fz.c.mem_write(player + 2256, struct.pack("<H", heading))
+    for facing in (heading ^ 0x8000, heading):
+        fz.call(0x811F1548, player, 3, 0x8000)
+        assert ptr(player + 164) == facing
+        # Execute the ordinary hunter root-update call site. R1 is the
+        # rotation vector passed to the native matrix builder (81719EF2).
+        fz.c.reg_write(arm_const.UC_ARM_REG_R11, player)
+        fz.c.emu_start(0x81732B6D, 0x81732B7A, count=8)
+        rotation = fz.c.reg_read(arm_const.UC_ARM_REG_R1)
+        assert rotation == player + 160 and ptr(rotation + 4) == facing
+        assert struct.unpack("<H", fz.c.mem_read(player + 2256, 2))[0] == heading
     assert [(r[3],r[-1]) for r in records(78,2,"<HBB4H") if r[-2]==10] == [(0,3),(28,2),(30,1),(32,0)]
     assert [(r[3],r[-2],r[-1]) for r in records(77,2,"<HBB4H") if r[-2] in (6,17)] == [(0,6,22),(46,17,260)]
     # Run the family-108 update with the original threshold and node-matrix readers.

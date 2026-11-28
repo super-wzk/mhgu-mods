@@ -129,26 +129,26 @@ pub(super) fn reset(slot: Slot) {
     }
 }
 
-pub(super) unsafe fn mark(slot: Slot, actor: u32, hit: u32, monster: u32) -> bool {
+pub(super) unsafe fn mark(slot: Slot, actor: u32, hit: u32, monster: u32) {
     let state = STATES[slot.0].armed.get();
     let tier = match state {
         76 => 0,
         83 => 1,
         84 => 2,
-        _ => return false,
+        _ => return,
     };
     unsafe {
         if action::current(actor) != (action::GROUP, action::slot(state)) {
-            return false;
+            return;
         }
         let header = read::<u32>(monster, 5160);
         let part = read::<u32>(hit, 172);
         if header == 0 || part == 0 {
-            return false;
+            return;
         }
         let target_slot = read::<u8>(header, 437);
         if target(target_slot) != monster {
-            return false;
+            return;
         }
         // GU 16DE70 also expands hurt volumes using special transforms
         // (e.g. 1010). Keep their impact relative to the monster root.
@@ -159,7 +159,7 @@ pub(super) unsafe fn mark(slot: Slot, actor: u32, hit: u32, monster: u32) -> boo
             .map(|matrix| (joint, matrix))
             .or_else(|| matrix(monster, 255).map(|matrix| (255, matrix)));
         let Some((bone, m)) = attachment else {
-            return false;
+            return;
         };
         let position = read(hit, 32);
         let offset = local(&m, position);
@@ -174,7 +174,6 @@ pub(super) unsafe fn mark(slot: Slot, actor: u32, hit: u32, monster: u32) -> boo
         }));
         disarm(slot);
         fx::mark(actor, monster, bone, offset, position, 26 + 2 * tier);
-        true
     }
 }
 

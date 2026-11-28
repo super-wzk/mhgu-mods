@@ -1,4 +1,5 @@
 """Replay Frontier blade contacts through the packaged GU registry and style controllers."""
+import math
 from pathlib import Path
 import struct
 import sys
@@ -9,8 +10,10 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 PLUGINS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 from verify_assets import Machine, MEM, STOP
+from verify_native_fx import model_renderer
 from verify_style import (
     character_save,
+    Game,
     STYLE_IDS,
     CHANGE_ACTION, COMMAND_UPDATE, DB_DRAW_ROUTE, DISPATCH, ENCODE, WEAPON_DISPATCH, api_for, boot, hunters,
     load_registered_style, quest_entries, setup_controller,
@@ -881,6 +884,7 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
     g.stub(0x326C78, lambda *_: 0)
     g.stub(0x3288C4, lambda size, *_: g.alloc(size))
     g.stub(0x328900, lambda *_: 0)
+    g.stub(0x32A400, lambda *_: 0)  # Mock submissions have no native generators to stop.
     g.stub(0x2A25F0, lambda *_: 0)
     matrix = g.alloc(64)
     for address, callback in (
@@ -893,6 +897,7 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
     g.cpu.mem_write(actor + 64, struct.pack("<3f", 10., 20., 30.))
     g.cpu.mem_write(actor + 4076, struct.pack("<H", 0x2000))
     spawned = []
+    anchors = []
     water = -100001.
 
     def spawn(_, unit, *__):
@@ -913,11 +918,25 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
         first, count = routes[route]
         return [p for selector, p in spawned if first <= selector < first + count]
 
-    def world(route, position):
+    def angles(proof, yaw):
+        x, y, z = struct.unpack("<3f", g.cpu.mem_read(proof + 32, 12))
+        assert x == z == 0. and abs(math.remainder(y - yaw, 360.)) < .01, (y, yaw)
+
+    def world(route, position, yaw=45.):
         assert len(proofs(route)) == routes[route][1], (route, spawned)
         for p in proofs(route):
             assert struct.unpack("<3f", g.cpu.mem_read(p + 176, 12)) == position
-            assert struct.unpack("<f", g.cpu.mem_read(p + 36, 4))[0] == 45.
+            angles(p, yaw)
+
+    def joint_yaw(route, joint, yaw, offset=(0., 0., 0.)):
+        assert len(proofs(route)) == routes[route][1], (route, spawned)
+        for p in proofs(route):
+            assert g.half(p + 66) == (joint & 0xFFFF) and g.get(p + 192) == parent
+            assert g.get(p + 4) == 0xAB and g.cpu.mem_read(p + 72, 1) == b"\x02"
+            assert struct.unpack("<3f", g.cpu.mem_read(p + 16, 12)) == offset
+            angles(p, yaw)
+        submitted = bytes(g.cpu.mem_read(proofs(route)[0], 208))
+        anchors.append((routes[route][0], submitted, joint, yaw, offset))
 
     def palette(glow, trail):
         # The blades use separate glow routes for their local rotations.
@@ -948,7 +967,8 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
     assert not spawned
     tick(84)
     world(30, (15., 35., 25.))
-    world(31, (10., -5., 30.))
+    projected_yaw = math.degrees(math.sin(math.sin(math.pi / 4)))
+    world(31, (10., -5., 30.), projected_yaw)
     assert not proofs(32)
     spawned.clear()
     g.cpu.mem_write(actor + 28, struct.pack("<f", 7200.))
@@ -960,15 +980,140 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
     spawned.clear()
     tick(84)
     world(30, (15., 35., 25.))
-    world(32, (10., 12., 30.))
+    world(32, (10., 12., 30.), projected_yaw)
     assert not proofs(31)
+
+    # Extreme Demon A follow-up: 1444 uses world yaw at the hand and negates
+    # the projected yaw for the second skid.
+    begin(72)
+    spawned.clear()
+    tick(16)
+    world(26, (10., 12., 30.), projected_yaw)
+    spawned.clear()
+    tick(18)
+    assert len(proofs(27)) == 1 and not proofs(28)
+    spawned.clear()
+    tick(22)
+    joint_yaw(15, 2, 45.)
+    spawned.clear()
+    tick(30)
+    joint_yaw(15, 2, 45.)
+    spawned.clear()
+    tick(56)
+    joint_yaw(16, 2, 45.)
+    world(22, (10., 12., 30.), -projected_yaw)
+
+    for action, facing in ((87, 0x2000), (88, 0xE000)):
+        begin(action)
+        g.put(actor + 4076, facing)
+        g.put(actor + 5280, facing)
+        yaw = facing * 360. / 65536.
+        spawned.clear()
+        tick(2)
+        joint_yaw(0, 2, yaw)
+        spawned.clear()
+        tick(8)
+        joint_yaw(0, 2, yaw + 90.)
+        spawned.clear()
+        tick(16)
+        joint_yaw(0, 0, yaw)
+
+    begin(86)
+    g.put(actor + 4076, 0x2000)
+    g.put(actor + 5280, 0x2000)
+    spawned.clear()
+    tick(10)
+    joint_yaw(0, -1, 45., (0., 100., 30.))
+    spawned.clear()
+    tick(12)
+    world(23, (10., 12., 30.), 135.)
+    spawned.clear()
+    tick(14)
+    joint_yaw(0, -1, -math.degrees(math.sin(math.pi / 4)), (0., 100., 60.))
+
+    begin(83)
+    spawned.clear()
+    tick(14)
+    joint_yaw(0, -1, 45., (0., 90., 130.))
+
     begin(18)
+    begin(78)
+    spawned.clear()
+    tick(26)
+    assert len(proofs(27)) == len(proofs(28)) == 1
     begin(68)
     spawned.clear()
     g.cpu.mem_write(actor + 28, struct.pack("<f", 7200.))
     tick(48)
     palette(2, 2)  # Full flame can be reached in true demon as well.
-    print("GU DB true/extreme demon: timed bursts, dry/wet placement, both blade palettes and full flame passed")
+    native_anchors(pel, anchors)
+    print("GU DB demon FX: A follow-up, side evade angles, white strip suppression, bursts, wet/dry placement and blade palettes passed")
+
+
+def native_anchors(pel, anchors):
+    g = Game((PLUGINS.parent / "mhgu/main.elf").read_bytes())
+    load, _, _ = model_renderer(g, pel.parents[2])
+    g.put(0x2126504, g.alloc(1800))
+    g.stub(0x9B90F8, lambda *_: 0)
+
+    model, vtable, bones, mapping, handle, handle_vt = (
+        g.alloc(n) for n in (1200, 100, 320, 256, 16, 8)
+    )
+    for address, value in (
+        (model, vtable), (model + 12, 1), (model + 240, handle),
+        (model + 1172, bones), (model + 1176, mapping), (vtable + 84, 0xC1628),
+        (handle, handle_vt),
+    ):
+        g.put(address, value)
+    g.cpu.mem_write(mapping, b"\x01\x00\x01")
+    for offset, value in ((0, 1), (4, model)):
+        callback = g.alloc(4)
+        g.put(handle_vt + offset, callback)
+        g.stub(callback, lambda *_, value=value: value)
+
+    data = pel.read_bytes()
+    records = []
+    at = 16
+    for _ in range(struct.unpack_from("<I", data, 12)[0]):
+        for _ in range(2):
+            at += 1 + data[at]
+        records.append(data[at:at + 160])
+        at += 160
+    for selector, submitted, joint, yaw, offset in anchors:
+        owner, proof, record, bank, entries, desc, unit = (
+            g.alloc(n) for n in (416, 256, 160, 144, 4, 32, 896)
+        )
+        g.run(0x328900, owner)
+        for address, value in (
+            (owner + 52, bank), (bank + 104, 1), (bank + 116, entries), (entries, desc),
+        ):
+            g.put(address, value)
+        row = records[selector]
+        layer, = struct.unpack_from("<H", row, 48)
+        g.cpu.mem_write(record, row)
+        g.cpu.mem_write(proof + 48, submitted)
+        g.put(proof + 48 + 192, handle)
+        g.run(0x32A548, owner, proof, record)
+        g.run(0x3273F0, unit, owner, proof)
+        g.put(unit + 244, load((pel.parent / f"e{layer}.efl").read_bytes()))
+        assert g.run(0x9BDA64, unit) == 1
+        g.put(unit + 272, 1)
+        matrix = (model if joint == -1 else bones) + 176
+        # Move and pitch the source bone. GU must keep the native position
+        # and the requested world yaw independent after the PEL merge.
+        for pitch, pos in ((0, (100., 30., -20.)), (1, (200., 35., -21.))):
+            c, s = 1 - pitch, pitch
+            g.cpu.mem_write(matrix, struct.pack(
+                "<16f", 1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, *pos, 1,
+            ))
+            g.run(0x327948, unit)
+            x, y, z = offset
+            expected = (pos[0] + x, pos[1] + c*y + s*z, pos[2] - s*y + c*z)
+            assert math.dist(struct.unpack("<3f", g.cpu.mem_read(unit + 64, 12)), expected) < .001
+            x, y, z, w = struct.unpack("<4f", g.cpu.mem_read(unit + 80, 16))
+            forward = (2 * (x*z + w*y), 2 * (y*z - w*x), 1 - 2 * (x*x + y*y))
+            yaw_rad = math.radians(yaw)
+            assert math.dist(forward, (math.sin(yaw_rad), 0, math.cos(yaw_rad))) < .001
 
 
 if __name__ == "__main__":

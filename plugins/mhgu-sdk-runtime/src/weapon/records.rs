@@ -32,10 +32,36 @@ impl DisplayEquipment {
 
 // GU copies the seven-part aggregate with E175C. Keep provenance on the
 // weapon record alone so replacing armour retains it and replacing the weapon drops it.
-static COPIES: Shared<alloc::collections::BTreeMap<u32, DisplayEquipment>> =
+#[derive(Clone, Copy)]
+pub(super) enum Identity {
+    Display(DisplayEquipment),
+    Title(crate::save::OwnedWeapon, super::decorations::Jewels),
+}
+
+impl Identity {
+    fn resolve(self) -> Option<DisplayEquipment> {
+        match self {
+            Self::Display(display) => Some(display),
+            Self::Title(item, jewels) => {
+                let mut display = DisplayEquipment::registered(item.equipment, item.upgrade)?;
+                display.jewels = jewels;
+                Some(display)
+            }
+        }
+    }
+
+    pub(super) fn title_model(self) -> Option<mhgu_sdk::weapon::EquipmentModel> {
+        match self {
+            Self::Title(..) => self.resolve()?.definition.model,
+            Self::Display(_) => None,
+        }
+    }
+}
+
+static COPIES: Shared<alloc::collections::BTreeMap<u32, Identity>> =
     Shared::new(alloc::collections::BTreeMap::new());
 
-fn copied(equipment: u32) -> Option<DisplayEquipment> {
+pub(super) fn copied(equipment: u32) -> Option<Identity> {
     COPIES.with(|rows| rows.get(&(equipment + 24)).copied())
 }
 
@@ -43,7 +69,11 @@ pub(super) fn remember(equipment: u32, weapon: Option<DisplayEquipment>) {
     assign(equipment + 24, weapon);
 }
 
-pub(super) fn assign(record: u32, weapon: Option<DisplayEquipment>) -> Option<DisplayEquipment> {
+pub(super) fn assign(record: u32, weapon: Option<DisplayEquipment>) {
+    store(record, weapon.map(Identity::Display));
+}
+
+pub(super) fn store(record: u32, weapon: Option<Identity>) -> Option<Identity> {
     COPIES.with(|rows| {
         if let Some(weapon) = weapon {
             rows.insert(record, weapon)
@@ -60,12 +90,8 @@ unsafe fn read_slot(manager: u32, slot: u32, dest: u32) -> u32 {
         let weapon = (result != 0 && slot < 3)
             .then(|| crate::save::preview_weapon(slot as u8))
             .flatten()
-            .and_then(|(item, jewels)| {
-                let mut w = DisplayEquipment::registered(item.equipment, item.upgrade)?;
-                w.jewels = jewels;
-                Some(w)
-            });
-        remember(dest, weapon);
+            .map(|(item, jewels)| Identity::Title(item, jewels));
+        store(dest + 24, weapon);
     }
     result
 }
@@ -73,14 +99,14 @@ unsafe fn read_slot(manager: u32, slot: u32, dest: u32) -> u32 {
 #[forge::hook(offset = 0xe175c)]
 unsafe fn copy_stats(dest: u32, src: u32) -> u32 {
     let target = dest - 4;
-    let weapon = unsafe { display(src - 4) };
+    let weapon = unsafe { identity(src - 4) };
     let manager: u32 = unsafe { read(forge::mem::text_addr(), 0x1885b58) };
     let refresh = manager != 0
         && target == manager + 12508
-        && copied(target).map(|w| w.definition.equipment.id)
-            != weapon.map(|w| w.definition.equipment.id);
+        && copied(target).and_then(Identity::resolve).map(|w| w.definition.equipment.id)
+            != weapon.and_then(Identity::resolve).map(|w| w.definition.equipment.id);
     let result = original!(dest, src);
-    remember(target, weapon);
+    store(target + 24, weapon);
     if refresh {
         unsafe {
             let actor: u32 = read(manager, 44);
@@ -131,9 +157,9 @@ unsafe fn destroy_stats(stats: u32) -> u32 {
 }
 
 pub(super) fn with_record<T>(record: u32, weapon: DisplayEquipment, f: impl FnOnce() -> T) -> T {
-    let previous = assign(record, Some(weapon));
+    let previous = store(record, Some(Identity::Display(weapon)));
     let result = f();
-    assign(record, previous);
+    store(record, previous);
     result
 }
 
@@ -142,13 +168,17 @@ pub(super) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
 }
 
 pub(super) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {
+    unsafe { identity(equipment) }?.resolve()
+}
+
+unsafe fn identity(equipment: u32) -> Option<Identity> {
     if equipment == 0 {
         return None;
     }
     if unsafe { inventory::is_native_local(equipment) } {
-        return DisplayEquipment::owned(inventory::selected()?.0);
+        return DisplayEquipment::owned(inventory::selected()?.0).map(Identity::Display);
     }
-    copied(equipment).or_else(|| unsafe { profile::room(equipment)?.1 })
+    copied(equipment).or_else(|| unsafe { profile::room(equipment)?.1.map(Identity::Display) })
 }
 
 pub(super) fn install(base: u32) {

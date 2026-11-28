@@ -69,10 +69,10 @@ unsafe fn strike(actor: u32, id: u16, bonus: u8) {
         return;
     };
     // FZ 81225C60 arms deflection for each family-120 melee event.
-    unsafe { submit_strike(actor, row, shape, bonus, true) };
+    unsafe { submit_strike(actor, row, shape, bonus, true, 0.) };
 }
 
-pub unsafe fn bind_finisher(actor: u32, bonus: u8) -> bool {
+pub unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
     // Events 43/44 spawn a family-121 effect. Its delay is relative to the
     // effect's birth, and it does not arm the family-120 deflection window.
     unsafe {
@@ -82,6 +82,7 @@ pub unsafe fn bind_finisher(actor: u32, bonus: u8) -> bool {
             &BIND_FINISHER,
             bonus,
             false,
+            late,
         )
     }
 }
@@ -92,6 +93,7 @@ unsafe fn submit_strike(
     shape: &CachedHitShape,
     bonus: u8,
     deflectable: bool,
+    late: f32,
 ) -> bool {
     let half = |at: usize| u16::from_le_bytes([row[at], row[at + 1]]);
     let damage = match row[15] {
@@ -99,12 +101,16 @@ unsafe fn submit_strike(
         2 => DamageKind::Slash,
         _ => return false,
     };
+    let (delay, duration) = mhfz_sdk::combat::contact_window(half(0), half(2));
+    let duration = duration - (late - delay).max(0.);
+    if duration <= 0. {
+        return false;
+    }
     let Some(shape) = (unsafe { shape.load() }) else {
         return false;
     };
-    let (delay, duration) = mhfz_sdk::combat::contact_window(half(0), half(2));
     Strike {
-        delay,
+        delay: (delay - late).max(0.),
         duration,
         power: StrikePower {
             motion: half(4),

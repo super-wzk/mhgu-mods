@@ -197,6 +197,19 @@ def replay(weapon, name, vtable):
                 g.run(g.hooks[0x11BAD38], actor, hit, row, 1)
                 assert g.half(hit + 56) == int(base * (1.45 if mode == 7 else 1.35))
     if weapon == 0:
+        # A peer can still be in the charge action slot after GU changes the pose.
+        receive(guest, 19, 0)
+        for frame in range(34, 104):
+            number(guest + 1280, frame)
+            g.run(0x282DA8, guest)
+        part, channels = g.alloc(5200), g.alloc(8)
+        g.put(part + 5076, 1)
+        g.run(g.hooks[0x30A8B0], part, 0, guest, *(channels + n for n in range(6)))
+        assert list(g.cpu.mem_read(channels, 6)) == [1, 0, 0, 0, 0, 1]
+        half(guest + 1204, 0x0501)  # GU's packed idle motion 5001
+        g.run(g.hooks[0x30A8B0], part, 0, guest, *(channels + n for n in range(6)))
+        assert list(g.cpu.mem_read(channels, 6)) == [1, 0, 1, 0, 0, 0]
+
         # Two concurrent Radiance emitters must expand at their own world
         # origins even after both peers have submitted their first wave.
         for i, actor in enumerate((guest, second), 1):

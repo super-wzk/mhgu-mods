@@ -28,6 +28,8 @@ use mhgu_sdk::{
 
 pub(super) mod network;
 
+const SHOT_JOINT: u32 = 12; // FZ node 18 on the converted hunter skeleton.
+
 struct Projectile {
     serial: u8,
     area: u8,
@@ -71,6 +73,13 @@ struct Mark {
     target: Target,
     remaining: f32,
     effect: Option<Effect>,
+}
+
+#[derive(Clone, Copy)]
+struct ShotAim {
+    area: u8,
+    forward: [f32; 3],
+    target: Option<[f32; 3]>,
 }
 
 const MARK_FRAMES: f32 = 2. * program::parameter(14) as f32;
@@ -256,6 +265,7 @@ impl Boost {
 struct Magnet {
     owner: u32,
     shots: Vec<Projectile>,
+    shot_aim: Option<ShotAim>,
     mark: Option<Mark>,
     repel: Option<RepelEffect>,
     evade_flash: Option<EvadeFlash>,
@@ -270,6 +280,7 @@ impl Magnet {
         Self {
             owner: 0,
             shots: Vec::new(),
+            shot_aim: None,
             mark: None,
             repel: None,
             evade_flash: None,
@@ -283,6 +294,7 @@ impl Magnet {
     fn select_owner(&mut self, owner: u32) {
         if self.owner != owner || owner == 0 {
             self.shots.clear();
+            self.shot_aim = None;
             self.mark = None;
             self.repel = None;
             self.evade_flash = None;
@@ -466,19 +478,31 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
             || action::custom_id(group, slot)
                 .is_some_and(|id| !matches!(id, 98..=100 | 105 | 156 | 157)))
     {
-        // W13 8122652C uses the center of the viewport for the orbit camera.
-        // The atlas contains the original 46×46 sprite at two thirds scale.
-        sprites[9] = MeterSprite {
-            atlas: Some(&PANEL_ATLAS),
-            frame: match signal {
-                1 => 547,
-                2 => 548,
-                _ => 507,
-            },
-            centered: true,
-            offset: [-24.; 2],
-            scale: [1.5; 2],
+        let locked_target = state
+            .shot_aim
+            .filter(|aim| {
+                current
+                    && matches!(action::custom_id(group, slot), Some(82 | 84))
+                    && aim.area == unsafe { hunter::area(actor) }
+            })
+            .and_then(|aim| aim.target);
+        let offset = match locked_target {
+            Some(point) => unsafe { movement::hud_projection(point) },
+            None => Some([0.; 2]),
         };
+        if let Some([x, y]) = offset.filter(|[x, y]| x.abs() <= 640. && y.abs() <= 360.) {
+            sprites[9] = MeterSprite {
+                atlas: Some(&PANEL_ATLAS),
+                frame: match signal {
+                    1 => 547,
+                    2 => 548,
+                    _ => 507,
+                },
+                centered: true,
+                offset: [x - 24., y - 24.],
+                scale: [1.5; 2],
+            };
+        }
     }
     if current && let Some((travel, frame)) = METERS.with(|m| m.indicator()) {
         // 81143BDE centers the 174×13 plate, then places the cursor one
@@ -640,20 +664,92 @@ pub extern "C" fn strike_contact(
     });
 }
 
-pub unsafe fn aim(actor: u32) -> [f32; 3] {
-    unsafe { movement::camera_direction() }.unwrap_or_else(|| {
-        let (_, yaw) = unsafe { particle::world_offset(actor, [0.; 3]) };
-        let (sin, cos) = Angle::from_units(yaw).sin_cos();
-        [sin, 0., cos]
-    })
+pub(super) unsafe fn lock_shot_aim(actor: u32) {
+    let ray = unsafe { movement::camera_center_ray() };
+    let forward = ray.map_or_else(
+        || {
+            let (_, yaw) = unsafe { particle::world_offset(actor, [0.; 3]) };
+            let (sin, cos) = Angle::from_units(yaw).sin_cos();
+            [sin, 0., cos]
+        },
+        |(_, direction)| direction,
+    );
+    let bearing = Bearing::between_xz((0., 0.), (forward[0], forward[2]));
+    if bearing.distance > 0. {
+        unsafe { movement::set_facing(actor, bearing.yaw.units()) };
+    }
+    let target = ray.and_then(|(eye, _)| {
+        let muzzle = unsafe { shot_origin(actor).unwrap_or_else(|| movement::position(actor)) };
+        let scene = unsafe { HurtScene::from_raw(actor) }?;
+        let depth = |point: [f32; 3]| {
+            (0..3)
+                .map(|i| (point[i] - eye[i]) * forward[i])
+                .sum::<f32>()
+        };
+        let point_at = |distance: f32| core::array::from_fn(|i| eye[i] + distance * forward[i]);
+        // Ignore geometry behind the muzzle. The nearest hit selects the
+        // convergence depth, so even a close mark stays on the camera ray.
+        let near = depth(muzzle).max(0.) + 1.;
+        let far = near + f32::from(program::parameter(16)) * program::SHOT.0 / 2.;
+        let start = point_at(near);
+        let end = point_at(far);
+        let terrain = scene.terrain(start, end).map(depth);
+        let limit = terrain.filter(|d| (near..=far).contains(d)).unwrap_or(far);
+        let monster = scene
+            .sweep(start, point_at(limit), 1.)
+            .and_then(|hit| scene.position(&hit))
+            .map(depth);
+        Some(point_at(
+            monster
+                .filter(|d| (near..=limit).contains(d))
+                .unwrap_or(limit),
+        ))
+    });
+    let area = unsafe { hunter::area(actor) };
+    LOCAL.with(|state| {
+        state.select_owner(actor);
+        state.shot_aim = Some(ShotAim {
+            area,
+            forward,
+            target,
+        });
+    });
 }
 
-pub unsafe fn launch(actor: u32, direction: [f32; 3]) {
-    // FZ node 18 is GU logical joint 12 in the converted hunter skeleton.
-    let Some(position) = (unsafe { particle::joint_position(actor, 12) }) else {
+fn offset_shot_origin([x, y, z]: [f32; 3], yaw: u16) -> [f32; 3] {
+    // FZ 8116587C reads [22, 20, 0] from 8122750C and rotates by hunter yaw.
+    let (sin, cos) = Angle::from_units(yaw).sin_cos();
+    [x + 22. * cos, y + 20., z - 22. * sin]
+}
+
+pub(super) unsafe fn shot_origin(actor: u32) -> Option<[f32; 3]> {
+    let joint = unsafe { particle::joint_position(actor, SHOT_JOINT) }?;
+    let (_, yaw) = unsafe { particle::world_offset(actor, [0.; 3]) };
+    Some(offset_shot_origin(joint, yaw))
+}
+
+pub unsafe fn launch(actor: u32) {
+    let Some(position) = (unsafe { shot_origin(actor) }) else {
         return;
     };
     let area = unsafe { hunter::area(actor) };
+    let aim = LOCAL.with(|state| {
+        state
+            .shot_aim
+            .filter(|aim| state.owner == actor && aim.area == area)
+    });
+    let Some(aim) = aim else {
+        return;
+    };
+    let direction = aim
+        .target
+        .and_then(|target| {
+            let delta: [f32; 3] = core::array::from_fn(|i| target[i] - position[i]);
+            let length = libm::sqrtf(delta.into_iter().map(|x| x * x).sum());
+            let forward: f32 = (0..3).map(|i| delta[i] * aim.forward[i]).sum();
+            (length.is_finite() && forward > 0.).then(|| delta.map(|x| x / length))
+        })
+        .unwrap_or(aim.forward);
     let serial = network::next_serial();
     LOCAL.with(|state| {
         state.select_owner(actor);

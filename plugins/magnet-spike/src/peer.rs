@@ -118,12 +118,21 @@ struct Replay {
     packed: Option<u16>,
     airborne: bool,
     coast_played: bool,
-    finisher_submitted: bool,
+    finisher: Finisher,
+    finisher_media_until: f32,
     audio: MotionClock,
     particles: MotionClock,
     native: crate::native_media::Playback,
     charge: crate::battle::Charge,
     motion_accent: bool,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Finisher {
+    #[default]
+    Waiting,
+    Armed,
+    Submitted,
 }
 
 impl Replay {
@@ -149,24 +158,22 @@ impl Replay {
         };
         if self.packed.is_some() {
             unsafe {
-                events(
-                    actor,
-                    index,
-                    cursor,
-                    &mut self.finisher_submitted,
-                    &mut self.charge,
-                )
+                events(actor, index, cursor, &mut self.finisher, &mut self.charge)
             };
         }
     }
 
     unsafe fn tick(&mut self, actor: u32, index: usize, state: u8) {
-        if unsafe { action::waiting_to_start(actor) }
-            || self
-                .cursor
-                .as_ref()
-                .is_none_or(|cursor| cursor.state != state)
-        {
+        let starting = unsafe { action::waiting_to_start(actor) };
+        let same_action = self
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.state == state);
+        if starting && same_action && matches!(state, 105 | 157) {
+            // A repeat of the accepted finisher can reset GU's entry flag.
+            // Consume the flag without rearming its once-only hit and effects.
+            unsafe { action::start_weapon_state(actor) };
+        } else if starting || !same_action {
             POSES.update(index, actor, |saved, _| {
                 let pose = &mut saved.get_or_insert_with(PeerPose::default).pose;
                 pose.mode = pose.mode.for_state(state);
@@ -184,7 +191,8 @@ impl Replay {
             self.cursor = Some(program::cursor(state));
             self.packed = None;
             self.coast_played = false;
-            self.finisher_submitted = false;
+            self.finisher = Finisher::Waiting;
+            self.finisher_media_until = 12.;
             self.charge = Default::default();
             self.motion_accent = false;
             // Only the confirmed counter and perfect guard actions carry peer feedback.
@@ -235,22 +243,42 @@ impl Replay {
             unsafe { self.play_step(actor, index) };
             return;
         };
-        if packed != unsafe { action::packed_motion(actor) } {
-            return;
-        }
         let cursor = self.cursor.as_mut().unwrap();
         let Some(step) = program::step(state, cursor.time.step) else {
             return;
         };
+        if packed != unsafe { action::packed_motion(actor) } {
+            if step.clip == 1488 {
+                // GU can replace the peer's layer while its accepted weapon action
+                // is still live. Resume without resetting already consumed events.
+                let frame = cursor.time.frame.max(self.finisher_media_until) as u16;
+                if let Some(rebound) = unsafe { motion::play(actor, step.clip, frame, 0) } {
+                    self.packed = Some(rebound);
+                }
+            }
+            return;
+        }
         let sample = unsafe { action::MotionFrame::sample(actor) };
-        unsafe { sound::sample(&mut self.audio, actor, step.clip, sample) };
+        let mut media = sample;
+        if step.clip == 1488 && sample.blend <= 0. {
+            // A forward correction can skip the impact. Replay that edge once,
+            // without spawning expired windup particles together on a late peer.
+            let first = if self.finisher_media_until <= 184. {
+                sample.frame.min(184.)
+            } else {
+                sample.frame
+            };
+            media.frame = first.max(self.finisher_media_until);
+            self.finisher_media_until = self.finisher_media_until.max(sample.next);
+        }
+        unsafe { sound::sample(&mut self.audio, actor, step.clip, media) };
         unsafe {
             fx::motion(
                 &mut self.particles,
                 &mut self.motion_accent,
                 actor,
                 step.clip,
-                sample,
+                media,
             )
         };
         let pose = unsafe { pose(actor) }.unwrap_or_default();
@@ -270,15 +298,9 @@ impl Replay {
             self.charge
                 .update(actor, ((actor + 28) as *const f32).read().max(0.), false)
         };
-        let wrapped = cursor.time.observe(sample.frame, sample.blend * 0.5);
+        let wrapped = unsafe { motion::observe_step(actor, &mut cursor.time, sample) };
         unsafe {
-            events(
-                actor,
-                index,
-                cursor,
-                &mut self.finisher_submitted,
-                &mut self.charge,
-            )
+            events(actor, index, cursor, &mut self.finisher, &mut self.charge)
         };
         if !self.airborne && matches!(step.clip, 1460 | 1472) && sample.frame >= 34. {
             self.airborne = true;
@@ -295,27 +317,32 @@ unsafe fn events(
     actor: u32,
     index: usize,
     cursor: &mut Cursor,
-    finisher_submitted: &mut bool,
+    finisher: &mut Finisher,
     charge: &mut crate::battle::Charge,
 ) {
     let bonus = unsafe { power_bonus(actor) };
-    let finishing = matches!(cursor.state, 105 | 157);
+    let finishing = matches!(cursor.state, 105 | 157) && cursor.time.step == 0;
     unsafe {
         combat::events(actor, cursor, bonus, |event, _, _| {
             if event == 26 {
                 charge.start(actor, false);
             }
-            if !finishing || *finisher_submitted {
-                return;
-            }
-            // FZ 812264B4 fires event 44 on the held monster's controller
-            // when this hunter is a peer. Event 43 covers the normal frame.
-            if event == 43
-                || event == 44 && bind::hosts_peer_finisher(actor, index, hunter::area(actor))
-            {
-                *finisher_submitted = combat::bind_finisher(actor, bonus);
+            if finishing && matches!(event, 43 | 44) && *finisher == Finisher::Waiting {
+                *finisher = Finisher::Armed;
             }
         });
+        // FZ 812264B4 uses event 44 (164) for the monster controller.
+        // Keep it armed across packet order and ownership changes. A late
+        // controller can use only the remaining window from event 43 (184).
+        if finishing
+            && *finisher == Finisher::Armed
+            && cursor.time.blend <= 0.
+            && cursor.time.frame >= 164.
+            && bind::hosts_peer_finisher(actor, index, hunter::area(actor))
+            && combat::bind_finisher(actor, bonus, (cursor.time.frame - 184.).max(0.))
+        {
+            *finisher = Finisher::Submitted;
+        }
     }
 }
 

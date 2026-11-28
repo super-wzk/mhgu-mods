@@ -1,9 +1,12 @@
 //! Frontier effects played by GU's native particle manager.
 use crate::read;
-use mhfz_sdk::effects::{self, MotionClock};
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
-    particle::{self, Anchor, Bank, TrackedUnits},
+use mhfz_sdk::effects::MotionClock;
+use mhgu_sdk::{
+    geometry::Angle,
+    weapon::style::{
+        action::MotionFrame,
+        particle::{self, Anchor, Bank, TrackedUnits},
+    },
 };
 mod trail;
 
@@ -41,6 +44,10 @@ const EXTREME_DEMON_DRY: usize = EXTREME_DEMON_BURST + 1;
 const EXTREME_DEMON_WET: usize = EXTREME_DEMON_DRY + 1;
 const LEFT_DEMON_GLOW: usize = EXTREME_DEMON_WET + 1;
 static SWINGS: TrackedUnits<10> = TrackedUnits::new();
+
+fn yaw_from_radians(radians: f32) -> u16 {
+    (radians * (65536. / core::f32::consts::TAU)) as i32 as u16
+}
 
 unsafe fn stop_swings(slot: usize) {
     unsafe { SWINGS.stop_slots(2 * slot..2 * slot + 2) };
@@ -91,13 +98,14 @@ impl Effects {
         unsafe {
             for e in self.motion.advance(MOTION_ROWS, clip, sample) {
                 match (e.kind, e.bank) {
-                    // The four swing windows each have paired type-2 and type-1 rows.
+                    // Each swing window has paired type-2 and type-1 rows.
                     (0, 2) => {
                         let duration = 2. * f32::from(e.selector + 2);
                         stop_swings(self.history.slot);
                         self.history.swing(actor, self.phase, duration);
                         let anchor = Anchor::World(read(actor, 64), 0);
-                        for hand in 0..2 {
+                        // FZ 81F89FAC suppresses the type-2 white strip in demon modes.
+                        for hand in 0..1 + usize::from(self.phase == 0) {
                             SWINGS.emit_layers(
                                 self.bank(),
                                 SWING_ROUTE + hand,
@@ -128,16 +136,20 @@ impl Effects {
                             _ => continue,
                         };
                         if let Some(parent) = particle::parent(actor) {
+                            // FZ 817BD0F4 follows joint position, with hunter yaw
+                            // from 81FD3B8E or a quarter turn added by 81FD3BC4.
+                            let yaw = read::<u16>(actor, 4076);
                             PARTICLES.emit(
                                 if e.selector == 1 {
                                     0
                                 } else {
                                     13 + usize::from(e.selector)
                                 },
-                                Anchor::Joint {
+                                Anchor::JointYaw {
                                     parent,
                                     joint,
                                     offset: Some(e.offset),
+                                    yaw: yaw.wrapping_add(if e.mode == 4 { 0x4000 } else { 0 }),
                                 },
                             );
                         }
@@ -152,21 +164,45 @@ impl Effects {
                         } else {
                             continue;
                         };
-                        if let Some((anchor, on_water)) = effects::motion_ground(actor, &e) {
-                            PARTICLES.emit(if on_water { wet } else { dry }, anchor);
+                        let (mut position, yaw) = particle::world_offset(actor, e.offset);
+                        if let Some((floor, water)) = particle::ground_heights(actor, position) {
+                            position[1] = water.unwrap_or(floor);
+                            // FZ 817BD21C rebuilds ground orientation from the
+                            // root's projected forward X. 817BCBE8 negates it
+                            // for mode 2, while mode 4 uses a quarter-turn yaw.
+                            let (sin, _) = Angle::from_units(yaw).sin_cos();
+                            let rotation = match e.mode {
+                                2 => yaw_from_radians(-libm::sinf(sin)),
+                                4 => yaw.wrapping_add(0x4000),
+                                _ => yaw_from_radians(libm::sinf(sin)),
+                            };
+                            PARTICLES.emit(
+                                if water.is_some() { wet } else { dry },
+                                Anchor::World(position, rotation),
+                            );
                         }
                     }
                     (7, 4021) => {
-                        let (position, yaw) = particle::world_offset(actor, e.offset);
-                        // 817BCA7C supplies the inverted root basis' Y component;
-                        // mode 3 instead supplies the hunter yaw (81FD3B8E).
-                        let rotation = if e.mode == 2 {
-                            let (sin, _) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
-                            (-sin * (65536. / core::f32::consts::TAU)) as i32 as u16
-                        } else {
-                            yaw
-                        };
-                        PARTICLES.emit(0, Anchor::World(position, rotation));
+                        if let Some(parent) = particle::parent(actor) {
+                            let yaw = read(actor, 4076);
+                            // FZ 817BC960 follows the root with a local offset.
+                            // 817BCA7C uses its negated forward X as yaw in radians.
+                            let rotation = if e.mode == 2 {
+                                let (sin, _) = Angle::from_units(yaw).sin_cos();
+                                yaw_from_radians(-sin)
+                            } else {
+                                yaw
+                            };
+                            PARTICLES.emit(
+                                0,
+                                Anchor::JointYaw {
+                                    parent,
+                                    joint: -1,
+                                    offset: Some(e.offset),
+                                    yaw: rotation,
+                                },
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -251,8 +287,17 @@ impl Effects {
 
 pub(super) unsafe fn evade(actor: u32) {
     unsafe {
-        // FZ 811EE130 translates the scene root by (0, 90, 130).
-        let (position, yaw) = particle::world_offset(actor, [0., 90., 130.]);
-        PARTICLES.emit(0, Anchor::World(position, yaw));
+        // FZ 811EE130 follows the scene root with an offset in its local pose.
+        if let Some(parent) = particle::parent(actor) {
+            PARTICLES.emit(
+                0,
+                Anchor::JointYaw {
+                    parent,
+                    joint: -1,
+                    offset: Some([0., 90., 130.]),
+                    yaw: read(actor, 4076),
+                },
+            );
+        }
     }
 }

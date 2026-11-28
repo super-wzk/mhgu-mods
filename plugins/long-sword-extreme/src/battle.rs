@@ -342,6 +342,10 @@ impl Battle {
             if !action::accept_custom_start(actor, state) {
                 return false;
             }
+            if matches!(state, 76 | 83 | 84) {
+                CUT.store(0, Relaxed);
+                CUT_FLASH.store(0, Relaxed);
+            }
             if state != 81 && let Some(yaw) = facing {
                 movement::set_facing(actor, yaw);
             }
@@ -1469,9 +1473,7 @@ unsafe fn contact(actor: u32, hit: u32, target: u32, kind: u32) -> u32 {
             && let Some(row) = program::strike(id)
         {
             if matches!(id, 250 | 263 | 264) {
-                if release::mark(LOCAL, actor, hit, target) {
-                    CUT.store(0, Relaxed);
-                }
+                release::mark(LOCAL, actor, hit, target);
             } else {
                 gain_cut(actor, u32::from(row.power));
             }

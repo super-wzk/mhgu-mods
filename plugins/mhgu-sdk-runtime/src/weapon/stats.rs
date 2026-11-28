@@ -1,14 +1,15 @@
 //! GU 1.4 weapon stat readers used by equipment details and DEE34's
 //! transient hunter stat calculation. Never edit the 44-byte save record.
-use super::inventory;
+use super::{inventory, profile, read};
 use crate::weapon::records;
 
-// DDD48 also runs outside DEE34. GU writes the resulting points through
-// record+40; only the three jewel IDs in its input need substitution.
+// DDD48 writes the points through record+40. It skips jewels on an empty
+// native row, so give the temporary input a weapon category as well.
 #[forge::hook(offset = 0xddd48)]
 unsafe fn skill_points(record: u32) -> u32 {
     if let Some(w) = unsafe { records::for_record(record) } {
         let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
+        copy[1] = (copy[1] & !31) | 7;
         let ptr = copy.as_mut_ptr() as u32;
         unsafe {
             ((ptr + 10) as *mut [u16; 3]).write_unaligned(w.jewels);
@@ -101,23 +102,57 @@ pub(super) fn sharpness_curve(kind: u8) -> Option<[u16; 7]> {
         }
     }
 }
+
+// Quest initialization and sharpness wear both use this ranged query. A melee
+// extension may be mounted on a native bow or bowgun hunter.
+#[forge::hook(offset = 0x27c7ec)]
+unsafe fn ranged_weapon(actor: u32, mode: u32) -> u32 {
+    let equipment = unsafe { inventory::actor_equipment(actor) };
+    if equipment == 0 {
+        return 0;
+    }
+    // The original starts with a PC-relative conditional branch, so keep
+    // its three category tests here without entering a Forge trampoline.
+    let kind = unsafe { profile::equipment_weapon(equipment) };
+    let ranged = matches!((mode, kind), (0 | 1, 4..=6) | (1 | 2, 10));
+    u32::from(
+        ranged
+            && unsafe { records::display(equipment) }
+                .is_none_or(|weapon| weapon.definition.kind.ranged),
+    )
+}
+
 #[forge::hook(offset = 0x29cdfc)]
 unsafe fn sharpness_grade(actor: u32, remaining: u32) -> u32 {
     if actor != 0
         && let Some(shown) = unsafe { records::display(inventory::actor_equipment(actor)) }
-        && let Some(curve) =
-            sharpness_curve(shown.definition.levels[usize::from(shown.upgrade)].sharpness_type)
+        && let Some(curve) = sharpness_curve(shown.level().sharpness_type)
     {
         return curve[..6].partition_point(|&limit| u32::from(limit) < remaining) as u32;
     }
     original!(actor, remaining)
 }
+
+// Quest14's sharpness virtual reads equipment stat 30 instead of the grade
+// cached by 29B7D4 and 2AD288. HUD, wear and melee all use this virtual.
+#[forge::hook(offset = 0x11e3d04)]
+unsafe fn quest14_sharpness(actor: u32) -> u32 {
+    if unsafe { records::display(inventory::actor_equipment(actor)) }
+        .is_some_and(|weapon| !weapon.definition.kind.ranged)
+    {
+        return unsafe { read(actor, 5104) };
+    }
+    original!(actor)
+}
+
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, upgrade_level);
     forge::install_hook!(base, skill_points);
     forge::install_hook!(base, special);
     forge::install_hook!(base, frenzy_affinity);
+    forge::install_hook!(base, ranged_weapon);
     forge::install_hook!(base, sharpness_grade);
+    forge::install_hook!(base, quest14_sharpness);
     forge::install_hook!(base, attack);
     forge::install_hook!(base, affinity);
     forge::install_hook!(base, sharpness_level);
