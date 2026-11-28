@@ -68,7 +68,7 @@ impl Attack {
         unsafe { super::super::registry::submit_attack(actor, self) }
     }
 
-    /// Submit a strike with native or imported attacker hitstop.
+    /// Submit a strike with an explicit attacker hitstop factor or duration.
     ///
     /// # Safety
     /// The actor and shape must satisfy the requirements of `submit`.

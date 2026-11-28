@@ -72,14 +72,22 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     g = boot(elf, config, ("registry",))
     plugin = name + "-extreme"
     nx = repo / "plugins" / plugin / "dist" / plugin / "romfs/nativeNX"
-    # Exercise the registry's shared draw path before weapon-specific trail
-    # callbacks can suppress idle strips that have no pose history yet.
-    verify_effects(g, nx, tag)
-    submit = g.hooks[SUBMIT_MODEL]
+    assert SUBMIT_MODEL not in g.hooks
+    if name != "gunlance":
+        # Gunlance registers the shared renderer without binding blade strips.
+        # Draw the tested assets before their style starts tracking strip history.
+        provider = repo / "plugins/gunlance-extreme/dist/gunlance-extreme/romfs/nativeNX/plugins/gunlance_extreme.nro"
+        load_registered_style(g, provider, base=0x9300000)
+        submit = g.hooks[SUBMIT_MODEL]
+        verify_effects(g, nx, tag)
     desc = load_registered_style(g, nx / "plugins" / (plugin.replace("-", "_") + ".nro"))
     _, selected = service(g)
     assert (g.get(desc), g.get(desc + 4), g.run(selected, weapon_id)) == (style, weapon_id, style)
-    assert g.hooks[SUBMIT_MODEL] == submit
+    if name == "gunlance":
+        assert SUBMIT_MODEL in g.hooks
+        verify_effects(g, nx, tag)
+    else:
+        assert g.hooks[SUBMIT_MODEL] == submit
     init = g.hooks[INIT_HUNTER]
     actor, equipped, remote = hunters(g)
     for hunter in (actor, remote):

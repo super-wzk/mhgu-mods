@@ -122,6 +122,7 @@ mod entry {
         if !rules::bind(STYLE_ID, &RULES) {
             forge::log::prelude::warn!("Style {}: GU rule service unavailable", STYLE_ID);
         }
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_db", c"arc\\frontier\\db");
         mhfz_sdk::effects::model::install();
         unsafe { mhgu_sdk::weapon::style::preload::bind(STYLE_ID, motion::preload) };
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {

@@ -1,8 +1,13 @@
 //! Frontier attack, guard and evade timing on GU's motion clock.
 
-/// Preserve SDT byte 29, which FZ 816F9840 / 81820D7A count in 30 Hz ticks.
+/// Convert the 30 Hz attacker stop from SDT byte 29 to GU scene frames.
+pub const fn attacker_hitstop_frames(source_ticks: u8) -> u8 {
+    source_ticks.saturating_mul(2)
+}
+
+/// Request the SDT duration on contacts where GU applies a stop.
 pub const fn attacker_hitstop(source_ticks: u8) -> u8 {
-    mhgu_sdk::weapon::style::action::hitstop::frontier(source_ticks)
+    mhgu_sdk::weapon::style::action::hitstop::exact_frames(attacker_hitstop_frames(source_ticks))
 }
 
 /// Convert SDT delay and duration to GU contact clock units. 8183F4DE

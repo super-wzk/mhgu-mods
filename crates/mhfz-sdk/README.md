@@ -5,7 +5,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。 |
-| [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，传递攻击者停顿的源刻数，并提供弹刀阈值、格挡和回避技能补正及受身判定。 |
+| [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。 |
 | [camera](src/camera.rs) | 按 Frontier 震动类型计算振幅、距离衰减和时序。 |
 | [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
 | [sprint](src/sprint.rs) | 按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
@@ -13,4 +13,4 @@
 | [effects::model](src/effects/model.rs) | 将 Frontier 模型粒子的发射镜像、RGB 增益和场景深度淡化接入 GU 绘制。 |
 | [trail](src/trail.rs) | 根据历史刀身姿态插值 Frontier 刀轨，在模型粒子绘制回调中提交。 |
 
-风格注册器发布 GU 粒子绘制服务后安装共用的 FZ 模型粒子适配。武器插件通过该服务登记各自的刀轨。动作、音效和粒子资源由各武器插件的打包流程生成。
+内容插件在初始化时用 `effects::model::install` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。

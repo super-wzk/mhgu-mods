@@ -580,16 +580,16 @@ fn active_rows(monster: Object<'_>) -> impl Iterator<Item = (u8, Object<'_>, u16
     })
 }
 
-/// Run GU's intersection on an eligible captive row. A marked row must win
+/// Run GU's intersection on an eligible hurt row. A selected row must win
 /// even when an earlier body volume overlaps the same world position.
 ///
 /// # Safety
 /// The manager and monster must be GU's live arguments to 16C0C0.
 #[doc(hidden)]
-pub unsafe fn with_restrained_row(
+pub unsafe fn with_target_row(
     manager: u32,
     target: u32,
-    marked: Option<u8>,
+    selected: Option<u8>,
     intersect: impl FnOnce([f32; 3]) -> u32,
 ) -> Option<u32> {
     let monster = unsafe { Object::at(target) }?;
@@ -601,7 +601,7 @@ pub unsafe fn with_restrained_row(
         |index: u8| unsafe { manager.embedded(28 + 32 * (base + u32::from(index)) as usize) };
     let (index, point) = active_rows(monster)
         .take_while(|(i, _, _)| u32::from(*i) < capacity)
-        .filter(|(i, _, _)| marked.is_none_or(|mark| mark == *i))
+        .filter(|(i, _, _)| selected.is_none_or(|row| row == *i))
         .find_map(|(i, _, _)| {
             let shape = volumes(i);
             let point = shape.get::<[f32; 3]>(Field::at(8));
@@ -609,7 +609,7 @@ pub unsafe fn with_restrained_row(
                 && point.into_iter().all(f32::is_finite))
             .then_some((i, point))
         })?;
-    if marked.is_none() {
+    if selected.is_none() {
         return Some(intersect(point));
     }
     let rows = hurt_rows(monster)?;

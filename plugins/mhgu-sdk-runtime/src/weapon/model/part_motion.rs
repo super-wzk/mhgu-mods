@@ -26,6 +26,7 @@ struct Transition {
     actor: u32,
     clip: u16,
     blend: f32,
+    release_at: f32,
     pending: bool,
     independent: bool,
     sampled: f32,
@@ -34,7 +35,7 @@ struct Transition {
 static TRANSITIONS: mhgu_sdk::sync::Shared<[Option<Transition>; 4]> =
     mhgu_sdk::sync::Shared::new([None; 4]);
 
-unsafe extern "C" fn begin_motion(actor: u32, clip: u16, blend: f32) {
+unsafe extern "C" fn begin_motion(actor: u32, clip: u16, blend: f32, release_at: f32) {
     if actor != 0 && mhgu_sdk::service::on_game_thread() {
         let slot = unsafe { ((actor + 4177) as *const u8).read() } as usize;
         if let Some(owner) = BLEND_OWNERS.get(slot) {
@@ -43,11 +44,13 @@ unsafe extern "C" fn begin_motion(actor: u32, clip: u16, blend: f32) {
                     actor,
                     clip,
                     blend,
+                    release_at,
                     pending: true,
                     ..Transition::default()
                 })
             });
-            owner.store(if blend > 0. { actor } else { 0 }, Release);
+            let holds = release_at >= 0. && release_at < blend;
+            owner.store(if holds { actor } else { 0 }, Release);
         }
     }
 }
@@ -71,18 +74,18 @@ unsafe fn advance_layer(model: u32) -> u32 {
                 return false;
             };
             state.sampled = state.advanced;
-            if remaining > 2. {
+            let hold = remaining > state.release_at;
+            if hold {
                 state.advanced +=
                     f32::from_bits(read(model + 28)) * f32::from_bits(read(model + 1292));
             }
-            remaining > 2.
+            hold
         });
         if !hold {
             BLEND_OWNERS[slot].store(0, Release);
             return original!(model);
         }
-        // Keep GU's pose interpolation running while holding its source frame,
-        // as FZ 8173208A does. At the last FZ tick the new playhead advances.
+        // Keep GU's interpolation running while the caller holds the incoming pose.
         let flags = read(model + 1212);
         set(model, 1212, flags | 0x10);
         let result = original!(model);
@@ -253,8 +256,7 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
             && body_end > body_restart
             && (end != body_end || loop_frame != body_restart)
         {
-            // 81732D8A advances the part independently on the hunter's delta.
-            // In w13 clip 1435 the two resources have different loop lengths.
+            // Track unequal loop ranges on the same elapsed clock.
             LOOPS.with(|loops| {
                 let Some(last) = loops.get_mut(member) else {
                     return frame.min(end);

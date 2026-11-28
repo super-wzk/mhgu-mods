@@ -204,6 +204,7 @@ def blend_frames(g, actor, part, encode, update_part, fz, owner, rig, requests, 
         return struct.unpack("<f", fz.c.mem_read(addr, 4))[0]
     def gu(addr):
         return struct.unpack("<f", g.cpu.mem_read(addr, 4))[0]
+    checked_native = False
     for clip, start, blend in sorted(entries):
         length, restart = clips[clip]
         slot = clip % 100
@@ -227,7 +228,19 @@ def blend_frames(g, actor, part, encode, update_part, fz, owner, rig, requests, 
             g.cpu.mem_write(actor + 28, struct.pack("<f", 2.))
             g.cpu.mem_write(actor + 1264, struct.pack("<8f", 2*ticks, 2*ticks, 1., start, start,
                                                       length-1, max(0,restart), 1.))
-            g.run(arm, actor, packed, struct.unpack("<I", struct.pack("<f", 2*ticks))[0])
+            blend_bits = struct.unpack("<I", struct.pack("<f", 2*ticks))[0]
+            if not checked_native:
+                body = actor + 1188
+                before = bytes(g.cpu.mem_read(body, 112))
+                g.run(g.originals[0x951A80], actor)
+                native = bytes(g.cpu.mem_read(body, 112))
+                g.cpu.mem_write(body, before)
+                g.run(arm, actor, packed, blend_bits, 0xbf800000)  # Native playback request.
+                g.run(g.hooks[0x951A80], actor)
+                assert bytes(g.cpu.mem_read(body, 112)) == native
+                g.cpu.mem_write(body, before)
+                checked_native = True
+            g.run(arm, actor, packed, blend_bits, 0x40000000)
             for tick in range(ticks + 3):
                 part_blend = bool(fz.c.mem_read(native_track + 48, 1)[0])
                 expected_part = start if part_blend else frame(native_track + 8)
@@ -241,7 +254,7 @@ def blend_frames(g, actor, part, encode, update_part, fz, owner, rig, requests, 
                 assert gu(actor + 1276) == expected_body, (clip, start, tick, expected_body)
                 assert gu(part + 1276) == expected_part, (
                     clip, start, tick, drawn, gu(part + 1276), expected_part)
-    print(f"{len(entries)} distinct blended steps matched the Vita body and part clocks")
+    print(f"GU default blend and {len(entries)} opted-in Vita body and part clocks passed")
 
 
 def event_frames(fz, hunter, lengths, program, output):

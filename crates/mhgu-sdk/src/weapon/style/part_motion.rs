@@ -56,15 +56,24 @@ pub struct Motions {
 #[repr(C)]
 pub struct Service(
     pub unsafe extern "C" fn(u32, *const Motions) -> bool,
-    pub unsafe extern "C" fn(u32, u16, f32),
+    pub unsafe extern "C" fn(u32, u16, f32, f32),
 );
 
-/// Restart the linked part and hold the incoming hunter pose during a Frontier blend.
+/// Restart the linked part while GU advances the hunter's pose normally.
 /// # Safety
 /// Call just after starting `packed` on a live game-thread hunter.
 pub unsafe fn begin_motion(actor: u32, packed: u16, blend: f32) {
+    unsafe { begin_motion_with_hold(actor, packed, blend, -1.) };
+}
+
+/// Restart the linked part and hold the incoming hunter pose until this many
+/// GU scene frames remain in the blend. A negative value uses native playback.
+///
+/// # Safety
+/// Call just after starting `packed` on a live game-thread hunter.
+pub unsafe fn begin_motion_with_hold(actor: u32, packed: u16, blend: f32, release_at: f32) {
     if let Some(api) = unsafe { service::find::<Service>(NAME, MAGIC) } {
-        unsafe { (api.1)(actor, packed, blend) };
+        unsafe { (api.1)(actor, packed, blend, release_at) };
     }
 }
 

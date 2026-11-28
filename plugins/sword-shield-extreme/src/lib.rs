@@ -108,6 +108,7 @@ mod entry {
         }
         battle::install_round_force();
         motion::install();
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_sns", c"arc\\frontier\\sns");
         mhfz_sdk::effects::model::install();
         trail::install();
         unsafe {

@@ -2,7 +2,7 @@
 
 Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器与风格。
 
-从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。武器整合包由仓库级工具组装，包内的 SDK 目录随附 `arc/frontier/common.arc`。见[整合包构建流程](../../docs/development.md#本地输入和构建)。
+从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。
 
 游戏只需安装一份 SDK 模组。升级时更新 SDK 和武器模组。武器的固定位置碰撞继续使用 SDK 统一挂接的 GU 碰撞展开入口 `1696FC`。
 
@@ -111,11 +111,11 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 `art_slots` 指定狩技槽位数（0–3），装备、充能和发动由 GU 处理。扩展武器在原版「切换风格」页确认已装备风格后，进入 GU 狩技页。换装时，运行时让 GU 按当前武器清理不兼容的狩技，在风格槽位额度内保留通用狩技。狩技仍由 GU 保存。扩展武器和原版武器的风格页统一由[风格注册运行时](src/weapon/style/menu.rs)接入。`independent` 使 GU 的固定长度风格表使用索引 0，并停用勇气槽。仅替换动作资源的风格可以省略控制器。
 
-发布版首次请求某把武器的私有路径时，注册器先通过 GU `BCAD18` 读取 `common.arc`，再读取对应武器 ARC。两者保留在资源缓存中。GU 的 `B39F58` 按归档顺序加载依赖，供当前猎人和队友后续的原生路径请求复用。详见[打包回归](../../tools/tests/verify_packed_release.py)。
+内容可用 `archive::bind` 登记资源命名空间、私有 ARC 和可选依赖。首次匹配请求时，通过 GU `BCAD18` 依次载入已登记的依赖及私有 ARC，并持有缓存引用。GU `B39F58` 按注册归档的目录顺序加载。其他请求沿用原生资源加载。[打包回归](../../tools/tests/verify_packed_release.py)
 
 极之型武器使用同一个[预读入口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)。GU `29B7D4` 完成任务初始化后，注册器只调用本地猎人当前风格的预读回调。男女模型共用的三组动作库和私有命中形状同步准备，供入场后的首次攻击使用。PEL、SRQR 和 HUD TEX 交给 GU 资源加载线程，原生资源标记完成后才能使用。动作库在实际播放时绑定到猎人。
 
-武器插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。注册器初始化共用的 FZ 模型粒子渲染器，负责保存和恢复 GU 的绘制状态，并派发粒子释放回调。
+内容插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 保存及恢复 GU 绘制状态，并派发粒子释放回调。没有匹配渲染器时，模型粒子沿用 GU 绘制。
 
 构建注册器与武器模组后，用装有 Unicorn 的 Python 运行 `plugins/great-sword-extreme/tests/verify_style.py` 和 `verify_menu.py`。后者回放装备箱选择、角色槽隔离、GU 保存失败、单文件重载、装备组合保存和应用、概要及详情、个人与队友状态及装备资料收发。使用内存文件、渲染替身和传输替身。[交易与存档回放](../great-sword-extreme/tests/verify_trade.py)执行成品 NRO 的工房、商店和保存钩子，使用 GU 原生金额及扣材料函数验证购买、制造、强化、容量、材料扣除失败和强化等级重载。
 
@@ -125,8 +125,8 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 内容插件可通过 [StyleRulesV2](../../crates/mhgu-sdk/src/weapon/style/rules.rs) 登记格挡半角、公共动作结束条件、弹刀与镜头回调。普通任务镜头在 GU `255CC` 的手动镜头输入前读取风格的水平视角，在 `26E64` 的原生碰撞前读取构图和视野角。视野角供当前镜头投影与绘制使用，下一次 `21A90` 更新原版镜头前恢复基准。垂直震动在 `898AC0` 的视图更新中计算。注册器在 GU 近战解算后按猎人、动作槽和刀身的打击序号匹配 `Attack::DEFLECTABLE` 或 `Strike::deflectable` 标记的命中，并用 GU 的斩味修正、心眼与相关豁免完成判定。动作控制器通过 `mhgu::BladeDeflectionV1` 取得结果。
 
-`melee::bind_strike_contact` 在 GU `17885C` 结算会心后通知本地独立武器，提供原始动作值、生成时的加成和实际会心倍率。场景接触由 `bind_world_strike_power` 从风格的接触池取得已登记的动作值。磁斩锤用这些值计算主攻击和强化磁冲击追加命中的磁力回充与磁气积累。独立近战可登记倒地反应。运行时将确认的本地命中交给 `9A828` 在原生伤害结算时处理，地面倒地使用骑乘成功反应 33，保留原版死亡和异常状态优先级。磁缚终结先核对怪物出生实例和出招者，存在有效的正数标记行号时只让该受击行参与这次碰撞。GU 在 `9D67C` 清空损伤数据时一并清除该怪物待处理的倒地请求。[战斗回放](../magnet-spike/tests/verify_battle.py)
+`melee::bind_strike_contact` 在 GU `17885C` 结算会心后通知本地独立武器，提供原始动作值、生成时的加成和实际会心倍率。场景接触由 `bind_world_strike_power` 从风格的接触池取得已登记的动作值。`MonsterReaction::Topple` 在命中后请求 GU `9A828` 的地面倒地反应 33，并保留死亡和异常状态优先级。GU `9D67C` 清空伤害时会同时清除待处理的倒地。定向球形判定由内容通过 `bind_strike_target` 登记并用 `submit_targeted` 显式提交，内容负责选择目标及受击行，GU 负责碰撞和伤害结算。[战斗回放](../magnet-spike/tests/verify_battle.py)
 
-导入 FZ 的接触使用 SDT 第 29 字节保留攻击者停顿刻数。若 GU `16DB68` 已为该接触触发停顿，运行时把两个停顿计时器设置为源刻数对应的全停和零减速。[停顿接入](src/weapon/style/attack.rs) · [命中回放](tests/verify_draw_attacks.py)
+攻击者默认沿用 GU 模板的停顿系数和原生分档。显式时长使用 GU 场景帧。风格可以登记按有效肉质返回停顿请求的回调。运行时从 GU `178030` 或 `1748A8` 取得修正后的肉质，经 `16DB68` 消费本次结果，并由原生 `29CEC4` 倒计时。两种停顿均沿用 GU `29BEF4` 的动作播放处理。[停顿接入](src/weapon/style/attack/stop.rs) · [命中回放](../magnet-spike/tests/verify_battle.py)
 
 扩展武器的原地格挡在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 确认命中并回调一次。GU 继续走已防御分支，后续反击由武器控制器按其动作表派发。[格挡转接](src/weapon/style/guard.rs)

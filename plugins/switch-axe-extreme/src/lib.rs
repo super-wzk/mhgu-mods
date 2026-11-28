@@ -100,6 +100,7 @@ mod entry {
         if !rules::bind(STYLE_ID, &RULES) {
             forge::log::prelude::warn!("Style {}: GU rule service unavailable", STYLE_ID);
         }
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_sa", c"arc\\frontier\\sa");
         mhfz_sdk::effects::model::install();
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);

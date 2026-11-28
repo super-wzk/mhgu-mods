@@ -8,7 +8,9 @@ import zlib
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from package_weapon_styles import KINDS, MAGNET_SPIKE, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS
+from package_weapon_styles import (
+    FRONTIER_RESOURCES, KINDS, MAGNET_SPIKE, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
+)
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 sys.path.insert(0, str(PLUGINS / "mhgu-sdk-runtime/tests"))
@@ -77,7 +79,7 @@ def verify_magnet_effects(resources, ordered):
 
 def verify_payloads(release, *, include_magnet_spike=False):
     path = "romfs/nativeNX/arc/frontier"
-    folders = ["0-mhgu-sdk", "1-great-sword-extreme", "2-dual-blades-extreme",
+    folders = ["0-frontier-resources", "0-mhgu-sdk", "1-great-sword-extreme", "2-dual-blades-extreme",
                "3-long-sword-extreme", "4-switch-axe-extreme", "5-sword-shield-extreme",
                "6-gunlance-extreme"]
     if include_magnet_spike:
@@ -85,7 +87,8 @@ def verify_payloads(release, *, include_magnet_spike=False):
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / "0-mhgu-sdk"
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
-    common = assets(sdk / path / "common.arc")
+    assert not (sdk / path / "common.arc").exists()
+    common = assets(release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / path / "common.arc")
     used = Counter()
     expected_files = 14 + 3 * int(include_magnet_spike)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
@@ -193,7 +196,14 @@ def verify_payloads(release, *, include_magnet_spike=False):
     print(f"{expected_files} installed files, {len(common)} common resources, all original payloads accounted for")
 
 
-def verify_hooks():
+def load_weapon(g, release, name, base):
+    nro = release / RELEASE_FOLDERS[name] / "romfs/nativeNX/plugins" / (name.replace("-", "_") + ".nro")
+    plugin = g.load(nro, base)
+    for callback in ("forge_onLoad", "forge_onInit"):
+        g.run(plugin[callback], MANAGER)
+
+
+def verify_hooks(release):
     elf = (REPO / "mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
     manager = g.alloc(32)
@@ -219,6 +229,12 @@ def verify_hooks():
         g.cpu.mem_write(addr, path.encode() + b"\0")
         assert g.run(g.hooks[LOAD], manager, 0x2125210, addr, flags) == resource
 
+    call(r"player\mot\frontier_gs\0", 1)
+    assert calls == [(r"player\mot\frontier_gs\0", 1)]  # SDK alone leaves GU's request alone.
+    calls.clear()
+    load_weapon(g, release, "great-sword-extreme", 0x9200000)
+    load_weapon(g, release, "switch-axe-extreme", 0x9300000)
+    assert not calls  # Registration defers mounting to the resource request.
     call(r"player\mot\frontier_gs\0", 1)
     call(r"effect\frontier_gs\particles", 2)
     call(r"effect\frontier_sa\particles", 2)  # Can also be a remote hunter's first request.
@@ -256,14 +272,12 @@ def verify_native_directory(release, *, include_magnet_spike=False):
     # creation and GPU/audio services, retaining the native directory order.
     elf = (REPO / "mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
-    bundles = [("mhgu-sdk", "common"), ("switch-axe-extreme", "sa")]
+    bundles = [(FRONTIER_RESOURCES, "common"), ("switch-axe-extreme", "sa")]
+    load_weapon(g, release, "switch-axe-extreme", 0x9200000)
     if include_magnet_spike:
         bundles.append((MAGNET_SPIKE, "magnet_spike"))
         # Register the actual equipment archive so the runtime selects sequential loading.
-        nro = release / RELEASE_FOLDERS[MAGNET_SPIKE] / "romfs/nativeNX/plugins/magnet_spike.nro"
-        plugin = g.load(nro, 0x9200000)
-        for callback in ("forge_onLoad", "forge_onInit"):
-            g.run(plugin[callback], MANAGER)
+        load_weapon(g, release, MAGNET_SPIKE, 0x9300000)
     heap, heap_vt = g.alloc(4), g.alloc(56)
     g.put(heap, heap_vt)
     g.put(0x18A6308, heap)
@@ -326,5 +340,5 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike)
-    verify_hooks()
+    verify_hooks(RELEASE_DIR)
     verify_native_directory(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike)

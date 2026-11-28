@@ -47,7 +47,9 @@ pub(super) struct Entry {
     hurt_pass: AtomicPtr<()>,
     hurt_observer: AtomicPtr<()>,
     blade_contact: AtomicPtr<()>,
+    hitstop_rule: AtomicPtr<()>,
     strike_contact: AtomicPtr<()>,
+    strike_target: AtomicPtr<()>,
     monster_strikes: AtomicPtr<action::melee::MonsterStrikes>,
     world_strike_power: AtomicPtr<()>,
     particle_release: AtomicPtr<()>,
@@ -125,7 +127,9 @@ pub(super) unsafe fn register_entry(
             hurt_pass: AtomicPtr::new(ptr::null_mut()),
             hurt_observer: AtomicPtr::new(ptr::null_mut()),
             blade_contact: AtomicPtr::new(ptr::null_mut()),
+            hitstop_rule: AtomicPtr::new(ptr::null_mut()),
             strike_contact: AtomicPtr::new(ptr::null_mut()),
+            strike_target: AtomicPtr::new(ptr::null_mut()),
             monster_strikes: AtomicPtr::new(ptr::null_mut()),
             world_strike_power: AtomicPtr::new(ptr::null_mut()),
             particle_release: AtomicPtr::new(ptr::null_mut()),
@@ -755,7 +759,6 @@ pub(super) fn install(base: u32) -> bool {
     unsafe { physical::install(base) };
     commands::install(base);
     effect::install(base);
-    mhfz_sdk::effects::model::install();
     guard::install(base);
     routes::install(base);
     manual::install(base);

@@ -279,7 +279,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             0x9FC3D8, 0x1FFFF4, 0x1F51F4,
             0x1748A8, 0x178030,  # Both GU melee hitzone resolvers.
             0x17885C,  # Native affinity multiplier.
-            0x16DB68,  # Convert a Frontier contact's attacker stop at settlement.
+            0x16DB68, 0x29CEC4,  # Optional attacker stop at settlement and hunter tick.
             0x169548,
             CHANGE_ACTION,
             COMMAND_BIND,
@@ -296,7 +296,6 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             0x27C7EC,
             GUARD_REACTION,
             DRAW_MODEL,
-            SUBMIT_MODEL,
             0xA2C04, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
             0x3DFAFC, 0x3E21B8, 0x3E0980, 0x3E1308, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
@@ -307,7 +306,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         else set()
     )
     if "registry" in order and "sword" in order:
-        expected.update((EQUIPMENT_GRIP, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188))
+        expected.update((EQUIPMENT_GRIP, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL))
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],

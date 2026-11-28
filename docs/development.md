@@ -14,6 +14,15 @@
 
 各武器当前的派生、槽、技能、特效和联机实现可在[极之型武器实现与回归](weapon-style-implementation.md)按功能查阅。
 
+## SDK 职责边界
+
+本节是 `mhgu-sdk` 库和 `mhgu-sdk.nro` 运行时的开发硬约束，适用于开发者、代码审查和 agent。
+
+1. GU SDK 必须独立于具体内容构建和加载。库和运行时不得依赖 `mhfz-sdk` 或内容插件，不得编入非 GU 游戏的动作表、资源路径、武器特例、平衡数值、源格式解析或时间换算。依赖方向为内容插件或 `mhfz-sdk` 调用 GU SDK。
+2. SDK 提供 GU 引擎绑定和通用机制。默认沿用 GU 的动作混合、碰撞、命中停顿、资源加载和绘制。内容只有在明确登记回调、资源描述或提交参数时才改变对应处理。发现新的移植特例，先在 `mhfz-sdk` 或相关武器插件实现其规则。需要共享入口时，SDK 接收 GU 单位和通用值类型。
+3. 资源命名空间、ARC 依赖和特效渲染器必须由内容在 Forge 初始化时登记。共用内容资源随内容发行，SDK 的独立安装和 NRO 不附带指定内容的资源。
+4. 审查共享接口时必须验证原生默认路径及显式启用路径。资源与渲染应覆盖 SDK 单独加载、不同插件加载顺序及共用资源重复请求。动作和碰撞应核对默认行为及内容请求的差异。不得为修复某个武器而改变其他调用者的默认行为。
+
 ## 文档同步
 
 1. 开工时读本页和受影响的插件 README。涉及玩家操作时同时检查对应的 `src/manual.txt`，涉及 SDK 或转换器时查看对应组件的 README。
@@ -48,7 +57,7 @@ python3 tools/package_weapon_styles.py
 
 武器打包脚本先把源数据转换到插件的 `target/assets/`，再构建 NRO 并组装 `dist/<插件名>/romfs/nativeNX`。动作程序和部分事件表由 `include_bytes!` 编入 NRO，LMT、命中、粒子、音效和贴图先以开发散文件生成，供单武器回放读取。每种武器的男女模型共用 `0.lmt`、`2.lmt`、`4.lmt` 三个动作库。
 
-`tools/package_weapon_styles.py` 从这七个开发目录组装发布版 `dist/weapon-styles/`。每种武器包含独立 NRO 和一个 `arc/frontier/<武器>.arc`。发布目录按本机安装顺序编号，SDK 为 `0-mhgu-sdk/`，六把武器依次编号 1～6。SDK 包含 `mhgu-sdk.nro` 和 `arc/frontier/common.arc`。整合包共 14 个文件。当前共用贴图和音频样本按内容去重，打包器在 ARC 中重写 MRL 和 SBKR 引用。
+`tools/package_weapon_styles.py` 从这七个开发目录组装发布版 `dist/weapon-styles/`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`，`0-frontier-resources/` 提供 `arc/frontier/common.arc`。六把武器依次编号 1～6，各自包含独立 NRO 和一个 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。整合包共 14 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
 
 已有匹配的资源且本次仅改 Rust 时，可以增量构建。离线脚本通常读取 `dist` 中的 NRO，需同步本次产物再运行。以下以双剑为例。
 
@@ -72,9 +81,9 @@ python3 tools/package_weapon_styles.py
 
 ## 安装和确认
 
-启用 Forge 后，把 `dist/weapon-styles/` 下的 `0-mhgu-sdk/` 和所需的带编号武器目录分别装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry`，保留原有存档。共用钩子或资源布局变化时，整目录更新 SDK 和关联内容模组，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
+启用 Forge 后，把 `dist/weapon-styles/` 下的 `0-mhgu-sdk/` 和所需的带编号武器目录分别装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用六把极之型武器的归档版时，一并安装 `0-frontier-resources/`。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry`，保留原有存档。共用钩子或资源布局变化时，整目录更新 SDK 和关联内容模组，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
 
-完整极之型合包包含 SDK 和当前六个武器模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_weapon_styles.py --include-magnet-spike` 组装带 `7-magnet-spike/` 的整合包，其中包含磁斩锤 NRO、模型 ARC 和专用图标 TEX（17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
+完整极之型合包包含 SDK、边境共用资源和当前六个武器模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_weapon_styles.py --include-magnet-spike` 组装带 `7-magnet-spike/` 的整合包，其中包含磁斩锤 NRO、模型 ARC 和专用图标 TEX（17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
 
 重启游戏后，在原版装备箱按当前武器选风格。风格和装备组合随 GU 角色存档写入 [每个角色的 SDK JSON](../plugins/mhgu-sdk-runtime/README.md#角色存档)。升级后可在装备箱重新选择并保存游戏。查错误时依次确认 **安装包的 NRO 和资源、Forge 初始化和钩子日志、装备箱选择、任务内执行路径**。看到模组被列出或 NRO 被加载，只能确认到了加载阶段。
 

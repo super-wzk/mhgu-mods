@@ -109,6 +109,8 @@ mod entry {
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
         }
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_gl", c"arc\\frontier\\gl");
+        mhfz_sdk::effects::model::install();
         heat::install();
         fx::install();
         motion::install();

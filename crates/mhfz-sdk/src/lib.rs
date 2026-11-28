@@ -10,6 +10,8 @@ pub mod effects;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod motion;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod resource;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod sound;
 pub mod sprint;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

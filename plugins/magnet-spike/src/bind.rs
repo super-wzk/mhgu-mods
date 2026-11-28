@@ -9,7 +9,7 @@ use mhgu_sdk::{
         Input,
         action::{
             self,
-            melee::{MonsterStrikes, RestrainedContact, StrikePower, bind_monster_strikes},
+            melee::{MonsterStrikes, StrikePower, TargetContact, bind_monster_strikes, bind_strike_target},
         },
         hud::{MeterLabel, MeterPanel},
         hunter,
@@ -61,24 +61,25 @@ pub(super) unsafe extern "C" fn camera_yaw(actor: u32) -> i32 {
 
 pub(super) fn bind() -> bool {
     static OBSERVER: MonsterStrikes = MonsterStrikes {
-        restrained_contact,
         begin_hunt,
         contact,
     };
     let id = crate::STYLE.id;
     bind_monster_strikes(id, &OBSERVER)
+        && bind_strike_target(id, restrained_contact)
         && remote::bind_monster_state(id, receive_state)
         && remote::bind_monster_exchange(id, receive_exchange)
         && world_contact::observe_hurt(id, observe)
 }
 
-extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> RestrainedContact {
+// FZ 816FE7F4..816FE840 allows the caster to hit its captive at the marked row.
+extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetContact {
     let (group, slot) = unsafe { action::current(actor) };
     if !matches!(action::custom_id(group, slot), Some(105 | 157)) {
-        return RestrainedContact::Reject;
+        return TargetContact::Reject;
     }
     let Some(roster) = (unsafe { remote::Roster::current() }) else {
-        return RestrainedContact::Reject;
+        return TargetContact::Reject;
     };
     let member = roster.peer_index(actor);
     let bound = METERS.with(|meters| {
@@ -98,11 +99,11 @@ extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> Restrained
         }
     });
     if !bound {
-        return RestrainedContact::Reject;
+        return TargetContact::Reject;
     }
     crate::magnet::marked_row(actor, member, *spawn)
         .filter(|&row| row > 0)
-        .map_or(RestrainedContact::AnyPart, RestrainedContact::Row)
+        .map_or(TargetContact::AnyPart, TargetContact::Row)
 }
 
 extern "C" fn begin_hunt() {

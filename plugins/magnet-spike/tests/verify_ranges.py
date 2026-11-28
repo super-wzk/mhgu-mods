@@ -144,16 +144,21 @@ def verify_ranges(g, actor, part, hit, collision, shapes, program, elf):
 def verify_marked_row(g, strike, monster, hurt, collision):
     # Two overlapping hurt rows can have the same breakable-part ID.
     from unicorn.arm_const import UC_ARM_REG_SP
+    from verify_style import api_for
 
     saved_rows = bytes(g.cpu.mem_read(hurt + 44, 46))
     saved_shapes = bytes(g.cpu.mem_read(collision + 28, 64))
+    saved_strikes = bytes(g.cpu.mem_read(collision + 8240, 64 * 32))
+    saved_count = g.get(collision + 10288)
     first = bytes(g.cpu.mem_read(hurt, 44))
     g.cpu.mem_write(hurt + 44, first + b"\xff\xff")
     sphere = struct.pack("<B3x7f", 1, 10., 100., 50., 150., 0., 0., 0.)
     g.cpu.mem_write(collision + 28, 2 * sphere)
     seen = []
+    selected = []
     def marked(result, *_):
         # ARM32 returns the registered enum through the caller's output pointer.
+        selected.append(1)
         g.cpu.mem_write(result, struct.pack("<II", 2, 1))
     def settlement(*_):
         seen.append(g.get(g.cpu.reg_read(UC_ARM_REG_SP) + 8))
@@ -166,8 +171,30 @@ def verify_marked_row(g, strike, monster, hurt, collision):
         g.cpu.mem_write(hurt + 44 + 10, struct.pack("<H", 2))
         g.run(0x16C0C0, collision, strike, monster)
         assert seen == [hurt + 44]
+
+        # The same downing reaction on an ordinary strike still intersects at
+        # its real position and does not ask the style's target selector.
+        actor = g.get(strike + 112)
+        ordinary = next(actor + at for at in (12320, 12504) if actor + at != strike)
+        saved = bytes(g.cpu.mem_read(ordinary, 184))
+        row = g.alloc(20)
+        g.cpu.mem_write(row, struct.pack("<ffHBxBBBBI", 0., 14., 43, 0, 2, 0, 0, 0, 1))
+        submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+        try:
+            assert g.cpu.mem_read(strike + 5, 1) != b"\0"
+            g.run(0x1687A8, ordinary)
+            assert g.run(submit, actor, row, g.get(strike + 132), 0) == 1
+            g.put(collision + 10288, 0)
+            assert g.run(0x1696FC, ordinary) == 1
+            g.cpu.mem_write(collision + 8240, sphere)
+            g.run(0x16C0C0, collision, ordinary, monster)
+            assert seen == [hurt + 44, hurt] and len(selected) == 2, (seen, selected)
+        finally:
+            g.cpu.mem_write(ordinary, saved)
     finally:
         for address in (0x170968, g.restrained_query):
             g.cpu.hook_del(g.traps.pop(address))
         g.cpu.mem_write(hurt + 44, saved_rows)
         g.cpu.mem_write(collision + 28, saved_shapes)
+        g.cpu.mem_write(collision + 8240, saved_strikes)
+        g.put(collision + 10288, saved_count)

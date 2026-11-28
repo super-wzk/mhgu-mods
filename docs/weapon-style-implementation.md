@@ -13,7 +13,7 @@
 | 预输入与转向 | GU 命令表负责固定窗口，FZ 动作游标负责武器动态派生。预输入、可执行帧与关闭帧独立，接招后写入当前与目标朝向。斩斧在 GU 已判定摇杆有方向时使用实时镜头方位，允许缓冲转向的招式可在回中后沿用排队期间的最后有效方向。 | 核对 GU 先选中的表号、目标动作组与槽、风格排队动作及执行帧。方向同时记录当时镜头、摇杆和猎人朝向，连测推住、转相机、回中和重新推杆。见[命令表钩子](../plugins/mhgu-sdk-runtime/src/weapon/style/commands.rs)和[移动接口](../crates/mhgu-sdk/src/weapon/style/movement.rs)。 |
 | 持刀冲刺的狩技 | 大剑、双剑、太刀、片手和铳枪在普通持刀冲刺时可发动已就绪的 GU 狩技。大剑和铳枪的刹停同样开放狩技，斩斧的斧与光剑冲刺按 w12 状态 103／148 的窗口从第 46 帧开放。 | 核对三个狩技槽、冲刺和刹停各自的切招，以及没有狩技指令时的移动。见[大剑回放](../plugins/great-sword-extreme/tests/verify_style.py)和[铳枪回放](../plugins/gunlance-extreme/tests/verify_port.py)。 |
 | 防御和回避技能 | `mhfz-sdk` 给 FZ 防御窗口应用 GU 防御性能档位，+1／+2 分别延长 2／4 个 GU 时钟单位。可受回避性能加成的动作事件加 6／10 个单位。注册器保留 GU 的攻击排除与防御强化条件，风格通过 `StyleRulesV2` 声明半角。扩展武器可在 GU 受击结算时确认格挡，并继续播放当前动作。 | 窗口、正背面、技能资格、成功后的无敌计时和防御斩味消耗分别测。FZ 专属装备效果与特殊攻击类型按当前适配范围处理，例如太刀事件 18 的 FZ 专属装备加成没有接入。见[技能帧数](../crates/mhfz-sdk/src/combat.rs)和[GU 格挡转接](../plugins/mhgu-sdk-runtime/src/weapon/style/guard.rs)。 |
-| 弹刀与命中停顿 | 注册器按猎人、动作和刀身接触序号监听命中。`mhfz-sdk` 提供 FZ 肉质边界，GU 先应用斩味和相关原生豁免，风格再选反弹动作及特殊招式的豁免。七把武器的移植判定保留各自 SDT 第 29 字节。GU `16DB68` 确认可触发攻击者停顿时，按 FZ `81820E3A` 停住动作，每个 FZ 刻等于 2 个 GU 时钟单位。 | 测首次硬部位接触、同招后续接触、左右刀身、零停顿追击和被打断。检查 GU 两类命中等级都能按源刻数全停。见[停顿接入](../plugins/mhgu-sdk-runtime/src/weapon/style/attack.rs)和[拔刀与双剑空舞回放](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py)。 |
+| 弹刀与命中停顿 | 注册器按猎人、动作和刀身接触序号监听命中。GU 提供有效肉质和原生豁免，风格选弹刀动作及特殊招式的豁免。基础停顿默认使用 GU 模板。移植判定可用 SDT 第 29 字节换算显式时长，每个 FZ 刻对应 2 个 GU 场景帧。武器也可登记按有效肉质决定停顿类型的规则。 | 测硬部位、弱点、同招多段、左右刀身、零停顿追击和被打断，分别核对全停、减速与倒计时。见[停顿接入](../plugins/mhgu-sdk-runtime/src/weapon/style/attack/stop.rs)、[磁斩锤战斗回放](../plugins/magnet-spike/tests/verify_battle.py)和[拔刀与双剑空舞回放](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py)。 |
 
 ### FZ 动作时序逐行核对
 

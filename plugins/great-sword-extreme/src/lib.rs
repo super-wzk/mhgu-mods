@@ -91,6 +91,7 @@ mod entry {
         }
         mhgu_sdk::weapon::style::input::bind_filter(EXTREME.id, super::battle::sample_roll);
         super::guard_body::install();
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_gs", c"arc\\frontier\\gs");
         mhfz_sdk::effects::model::install();
         unsafe { mhgu_sdk::weapon::style::preload::bind(EXTREME.id, motion::preload) };
         motion::install();

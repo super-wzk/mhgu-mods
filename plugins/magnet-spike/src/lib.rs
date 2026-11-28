@@ -155,6 +155,7 @@ fn register_weapon() -> Result<(), RegisterError> {
     }
     if !part_motion::bind(STYLE.id, &motion::PARTS)
         || !rules::bind(STYLE.id, &RULES)
+        || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, combat::hitstop)
         || !mhgu_sdk::weapon::style::input::bind_filter(STYLE.id, controls::poll)
         || !unsafe { remote::bind_playback(STYLE.id, &peer::PLAYBACK) }
         || !remote::bind_position_state(STYLE.id, &peer::POSITION)

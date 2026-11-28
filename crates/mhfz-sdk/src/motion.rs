@@ -30,9 +30,18 @@ pub const fn sheathe_motions(sprints: &'static [u8], sprint_clip: u16) -> Sheath
 /// # Safety
 /// The actor and motion request must be valid for the active hunter.
 pub unsafe fn play_step(actor: u32, request: u32, start: u16, blend: u16) -> Option<u16> {
-    let frames = 2. * crate::action::blend_ticks(blend);
+    // 8173208A advances the new playhead on the last 30 Hz blend tick.
+    const FRAMES_PER_TICK: f32 = 2.;
+    let frames = FRAMES_PER_TICK * crate::action::blend_ticks(blend);
     let packed = unsafe { action::play_motion(actor, request, f32::from(start), frames) }?;
-    unsafe { mhgu_sdk::weapon::style::part_motion::begin_motion(actor, packed, frames) };
+    unsafe {
+        mhgu_sdk::weapon::style::part_motion::begin_motion_with_hold(
+            actor,
+            packed,
+            frames,
+            FRAMES_PER_TICK,
+        )
+    };
     Some(packed)
 }
 

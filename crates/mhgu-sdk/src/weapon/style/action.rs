@@ -291,7 +291,12 @@ pub unsafe fn play_motion(actor: u32, request: u32, start: f32, blend: f32) -> O
             start.to_bits(),
             crate::memory::entry(0x53a06c),
         );
-        (ok != 0).then(|| ((actor + 1204) as *const u16).read())
+        (ok != 0).then(|| {
+            // 53A06C starts the layer directly. 53A0F8 rescales the blend on
+            // the next rate update using the unscaled duration from 53A1DC.
+            ((actor + 4340) as *mut f32).write(blend);
+            ((actor + 1204) as *const u16).read()
+        })
     }
 }
 

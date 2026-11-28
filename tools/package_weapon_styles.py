@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "plugins"
 RELEASE_DIR = REPO / "dist/weapon-styles"
 SDK = "mhgu-sdk"
+FRONTIER_RESOURCES = "frontier-resources"
 MAGNET_SPIKE = "magnet-spike"
 WEAPONS = {
     "great-sword": "gs",
@@ -26,6 +27,7 @@ RELEASE_FOLDERS = {
     name: f"{index}-{name}"
     for index, name in enumerate((SDK, *(f"{weapon}-extreme" for weapon in WEAPONS), MAGNET_SPIKE))
 }
+RELEASE_FOLDERS[FRONTIER_RESOURCES] = "0-frontier-resources"
 # Native rArchive loads in directory order. Put dependencies before users.
 KINDS = {
     ".tex": 0x241F5DEB,
@@ -175,7 +177,8 @@ def package(*, include_magnet_spike=False):
         nx = release / RELEASE_FOLDERS[SDK] / "romfs/nativeNX"
         (nx / "plugins").mkdir(parents=True)
         shutil.copy2(runtime, nx / "plugins")
-        write_arc(nx / "arc/frontier/common.arc", common)
+        resources_nx = release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / "romfs/nativeNX"
+        write_arc(resources_nx / "arc/frontier/common.arc", common)
         for tag, (plugin, resources) in weapons.items():
             nx = release / RELEASE_FOLDERS[plugin.parents[3].name] / "romfs/nativeNX"
             (nx / "plugins").mkdir(parents=True)

@@ -157,6 +157,7 @@ mod entry {
         if !rules::bind(STYLE_ID, &RULES) {
             forge::log::prelude::warn!("Style {}: GU rule service unavailable", STYLE_ID);
         }
+        mhfz_sdk::resource::bind_weapon_archive(c"frontier_ls", c"arc\\frontier\\ls");
         mhfz_sdk::effects::model::install();
         let bound = unsafe {
             mhgu_sdk::weapon::style::world_contact::bind(STYLE_ID, super::expand_world_contact)

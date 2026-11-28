@@ -63,9 +63,19 @@ impl Strike {
     /// Submit a compound shape through GU's hit constructor.
     /// The game-thread service validates the hunter identity and current weapon action.
     pub fn submit(&self, actor: u32, shape: &HitShape) -> bool {
+        self.submit_contact(actor, shape, false)
+    }
+
+    /// Submit a sphere with this style's registered target selection rule.
+    pub fn submit_targeted(&self, actor: u32, shape: &HitShape) -> bool {
+        self.submit_contact(actor, shape, true)
+    }
+
+    fn submit_contact(&self, actor: u32, shape: &HitShape, targeted: bool) -> bool {
         service::on_game_thread()
-            && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
-                .is_some_and(|api| unsafe { (api.submit)(actor, self, shape.as_raw()) != 0 })
+            && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }.is_some_and(
+                |api| unsafe { (api.submit)(actor, self, shape.as_raw(), targeted) != 0 },
+            )
     }
 
     /// Basic GU HDP row shared by the blade and independent world constructors.
@@ -96,23 +106,27 @@ const STRIKE_MAGIC: u32 = u32::from_le_bytes(*b"IMEL");
 pub type StrikeContact =
     extern "C" fn(actor: u32, power: StrikePower, affinity: f32, target: Option<&MonsterSpawn>);
 
-/// Authored contact with a restrained monster during its caster's finisher.
+/// Select how a targeted sphere intersects this candidate monster.
 #[repr(C)]
-pub enum RestrainedContact {
+pub enum TargetContact {
     Reject,
+    /// Move the sphere to an eligible hurt volume and use GU's part selection.
     AnyPart,
+    /// Move the sphere to a specific GU hurt row and test only that row.
     Row(u8),
 }
+
+pub type StrikeTarget = extern "C" fn(actor: u32, target: &MonsterSpawn) -> TargetContact;
 
 /// Observe both local and peer contacts on this monster's simulation owner.
 /// The style must belong to the attacker. The local hunter may use any weapon.
 #[repr(C)]
 pub struct MonsterStrikes {
-    pub restrained_contact: extern "C" fn(u32, &MonsterSpawn) -> RestrainedContact,
     /// Called when GU initializes the local quest hunter, before combat.
     pub begin_hunt: extern "C" fn(),
     /// Called in native damage calculation for a living, locally owned monster.
-    pub contact: extern "C" fn(actor: u32, target: &MonsterSpawn, power: StrikePower, affinity: f32),
+    pub contact:
+        extern "C" fn(actor: u32, target: &MonsterSpawn, power: StrikePower, affinity: f32),
 }
 
 /// Look up a live world contact in the style's own stable contact storage.
@@ -124,10 +138,18 @@ pub type WorldStrikePower =
 #[doc(hidden)]
 #[repr(C)]
 pub struct StrikeService {
-    pub submit: unsafe extern "C" fn(u32, *const Strike, u32) -> u32,
+    pub submit: unsafe extern "C" fn(u32, *const Strike, u32, bool) -> u32,
     pub bind: extern "C" fn(u32, StrikeContact) -> bool,
     pub bind_world: extern "C" fn(u32, WorldStrikePower) -> bool,
     pub bind_monster: extern "C" fn(u32, &'static MonsterStrikes) -> bool,
+    pub bind_target: extern "C" fn(u32, StrikeTarget) -> bool,
+}
+
+/// Set the target selection rule used only by this style's targeted spheres.
+pub fn bind_strike_target(id: u32, select: StrikeTarget) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
+            .is_some_and(|api| (api.bind_target)(id, select))
 }
 
 /// Observe monster contacts from this style's independent strikes.

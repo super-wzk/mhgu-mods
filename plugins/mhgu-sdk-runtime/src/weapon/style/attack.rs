@@ -11,7 +11,7 @@ use mhgu_sdk::{
             self, Attack, hitstop,
             melee::{
                 self, BLADE_CONTACT_OFFSETS, MonsterReaction, MonsterStrikes, Strike,
-                StrikeContact, StrikePower, WorldStrikePower,
+                StrikeContact, StrikePower, StrikeTarget, TargetContact, WorldStrikePower,
             },
         },
         remote::{PLAYER_COUNT, PeerStates, Roster},
@@ -19,6 +19,7 @@ use mhgu_sdk::{
 };
 
 mod reaction;
+pub(super) mod stop;
 
 struct HitData {
     actor: u32,
@@ -35,6 +36,7 @@ struct RegisteredStrike {
     serial: u16,
     power: StrikePower,
     reaction: MonsterReaction,
+    targeted: bool,
 }
 
 struct MeleeRow {
@@ -42,12 +44,14 @@ struct MeleeRow {
     power: StrikePower,
     reaction: MonsterReaction,
     hitstop: u8,
+    targeted: bool,
 }
 
 static LOCAL_STRIKES: Shared<[Option<RegisteredStrike>; 2]> = Shared::new([None; 2]);
 static PEER_STRIKES: PeerStates<[Option<RegisteredStrike>; 2]> = PeerStates::new();
 
 pub(super) fn begin_hunt() {
+    stop::reset();
     LOCAL_STRIKES.with(|strikes| *strikes = [None; 2]);
     for index in 0..PLAYER_COUNT {
         PEER_STRIKES.update(index, 0, |_, _| {});
@@ -60,6 +64,7 @@ pub(super) fn begin_hunt() {
 }
 
 pub(super) fn clear(actor: u32) {
+    stop::clear(actor);
     reaction::clear(actor);
     LOCAL_STRIKES.with(|strikes| {
         for strike in strikes {
@@ -85,6 +90,16 @@ extern "C" fn bind_monster(id: u32, observer: &'static MonsterStrikes) -> bool {
     entry
         .monster_strikes
         .store(ptr::from_ref(observer).cast_mut(), Ordering::Release);
+    true
+}
+
+extern "C" fn bind_target(id: u32, select: StrikeTarget) -> bool {
+    let Some(entry) = super::registered_entry(id).filter(|entry| entry.style.independent) else {
+        return false;
+    };
+    entry
+        .strike_target
+        .store(select as *mut (), Ordering::Release);
     true
 }
 
@@ -117,23 +132,23 @@ unsafe fn recorded_strike(
     })
 }
 
-// Only a recorded restraint finisher gets the target/row override.
-unsafe fn finisher_owner(hit: u32) -> Option<(u32, bool, u32)> {
+unsafe fn targeted_owner(hit: u32) -> Option<(u32, bool, u32)> {
     let actor = unsafe { crate::weapon::read::<u32>(hit, 12) };
     let hand = BLADE_CONTACT_OFFSETS
         .iter()
         .position(|&n| hit.wrapping_sub(actor) == n)?;
     let local = unsafe { super::local_hunter() } == actor;
     let strike = unsafe { recorded_strike(actor, hit, hand, local) }?;
-    (strike.reaction == MonsterReaction::Topple).then_some((actor, local, strike.style))
+    strike.targeted.then_some((actor, local, strike.style))
 }
 
 #[forge::hook(offset = 0x16c0c0)]
 unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
     use crate::weapon::{read, set};
-    use melee::RestrainedContact;
-    let Some((actor, local, style_id)) = (unsafe { finisher_owner(hit) }) else {
-        return original!(manager, hit, target);
+    let Some((actor, local, style_id)) = (unsafe { targeted_owner(hit) }) else {
+        let result = original!(manager, hit, target);
+        unsafe { stop::finish_contact(hit) };
+        return result;
     };
     unsafe {
         let entry = if local {
@@ -141,19 +156,21 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
         } else {
             crate::weapon::style::multiplayer::peer_entry(actor)
         };
-        let Some(observer) = entry
+        let Some(select) = entry
             .filter(|e| e.style.id == style_id)
-            .and_then(|e| e.monster_strikes.load(Ordering::Acquire).as_ref())
+            .map(|e| e.strike_target.load(Ordering::Acquire))
+            .filter(|p| !p.is_null())
         else {
             return 0;
         };
         let Some(spawn) = MonsterSpawn::from_owned_damage_target(actor, target) else {
             return 0;
         };
-        let row = match (observer.restrained_contact)(actor, &spawn) {
-            RestrainedContact::Reject => return 0,
-            RestrainedContact::AnyPart => None,
-            RestrainedContact::Row(row) => Some(row),
+        let select: StrikeTarget = core::mem::transmute(select);
+        let row = match select(actor, &spawn) {
+            TargetContact::Reject => return 0,
+            TargetContact::AnyPart => None,
+            TargetContact::Row(row) => Some(row),
         };
         let index = read::<u32>(hit, 28);
         if index >= 64 {
@@ -163,12 +180,11 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
         if read::<u8>(sphere, 0) != 1 {
             return 0;
         }
-        // FZ 816FE7F4..816FE840 accepts the caster's captive at the marked
-        // hurt row regardless of distance. Let GU settle the resulting hit.
-        mhgu_sdk::combat::collision::hurt::with_restrained_row(manager, target, row, |point| {
+        mhgu_sdk::combat::collision::hurt::with_target_row(manager, target, row, |point| {
             let center = read::<[f32; 3]>(sphere, 8);
             set(sphere, 8, point);
             let result = original!(manager, hit, target);
+            stop::finish_contact(hit);
             set(sphere, 8, center);
             result
         })
@@ -255,35 +271,6 @@ unsafe fn resolve_affinity(
     result
 }
 
-#[forge::hook(offset = 0x16db68)]
-unsafe fn resolve_hitstop(target: u32, hit: u32) -> u32 {
-    unsafe {
-        let value = (hit + 108) as *mut u8;
-        let encoded = value.read();
-        let Some(frames) = hitstop::frames(encoded) else {
-            return original!(target, hit);
-        };
-        let actor = ((hit + 112) as *const u32).read();
-        let eligible = actor != 0
-            && ((hit + 110) as *const u8).read() == 0
-            && ((hit + 48) as *const u8).read() & 8 != 0
-            && mhgu_sdk::weapon::style::hunter::is_quest(actor);
-        value.write(hitstop::native_factor(encoded));
-        let result = original!(target, hit);
-        value.write(encoded);
-        if eligible {
-            let full = (actor + 10156) as *mut f32;
-            let slow = (actor + 10160) as *mut f32;
-            if full.read() > 0. || slow.read() > 0. {
-                // FZ 81820E3A holds the hunter's playhead for every SDT stop tick.
-                full.write(frames);
-                slow.write(0.);
-            }
-        }
-        result
-    }
-}
-
 #[forge::hook(offset = 0x2a8a88)]
 unsafe fn weapon_row(actor: u32, index: u32) -> u32 {
     if let Some(data) = unsafe { HIT_DATA.load(Ordering::Acquire).as_ref() }
@@ -302,7 +289,12 @@ unsafe extern "C" fn submit_stun(actor: u32, attack: *const Attack, stun: u8) ->
     unsafe { submit_row(actor, attack, Some(stun), None) }
 }
 
-unsafe extern "C" fn submit_melee(actor: u32, strike: *const Strike, shape: u32) -> u32 {
+unsafe extern "C" fn submit_melee(
+    actor: u32,
+    strike: *const Strike,
+    shape: u32,
+    targeted: bool,
+) -> u32 {
     let Some(strike) = (unsafe { strike.as_ref() }) else {
         return 0;
     };
@@ -336,6 +328,7 @@ unsafe extern "C" fn submit_melee(actor: u32, strike: *const Strike, shape: u32)
         power: strike.power,
         reaction: strike.reaction,
         hitstop: strike.hitstop,
+        targeted,
     };
     unsafe { submit_row(actor, &attack, stun, Some(melee)) }
 }
@@ -357,6 +350,12 @@ unsafe fn submit_row(
         };
         let (group, slot) = action::current(actor);
         if !action::custom(group, slot) || registered.is_some() && !style.independent {
+            return 0;
+        }
+        if registered.as_ref().is_some_and(|melee| melee.targeted)
+            && !super::registered_entry(style.id)
+                .is_some_and(|entry| !entry.strike_target.load(Ordering::Acquire).is_null())
+        {
             return 0;
         }
         let hit_shape = (actor + 12700) as *mut u32;
@@ -414,8 +413,7 @@ unsafe fn submit_row(
                 .iter()
                 .position(|offset| {
                     let hit = actor + offset;
-                    ((hit + 5) as *const u8).read() == 0
-                        || ((hit + 96) as *const f32).read() <= 0.
+                    ((hit + 5) as *const u8).read() == 0 || ((hit + 96) as *const f32).read() <= 0.
                 })
                 .unwrap_or(0)
         } else {
@@ -453,14 +451,13 @@ unsafe fn submit_row(
                 hit_flags.write(hit_flags.read() | 0x08000000);
             }
             if let Some(melee) = &registered {
-                // 168960 treats factor 1 as zero. Explicit Frontier hitstop
+                // 168960 treats factor 1 as zero. An explicit hitstop request
                 // retains the authored time, as in Attack::submit_with_hitstop.
                 ((hit + 108) as *mut u8).write(hitstop::contact_value(melee.hitstop));
                 // 169548 reads the computed melee attack only with bit 0x20.
                 // Set it after 2B76CC, without enabling retail weapon bonuses.
                 let hit_flags = (hit + 48) as *mut u32;
-                // FZ family 120/121 events spawn with flags zero. Their scene
-                // lifetime continues across play-rate and animation changes.
+                // Independent contacts use scene time across changes in play rate.
                 hit_flags.write(hit_flags.read() & !(0x800 | 0x300) | 0x20);
             } else {
                 let vtable = (actor as *const *const u32).read();
@@ -478,6 +475,7 @@ unsafe fn submit_row(
             serial: super::deflection::contact_serial(hit),
             power: melee.power,
             reaction: melee.reaction,
+            targeted: melee.targeted,
         });
         // Recoil decisions belong to the sender. Peer receipts are only for
         // the console currently simulating the hit monster.
@@ -505,11 +503,11 @@ pub(super) fn install(base: u32) {
         bind: bind_contact,
         bind_world,
         bind_monster,
+        bind_target,
     };
     unsafe { stun::publish(&SERVICE) };
     unsafe { melee::publish_strike(&MELEE) };
     forge::install_hook!(base, weapon_row);
     forge::install_hook!(base, resolve_affinity);
-    forge::install_hook!(base, resolve_hitstop);
-    unsafe { hitstop::publish() };
+    stop::install(base);
 }

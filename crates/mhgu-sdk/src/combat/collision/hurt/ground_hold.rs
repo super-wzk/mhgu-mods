@@ -150,7 +150,10 @@ impl Monster<'_> {
 
     /// Check the current ground reaction and native status restrictions.
     pub fn can_ground_hold(&self) -> bool {
-        if self.actor.get(ACTION_GROUP) >= 9
+        let action = (self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT));
+        // GU 9B5AC sends an ordinary ground flinch to 10/0. It still
+        // uses the ground paralysis route and can transition into a hold.
+        if !(action.0 < 9 || action == (10, 0))
             || self.status.get::<u8>(Field::at(442)) != 0
             || self.status.get::<u8>(Field::at(1317)) != 0
             || [930, 931, 932]

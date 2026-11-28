@@ -202,9 +202,9 @@ def check_jump_native_yaw(scene, parent, samples):
 
 def replay():
     elf = (REPO / "mhgu/main.elf").read_bytes()
-    g = boot(elf, None, ("registry",))
+    g = boot(elf, None)  # Great sword registers the shared provider first.
     shared_submit = g.hooks[SUBMIT_MODEL]
-    load_registered_style(g, NX / "plugins/sword_shield_extreme.nro")
+    load_registered_style(g, NX / "plugins/sword_shield_extreme.nro", base=0x9300000)
     assert g.hooks[SUBMIT_MODEL] == shared_submit
     load, _, draw = model_renderer(g, NX, depth_scene=True)
 

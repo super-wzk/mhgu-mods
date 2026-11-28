@@ -1,9 +1,10 @@
 use crate::{program, sound};
-use mhfz_sdk::{action::Cursor, combat::attacker_hitstop};
+use mhfz_sdk::action::Cursor;
 use mhgu_sdk::{
-    combat::collision::CachedHitShape,
+    combat::collision::{CachedHitShape, HitShape},
     weapon::style::action::{
         self,
+        hitstop::{self, Mode, Response},
         melee::{DamageKind, MonsterReaction, Strike, StrikePower},
     },
 };
@@ -69,47 +70,49 @@ unsafe fn strike(actor: u32, id: u16, bonus: u8) {
         return;
     };
     // FZ 81225C60 arms deflection for each family-120 melee event.
-    unsafe { submit_strike(actor, row, shape, bonus, true, 0.) };
+    if let Some((strike, shape)) = unsafe { build_strike(row, shape, bonus, true, 0.) } {
+        strike.submit(actor, &shape);
+    }
 }
 
 pub unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
     // Events 43/44 spawn a family-121 effect. Its delay is relative to the
     // effect's birth, and it does not arm the family-120 deflection window.
-    unsafe {
-        submit_strike(
-            actor,
+    let Some((mut strike, shape)) = (unsafe {
+        build_strike(
             program::bind_finisher_row(),
             &BIND_FINISHER,
             bonus,
             false,
             late,
         )
-    }
+    }) else {
+        return false;
+    };
+    strike.reaction = MonsterReaction::Topple;
+    strike.submit_targeted(actor, &shape)
 }
 
-unsafe fn submit_strike(
-    actor: u32,
+unsafe fn build_strike(
     row: &[u8; 40],
     shape: &CachedHitShape,
     bonus: u8,
     deflectable: bool,
     late: f32,
-) -> bool {
+) -> Option<(Strike, HitShape)> {
     let half = |at: usize| u16::from_le_bytes([row[at], row[at + 1]]);
     let damage = match row[15] {
         1 => DamageKind::Impact,
         2 => DamageKind::Slash,
-        _ => return false,
+        _ => return None,
     };
     let (delay, duration) = mhfz_sdk::combat::contact_window(half(0), half(2));
     let duration = duration - (late - delay).max(0.);
     if duration <= 0. {
-        return false;
+        return None;
     }
-    let Some(shape) = (unsafe { shape.load() }) else {
-        return false;
-    };
-    Strike {
+    let shape = unsafe { shape.load() }?;
+    let strike = Strike {
         delay: (delay - late).max(0.),
         duration,
         power: StrikePower {
@@ -118,13 +121,25 @@ unsafe fn submit_strike(
         },
         damage,
         stun: row[33],
-        hitstop: attacker_hitstop(row[29]),
-        deflectable,
-        reaction: if half(6) == 236 {
-            MonsterReaction::Topple
+        hitstop: if deflectable {
+            hitstop::profiled_frames(mhfz_sdk::combat::attacker_hitstop_frames(row[29]))
         } else {
-            MonsterReaction::Native
+            mhfz_sdk::combat::attacker_hitstop(row[29])
         },
-    }
-    .submit(actor, &shape)
+        deflectable,
+        reaction: MonsterReaction::Native,
+    };
+    Some((strike, shape))
+}
+
+pub extern "C" fn hitstop(base: f32, ratio: f32) -> Response {
+    // Vita 816FD81E and mhfdat +0x65c, weapon 13: ordinary blade contact.
+    let (mode, frames) = if ratio >= 1.0 {
+        (Mode::AddFull, 2. * base)
+    } else if ratio >= 0.45 {
+        (Mode::Slow, base)
+    } else {
+        (Mode::Preserve, 0.)
+    };
+    Response { mode, frames }
 }

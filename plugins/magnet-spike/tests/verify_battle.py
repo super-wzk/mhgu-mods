@@ -9,7 +9,7 @@ import sys
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_R1, UC_ARM_REG_R4, UC_ARM_REG_R7, UC_ARM_REG_R8,
-    UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_SP,
+    UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_S16, UC_ARM_REG_SP,
 )
 
 from verify_magnet_spike import PLUGIN, REPO, ROOT
@@ -58,10 +58,10 @@ def replay(*, inputs_only=False):
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),
                    begin=bind_meter, end=bind_meter)
-    bind_monster = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL") + 12)
+    bind_target = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL") + 16)
     def capture_observer(cpu, *_):
-        g.restrained_query = g.get(cpu.reg_read(UC_ARM_REG_R1))
-    observer_hook = g.cpu.hook_add(UC_HOOK_CODE, capture_observer, begin=bind_monster, end=bind_monster)
+        g.restrained_query = cpu.reg_read(UC_ARM_REG_R1)
+    observer_hook = g.cpu.hook_add(UC_HOOK_CODE, capture_observer, begin=bind_target, end=bind_target)
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)
@@ -1154,7 +1154,8 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     tick(frame=42.)
     assert byte(hit + 5) == 1 and g.get(hit + 12) == g.get(hit + 112) == actor
     actual = g.half(hit + 56), byte(hit + 86), byte(hit + 108)
-    assert actual == (43, 0, 0x82), actual
+    assert actual == (43, 0, 0x92), actual
+    verify_attack_hitstop(g, actor, hit, monster, hurt)
     assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0., 14.)
     assert g.get(hit + 132) == shapes[r"player\hit\frontier_ms\melee_1"]
     assert g.get(actor + 12700) == 0
@@ -1762,7 +1763,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     finish = "按 ZR 使出磁缚终结"
     panel(None)
     controls()
-    spawn(0x50, 126, 1, 1)
+    spawn(19, 126, 1, 1)  # em019_00, Daimyo Hermitaur.
     g.cpu.mem_write(hurt + 16, struct.pack("<f", 65.))
     g.cpu.mem_write(status + 23726, struct.pack("<H", 133))
     contacts(41)
@@ -1798,7 +1799,22 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert timer() == 0.
     orbit(0x1357, toward=(200., 30., -40.))
     lens(400., 50.)
+    # The native grounded flinch must not suppress a ready landing contact.
+    # Keep the crab's action translation and special reaction check live.
+    monster_vtable = g.get(monster)
+    native_crab = 0x17B44E8
+    offsets = (508, 1016)
+    original = [g.get(monster_vtable + offset) for offset in offsets]
+    original_kind = bytes(g.cpu.mem_read(monster + 46580, 1))
+    for offset in offsets:
+        g.put(monster_vtable + offset, g.get(native_crab + offset))
+    g.cpu.mem_write(monster + 46580, b"\x13")
+    g.run(0x76AFC, monster, 10, 0)
+    assert g.half(monster + 29664) == 0x000A
     collide(2.)
+    for offset, pointer in zip(offsets, original):
+        g.put(monster_vtable + offset, pointer)
+    g.cpu.mem_write(monster + 46580, original_kind)
     reaction = (timer(), g.half(monster + 29664), g.half(status + 24072))
     assert reaction == (960., 0x1F0A, 0), reaction
     networked[0] = False
@@ -2893,7 +2909,18 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
     g.put(actor + 5088, 0)  # No stamina is needed for either window.
     g.put(actor + 10100, 100)
     hp, gauge = g.half(actor + 5078), meter()
-    start()
+    for prior_blend in (0., 4., 26.):
+        g.cpu.mem_write(actor + 4340, struct.pack("<f", prior_blend))
+        start()
+        # Drive GU's actual rate update after entering the authored guard blend.
+        g.cpu.mem_write(actor + 1264, struct.pack("<2f", 14., 14.))
+        g.put(actor + 5296, 0x3f800000)
+        g.cpu.reg_write(UC_ARM_REG_R4, actor)
+        g.cpu.reg_write(UC_ARM_REG_S16, 0x3f800000)
+        g.run(0x29BF34, until=0x29BF4C)
+        blend = struct.unpack("<2f", g.cpu.mem_read(actor + 1264, 8))
+        assert blend == (14., 14.), (prior_blend, blend)
+    g.cpu.mem_write(actor + 1264, bytes(8))
     assert state() == 0x8000 + 14 and motions[-1] == (1034, 0., 14.), (state(), motions[-1])
     probe(4., angle=0x4000, settle=False, monster=123)
     assert timers() == (0., 0.)
@@ -2923,6 +2950,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
         assert state() == 0x8000 + 14
         at(26.)
         assert state() == 0x8000 + follow_up and motions[-1] == (1034, 30., 0.)
+        assert g.get(actor + 4340) == 0  # The counter immediately continues the same clip.
         assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4)) == (28.,)
         assert [cue for _, name, cue, _ in sounds[first_sound:]
                 if name == "blade" and cue in (12, 13)] == [13, 12]
@@ -4420,6 +4448,104 @@ def verify_deflection(g, actor, vtable, monster, part, set_action, tick, motions
     contact(.1)
     tick(frame=41.)
     assert g.half(actor + 9482) == 0x8000 + 78
+
+
+def verify_attack_hitstop(g, actor, hit, monster, part):
+    # Use the packaged GU settlement hook and its real full / slow clocks.
+    # Only the target's resolved hitzone and the end of the hunter tick are fixtures.
+    settle = g.originals[0x16DB68]
+    g.cpu.hook_del(g.traps.pop(settle))
+    hunter_tick = g.originals[0x29CEC4]
+    factor = g.alloc(4)
+    saved_hit = bytes(g.cpu.mem_read(hit, 184))
+    saved_timers = bytes(g.cpu.mem_read(actor + 10156, 8))
+    saved_delta = g.get(actor + 28)
+
+    def put_timers(full, slow):
+        g.cpu.mem_write(actor + 10156, struct.pack("<2f", full, slow))
+
+    def timers():
+        return struct.unpack("<2f", g.cpu.mem_read(actor + 10156, 8))
+
+    def update():
+        g.run(g.hooks[0x29CEC4], actor)
+
+    def contact(ratio, ticks=2, resolver=0x178030):
+        g.cpu.mem_write(hit + 108, bytes([0x90 | ticks]))
+        g.cpu.mem_write(hit + 6, bytes([4 if ratio >= .66 else 3 if ratio >= .45 else 2]))
+        g.cpu.mem_write(factor, struct.pack("<f", ratio))
+        g.run(g.hooks[resolver], 0, hit, monster, part, part, actor, factor, factor)
+        g.run(g.hooks[0x16DB68], 0, hit)
+        assert g.cpu.mem_read(hit + 108, 1) == bytes([0x90 | ticks])
+
+    def rate():
+        g.cpu.reg_write(UC_ARM_REG_R4, actor)
+        g.cpu.reg_write(UC_ARM_REG_S16, 0x3f800000)
+        g.run(0x29BEF4, until=0x29BF34)
+        return struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(UC_ARM_REG_S16)))[0]
+
+    # Cut the native tick just after the timers. Keep the real countdown.
+    # Restore the original code after the replay so later cases see the full tick.
+    end = 0x29CF3C
+    saved_code = bytes(g.cpu.mem_read(end, 16))
+    g.cpu.mem_write(end, struct.pack("<4I", 0xe28dd050, 0xecbd8b06, 0xe28dd004, 0xe8bd8ff0))
+    g.cpu.ctl_remove_cache(0x29CEC4, end + 16)
+    g.stub(0x1748A8, lambda *_: 0)
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 2.))
+    try:
+        g.cpu.mem_write(hit + 108, b"\x04")
+        for grade in (3, 4):
+            g.cpu.mem_write(hit + 6, bytes([grade]))
+            g.run(settle, 0, hit)
+            expected = timers()
+            assert max(expected) > 0.
+            g.run(g.hooks[0x16DB68], 0, hit)
+            assert timers() == expected  # Raw GU factors keep the native grade and duration.
+        for ticks in (2, 5):
+            for ratio, slow in ((.449, 0.), (.45, 2. * ticks), (.66, 2. * ticks), (.999, 2. * ticks)):
+                put_timers(0., 0.)
+                contact(ratio, ticks)
+                assert timers() == (0., slow)
+                assert math.isclose(rate(), .1 if slow else 1., abs_tol=1e-6)
+            put_timers(0., 0.)
+            contact(1., ticks, resolver=0x1748A8)
+            update()
+            assert timers() == (4. * ticks, 0.) and rate() == 0.
+
+        put_timers(0., 0.)
+        contact(1., 2)
+        contact(1., 5)
+        update()
+        assert timers() == (20., 0.)  # The last full-stop request this update wins.
+        update()
+        assert timers() == (18., 0.)
+        contact(.65, 2)
+        assert timers() == (18., 22.)
+        contact(1., 2)
+        update()
+        assert timers() == (26., 30.)
+        for _ in range(13):
+            update()
+        assert timers() == (0., 4.) and math.isclose(rate(), .1, abs_tol=1e-6)
+        contact(1., 2)
+        contact(.44, 2)
+        update()
+        assert timers() == (0., 2.)  # A later hard contact cancels the pending full stop.
+
+        g.cpu.mem_write(part + 10, struct.pack("<H", 0x2000))
+        contact(1., 5)
+        update()
+        assert timers() == (0., 0.) and rate() == 1.
+    finally:
+        g.cpu.mem_write(end, saved_code)
+        g.cpu.ctl_remove_cache(0x29CEC4, end + 16)
+        g.cpu.hook_del(g.traps.pop(0x1748A8))
+        g.stub(settle, lambda *_: 0)
+        g.cpu.mem_write(hit, saved_hit)
+        g.cpu.mem_write(actor + 10156, saved_timers)
+        g.put(actor + 28, saved_delta)
+        g.cpu.mem_write(part + 10, bytes(2))
+    print("Magnet Spike: GU stop clocks match the FZ blade thresholds, both forms and consecutive contacts")
 
 
 def verify_magnetic_boost(g, actor, monster, collision, set_action, tick, meter):
