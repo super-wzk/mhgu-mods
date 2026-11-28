@@ -217,12 +217,32 @@ def replay():
             assert g.cpu.mem_read(hit + 87, 1) == b"\0", "Frontier blade inherited GU spirit gain"
             verify_hitstop(hit, 1)  # FZ melee row 57 has one tick of hitstop.
             resolve_blade(p)
+
+            # X follow-up: the collision clock can expire a contact queued
+            # at clip entry before the second swing reaches frame 52.
+            first_serial = g.half(hit + 52)
+            receive(p, 1)
+            for frame in range(10, 52):
+                number(p + 1280, frame)
+                g.run(0x282DA8, p)
+                g.run(0x16919C, hit)
+            assert g.run(0x169328, hit) == 0
+            number(p + 1280, 52)
+            g.run(0x282DA8, p)
+            assert g.run(0x169328, hit) == 1, "X follow-up contact expired before frame 52"
+            second_serial = g.half(hit + 52)
+            assert second_serial != first_serial
+            assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0.0, 8.0)
+            verify_hitstop(hit, 1)
+            resolve_blade(p, 33)
+            g.run(0x282DA8, p)
+            assert g.half(hit + 52) == second_serial
         for p in guests:
             serial = g.half(p + 12320 + 52)
             g.run(0x282DA8, p)
             assert g.half(p + 12320 + 52) == serial
             receive(p, 255)
-            assert g.half(p + 9482) == 0x8000
+            assert g.half(p + 9482) == 0x8001
             # The three genuine source hit frames of a full release, including
             # repeated dispatch at each frame and a skipped intermediate frame.
             receive(p, 84)
@@ -380,7 +400,7 @@ def replay():
     )
     print("GU blade and path hitstop from Frontier rows, zero wave and follow-up hitstop passed")
     print(
-        "GU netPlAction send/receive, all guest slots, host without selected style, blade ownership, X miss/hit and HP settlement, three release hits passed"
+        "GU netPlAction send/receive, all guest slots, blade ownership, both X slashes and HP settlement, three release hits passed"
     )
 
 

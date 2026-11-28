@@ -559,10 +559,10 @@ impl Battle {
                         };
                         change_spirit(actor, -cost);
                     }
-                    // Vertical slash, thrust and both Spirit I rows are queued
+                    // Both X slashes, thrust and both Spirit I rows are queued
                     // on clip entry. Wait for the authored frame because GU's
                     // collision clock can advance faster than the hunter's clip.
-                    17 if matches!(param, 57 | 69 | 75 | 79) => self.pending_blade = Some(param),
+                    17 if matches!(param, 57 | 58 | 69 | 75 | 79) => self.pending_blade = Some(param),
                     17 => strike(self.slot, actor, param, c.time.frame, late),
                     // 817C426E's extra dodge and the +996 attack modifier
                     // require Frontier equipment effects (816D6482/816D699A).

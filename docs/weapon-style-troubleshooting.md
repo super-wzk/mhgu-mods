@@ -111,6 +111,7 @@ GU 1.4 的选档入口 `3E1208` 逐槽读取装备。首次显示由 `274488` �
 | 大剑松开 A 后自动接普通蓄力，或三键同按变成防御 | X＋A 已消耗的 X 长按位持续到实际松开 X。回放派生窗口前的 X＋A、先松 A 和重新按 X。已识别的 R＋X＋A 可能与公共防御指令 70 同时出现，检查站立、横扫和持刀奔跑的上捞优先级。见[大剑输入回放](../plugins/great-sword-extreme/tests/verify_style.py)。 |
 | 双剑错开按 X＋A，地面变成单键斩击，或空中提前下劈 | GU 公共指令 30 会在 `27CA28` 的组合键窗口结束前报告 X。单键攻击等 `11BAEF0` 确认，组合键可用过滤后按键的按下沿补判。尚未判定时拦下提前到达的原生空中攻击请求。回放覆盖单独 X、两键错开一帧、按住一键再补另一键及肩键交换。见[双剑离线回放](../plugins/mhgu-sdk-runtime/tests/verify_deflection.py)。 |
 | 太刀按组合键后松 R 误出气刃，或铳枪持盾按 X＋A 变成防御突刺 | R 已按住时，`27CA28` 可能只标记 X＋A（`0x40`）。同时检查 GU 肩键长按位和武器专属映射。太刀应消费本次 R，铳枪应进入龙击炮派生。分别回放三键同按、R 先保持多帧及两种肩键布局。见[太刀离线回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)和[铳枪离线回放](../plugins/gunlance-extreme/tests/verify_port.py)。 |
+| 太刀纵斩第二刀挥到了却没有伤害 | 检查 w07 状态 1、片段 1402 和 SDT 行 58。旧版在起播时登记带延迟的判定，GU `16919C` 的碰撞计时可能在刀身到第 52 帧前耗尽。回放让动作每次推进 1 帧并执行原生碰撞计时，检查第 52 帧重新生成判定并对同一只怪物扣血。见[太刀伤害回放](../plugins/long-sword-extreme/tests/verify_multiplayer.py)。 |
 | 磁斩锤二连第二刀刀光偏离或联机磁缚终结漏播、无伤害 | 让猎人逻辑坐标、模型根和髋骨位置各不相同，检查 1051／1045 的刀光及第 62 帧磁缠变体。联机回放在 1488 攻击前替换队友动作层，再跨过第 184 帧、回拨并重复派发，核对两路冲击光、原生碰撞、单次扣血和倒地包。见[战斗回放](../plugins/magnet-spike/tests/verify_battle.py)。 |
 | 太刀解放连击空挥后还有斩槽或收尾错位 | 用三档斩槽走特殊攻击输入并空挥到结束，确认起手扣槽、分档和追击分别结算。将 1448 的根轨交给 GU 原生位移函数，核对第 62、146 帧转身前后的世界坐标和回到站姿的落点。见[斩槽回放](../plugins/long-sword-extreme/tests/verify_hud.py)和[位移回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)。 |
 | 磁斩锤磁力回避动作中回耐 | 从两种形态触发侧向和后方动作，走 GU `29DBDC` 检查起手扣除、动作内维持和退出后恢复。见[磁斩锤战斗回放](../plugins/magnet-spike/tests/verify_battle.py)。 |

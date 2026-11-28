@@ -426,6 +426,17 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         tick(frame)
         tick(frame)
         assert submits[count:] == expected
+    begin(0)
+    count = len(submits)
+    assert tick(56) == 0
+    assert tick(70, weapon=1, strength=0) == 0
+    assert tick(80, strength=0) == 1 and motions[-1][:2] == (1402, 10)
+    for frame in (10, 50, 51):
+        assert tick(frame, strength=0) == 1
+    assert submits[count:] == [(40, 0, 10)]
+    for frame in (52, 52):
+        assert tick(frame, strength=0) == 1
+    assert submits[count:] == [(40, 0, 10), (33, 0, 8)]
     begin(20)
     count = len(submits)
     put_float(actor + 1284, 24)
