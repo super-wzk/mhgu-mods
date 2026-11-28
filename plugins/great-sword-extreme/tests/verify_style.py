@@ -2626,11 +2626,18 @@ def verify():
     g.files.update(old_files)
     select_character(g, 0)
     assert g.run(service(g)[1], 0) == 0 and g.files == old_files
-    # Only an interrupted replacement can leave the verified file under its temp name.
+    # Previous versions can leave the verified file under its temp name.
     temp = "savedata:/mhgu-sdk-0.tmp"
     g.files[temp] = on
     select_character(g, 0)
     assert g.run(service(g)[1], 0) == 10 and g.files == {**old_files, SAVE: on}
+    g.files[temp] = on[:-1]
+    select_character(g, 0)
+    assert g.run(service(g)[1], 0) == 10 and g.files == {**old_files, SAVE: on}
+
+    # Interrupted backup rotation must recover the slot, even with an incomplete new file.
+    del g.files[SAVE]
+    g.files[SAVE.replace(".json", ".bak")] = on
     g.files[temp] = on[:-1]
     select_character(g, 0)
     assert g.run(service(g)[1], 0) == 10 and g.files == {**old_files, SAVE: on}

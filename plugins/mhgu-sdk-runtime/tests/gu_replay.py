@@ -161,68 +161,88 @@ class Game:
         self.cpu.mem_write(mgr + 112, bytes([self.write_success]))
 
     def install_file_service(self):
+        # GU 1.4 nn::fs ARM32 imports. Files have a fixed extent in write-only mode.
+        self.fs_failures = {}
+
+        def bind(offset, operation, fn):
+            def call(*args):
+                assert self.io_mount
+                return self.fs_failures.pop(operation, None) or fn(*args)
+            self.stub(offset, call)
+
+        def create(path, _, size, high):
+            path = self.string(path)
+            assert not high
+            if path in self.files:
+                return 0x402
+            self.files[path] = bytes(size)
+            return 0
+
+        def open_file(out, path, mode, _):
+            path = self.string(path)
+            if path not in self.files:
+                return 0x202
+            assert mode in (1, 2)
+            handle = self.alloc(4)
+            self.opened[handle] = (path, mode)
+            self.put(out, handle)
+            return 0
+
+        def size(out, handle, *_):
+            self.cpu.mem_write(out, struct.pack("<q", len(self.files[self.opened[handle][0]])))
+            return 0
+
+        def read(out, handle, offset, high):
+            path, mode = self.opened[handle]
+            assert mode == 1 and not high
+            sp = self.cpu.reg_read(arm.UC_ARM_REG_SP)
+            dest, length = self.get(sp), self.get(sp + 4)
+            data = self.files[path][offset:offset + length]
+            self.cpu.mem_write(dest, data)
+            self.put(out, len(data))
+            return 0
+
+        def write(handle, _, offset, high):
+            path, mode = self.opened[handle]
+            sp = self.cpu.reg_read(arm.UC_ARM_REG_SP)
+            src, length, options = self.get(sp), self.get(sp + 4), self.get(sp + 8)
+            assert mode == 2 and not high and self.get(options) == 1
+            old = self.files[path]
+            assert offset + length <= len(old)
+            self.files[path] = old[:offset] + bytes(self.cpu.mem_read(src, length)) + old[offset + length:]
+            return 0
+
+        def close(handle, *_):
+            self.opened.pop(handle)
+
         def delete(path, *_):
-            assert self.io_mount
-            return 0 if self.files.pop(self.string(path), None) is not None else 1
+            return 0 if self.files.pop(self.string(path), None) is not None else 0x202
 
         def rename(src, dest, *_):
-            assert self.io_mount
             src, dest = self.string(src), self.string(dest)
-            if src not in self.files or dest in self.files:
-                return 1
+            if src not in self.files:
+                return 0x202
+            if dest in self.files:
+                return 0x402
+            failure = self.fs_failures.pop(("rename", src), None)
+            if failure:
+                return failure
             self.files[dest] = self.files.pop(src)
             return 0
 
-        self.stub(0x13F0424, delete)
-        self.stub(0x13F0430, rename)
-        # GU MtFile type for this test only; leave the real DTI lookup intact.
-        dti = self.alloc(32)
-        name = self.alloc(8)
-        table = self.alloc(64)
-        self.cpu.mem_write(name, b"MtFile\0")
-        self.run(0x7AEDCC, dti, name, 0, 4, 0, 0, 0)
-        self.put(dti, table)
-        self.files_vt = self.alloc(80)
+        def commit(mount, *_):
+            assert self.string(mount) == "savedata" and not self.opened
+            return 0
 
-        def slot(t, i, fn):
-            addr = self.alloc(4)
-            self.put(t + 4 * i, addr)
-            self.stub(addr, fn)
-
-        def new(*_):
-            obj = self.alloc(4)
-            self.put(obj, self.files_vt)
-            return obj
-
-        def open_(obj, p, mode, _):
-            assert self.io_mount
-            path = self.string(p)
-            if mode == 19:
-                self.files[path] = b""
-            if path not in self.files:
-                return 0
-            self.opened[obj] = path
-            return 1
-
-        def read(obj, p, n, _):
-            data = self.files[self.opened[obj]][:n]
-            self.cpu.mem_write(p, data)
-            return len(data)
-
-        def write(obj, p, n, _):
-            self.files[self.opened[obj]] = bytes(self.cpu.mem_read(p, n))
-            return n
-
-        slot(table, 2, new)
-        for i, fn in [
-            (1, lambda *_: 0),
-            (6, open_),
-            (7, lambda obj, *_: self.opened.pop(obj) and 0),
-            (8, read),
-            (12, write),
-            (15, lambda obj, *_: len(self.files[self.opened[obj]])),
-        ]:
-            slot(self.files_vt, i, fn)
+        bind(0x13F04A8, "create", create)
+        bind(0x13F04B4, "open", open_file)
+        bind(0x13F043C, "size", size)
+        bind(0x13F0448, "read", read)
+        bind(0x13F0454, "write", write)
+        bind(0x13F046C, "close", close)
+        bind(0x13F0424, "delete", delete)
+        bind(0x13F0430, "rename", rename)
+        bind(0x13F0DB4, "commit", commit)
 
     def mount(self, *_):
         assert not self.io_mount

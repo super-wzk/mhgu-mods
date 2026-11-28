@@ -1,14 +1,7 @@
-use super::{CHARACTER, CharacterData, Save, VERSION};
-use alloc::{ffi::CString, format, vec, vec::Vec};
+use super::{CHARACTER, CharacterData, Save, VERSION, fs};
+use alloc::{ffi::CString, format};
 use core::ffi::CStr;
-use forge::{
-    fs::{file_exists, savedata},
-    log::prelude::error,
-    mt::{
-        fs::{MtFile, OpenMode},
-        object::Object,
-    },
-};
+use forge::{fs::savedata, log::prelude::error};
 use mhgu_sdk::sync::Shared;
 
 // Includes three usage counters per registered u16 weapon type.
@@ -16,8 +9,12 @@ const LIMIT: usize = 2 * 1024 * 1024;
 
 struct Mount;
 impl Mount {
-    fn open() -> Result<Self, ()> {
-        if savedata::mount() { Ok(Self) } else { Err(()) }
+    fn open() -> fs::Result<Self> {
+        if savedata::mount() {
+            Ok(Self)
+        } else {
+            Err("mount savedata failed".into())
+        }
     }
 }
 impl Drop for Mount {
@@ -34,57 +31,24 @@ fn path(slot: u8, suffix: &str) -> CString {
     .unwrap()
 }
 
-// GU 1.4 imports nn::fs::DeleteFile and RenameFile. Both return zero on success.
-fn remove(path: &CStr) -> Result<(), ()> {
-    let delete: unsafe extern "C" fn(*const core::ffi::c_char) -> u32 =
-        unsafe { core::mem::transmute(forge::mem::text_addr() + 0x13f0424) };
-    if !file_exists(path.to_str().unwrap()) || unsafe { delete(path.as_ptr()) } == 0 {
-        Ok(())
-    } else {
-        Err(())
+// Prefer the last complete main file if a replacement was interrupted. Older
+// versions left only a verified .tmp between deleting and renaming the main.
+fn recover(slot: u8, main: &CStr, temp: &CStr, backup: &CStr) -> fs::Result<bool> {
+    if fs::exists(main)? {
+        return Ok(true);
     }
-}
-
-fn rename(from: &CStr, to: &CStr) -> Result<(), ()> {
-    let rename_file: unsafe extern "C" fn(
-        *const core::ffi::c_char,
-        *const core::ffi::c_char,
-    ) -> u32 = unsafe { core::mem::transmute(forge::mem::text_addr() + 0x13f0430) };
-    (unsafe { rename_file(from.as_ptr(), to.as_ptr()) } == 0)
-        .then_some(())
-        .ok_or(())
-}
-
-fn read_file(path: &CStr) -> Result<Option<Vec<u8>>, ()> {
-    if !file_exists(path.to_str().map_err(|_| ())?) {
-        return Ok(None);
+    if fs::exists(backup)? {
+        fs::rename(backup, main)?;
+        return Ok(true);
     }
-    let file = MtFile::open(path, OpenMode::Read).map_err(|_| ())?;
-    let size = file.size();
-    let out = if size <= LIMIT {
-        let mut data = vec![0; size];
-        (file.read(&mut data) == size).then_some(data).ok_or(())
-    } else {
-        Err(())
-    };
-    file.close();
-    file.destroy();
-    out.map(Some)
-}
-
-// If replacement stopped after removing the old name, the verified new file
-// still has its temporary name. Never overwrite that sole copy on a retry.
-fn finish_replace(slot: u8, main: &CStr, temp: &CStr) -> Result<(), ()> {
-    if !file_exists(main.to_str().unwrap())
-        && let Some(bytes) = read_file(temp)?
-    {
+    if let Some(bytes) = fs::read(temp, LIMIT)? {
         if Save::decode(&bytes, slot).is_some() {
-            rename(temp, main)?;
-        } else {
-            remove(temp)?;
+            fs::rename(temp, main)?;
+            return Ok(true);
         }
+        fs::remove(temp)?;
     }
-    Ok(())
+    Ok(false)
 }
 
 fn empty(slot: u8) -> Save {
@@ -95,14 +59,16 @@ fn empty(slot: u8) -> Save {
     }
 }
 
-fn load(slot: u8) -> Result<Save, ()> {
+fn load(slot: u8) -> fs::Result<Save> {
     let _mount = Mount::open()?;
     let main = path(slot, ".json");
     let temp = path(slot, ".tmp");
-    finish_replace(slot, &main, &temp)?;
-    if let Some(bytes) = read_file(&main)? {
-        let save = Save::decode(&bytes, slot).ok_or(())?;
-        let _ = remove(&temp);
+    let backup = path(slot, ".bak");
+    if recover(slot, &main, &temp, &backup)? {
+        let bytes = fs::read(&main, LIMIT)?.ok_or_else(|| format!("missing {main:?}"))?;
+        let save = Save::decode(&bytes, slot).ok_or_else(|| format!("invalid {main:?}"))?;
+        let _ = fs::remove(&temp);
+        let _ = fs::remove(&backup);
         return Ok(save);
     }
 
@@ -111,62 +77,103 @@ fn load(slot: u8) -> Result<Save, ()> {
 
 // The title screen reads all three slots before it selects a character.
 pub(crate) fn preview_weapon(slot: u8) -> Option<(super::OwnedWeapon, [u16; 3])> {
-    if slot >= 3 { return None; }
+    if slot >= 3 {
+        return None;
+    }
     let _mount = Mount::open().ok()?;
-    let bytes = read_file(&path(slot, ".json")).ok()??;
+    let mut bytes = None;
+    for suffix in [".json", ".bak", ".tmp"] {
+        bytes = fs::read(&path(slot, suffix), LIMIT).ok()?;
+        if bytes.is_some() {
+            break;
+        }
+    }
+    let bytes = bytes?;
     let inventory = Save::decode(&bytes, slot)?.data.inventory;
     let id = inventory.equipped?;
-    Some((*inventory.instances.get(&id)?, inventory.decorations.get(&id).copied().unwrap_or_default()))
+    Some((
+        *inventory.instances.get(&id)?,
+        inventory.decorations.get(&id).copied().unwrap_or_default(),
+    ))
 }
 
-static SESSION: Shared<Option<Save>> = Shared::new(None);
+struct Session {
+    saved: Save,
+    retry: bool,
+}
+
+static SESSION: Shared<Option<Session>> = Shared::new(None);
 static PENDING: Shared<Option<(u8, Option<Save>)>> = Shared::new(None);
 
 pub(crate) fn character_loaded() -> bool {
     SESSION.with(|session| session.is_some())
 }
 
-fn use_character(save: Result<Save, ()>) {
-    let save = save.ok();
-    if save.is_none() {
-        error!("mhgu-sdk: character data unavailable");
-    }
+fn use_character(slot: u8, result: fs::Result<Save>, retry: bool) {
+    let save = result
+        .inspect_err(|reason| {
+            error!("mhgu-sdk: character data unavailable slot={slot}: {reason}");
+        })
+        .ok();
     PENDING.with(|pending| *pending = None);
     CHARACTER.with(|current| *current = save.as_ref().map(|s| s.data.clone()).unwrap_or_default());
-    SESSION.with(|session| *session = save);
+    SESSION.with(|session| *session = save.map(|saved| Session { saved, retry }));
 }
 
-fn persist(file: &Save) -> Result<(), ()> {
-    let bytes = serde_json::to_vec(file).map_err(|_| ())?;
+fn persist(file: &Save) -> fs::Result<()> {
+    let bytes = serde_json::to_vec(file).map_err(|e| format!("encode: {e}"))?;
     if bytes.len() > LIMIT {
-        return Err(());
+        return Err(format!("encode bytes={} limit={LIMIT}", bytes.len()));
     }
     let _mount = Mount::open()?;
     let main = path(file.slot, ".json");
     let temp = path(file.slot, ".tmp");
-    finish_replace(file.slot, &main, &temp)?;
-    let staged = MtFile::open(&temp, OpenMode::Write).map_err(|_| ())?;
-    let written = staged.write(&bytes);
-    staged.close();
-    staged.destroy();
-    if written != bytes.len() || read_file(&temp)?.as_deref() != Some(&bytes) {
-        return Err(());
+    let backup = path(file.slot, ".bak");
+    let had_main = recover(file.slot, &main, &temp, &backup)?;
+    fs::stage(&temp, &bytes)?;
+    if fs::read(&temp, LIMIT)?.as_deref() != Some(&bytes) {
+        return Err(format!("verify {temp:?} expected={} bytes", bytes.len()));
     }
-    remove(&main)?;
-    rename(&temp, &main)?;
+    if had_main {
+        fs::remove(&backup)?;
+        fs::rename(&main, &backup)?;
+    }
+    if let Err(reason) = fs::rename(&temp, &main) {
+        if had_main {
+            fs::rename(&backup, &main)
+                .map_err(|rollback| format!("{reason}; restore: {rollback}"))?;
+        }
+        return Err(reason);
+    }
+    if let Err(reason) = fs::commit(&CString::new(savedata::mount_point()).unwrap()) {
+        // Forge may commit during unmount. Put the old name back first.
+        if had_main {
+            fs::rename(&main, &temp)
+                .and_then(|()| fs::rename(&backup, &main))
+                .map_err(|rollback| format!("{reason}; restore: {rollback}"))?;
+        }
+        return Err(reason);
+    }
+    if had_main {
+        let _ = fs::remove(&backup);
+    }
     Ok(())
 }
 
 fn create(slot: u8) {
     let file = empty(slot);
-    use_character(persist(&file).map(|()| file));
+    let result = persist(&file);
+    if let Err(reason) = &result {
+        error!("mhgu-sdk: failed to save new character data slot={slot}: {reason}");
+    }
+    use_character(slot, Ok(file), result.is_err());
 }
 
 fn begin(slot: u8) {
     let file = SESSION.with(|session| {
-        let previous = session.as_ref().filter(|s| s.slot == slot)?;
+        let previous = session.as_ref().filter(|s| s.saved.slot == slot)?;
         CHARACTER.with(|current| {
-            (current != &previous.data).then(|| Save {
+            (previous.retry || current != &previous.saved.data).then(|| Save {
                 version: VERSION,
                 slot,
                 data: current.clone(),
@@ -184,13 +191,24 @@ fn finish(success: bool) {
         return;
     }
     if let Some(file) = file {
-        if persist(&file).is_ok() {
-            SESSION.with(|session| *session = Some(file));
-        } else {
-            error!("mhgu-sdk: failed to save character data");
+        match persist(&file) {
+            Ok(()) => SESSION.with(|session| {
+                *session = Some(Session {
+                    saved: file,
+                    retry: false,
+                })
+            }),
+            Err(reason) => {
+                SESSION.with(|session| {
+                    if let Some(session) = session {
+                        session.retry = true;
+                    }
+                });
+                error!("mhgu-sdk: failed to save character data slot={slot}: {reason}");
+            }
         }
     } else if !character_loaded() {
-        use_character(load(slot));
+        use_character(slot, load(slot), false);
     }
 }
 
@@ -205,7 +223,7 @@ unsafe fn select_character(manager: u32) -> u32 {
     let out = original!(manager);
     let slot = unsafe { read::<u32>(manager, 64) };
     if before == 14 && unsafe { read::<u32>(manager, 60) } == 17 && slot < 3 {
-        use_character(load(slot as u8));
+        use_character(slot as u8, load(slot as u8), false);
     }
     out
 }

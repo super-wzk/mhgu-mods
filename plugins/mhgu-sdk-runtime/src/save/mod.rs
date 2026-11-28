@@ -158,6 +158,8 @@ impl Save {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod fs;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod native;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(super) use native::{character_loaded, install, preview_weapon};

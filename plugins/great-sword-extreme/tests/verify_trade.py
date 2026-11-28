@@ -6,7 +6,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
 
 from verify_menu import register_weapon
-from verify_style import MANAGER, REPO, SAVE, api_for, boot, save_character, select_character
+from verify_style import MANAGER, REPO, SAVE, api_for, boot, character_save, save_character, select_character
 
 SHOP, SMITH = 0x6E8558, 0x6F1AE8
 PANEL_VTABLE, PAGE_VTABLE, PANEL_UPDATE = 0x176F384, 0x176F45C, 0x4C
@@ -368,8 +368,27 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
     save_character(g)
     assert g.files == before
     g.mount_available = True
+    # Start with a real previous save and an abandoned, longer staging file.
+    prior = g.files.setdefault(SAVE, character_save({}))
+    temp = SAVE.replace(".json", ".tmp")
+    backup = SAVE.replace(".json", ".bak")
+    g.files[temp] = b"trailing data" * 1024
+    for operation, label in [("open", "open"), ("create", "create"), ("write", "write+flush"),
+                             ("read", "read"), (("rename", temp), "rename")]:
+        g.fs_failures[operation] = 0xE02
+        save_character(g)
+        assert g.files[SAVE] == prior and not g.opened and not g.io_mount
+        assert not g.fs_failures and f"slot=0: {label}" in g.logs[-1][1]
+        assert "rc=0x00000e02" in g.logs[-1][1]
+
+    # A commit error must keep the session dirty even after files were renamed.
+    for _ in range(2):
+        g.fs_failures["commit"] = 0xE02
+        save_character(g)
+        assert not g.fs_failures and "slot=0: commit" in g.logs[-1][1]
+        assert g.files[SAVE] == prior and backup not in g.files
     save_character(g)
-    assert set(g.files) == set(before) | {SAVE}
+    assert set(g.files) == set(before) | {SAVE} and backup not in g.files
     data = json.loads(g.files[SAVE])["data"]["inventory"]
     assert data["instances"]["1"]["upgrade"] == expected_upgrade
     select_character(g, 1)

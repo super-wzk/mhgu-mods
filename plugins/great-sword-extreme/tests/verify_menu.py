@@ -605,6 +605,18 @@ def verify_set_styles(g):
     assert g.run(selected, 0) == 0
     assert all(json.loads(data)["data"]["equipment_sets"] == {} for data in g.files.values())
 
+    # A failed first sidecar write must never adopt the previous hunter's data
+    # from the reused slot when GU saves the new, still unmodified hunter.
+    g.files[SAVE] = character_save({0: 10})
+    select_character(g, 0)
+    g.fs_failures["create"] = 0xE02
+    g.put(MANAGER + 60, 6)
+    g.run(g.hooks[0x3DFAFC], MANAGER)
+    assert g.run(selected, 0) == 0 and g.files[SAVE] == character_save({0: 10})
+    save_character(g)
+    select_character(g, 0)
+    assert g.run(selected, 0) == 0 and json.loads(g.files[SAVE])["data"]["weapons"][0] is None
+
     # Custom weapon registration survives My Set independently of the stock style.
     data = json.loads(character_save({}))
     data["data"]["inventory"] = {"instances": {"1": {"equipment": 16, "upgrade": 2}}, "equipped": 1, "sets": {}}
