@@ -1,5 +1,5 @@
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::sound::Bank;
+use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_sa\\blade"),
@@ -8,7 +8,10 @@ static BANKS: [Bank; 3] = [
 ];
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_sa_sound.flse");
 
+pub(super) static PAD: PadBank = PadBank::new(cr"sound\se\pl\frontier_sa\feedback");
+
 pub(super) unsafe fn preload() {
+    unsafe { PAD.preload() };
     for bank in &BANKS {
         unsafe { bank.preload() };
     }

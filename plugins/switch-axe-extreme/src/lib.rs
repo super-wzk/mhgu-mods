@@ -57,7 +57,6 @@ mod entry {
         deflection: Some(mhfz_sdk::combat::deflection),
         // FZ 8181353A reads 90° from mhfdat +0x65C, weapon row 12.
         guard_half_angle: 0x4000,
-        camera_offset: Some(mhfz_sdk::camera::offset),
         ..Rules::EMPTY
     };
     static EXTREME: Style = Style {

@@ -1,7 +1,10 @@
 //! Custom hunter styles. ID zero always means GU's equipped native style.
 pub mod action;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod archive;
 pub mod guard;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod feedback;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod hud;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

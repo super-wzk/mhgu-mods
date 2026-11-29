@@ -232,6 +232,26 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     def hit():
         g.run(g.hooks[0x178030], 0, actor + 12320, target, part, 0, actor, factor, 0)
 
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
+    for ratio, kind in ((.44, 8), (.45, 0)):
+        g.run(tick, 0, 0)
+        enter(0)
+        frame(56)
+        num(factor, ratio)
+        feedback.requests.clear()
+        hit()
+        hit()
+        assert feedback.requests == [(actor, kind, 0)], (ratio, feedback.requests)
+    num(factor, 1)
+    enter(75)
+    feedback.requests.clear()
+    for n in (25, 26, 69, 70, 143, 144, 144):
+        frame(n)
+    assert [kind for _, kind, _ in feedback.requests] == [8, 8, 13]
+    assert not feedback.waves
+    feedback.close()
+
     facing = 0x0300
     yaw = 0
     stub(0x27E608, lambda *_: int(yaw != 0))

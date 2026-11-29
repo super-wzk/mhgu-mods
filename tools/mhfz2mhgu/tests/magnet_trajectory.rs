@@ -305,6 +305,8 @@ fn every_motion_frame() -> Result<()> {
     ))?;
     let mot = decoded(&dat.join("motion/w13.mot"))?;
     let part = decoded(&dat.join("motion/w13w.mot"))?;
+    let common = decoded(&dat.join("motion/plcom.mot"))?;
+    let common = MotionArchive::from_directory(&common)?;
     let mot = MotionArchive::from_directory(&mot)?;
     let part = MotionArchive::from_directory(&part)?;
     let weapons = fs::read(dat.join("extend/wk000.abn"))?;
@@ -357,10 +359,15 @@ fn every_motion_frame() -> Result<()> {
             let bank = &packed[&format!(r"player\mot\frontier_ms\{group}")];
             let weapon_bank = &packed[&format!(r"weapon\frontier\magnet_spike\mot\{group}")];
             for slot in 0..mot.groups[group].motion_offsets.len() {
-                let Some(lo) = mot.motion(group, slot)? else {
+                let (source, body_group, body_slot) = if (group, slot) == (0, 18) {
+                    (&common, 4, 13) // Whetstone uses plcom 413 with w13w 18.
+                } else {
+                    (&mot, group, slot)
+                };
+                let Some(lo) = source.motion(body_group, body_slot)? else {
                     continue;
                 };
-                let hi = mot.motion(group + 1, slot)?.unwrap();
+                let hi = source.motion(body_group + 1, body_slot)?.unwrap();
                 let loop_point = if lo.metadata_present == 1 {
                     f32::from_bits(lo.metadata) as i32
                 } else {

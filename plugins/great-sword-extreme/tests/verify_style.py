@@ -427,6 +427,9 @@ def verify_great_sword(g):
     loads = []
 
     def load(_, kind, name, flags):
+        if kind == 0x2125D8C:
+            from weapon_feedback import load_pad_bank
+            return load_pad_bank(g, name)
         rel = g.string(name)
         loads.append(rel)
         if kind == 0x1889FDC:
@@ -958,13 +961,13 @@ def verify_battle(g, p, remote, resources):
     g.cpu.mem_write(p + 11990, b"\x01")
     g.put(p + 12016, 0)
     skills = set()
-    audio = g.alloc(2800)
-    g.put(0x1896F5C, audio)
+    g.put(0x1896F5C, g.alloc(2800))
     g.cpu.mem_write(p + 4180, b"\xff")  # GU's always-audible area in the offline scene.
     queued = set()
     charge_rises = []
 
     def drain():
+        audio = g.get(0x1896F5C)
         for i in range(64):
             slot = audio + 236 + 36 * i
             if g.cpu.mem_read(slot, 1)[0]:
@@ -1403,6 +1406,8 @@ def verify_battle(g, p, remote, resources):
         assert all(g.get(child + 12) & 7 == 3 for child in children)
         assert all(g.cpu.mem_read(proof + 48, 1) == b"\x02" for proof in proofs)
     # Charge during the loop; releasing a long hold uses a different SDT row.
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, p)
     units.clear()
     charge_rises.clear()
     neutral()
@@ -1414,9 +1419,17 @@ def verify_battle(g, p, remote, resources):
             assert len(units) >= 4
             assert all(g.cpu.mem_read(u + 344, 1)[0] == 0 for u in units)
     assert charge_rises == [128, 129, 130]
+    assert not feedback.waves
     tick(56 + (frame - 106) % 50)
     g.put(0x188A0D4, 0)
     assert clip() == 28 and value() == 146
+    tick(41)
+    assert not feedback.waves
+    tick(42)
+    tick(42)
+    assert feedback.waves == [(100, .375)]
+    feedback.check_pad_lifetime(100, 60)
+    feedback.close()
     # X+A has a separate charge and release program.
     neutral()
     tick(held=0x120, pressed=0x120)
@@ -1849,7 +1862,13 @@ def verify_battle(g, p, remote, resources):
     g.put(0x188A0D4, 0)
     g.put(0x21270E0, old_terrain)
     # X counter. The contact is active before the shockwave appears.
+    feedback = Feedback(g, p)
+    feedback.enable(False)
+    assert guard(8, 1, False) == 1 and not feedback.waves
+    feedback.enable(True)
     assert guard(8, 1, False) == 1
+    assert feedback.waves == [(67, .25)]
+    feedback.waves.clear()
     tick(20, held=32, pressed=32)
     assert clip() == 76
     g.put(0x188A0D4, manager)
@@ -1902,6 +1921,8 @@ def verify_battle(g, p, remote, resources):
         layers = [layer for route in expected for layer in routes[route]]
         assert [g.get(u + 68) for u in units] == layers, frame
         assert all(struct.unpack("<3f", g.cpu.mem_read(u + 304, 12)) == (300.,20.,300.) for u in units)
+    assert not feedback.waves
+    feedback.close()
     assert guard(8, 1, False) == 1
     tick(20, held=32, pressed=32)
     tick(90)

@@ -1,6 +1,7 @@
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
 use mhgu_sdk::weapon::style::action::MotionFrame;
 use mhgu_sdk::weapon::style::{
+    feedback::PadBank,
     particle,
     sound::{Bank, ContactSound, contact},
 };
@@ -14,7 +15,10 @@ static BANKS: [Bank; 5] = [
 ];
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_ms_sound.flse");
 
+pub(super) static PAD: PadBank = PadBank::new(cr"sound\se\pl\frontier_ms\feedback");
+
 pub(super) unsafe fn preload() {
+    unsafe { PAD.preload() };
     for bank in &BANKS {
         unsafe { bank.preload() };
     }

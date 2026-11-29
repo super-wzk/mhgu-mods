@@ -95,6 +95,14 @@ def main(*, distance_only=False):
         g.cpu.mem_write(actor + 12826, struct.pack("<H", owner))
         return g.run(0x2F0670, actor, 0, damage, absorbed)
 
+    from weapon_feedback import Feedback, load_pad_bank
+    feedback = Feedback(g, actor)
+    original_manager = g.get(0x2126A64)
+    manager, vt, load = (g.alloc(n) for n in (16, 64, 4))
+    g.put(0x2126A64, manager)
+    g.put(manager, vt)
+    g.put(vt + 48, load)
+    g.stub(load, lambda _, kind, name, __: load_pad_bank(g, name) if kind == 0x2125D8C else 0)
     assert g.run(BLOCK, actor, 0) == 0  # outside the window
     skills = set()
     g.cpu.hook_del(g.traps.pop(0x2864C4))
@@ -114,6 +122,7 @@ def main(*, distance_only=False):
     assert impact(0xffff) == 1
     frame(8)
     assert state() == 58
+    assert not feedback.waves
     for _ in range(2):
         set_action(16,0x8000+89)
         frame(0)
@@ -136,6 +145,8 @@ def main(*, distance_only=False):
         assert (g.half(actor+9478), g.half(actor+9482)) == (32, 3)
         frame(8)
         assert state()==90
+        assert feedback.waves == [(67, .25)]
+        feedback.waves.clear()
     set_action(1,0)
     g.put(inputs,1<<8)
     frame(0)
@@ -154,6 +165,10 @@ def main(*, distance_only=False):
         assert impact(owner) == 1
         frame(8)
         assert state() == follow
+        assert feedback.waves == ([(67, .25)] if owner == 123 else [])
+        feedback.waves.clear()
+    feedback.close()
+    g.put(0x2126A64, original_manager)
     assert g.get(damage) == 35
     assert impact(123) == 0  # success animation itself cannot absorb a second hit
     g.cpu.hook_del(g.traps.pop(0x27E608))

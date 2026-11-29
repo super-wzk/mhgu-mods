@@ -122,6 +122,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `remote::bind_position_state` 通过 `PositionState` 登记 GU 周期位置包的编解码回调。`PositionSample::action` 可携带同一私有动作内的 0–7 值，按动作 ID 与动作序号核对。`PositionSample::weapon` 可携带跨动作的 0–3 值，按该武器状态的更新序号核对，待机时也能使用。两个字段都用 `u8::MAX` 表示本次未提供。位置与朝向由 GU 接收。[位置包实现](../../plugins/mhgu-sdk-runtime/src/weapon/style/multiplayer/position.rs)
 
+[feedback](src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[melee::first_impact](src/weapon/style/action/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
+
 [rules::Rules](src/weapon/style/rules.rs) 可登记独立的任务镜头回调。`camera_yaw` 返回水平视角的 GU 角度单位，返回 -1 时由游戏决定视角。注册器在原版按键处理前应用该角度。`camera_lens` 在普通任务镜头的碰撞检查前按 GU 帧数调整视野角、水平半径和相对猎人高度。`camera_offset` 为视图更新提供临时的垂直震动。
 
 `Style::commands` 可在 GU 装载命令表时追加一组有序的武器派生，由 GU 缓冲先接收的输入并在指定帧切换动作。`action::enter` 走 GU 的公共动作切换。已判定的单条派生可通过 `action::transition` 提交，狩技使用 `Transition::HUNTER_ART`。`action::play_motion` 使用猎人的原生动作编码。`Attack::submit` 把动作值和形状交给 GU 的攻击构造器及武器修正。注册器在大剑的首个有效攻击事件处理兽魂附身。`guard::Policy` 提供一次格挡结果，注册器负责把结果交给 GU 的受击、斩味和回正流程，内容插件可以用 `guard::take` 进入后续招式。

@@ -54,7 +54,7 @@ def package(dat, romfs):
         (
             sound,
             "sound/se/pl/frontier_gs/",
-            {0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"},
+            {0x358012E8: "vib", 0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"},
         ),
         (
             effects / "geometry.arc",

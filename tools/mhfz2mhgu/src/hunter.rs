@@ -137,6 +137,15 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
     let rigs = [hunter_rig(dat, "m")?, hunter_rig(dat, "f")?];
     let b = pac::decode(read(&dat.join(format!("motion/{source}.mot")))?)?;
     let mot = MotionArchive::from_directory(&b)?;
+    // The Magnet Spike sharpens with common hunter motion 413 and weapon
+    // motion 18. The corresponding hunter slot in w13 itself is empty.
+    let plcom = (weapon == Weapon::MagnetSpike)
+        .then(|| pac::decode(read(&dat.join("motion/plcom.mot"))?))
+        .transpose()?;
+    let common = plcom
+        .as_deref()
+        .map(MotionArchive::from_directory)
+        .transpose()?;
     ensure!(
         mot.groups.iter().map(|g| g.motion_offsets.len()).eq([
             slots[0], slots[0], slots[1], slots[1], slots[2], slots[2], 0
@@ -175,7 +184,15 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         );
         let mut w = Writer::new(FEMALE_SLOT + slots + extra)?;
         for slot in 0..slots {
-            let pair = (mot.motion(group, slot)?, mot.motion(group + 1, slot)?);
+            let mut pair = (mot.motion(group, slot)?, mot.motion(group + 1, slot)?);
+            if let (Some(common), 0, 18) = (&common, group, slot) {
+                ensure!(
+                    matches!(pair, (None, None)),
+                    "w13 hunter slot 18 already in use"
+                );
+                pair = (common.motion(4, 13)?, common.motion(5, 13)?);
+                ensure!(matches!(pair, (Some(_), Some(_))), "missing plcom 413");
+            }
             let (lower, upper) = match pair {
                 (None, None) => continue,
                 (Some(a), Some(b)) => (a, b),
@@ -285,7 +302,19 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                         Weapon::GreatSword => equipment(&mut w, gu_slot, motion)?,
                         Weapon::SwitchAxe => switch_axe_equipment(&mut w, gu_slot, motion)?,
                         Weapon::LongSword => long_sword_equipment(&mut w, gu_slot, motion)?,
-                        // Weapon-part motions use their own skeleton and bank.
+                        Weapon::MagnetSpike if group == 0 && slot == 18 => {
+                            // GU w07 slot 255. Keep all native equipment events and
+                            // the same playhead for the normal and shortened strokes.
+                            ensure!(
+                                frames == 363 && loop_frame.is_none(),
+                                "unexpected sharpening length"
+                            );
+                            w.equipment_timeline(
+                                gu_slot,
+                                &[2, 11, 12, 30],
+                                &[(1, 20), (14, 304), (1, 38)],
+                            )?;
+                        }
                         Weapon::MagnetSpike => {}
                     }
                 }

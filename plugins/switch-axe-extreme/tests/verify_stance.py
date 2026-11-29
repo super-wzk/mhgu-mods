@@ -17,25 +17,40 @@ def roll_chains(g, actor, set_action, form):
     native = {name: zlib.decompress(raw) for name, kind, raw in quest_entries("w08_m0.arc")
               if kind in (0x4B4C2BD3, 0x5139901D)}
     data = native[b"player\\cmd\\w08\\plcmd_w08_guild"]
-    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", data))
-    table_list, tables = g.alloc(120), g.alloc(27 * 4)
-    g.put(table_list + 104, 27)
-    g.put(table_list + 116, tables)
-    for index, rows, stock_slot in ((25, refs[183:189], 41), (26, refs[189:195], 72)):
+    reference = re.compile(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0")
+    refs = list(reference.finditer(data))
+
+    def command_table(resources, data, rows):
         table, entries = g.alloc(24), g.alloc(4 * len(rows))
         g.cpu.mem_write(table, struct.pack("<6I", 0, 0, len(rows), len(rows), 0, entries))
-        g.put(tables + 4 * index, table)
         for i, row in enumerate(rows):
-            raw = native[row[1]]
+            raw = resources[row[1]]
+            times = struct.unpack_from("<IfIfIf", data, row.end())[1::2]
             fields = [struct.unpack_from("<H", raw, off)[0] for off in (504, 510, 516, 522)]
             params = [struct.unpack_from("<I", raw, off)[0] for off in (528, 536, 544, 552)]
-            if i == 1:
-                assert fields[:2] == [16, stock_slot]
-            times = struct.unpack_from("<IfIfIf", data, row.end())[1::2]
             entry, resource = g.alloc(24), g.alloc(124)
             g.cpu.mem_write(entry, struct.pack("<3I3f", 0, 1, resource, *times))
             g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *params))
             g.put(entries + 4 * i, entry)
+        return table
+
+    table_list, tables = g.alloc(120), g.alloc(27 * 4)
+    g.put(table_list + 104, 27)
+    g.put(table_list + 116, tables)
+    for index, rows, stock_slot in ((25, refs[183:189], 41), (26, refs[189:195], 72)):
+        assert struct.unpack_from("<H", native[rows[1][1]], 510)[0] == stock_slot
+        g.put(tables + 4 * index, command_table(native, data, rows))
+
+    common = {name: zlib.decompress(raw) for name, kind, raw in quest_entries("com_m0.arc")
+              if kind in (0x4B4C2BD3, 0x5139901D)}
+    common_data = common[rb"player\cmd\com\plcmd_com_guild"]
+    wake_rows = list(reference.finditer(common_data))
+    assert wake_rows[100][1].endswith(b"plcmd_com_0x0001_027a")
+    common_list, common_tables = g.alloc(120), g.alloc(10 * 4)
+    g.put(common_list + 104, 10)
+    g.put(common_list + 116, common_tables)
+    g.put(common_tables + 4 * 9, command_table(common, common_data, wake_rows[98:101]))
+    g.put(actor + 9452, common_list)
     for fn in (COMMAND_BIND, 0x27F5D0):
         g.cpu.hook_del(g.traps.pop(fn))
     g.stub(0x285F68, lambda *_: table_list)
@@ -51,12 +66,12 @@ def roll_chains(g, actor, set_action, form):
     def action(state):
         return 16, 0x8000 + state
 
-    def tick(frame, held=0, *, side=False, flick=False, ended=False):
+    def tick(frame, held=0, *, side=False, angle=0x8000, flick=False, ended=False):
         nonlocal previous
         g.cpu.mem_write(actor + 5108, struct.pack("<3H", held, previous & ~held, held & ~previous))
         previous = held
         strength = 100 if flick else 64 if side else 0
-        g.cpu.mem_write(actor + 5132, struct.pack("<H2xh", 0x8000, strength))
+        g.cpu.mem_write(actor + 5132, struct.pack("<H2xh", angle, strength))
         g.cpu.mem_write(actor + 5140, bytes(32))
         g.cpu.mem_write(actor + 1276, struct.pack("<2f", frame + 1, frame))
         g.cpu.mem_write(actor + 1206, bytes([4 if ended else 0]))
@@ -71,29 +86,43 @@ def roll_chains(g, actor, set_action, form):
             g.run(g.hooks[WEAPON_DISPATCH], actor)
         return current()
 
-    def roll(button, state, *, sword=True, press_frame=40, flick=False):
+    def roll(button, state, *, sword=True, press_frame=40, flick=False, wake_angle=None):
         nonlocal previous
         form(sword)
         g.put(actor + 13100, 100)
         g.put(actor + 4076, 0)
         g.put(actor + 5280, 0)
-        set_action(1, 6)
+        previous = 0
+        g.cpu.mem_write(actor + 5188, bytes(8))
+        slot = 6
+        if wake_angle is not None:
+            # GU's drawn get-up table accepts B into 1:27. Let the common
+            # mapper and command evaluator select the action before binding w08.
+            set_action(64, 6)
+            g.cpu.mem_write(actor + 5, b"\x03")
+            number(1284, 58)
+            g.run(0x2A8C48, actor, 1)
+            assert g.get(actor + 9388) == 1009
+            assert tick(50) == (64, 6)
+            assert tick(52, 0x80, side=True, angle=0x4000) == (1, 27), current()
+            slot = 27
+        else:
+            set_action(1, slot)
         g.cpu.mem_write(actor + 5, b"\x02")
         g.cpu.mem_write(actor + 1204, struct.pack("<H", g.run(ENCODE, actor, 28)))
-        g.cpu.mem_write(actor + 5188, bytes(8))
         g.put(actor + 5328, 0)
         number(1268, 0)
         number(1284, 58)  # co_0[28] has 59 samples
-        previous = 0
         g.run(0x119FE44, actor)
         assert g.get(actor + 9388) == (2025 if sword else 2026)
         assert g.get(g.get(actor + 9384) + 8) == 5
         for frame in range(0, 52, 2):
-            expected = (1, 6) if frame < 50 or state is None else action(state)
+            expected = (1, slot) if frame < 50 or state is None else action(state)
             held = button if frame >= press_frame else 0
-            assert tick(frame, held, flick=flick and frame in (20, 24)) == expected, (
-                sword, button, frame, current(), expected,
-            )
+            directional = wake_angle is not None and frame == press_frame
+            observed = tick(frame, held, side=directional, angle=wake_angle if directional else 0x8000,
+                            flick=flick and frame in (20, 24))
+            assert observed == expected, (slot, sword, button, frame, observed, expected)
         number(1284, 180)
 
     # The X held through the roll must not mask the subsequent directional chord.
@@ -140,6 +169,10 @@ def roll_chains(g, actor, set_action, form):
         roll(0x800, guard, sword=sword, press_frame=50, flick=True)
         roll(0x40, None if sword else 111, sword=sword)
     roll(0x20, 20, sword=False, flick=True)
+    for sword, base in ((False, 106), (True, 152)):
+        for angle, offset in ((0x8000, 1), (0, 2), (0xC000, 0)):
+            roll(0x120, base + offset, sword=sword, wake_angle=angle)
+    print("GU drawn get-up: B enters 1:27 and buffers left, right and back fade slashes in both forms.")
     g.stub(COMMAND_BIND, lambda *_: 0)
     print("GU w08 forward roll: attack chains, absorption, axe charge and sprint priority passed.")
 

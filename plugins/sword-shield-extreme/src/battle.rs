@@ -242,7 +242,7 @@ impl Battle {
                             collision::launch(a, self.index, power);
                         }
                     }
-                    14 => mhfz_sdk::camera::start(a, param),
+                    14 if local => mhfz_sdk::feedback::camera(a, param),
                     15 => self.trail.start(self.index, a, frames),
                     16 => self.deflectable = true,
                     _ => {}
@@ -415,6 +415,7 @@ impl Battle {
             self.recoil |= unsafe { melee::take_deflection(a) };
             if self.recoil && self.begin(5, 0) {
                 unsafe {
+                    crate::sound::PAD.play(a, 0);
                     melee::clear_hitstop(a);
                 }
                 return;
@@ -615,7 +616,6 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 motion::clear_roll(previous.actor);
             }
             collision::reset(0);
-            mhfz_sdk::camera::reset();
         }
     }
     BUSY.store(false, Ordering::Release);

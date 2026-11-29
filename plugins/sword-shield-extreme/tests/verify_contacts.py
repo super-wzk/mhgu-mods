@@ -58,12 +58,12 @@ def replay():
         groups[obj] = g.get(g.get(obj + 104))
         shapes[path.stem] = obj
     g.stub(getter, lambda obj, i, *_: groups[obj] if i == 0 else 0)
-    g.stub(
-        load,
-        lambda mgr, kind, path, flags: (
-            shapes[g.string(path).split("\\")[-1]] if kind == 0x1857810 else 0
-        ),
-    )
+    from weapon_feedback import Feedback, load_pad_bank
+    def resource(_, kind, path, __):
+        if kind == 0x2125D8C:
+            return load_pad_bank(g, path)
+        return shapes[g.string(path).split("\\")[-1]] if kind == 0x1857810 else 0
+    g.stub(load, resource)
     g.put(a + 12700, shapes["blade_6"])
     monster, status, _, _, collision, credit = damage_target(g, vtable)
     # Neutral equipment with base attack 100. GU resolves the collision and HP;
@@ -216,6 +216,10 @@ def replay():
     assert draw_request == (16, 16, 0x80)
     flight_start = (8.0, -4.0, -6.0, 0.0, 2.0, -0.5, -2.0)
     flight_limited = (4.0, -4.0, -3.0, 0.0, 1.0, -0.5, -1.0)
+    feedback = Feedback(g, a)
+    part, ratio = g.alloc(80), g.alloc(4)
+    g.put(ratio, float_bits(1.))
+    s.stub(g.originals[0x178030], lambda *_: 0)
     for route, low_ledge in (
         (draw_request, True),
         ((16, 22, 0), False),
@@ -252,6 +256,11 @@ def replay():
             ) == (hit_type, mount)
             tick(frame)
             assert g.half(sword + 52) == last
+            assert not feedback.waves
+            for _ in range(2):
+                g.run(g.hooks[0x178030], 0, sword, monster, part, 0, a, ratio, ratio)
+            assert feedback.waves == ([(67, .375)] if frame == 52 else [])
+            feedback.waves.clear()
             grounded = low_ledge
         tick(end)
         assert bool(returned) == low_ledge
@@ -261,6 +270,7 @@ def replay():
         assert returned == [a]
 
     # Ground sprint X still selects the original w04 action and its melee contact.
+    feedback.close()
     s.action(16, 0x8035)
     tick(0)
     g.put(s.inputs + 16, 1)

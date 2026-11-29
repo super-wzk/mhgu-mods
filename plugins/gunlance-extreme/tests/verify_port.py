@@ -59,7 +59,7 @@ def blade_point(tip, multiplier, accessory=False):
 def scene(selected=True):
     config = character_save({9: 15}) if selected else None
     g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
-    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, AA_WYVERN}
+    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, AA_WYVERN, 0x2A063C}
     desc = load_registered_style(g, NX / "plugins/gunlance_extreme.nro")
     a, eq, remote = hunters(g)
     g.cpu.mem_write(eq + 1236, b"\x09")
@@ -581,6 +581,9 @@ def verify_actions():
         sound_banks[path] = bank
 
     def load_resource(_, kind, path, __):
+        if kind == 0x2125D8C:
+            from weapon_feedback import load_pad_bank
+            return load_pad_bank(g, path)
         if kind == 0x1889FDC:
             return pel
         if kind == 0x2125BEC:
@@ -760,11 +763,12 @@ def verify_actions():
     print("Packaged thrust, reload, dry fire and all shell angles play at their authored frames")
     sounds.clear()
     visuals.clear()
-    muzzle, rumble, projectiles = [], [], []
+    muzzle, projectiles = [], []
     for address in (0x11B0C38, 0x2A063C):
         g.cpu.hook_del(g.traps.pop(address))
     g.stub(0x11B0C38, lambda _, kind, *__: muzzle.append(kind) or 0)
-    g.stub(0x2A063C, lambda _, kind, *__: rumble.append(kind) or 0)
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, a)
     g.stub(0x29C368, lambda *_: 0)
     g.stub(0x475850, lambda size, *_: g.alloc(size))
 
@@ -815,9 +819,10 @@ def verify_actions():
     print("Inclined and vertical shells use one muzzle flash at the shot, including charged and dry cases")
     sounds.clear()
     muzzle.clear()
-    rumble.clear()
+    feedback.waves.clear()
+    feedback.requests.clear()
 
-    log = lambda: (len(muzzle), len(rumble), len(projectiles))
+    log = lambda: (len(muzzle), len(feedback.waves), len(projectiles))
     g.run(0x2AD4F4, a, -5 & 0xFFFFFFFF)
     start(5)
     tick(43)
@@ -852,14 +857,16 @@ def verify_actions():
     for _ in range(2):
         tick(147, end=True)
         tick(0)
+    assert feedback.waves == [(67, .375), (67, .25)]
     start(5)
     start(31)
     tick(50)
     g.run(0x11A9A54, a)
     tick(52)
     g.run(0x11A9A54, a)
-    assert log() == (3, 3, 7)
+    assert log() == (3, 4, 7)
     assert sounds.count(shot_sound) == 3
+    assert not feedback.requests and feedback.waves == [(67, .375), (67, .25)] + [(67, .375)] * 2
 
     # The base model bank has no zones for these Wyvern Fire cues.
     sounds.clear()
@@ -874,8 +881,13 @@ def verify_actions():
     tick()
     assert sum(unit_selectors[unit] in selector_ids(51) for unit in stopped) == 1, stopped
 
+    feedback.requests.clear()
+    feedback.waves.clear()
     start(59)
     tick(2)
+    assert feedback.requests == [(a, 13, 0)] and feedback.waves == [(100, .375)]
+    feedback.check_pad_lifetime(100, 30)
+    assert feedback.duration() == (60., 60.)
     assert [s for s, *_ in emitted(56)] == selector_ids(56)
     g.run(0x11A9A54, a)
     tick(6)
@@ -888,6 +900,7 @@ def verify_actions():
     assert sounds.count((weapon_bank, 20)) == 1
     stopped.clear()
     g.cpu.mem_write(a + 4180, b"\x01")
+    feedback.follow_area()
     tick(61)
     assert sum(unit_selectors[unit] in selector_ids(54) for unit in stopped) == 4, stopped
     g.cpu.mem_write(a + 10057, b"\0")
@@ -932,6 +945,16 @@ def verify_actions():
         tick(frame)
         tick(frame)
         assert sounds.count((weapon_bank, 14)) == 1, (slot, sounds)
+        if slot in (73, 74):
+            feedback.requests.clear()
+            feedback.waves.clear()
+            tick(29)
+            assert not feedback.requests and not feedback.waves
+            tick(30)
+            tick(30)
+            assert feedback.requests == [(a, 29, 0)] and not feedback.waves
+            assert feedback.duration() == (120., 120.)
+            feedback.check_camera_peak(120, 46)
     assert not aa_lift_flashes, aa_lift_flashes
     print("Reload casings, native shell consumer, burst feedback, Wyvern Fire effects and audio, and steam cleanup passed")
 
@@ -1038,6 +1061,7 @@ def verify_actions():
             assert len(art_prepared) == before + 1
             g.put(a + 5180, 0)
     print("GU Gunlance: all three Hunter Art slots activate from sprint and brake")
+    feedback.close()
     return g, weapon, blade_matrix, pivot, tip, proofs
 
 

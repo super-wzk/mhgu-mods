@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CONVERTER = ROOT.parents[1] / "tools" / "mhfz2mhgu"
 MOTION = {0x76820D81: "lmt"}
-SOUND = {0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"}
+SOUND = {0x358012E8: "vib", 0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"}
 EFFECT = {
     0x5A525C16: "pel",
     0x6D5AE854: "efl",

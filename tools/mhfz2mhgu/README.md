@@ -1,6 +1,6 @@
 # mhfz2mhgu
 
-转换 Frontier 武器的动作、粒子、音频和 HUD，供 GU 1.4 风格插件打包使用。CLI 还支持检查 PAC、导出通用模型和动作，以及构建包含外观资源的 ARC。
+转换 Frontier 武器的动作、粒子、音频和 HUD，供 GU 1.4 风格插件打包使用。七把武器各自包含 `feedback.vib`，其中的三种手柄波形按 FZ 原版的强度和持续时间生成。CLI 还支持检查 PAC、导出通用模型和动作，以及构建包含外观资源的 ARC。
 
 ```sh
 cargo run --release --manifest-path tools/mhfz2mhgu/Cargo.toml -- --help
@@ -18,7 +18,7 @@ cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 
 `magnet-spike-battle` 还从同一 `mhf.bin` 读取组 4 的 0x3e–0x47 序列、磁缚槽底和准星图页，将形态、回充、磁缚计时和瞄准图稿编码为 GU 贴图，写入磁斩锤动作 ARC。
 
-`magnet-spike-battle "$MHFZ_DAT" -o OUTPUT_DIR` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的武器部件动作与 HTS 写入 `motions.arc`。部件按 `wk451.bin` 中的 11 骨骼模型转换，保留源槽位、空槽和循环起点。近战 HTS 对应判定族 120 的选择器 1 至 8，保留胶囊的半径、端点和挂点。强化磁冲击的 HTS 对应判定族 121 的选择器 12，运行时按固定世界坐标展开。磁缚终结的 HTS 对应同一族的选择器 8，保留武器节点 7 上的半径 700 球形判定。传入 `--material-template` 时，输出同时包含模型、材质和贴图，文件名为 `magnet_spike.arc`。`magnet_spike.fmsa` 包含 `mhfdat.bin` 中的 165 个动作状态及 `mhfsdt.bin` 中判定族 120、121 的记录与形状。`MSHT` 段按选择器保留原始形状列表，`MSCT` 段保存各状态的磁力消耗格数，`MSPR` 段保存武器参数和状态形态分类。第 7 版在 `MSCT` 前用 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
+`magnet-spike-battle "$MHFZ_DAT" -o OUTPUT_DIR` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的武器部件动作与 HTS 写入 `motions.arc`。磨刀从 `motion/plcom.mot` 取公共猎人动作 413，配对武器部件动作 18，并保留 GU 的磨刀装备事件。部件按 `wk451.bin` 中的 11 骨骼模型转换，保留源槽位、空槽和循环起点。近战 HTS 对应判定族 120 的选择器 1 至 8，保留胶囊的半径、端点和挂点。强化磁冲击的 HTS 对应判定族 121 的选择器 12，运行时按固定世界坐标展开。磁缚终结的 HTS 对应同一族的选择器 8，保留武器节点 7 上的半径 700 球形判定。传入 `--material-template` 时，输出同时包含模型、材质和贴图，文件名为 `magnet_spike.arc`。`magnet_spike.fmsa` 包含 `mhfdat.bin` 中的 165 个动作状态及 `mhfsdt.bin` 中判定族 120、121 的记录与形状。`MSHT` 段按选择器保留原始形状列表，`MSCT` 段保存各状态的磁力消耗格数，`MSPR` 段保存武器参数和状态形态分类。第 7 版在 `MSCT` 前用 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
 
 磁斩锤的 `we13.snd`、`common01.snd`、型号音库 `wk416.snd` 和男女猎人默认语音 按用到的请求生成 ADPCM、SBKR 和 SRQR，依次装入同一 ARC。输出的 `frontier_ms_sound.flse` 保存动作帧、音效库与加权请求选项，和动作表一起编入 NRO。
 

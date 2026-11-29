@@ -6,7 +6,7 @@
 | --- | --- |
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。 |
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。 |
-| [camera](src/camera.rs) | 按 Frontier 震动类型计算振幅、距离衰减和时序。 |
+| [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
 | [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
 | [sprint](src/sprint.rs) | 按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
 | [effects](src/effects.rs) / [sound](src/sound.rs) | 读取 Frontier 粒子和声音时间线。`MotionClock` 按 `[当前姿势帧, 下一播放帧)` 扫描特效事件，`world_pose_angles` 将取样姿势转换为 GU 的世界粒子旋转角。 |

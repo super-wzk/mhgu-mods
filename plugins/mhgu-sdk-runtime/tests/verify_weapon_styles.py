@@ -107,7 +107,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     native_calls = []
     extensions = {
         0x2125210: ".lmt", 0x2125BEC: ".srqr", 0x1889FDC: ".pel",
-        0x1857810: ".hts", 0x21255D0: ".tex",
+        0x1857810: ".hts", 0x21255D0: ".tex", 0x2125D8C: ".vib",
     }
 
     def load(_, kind, path, flags):
@@ -170,6 +170,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     sounds = [f"sound/se/pl/frontier_{tag}/{bank}.srqr" for bank in audio]
     expected = {
         f"{prefix}/0.lmt", f"{prefix}/2.lmt", attack_bank, *sounds,
+        f"sound/se/pl/frontier_{tag}/feedback.vib",
         f"effect/frontier_{tag}/particles.pel",
         *(f"player/hit/frontier_{tag}/{shape}.hts" for shape in shapes),
     }

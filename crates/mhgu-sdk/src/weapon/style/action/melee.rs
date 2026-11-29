@@ -292,3 +292,38 @@ pub unsafe fn bind_contact(id: u32, callback: ContactCallback) -> bool {
     }
     false
 }
+
+/// First monster contact of an opted-in blade, with GU's effective hitzone.
+pub type BladeImpact = unsafe extern "C" fn(actor: u32, hitzone: f32);
+#[doc(hidden)]
+#[repr(C)]
+pub struct ImpactService(pub unsafe extern "C" fn(u32, u32, BladeImpact));
+const IMPACT: &core::ffi::CStr = c"mhgu::BladeImpactV1";
+const IMPACT_MAGIC: u32 = u32::from_le_bytes(*b"BIM1");
+
+/// # Safety
+/// Publish on the game thread with a resident descriptor.
+pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
+    unsafe { service::publish(IMPACT, IMPACT_MAGIC, api) }
+}
+
+/// # Safety
+/// Call immediately after submitting the local hunter's attack on hand 0 or 1. The
+/// callback must remain resident and must not retain the actor.
+pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
+    use core::sync::atomic::{AtomicPtr, Ordering};
+    static API: AtomicPtr<ImpactService> = AtomicPtr::new(core::ptr::null_mut());
+    unsafe {
+        let api = match API.load(Ordering::Acquire).as_ref() {
+            Some(api) => api,
+            None => {
+                let Some(api) = service::find::<ImpactService>(IMPACT, IMPACT_MAGIC) else {
+                    return;
+                };
+                API.store(core::ptr::from_ref(api).cast_mut(), Ordering::Release);
+                api
+            }
+        };
+        (api.0)(actor, hand as u32, callback);
+    }
+}

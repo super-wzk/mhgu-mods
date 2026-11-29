@@ -567,7 +567,7 @@ impl Battle {
                     // 817C426E's extra dodge and the +996 attack modifier
                     // require Frontier equipment effects (816D6482/816D699A).
                     18 => {}
-                    19 => mhfz_sdk::camera::start(actor, param),
+                    19 => mhfz_sdk::feedback::camera(actor, param),
                     20 | 21 => self.trail.start(self.slot, actor, frames, kind == 21),
                     22 | 23 => fx::spirit_flash(actor, kind == 23),
                     24 => {
@@ -678,7 +678,10 @@ impl Battle {
                 self.discharge_frame = last.max(frame);
                 if last < 122. && frame >= 122. {
                     if self.slot == LOCAL {
-                        mhfz_sdk::camera::start(actor, ((state - 54) / 3).saturating_sub(1).into());
+                        // FZ 811F5D0A and 811F5D12 issue the two independent requests.
+                        let preset = u16::from(((state - 54) / 3).saturating_sub(1));
+                        crate::sound::PAD.play(actor, preset);
+                        mhfz_sdk::feedback::camera(actor, preset);
                     }
                     strike(
                         self.slot,
@@ -1116,6 +1119,7 @@ impl Battle {
                     // unrelated to the stance frame captured by the collision policy.
                     let frame = f32::from_bits(GUARD_FRAME.swap(0, Relaxed)).max(c.time.frame);
                     if frame < 36. {
+                        crate::sound::PAD.play(actor, 0);
                         self.guard_follow = Some((
                             if matches!(contact, guard::Contact::Monster) {
                                 80
@@ -1319,7 +1323,6 @@ static DISPATCHING: AtomicBool = AtomicBool::new(false);
 fn reset_session() {
     motion::ROLL.clear();
     release::reset(LOCAL);
-    mhfz_sdk::camera::reset();
     instant::reset(LOCAL);
     discharge::reset(LOCAL);
     fx::clear_impact();

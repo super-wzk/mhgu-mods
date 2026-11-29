@@ -13,6 +13,9 @@ use mhgu_sdk::{
 };
 
 const PRIVATE: u32 = 0x10000;
+// GU whetstone request, and the paired plcom 413 / w13w 18 in our motion banks.
+const WHETSTONE: u32 = 5255;
+const SHARPEN: u16 = 1018;
 static BANKS: MotionBanks = MotionBanks::new([
     c"player\\mot\\frontier_ms\\0",
     c"player\\mot\\frontier_ms\\2",
@@ -99,6 +102,9 @@ pub(super) unsafe fn enter_roll(actor: u32, directional: bool) -> bool {
 }
 
 fn common_clip(actor: u32, request: u32) -> Option<u16> {
+    if request == WHETSTONE {
+        return Some(SHARPEN);
+    }
     if !matches!(request, 28 | 5001 | 5002 | 5003 | 5004 | 5009 | 5012 | 5013) {
         return None;
     }
@@ -145,6 +151,10 @@ extern "C" fn socket(pose: Pose, frame: f32, blend: f32) -> Socket {
     // FZ 8121DB38 starts with the drawn flag and overrides it only on the
     // branches that explicitly select a wrist or the unadjusted chest socket.
     let grip = match source_motion(pose) {
+        // GU 5255 plays the FZ common 413 weapon track. Its chest keys carry
+        // their own transform, and its wrist keys start at 21 and end at 339.
+        Some(SHARPEN) => chest(!(21.0..340.0).contains(&frame)),
+        None if roar_reaction(pose.motion) => 2,
         Some(1016) if !reached(12.) => default,
         Some(1016) => u8::from(reached(54.)),
         Some(1043) => u8::from(!reached(11.) || reached(140.)),
@@ -197,13 +207,20 @@ extern "C" fn socket(pose: Pose, frame: f32, blend: f32) -> Socket {
 }
 
 fn source_motion(pose: Pose) -> Option<u16> {
-    if pose.motion >> 16 == 1 {
+    if pose.motion == WHETSTONE {
+        Some(SHARPEN)
+    } else if pose.motion >> 16 == 1 {
         Some(pose.motion as u16)
     } else {
         // GU decodes public locomotion to 500x even if the mode has
         // changed since the clip was selected (especially during sheathing).
         unsafe { current_source(pose.actor) }
     }
+}
+
+fn roar_reaction(motion: u32) -> bool {
+    // Ground and airborne GU ear-covering and recovery clips use the back socket.
+    matches!(motion, 1011 | 1012 | 1085 | 1086)
 }
 
 pub(super) unsafe fn current_source(actor: u32) -> Option<u16> {
@@ -229,6 +246,9 @@ extern "C" fn part_clip(pose: Pose) -> Clip {
             bank,
             slot: (source % 100) as u8,
         };
+    }
+    if roar_reaction(pose.motion) {
+        return Clip { bank: 1, slot: 0 };
     }
     let pose_state = local_pose(pose.actor).or_else(|| unsafe { crate::peer::pose(pose.actor) });
     let impact = pose_state.is_some_and(|state| matches!(state.mode, Mode::Impact));
@@ -271,6 +291,7 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
         .ok()
         .and_then(|packed| unsafe { BANKS.decode(actor, packed) })
         .map_or(PASS, |source| match source {
+            SHARPEN => WHETSTONE,
             1001 | 1020 => 5001,
             1002 => 5002,
             1003 | 1005 | 1462 | 1463 => 5003,

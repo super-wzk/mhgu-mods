@@ -20,7 +20,13 @@ pub(super) unsafe fn preload() {
 /// Use GU's equipped sword shape, attributes, owner and collision serial.
 /// FZ 81DBE87E subtracts the current motion frame from a nonzero SDT start
 /// frame. A zero start uses the event time instead.
-pub(super) unsafe fn emit(player: u32, source: u16, late: f32, deflectable: bool) -> Option<u32> {
+pub(super) unsafe fn emit(
+    player: u32,
+    source: u16,
+    late: f32,
+    deflectable: bool,
+    arm_contact_shake: bool,
+) -> Option<u32> {
     let row = crate::program::strike(source)?;
     let frame = unsafe { *((player + 1280) as *const f32) };
     let HitWindow { delay, duration } = HitWindow::new(row.start, row.duration, frame, late)?;
@@ -59,6 +65,17 @@ pub(super) unsafe fn emit(player: u32, source: u16, late: f32, deflectable: bool
             no_sharpness_cost: u32::from(radiance),
         }
         .submit_with_hitstop(player, attacker_hitstop(row.source_hitstop));
+        // 811D4328 arms 811D83CE only for attack events 16 and 17.
+        if registered && arm_contact_shake {
+            let (group, slot) = mhgu_sdk::weapon::style::action::current(player);
+            if matches!(
+                mhgu_sdk::weapon::style::action::custom_id(group, slot),
+                Some(0..=2 | 5..=18 | 29..=32 | 37..=39 | 54..=58 | 64 | 68 | 69)
+            ) {
+                let impact = if source == 247 { counter_impact } else { blade_impact };
+                mhgu_sdk::weapon::style::action::melee::first_impact(player, 0, impact);
+            }
+        }
         shape_override
             .filter(|_| registered)
             .map(|shape| shape.as_raw())
@@ -77,5 +94,17 @@ pub(super) unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
             return u32::from(contact.submit_world_capsule(ends, radius));
         }
         0
+    }
+}
+
+// 811D83CE consumes one contact per blade event. Reactions 2 and 3 use preset 2.
+unsafe extern "C" fn blade_impact(actor: u32, hitzone: f32) {
+    unsafe { mhfz_sdk::feedback::camera(actor, if hitzone >= 0.45 { 2 } else { 0 }) }
+}
+
+unsafe extern "C" fn counter_impact(actor: u32, hitzone: f32) {
+    unsafe {
+        blade_impact(actor, hitzone);
+        crate::sound::PAD.play(actor, 1);
     }
 }

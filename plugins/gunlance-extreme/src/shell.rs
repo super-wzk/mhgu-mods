@@ -100,7 +100,22 @@ unsafe fn aa_flare(actor: u32) -> u32 {
     result
 }
 
+// 11B098C normally emits camera 19. The Frontier action owns its timing
+// and preset (including the separate overchamber event).
+static CUSTOM_WYVERN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[forge::hook(offset = 0x2a063c)]
+unsafe fn weapon_shake(actor: u32, kind: u32, flags: u32) -> u32 {
+    if actor != 0
+        && kind == 19
+        && CUSTOM_WYVERN.load(core::sync::atomic::Ordering::Relaxed) == actor
+    {
+        return 0;
+    }
+    original!(actor, kind, flags)
+}
+
 pub fn install() {
+    forge::install_hook!(forge::mem::text_addr(), weapon_shake);
     forge::install_hook!(forge::mem::text_addr(), aa_flare);
 }
 
@@ -135,7 +150,6 @@ pub unsafe fn queue(actor: u32, kind: u32, variant: u32, gain: f32) -> bool {
 
 pub unsafe fn feedback(actor: u32, kind: u32) {
     unsafe {
-        native!(0x2a063c, actor, 17, 1024);
         native!(0x11b0c38, actor, kind.min(3));
     }
 }
@@ -154,6 +168,7 @@ pub unsafe fn wyvern_fire(actor: u32, kind: u32, gain: f32, duration: Option<f32
         if !available(actor) {
             return false;
         }
+        CUSTOM_WYVERN.store(actor, core::sync::atomic::Ordering::Relaxed);
         extreme_gunlance_fire(
             actor,
             kind,
@@ -162,6 +177,7 @@ pub unsafe fn wyvern_fire(actor: u32, kind: u32, gain: f32, duration: Option<f32
             gain.to_bits(),
             forge::mem::text_addr() + 0x11b086c,
         );
+        CUSTOM_WYVERN.store(0, core::sync::atomic::Ordering::Relaxed);
         if let Some(duration) = duration {
             set_wyvern_cooldown(actor, duration);
         }

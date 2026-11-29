@@ -105,7 +105,6 @@ static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     guard_half_angle: 0x4000,
     deflection: Some(mhfz_sdk::combat::deflection),
-    camera_offset: Some(mhfz_sdk::camera::offset),
     camera_yaw: Some(bind::camera_yaw),
     camera_lens: Some(bind::camera_lens),
     ..rules::Rules::EMPTY

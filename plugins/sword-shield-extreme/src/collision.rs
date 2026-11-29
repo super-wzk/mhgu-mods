@@ -43,7 +43,8 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         let shield = index != 0;
         // Only the aerial finisher uses GU 116AB98's HDP 14 and flags-table
         // entry 3 (162891C[3] = 0x8007) for mounting.
-        let (template, flags) = if state == program::JUMP_SLASH && id == SPRINT_SLASH_FINISH_HIT {
+        let aerial_finisher = state == program::JUMP_SLASH && id == SPRINT_SLASH_FINISH_HIT;
+        let (template, flags) = if aerial_finisher {
             (14, 0x8007)
         } else {
             let flags = if id == 179 {
@@ -77,10 +78,14 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         let hitstop = attacker_hitstop(row.source_hitstop);
         if shield {
             mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(actor, &attack, row.stun, hitstop);
-        } else {
-            attack.submit_with_hitstop(actor, hitstop);
+        } else if attack.submit_with_hitstop(actor, hitstop) && aerial_finisher {
+            mhgu_sdk::weapon::style::action::melee::first_impact(actor, 0, finisher_impact);
         }
     }
+}
+
+unsafe extern "C" fn finisher_impact(actor: u32, _: f32) {
+    unsafe { sound::PAD.play(actor, 1) };
 }
 
 struct Wave {

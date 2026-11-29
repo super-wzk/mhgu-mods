@@ -483,13 +483,19 @@ impl Battle {
                     16 | 17 => {
                         // 811D84FE passes the deflection flag to 811D83CE in these states.
                         let deflectable = matches!(self.cursor.state, 0..=2 | 5..=18 | 29..=32 | 37..=39 | 68 | 69);
-                        combat::emit(p, param, late, deflectable);
+                        combat::emit(p, param, late, deflectable, true);
                     }
                     18 => {
-                        combat::emit(p, program::charged_row(self.level), late, false);
+                        combat::emit(p, program::charged_row(self.level), late, false, false);
                     }
                     19 => {
-                        combat::emit(p, 110 + u16::from(self.level.min(5)), late, false);
+                        combat::emit(p, 110 + u16::from(self.level.min(5)), late, false, false);
+                    }
+                    20 | 21 if self.peer_slot == 0 && (kind == 20 || !self.hit) => {
+                        mhfz_sdk::feedback::camera(p, param);
+                    }
+                    22 | 23 if self.peer_slot == 0 && (kind == 22 || !self.hit) => {
+                        crate::sound::PAD.play(p, param);
                     }
                     24..=26 if !self.hit => fx::ground_strike(p, kind, self.level),
                     28 if param == 4 && self.level >= 2 => fx::charged_slash(p),
@@ -920,7 +926,8 @@ impl Battle {
             self.radiance_pulses_left -= 1;
             let origin = fx::shockwave_origin(p, yaw);
             self.radiance_contact =
-                combat::emit(p, program::RADIANCE, late, false).map(|shapes| (origin, shapes));
+                combat::emit(p, program::RADIANCE, late, false, false)
+                    .map(|shapes| (origin, shapes));
             fx::radiance(p, origin, self.radiance_yaw);
         }
     }
@@ -1036,6 +1043,7 @@ impl Battle {
                 if phase == 0
                     && let Some(block) = guard::take(p)
                 {
+                    crate::sound::PAD.play(p, 0);
                     return self.begin(
                         p,
                         match block {

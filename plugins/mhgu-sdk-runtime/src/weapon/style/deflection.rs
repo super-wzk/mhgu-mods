@@ -28,13 +28,79 @@ pub(super) unsafe fn contact_serial(hit: u32) -> u16 {
     unsafe { *((hit + 52) as *const u16) }
 }
 
+struct Impact {
+    actor: u32,
+    hit: u32,
+    action: (u16, u16),
+    serial: u16,
+    callback: melee::BladeImpact,
+}
+static IMPACT: Shared<Option<Impact>> = Shared::new(None);
+
+unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeImpact) {
+    if actor == 0 || unsafe { super::local_hunter() } != actor {
+        return;
+    }
+    let Some(&offset) = melee::BLADE_CONTACT_OFFSETS.get(hand as usize) else {
+        return;
+    };
+    let hit = actor + offset;
+    let current = unsafe { action::current(actor) };
+    if action::custom(current.0, current.1) {
+        let serial = unsafe { contact_serial(hit) };
+        IMPACT.with(|slot| {
+            *slot = Some(Impact {
+                actor,
+                hit,
+                action: current,
+                serial,
+                callback,
+            })
+        });
+    }
+}
+
+unsafe fn impact(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32) {
+    if target == 0
+        || part == 0
+        || ratio.is_null()
+        || !melee::BLADE_CONTACT_OFFSETS.contains(&hit.wrapping_sub(actor))
+    {
+        return;
+    }
+    let event = IMPACT.with(|slot| {
+        slot.take_if(|i| {
+            i.actor == actor
+                && i.hit == hit
+                && unsafe { i.serial == contact_serial(hit) && i.action == action::current(actor) }
+        })
+    });
+    if let Some(i) = event {
+        unsafe {
+            let factor = if *((part + 10) as *const u16) & 0x2000 != 0 {
+                0.
+            } else {
+                ratio.read()
+            };
+            (i.callback)(actor, factor);
+        }
+    }
+}
+
 pub(super) fn clear(actor: u32) {
+    IMPACT.with(|slot| {
+        slot.take_if(|i| i.actor == actor);
+    });
     WINDOW.with(|window| {
         window.take_if(|active| active.actor == actor);
     });
 }
 
 pub(super) fn submitted(actor: u32, slot: u16, hand: usize, serial: Option<u16>) {
+    IMPACT.with(|pending| {
+        pending
+            .take_if(|i| i.actor == actor && i.hit == actor + melee::BLADE_CONTACT_OFFSETS[hand]);
+    });
     WINDOW.with(|window| {
         let Some(serial) = serial else {
             if let Some(active) = window.as_mut().filter(|active| active.actor == actor) {
@@ -165,6 +231,7 @@ unsafe fn hunter(
     let result = original!(manager, hit, target, part, point, actor, factor, element);
     unsafe {
         crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
+        impact(actor, hit, target, part, factor);
         notify_contact(actor, hit, target);
         record(actor, hit, target, part, factor)
     };
@@ -185,6 +252,7 @@ unsafe fn alternate(
     let result = original!(manager, hit, target, part, point, actor, factor, element);
     unsafe {
         crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
+        impact(actor, hit, target, part, factor);
         notify_contact(actor, hit, target);
         record(actor, hit, target, part, factor)
     };
@@ -218,6 +286,8 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32) {
 pub(super) fn install(base: u32) {
     static CONTACT: melee::ContactService = melee::ContactService(bind_contact);
     unsafe {
+        static IMPACT_API: melee::ImpactService = melee::ImpactService(watch_impact);
+        melee::publish_impact(&IMPACT_API);
         melee::publish_contact(&CONTACT);
     }
     if unsafe { melee::publish_deflection(&API) } {

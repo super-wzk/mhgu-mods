@@ -308,6 +308,10 @@ impl Battle {
                     return;
                 }
             }
+            if self.local && !matches!(state, 73 | 74) {
+                crate::sound::PAD.play(self.actor, 2);
+                mhfz_sdk::feedback::camera(self.actor, 2);
+            }
             fx::muzzle_flash(self.actor, true);
             self.fired = true;
             self.chambered = 0;
@@ -402,6 +406,9 @@ impl Battle {
                 if shell::queue(actor, kind, variant, f32::from(rounds))
                     && (sequential || !self.fired)
                 {
+                    if self.local {
+                        crate::sound::PAD.play(actor, 1);
+                    }
                     shell::feedback(actor, kind);
                     sound::full_burst(actor);
                     self.fired = true;
@@ -503,6 +510,9 @@ impl Battle {
                         self.ignition_cooldown = 0.;
                         fx::ignition(actor);
                         sound::ignition(actor);
+                        if self.local {
+                            sound::PAD.play(actor, 0);
+                        }
                     }
                     17 | 18 => {
                         let angle = match state {
@@ -531,8 +541,6 @@ impl Battle {
                             }
                             if angle == 0 {
                                 shell::feedback(actor, angle);
-                            } else {
-                                native!(0x2a063c, actor, 17, 1024);
                             }
                         }
                         if angle != 0 {
@@ -542,7 +550,8 @@ impl Battle {
                     19 if replay_shells => {
                         shell::fire(actor, 2, 0, 1.);
                     }
-                    21 if self.local => mhfz_sdk::camera::start(actor, value),
+                    21 if self.local => mhfz_sdk::feedback::camera(actor, value),
+                    22 if self.local => crate::sound::PAD.play(actor, value),
                     23 if self.heat_blade > 0. => self.flame.start(actor, self.fx_owner),
                     26 => fx::casings(actor, core::mem::take(&mut self.reload_rounds)),
                     27 => self.cooldown_steam(),
@@ -994,7 +1003,6 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                     native!(0x2b6e5c, actor);
                 }
             }
-            mhfz_sdk::camera::reset();
         }
         let hud = saved.as_ref().map(|battle| IgnitionHud {
             owner: (battle.actor, battle.equipment),

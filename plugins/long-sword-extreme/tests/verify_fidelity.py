@@ -643,14 +643,14 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     stub(
         g.get(vt + 68), lambda which, *_: row_group if which == release_shape else group
     )
-    stub(
-        loader,
-        lambda _, kind, name, __: (
-            (release_shape if g.string(name).endswith("release") else shape)
-            if kind == 0x1857810
-            else 0
-        ),
-    )
+    def load_release(_, kind, name, __):
+        if kind == 0x1857810:
+            return release_shape if g.string(name).endswith("release") else shape
+        if kind == 0x2125D8C:
+            from weapon_feedback import load_pad_bank
+            return load_pad_bank(g, name)
+        return 0
+    stub(loader, load_release)
 
     def construct(obj, _, owner, resource):
         launched.append(g.half(resource + 4))
@@ -676,35 +676,61 @@ def replay(g, actor, descriptor, set_action, allow_transition):
                 launched,
             )
 
-    # Observe the final camera transform inside the engine's view callback.
-    view = g.alloc(2400)
-    g.put(view, 0x1730D0C)
-    g.put(view + 2140, actor)
-    g.cpu.mem_write(actor + 64, bytes(12))
-    seen = []
-    stub(g.originals[0x898AC0], lambda camera, *_: seen.append(number(camera + 68)) or 0)
-    for index, amp, duration in ((54, 4, 10), (60, 10, 20), (65, 12, 30)):
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
+    begin(78)
+    tick(2)
+    g.put(actor + 9488, 16)
+    assert g.run(g.get(descriptor + 60), actor, out) == 2
+    assert not feedback.waves
+    result.append(2)
+    set_action(32, 3)
+    for _ in range(5):
+        tick(8)
+    assert feedback.waves == [(67, .25)]
+    feedback.waves.clear()
+    feedback.requests.clear()
+    begin(79)
+    tick(2)
+    assert feedback.requests == [(actor, 21, 0)] and not feedback.waves
+    feedback.check_camera_peak(20, 3)
+    for index, kind, frames, peak, wave in ((54, 8, 20, 4, (67, .25)), (60, 0, 40, 10, (67, .375)),
+                                            (65, 13, 60, 13, (100, .375))):
         begin(index)
         put_float(actor + 1284, 10)
         tick(10)
+        feedback.requests.clear()
+        feedback.waves.clear()
+        feedback.plays.clear()
+        feedback.motors.clear()
         put_float(actor + 1284, 240)
+        tick(121)
+        assert not feedback.requests and not feedback.waves
         tick(122)
-        g.put(view, 0x1730C28)
-        g.run(g.hooks[0x898AC0], view)
-        assert seen[-1] == 0
-        g.put(view, 0x1730D0C)
-        g.run(g.hooks[0x898AC0], view)
-        assert abs(abs(seen[-1]) - amp) < 0.001, (
-            index,
-            seen[-1],
-            motions[-5:],
-            g.half(actor + 9482),
-        )
-        put_float(view + 28, 2 * duration)
-        assert number(view + 68) == number(view + 100) == 0
-        g.run(g.hooks[0x898AC0], view)
-        assert seen[-1] == 0
-        put_float(view + 28, 0)
+        tick(122)
+        assert feedback.requests == [(actor, kind, 0)], (index, feedback.requests)
+        assert feedback.duration() == (frames, frames)
+        feedback.check_camera_peak(frames, peak)
+        assert feedback.waves == [wave] and len(feedback.plays) == 1
+        feedback.check_pad_lifetime(wave[0], 120)
+    feedback.enable(False)
+    begin(54)
+    put_float(actor + 1284, 10)
+    tick(10)
+    put_float(actor + 1284, 240)
+    feedback.requests.clear()
+    feedback.waves.clear()
+    tick(122)
+    assert feedback.requests == [(actor, 8, 0)] and not feedback.waves
+    feedback.set_eye_distance(1000)
+    begin(54)
+    put_float(actor + 1284, 10)
+    tick(10)
+    put_float(actor + 1284, 240)
+    feedback.requests.clear()
+    tick(122)
+    assert not feedback.requests
+    feedback.close()
     assert any(clip == 1443 and blend == 4 for clip, _, blend in motions)
     # Run the charge controller over a dry and submerged sample of the same
     # rotated node offset. Capture GU particle selectors and positional cues.

@@ -112,7 +112,6 @@ mod entry {
         guard_half_angle: 0x4000,
         deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(motion::finish_sheathe),
-        camera_offset: Some(mhfz_sdk::camera::offset),
         ..Rules::EMPTY
     };
 

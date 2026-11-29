@@ -256,6 +256,9 @@ def replay(*, inputs_only=False):
     def resource(_, kind, path, flags):
         name = g.string(path)
         paths.append(name)
+        if kind == 0x2125D8C:
+            from weapon_feedback import pad_resource
+            return pad_resource(g, resources[name, 0x358012E8])
         if kind == 0x1889FDC:
             assert flags == 2 and name == pel_name
             assert resources[name, 0x5A525C16].startswith(b"PEL\0")
@@ -323,7 +326,7 @@ def replay(*, inputs_only=False):
                      + [rf"player\hit\frontier_ms\melee_{i}" for i in range(1, 9)]
                      + [r"player\hit\frontier_ms\bind_finisher", r"player\hit\frontier_ms\shock"]
                      + [pel_name, flash_name, panel_name]
-                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("blade", "common", "weapon", "voice_m", "voice_f")])
+                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("feedback", "blade", "common", "weapon", "voice_m", "voice_f")])
     contact = []
     def native_contact(_engine, _actor, _request, _joint):
         sp = g.cpu.reg_read(UC_ARM_REG_SP)
@@ -435,46 +438,89 @@ def replay(*, inputs_only=False):
                     g.run(update_part, part, actor, WEAPON)
                     assert g.get(part + 5068) == expected, (sex, clip, frame)
     g.cpu.mem_write(equipment + 1240, saved_sex)
-    verify_whetstone(g, actor, part, set_action, tick, update_part)
+    verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources)
     loop_frames(g, actor, part, ENCODE, update_part)
     verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds)
     verify_effect_tracks(g, sounds)
 
 
-def verify_whetstone(g, actor, part, set_action, tick, update_part):
-    # GU 2D6634 requests 5255. Its retail LMT places equipment events
-    # 11/12/30 between frame 20 and frame 324, including repeated strokes.
-    set_action(1, 0)
-    tick()
-    g.cpu.hook_del(g.traps.pop(0x2A2444))  # Read the real sheathed flag.
-    whetstone = g.run(ENCODE, actor, 5255)
-    assert g.run(DECODE, actor, whetstone) == 5255
-    g.put(actor + 1204, whetstone)
-    # Read the socket event track from the retail weapon motion bank.
-    lmt = assets(quest_arc("w07.arc"))[r"player\mot\w07\w07", 0x76820D81]
-    clip, = struct.unpack_from("<I", lmt, 8 + 255 * 4)
+def motion_events(lmt, slot, group_index=0):
+    clip, = struct.unpack_from("<I", lmt, 8 + slot * 4)
     group, = struct.unpack_from("<I", lmt, clip + 52)
+    group += 72 * group_index
     kinds = struct.unpack_from("<32H", lmt, group)
     count, runs = struct.unpack_from("<2I", lmt, group + 64)
     timeline = []
     for mask, length in struct.iter_unpack("<2I", lmt[runs:runs + count * 8]):
         events = tuple(kind for i, kind in enumerate(kinds) if mask & (1 << i))
         timeline.extend([events] * length)
-    for frame, joint, slot in ((19, 2, 0), (20, 8, 1), (220, 8, 1), (100, 8, 1),
-                              (323.5, 8, 1), (324, 2, 0), (20, 8, 1)):
-        events = timeline[int(frame)]
+    return timeline
+
+
+def verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources):
+    set_action(1, 0)
+    tick()
+    g.cpu.hook_del(g.traps.pop(0x2A2444))  # Use the hunter's actual drawn flag.
+    saved_drawn = bytes(g.cpu.mem_read(actor + 10057, 1))
+
+    def select(motion):
+        packed = g.run(ENCODE, actor, motion)
+        assert g.run(DECODE, actor, packed) == motion
+        g.put(actor + 1204, packed)
+        return packed
+
+    def render(frame, events):
         g.put(actor + 5340, (1 << len(events)) - 1)
         for index, event in enumerate(events):
             g.put(actor + 5356 + 4 * index, event)
         g.cpu.mem_write(actor + 1280, struct.pack("<f", frame))
         g.run(update_part, part, actor, WEAPON)
-        assert (g.get(part + 5068), g.half(part + 1204) & 255) == (joint, slot), frame
+        return g.get(part + 5068), g.half(part + 1204) & 255
+
+    # GU 2D6634 keeps the hunter sheathed even while equipment event 30 is set.
+    assert select(5255) == g.run(ENCODE, actor, PRIVATE | 1018)
+    g.cpu.mem_write(actor + 10057, bytes(1))
+    bank = assets(quest_arc("w07.arc"))[r"player\mot\w07\w07", 0x76820D81]
+    body = resources[r"player\mot\frontier_ms\0", 0x76820D81]
+    for slot in (18, 128 + 18):
+        if slot == 18 or struct.unpack_from("<I", body, 8 + slot * 4)[0]:
+            for group in range(4):
+                assert motion_events(body, slot, group) == motion_events(bank, 255, group)
+    timeline = motion_events(body, 18)
+    for frame in (0, 19, 20, 20.5, 21, 220, 100, 323.5, 324, 339.5, 340, 362, 21):
+        events = timeline[int(frame)]
+        assert (30 in events) == (20 <= frame < 324)
+        joint = 8 if 21 <= frame < 340 else 2
+        assert render(frame, events) == (joint, 18), (frame, joint)
+        expected_frame = int(frame) if frame in (20.5, 339.5) else frame
+        assert struct.unpack("<f", g.cpu.mem_read(part + 1276, 4)) == (expected_frame,)
+        assert struct.unpack("<3f", g.cpu.mem_read(part + 64, 12)) == (0., 0., 0.)
+        assert struct.unpack("<4f", g.cpu.mem_read(part + 80, 16)) == (0., 0., 0., 1.)
+        assert struct.unpack("<3f", g.cpu.mem_read(part + 96, 12)) == (1., 1., 1.)
         assert g.cpu.mem_read(actor + 10057, 1) == b"\0"
-    # An interrupt can change the hunter motion before the event list is cleared.
-    g.put(actor + 1204, g.run(ENCODE, actor, 1))
-    g.run(update_part, part, actor, WEAPON)
-    actual = g.get(part + 5068), g.half(part + 1204) & 255
-    assert actual == (2, 0), actual
+
+    select(1)
+    assert render(0, timeline[21]) == (2, 0)  # Interrupt before event 30 is cleared.
+
+    # A roar can interrupt the whetstone or a drawn weapon. All four GU common
+    # clips carry equipment event 2 even when the combat flag remains drawn.
+    bank = assets(quest_arc("com.arc"))[r"player\mot\co\co_1", 0x76820D81]
+    for drawn in (0, 1):
+        g.cpu.mem_write(actor + 10057, bytes([drawn]))
+        for motion in (1011, 1012, 1085, 1086):
+            select(motion)
+            timeline = motion_events(bank, motion - 1000)
+            assert all(events == (2,) for events in timeline[:-1])
+            for frame in (0, len(timeline) // 2, len(timeline) - 1):
+                assert render(frame, timeline[frame]) == (2, 0), (motion, drawn, frame)
+                assert struct.unpack("<3f", g.cpu.mem_read(part + 96, 12)) == (.875,) * 3
+        select(1)
+        assert render(0, ()) == ((8, 1) if drawn else (2, 0))
+    # FZ 1011 (impact evade) shares its decimal number with GU's ground roar.
+    g.put(actor + 1204, g.run(ENCODE, actor, PRIVATE | 1011))
+    assert render(5, ()) == (8, 11)
+
+    g.cpu.mem_write(actor + 10057, saved_drawn)
     g.stub(0x2A2444, lambda *_: 1)
     g.put(actor + 5340, 0)
 
@@ -851,7 +897,7 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     g.stub(transport, send)
 
     part = g.get(actor + 9120)
-    mapping, matrix, handle, camera = (g.alloc(n) for n in (256, 160, 16, 2144))
+    mapping, matrix, handle = (g.alloc(n) for n in (256, 160, 16))
     g.put(part + 1172, matrix)
     g.put(part + 1176, mapping)
     g.cpu.mem_write(mapping, bytes([255] * 4 + [0] + [255] * 251))
@@ -896,11 +942,8 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     for address, callback in particle_stubs:
         g.stub(address, callback)
 
-    shake_samples = []
-    g.put(camera, 0x1730D0C)
-    g.put(camera + 2140, actor)
-    camera_original = g.originals[QUEST_CAMERA]
-    g.stub(camera_original, lambda *_: shake_samples.append(xyz(camera + 64)[1]))
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
 
     def step(button, state, clip, impact=True):
         reset()
@@ -934,6 +977,7 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     contact(1, 200., area=1)
     contact(1, 200., delayed=True)
     contact(1, 200., target=actor + 4)
+    assert not feedback.waves
     tick(X, frame=10.)
     tick(frame=32.)
     expect(95, 1032)
@@ -956,11 +1000,9 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
         assert not shock_contacts(g, collision)
         expect_flashes(ordinary_flashes.get(age, ()))
     assert sounds[first_sound:] == [(actor, "blade", cue, (-150., 20., 0.)) for cue in (23, 5)]
-    # Expire the ordinary impact's shake before sampling the enhanced one.
-    g.cpu.mem_write(camera + 28, struct.pack("<f", 120.))
-    g.run(g.hooks[QUEST_CAMERA], camera)
-    shake_samples.clear()
-    g.cpu.mem_write(camera + 28, struct.pack("<f", 2.))
+    # The ordinary shock was interrupted at frame 8, before its frame-16 event.
+    assert not feedback.requests
+    feedback.requests.clear()
 
     step(Y, 116, 1480)
     for _ in range(5):
@@ -985,13 +1027,15 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     hitboxes = (actor + 12320, actor + 12504)
     assert any(g.half(box + 56) == 125 and g.cpu.mem_read(box + 86, 1) == b"\x3c"
                for box in hitboxes)
+    feedback.set_eye_distance(400)
     tick(frame=15.)
-    g.run(g.hooks[QUEST_CAMERA], camera)
-    g.cpu.mem_write(camera + 64, bytes(g.cpu.mem_read(actor + 64, 12)))
+    assert not feedback.requests
     tick(frame=16.)
-    g.run(g.hooks[QUEST_CAMERA], camera)
-    assert shake_samples[0] == 0. and math.isclose(shake_samples[1], 11.98355, abs_tol=0.0001), shake_samples
-    assert xyz(camera + 64)[1] == xyz(camera + 96)[1] == 0.
+    tick(frame=16.)
+    assert feedback.requests == [(actor, 12, 0)]
+    assert feedback.duration() == (60., 60.) and feedback.waves == [(67, .25)]
+    # The slash advanced 40 units toward the stationary eye before its event.
+    feedback.check_camera_peak(60, 8 * (1 - 360 / 2600))
     # The request has its own scene clock and each later pulse samples the
     # current world position, even after the hunter has left its action.
     set_action(1, 0)
@@ -1072,7 +1116,7 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     g.put(0x18843F0, previous_network)
     for address, _ in particle_stubs:
         g.cpu.hook_del(g.traps.pop(address))
-    g.cpu.hook_del(g.traps.pop(camera_original))
+    feedback.close()
     g.cpu.hook_del(g.traps.pop(g.originals[COLLISION_PASS]))
     for address in (transport, 0x49694):
         g.cpu.hook_del(g.traps.pop(address))
@@ -2044,7 +2088,10 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     pose_state(105, frame=114., next_frame=115.)
     assert [cue for _, bank, cue, _ in sounds[cue_start:] if bank == "blade" and cue == 26] == [26]
     before_fx = len(motion_effects)
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
     pose_state(105, frame=183., next_frame=184.)
+    assert not feedback.waves
     assert len(motion_effects) == before_fx
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
     pose_state(105, frame=184., next_frame=186.)
@@ -2065,6 +2112,8 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert (kind, radius) == (1, 700.)
     serial = g.half(strike + 52)
     pose_state(105, frame=184., next_frame=186.)
+    assert feedback.waves == [(100, .375)]
+    feedback.close()
     assert g.half(strike + 52) == serial
     assert len(motion_effects) == before_fx + 110
     for _ in range(3):
@@ -2998,12 +3047,16 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
             g.cpu.hook_del(g.traps.pop(pass_entry))
     slash_counter = capture_action(g, actor)
 
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
     for delta in (1, 2):
+        feedback.waves.clear()
         start()
         for frame in (1., 9., 17., 25.):
             probe(frame, settle=False, monster=123)
             assert timers() == (0., 0.)
             probe(frame, monster=123)
+            assert feedback.waves == [(67, .25)]
             assert timers() == (pause_frames, pause_frames + 8), timers()
             for remaining in range(pause_frames, 0, -delta):
                 g.cpu.reg_write(UC_ARM_REG_R4, actor)
@@ -3023,6 +3076,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
                 elapse(delta)
         at(26.)
         assert state() == 0x8000 + 77
+    feedback.close()
 
     for skill, closes in ((169, 28.), (168, 30.)):
         start()

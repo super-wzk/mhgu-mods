@@ -19,4 +19,4 @@ pub use mhgu_sdk::sync;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod trail;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub mod camera;
+pub mod feedback;

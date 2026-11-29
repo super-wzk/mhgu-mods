@@ -1,15 +1,18 @@
 //! Bank paths and cues specific to Frontier's great sword.
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::sound::Bank;
+use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_gs\\blade"),
     Bank::new(c"sound\\se\\pl\\frontier_gs\\common"),
     Bank::new(c"sound\\se\\pl\\frontier_gs\\iron"),
 ];
+pub(crate) static PAD: PadBank = PadBank::new(c"sound\\se\\pl\\frontier_gs\\feedback");
+
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_gs_sound.fgse");
 
 pub(super) unsafe fn preload() {
+    unsafe { PAD.preload() };
     for bank in &BANKS {
         unsafe { bank.preload() };
     }

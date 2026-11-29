@@ -399,7 +399,7 @@ impl Battle {
                 // FZ 81225D86 selects the shake preset from MSPR[0..=2].
                 12 => {
                     let preset = if value <= 2 { usize::from(value) } else { 0 };
-                    mhfz_sdk::camera::start(actor, program::parameter(preset));
+                    mhfz_sdk::feedback::camera(actor, program::parameter(preset));
                 }
                 4 if value == 1 => magnet::launch(actor),
                 4 if value == 3 && state == 98 => magnet::begin_bind(actor, late),
@@ -413,8 +413,10 @@ impl Battle {
                     }
                 }
                 43 if matches!(state, 105 | 157) => {
-                    if magnet::bind_finisher_target(actor).is_some() {
-                        combat::bind_finisher(actor, bonus, 0.);
+                    if magnet::bind_finisher_target(actor).is_some()
+                        && combat::bind_finisher(actor, bonus, 0.)
+                    {
+                        sound::PAD.play(actor, 2);
                     }
                 }
                 6 => {
@@ -985,7 +987,10 @@ pub extern "C" fn evade_contact(scene: &AttackScene<'_>) {
         false
     });
     if confirmed {
-        unsafe { magnet::flash_evade(actor) };
+        unsafe {
+            magnet::flash_evade(actor);
+            sound::PAD.play(actor, 0);
+        }
     }
 }
 
@@ -1041,6 +1046,9 @@ unsafe extern "C" fn record_guard(actor: u32) {
         unsafe { movement::grant_evade_invulnerability(actor, remaining + GUARD_PROTECTION) };
     }
     let (group, slot) = unsafe { action::current(actor) };
+    if first {
+        unsafe { sound::PAD.play(actor, 0) };
+    }
     match action::custom_id(group, slot) {
         Some(14) if first => unsafe {
             LOCAL.with(|battle| sound::slash_counter(actor, &mut battle.motion_accent));
@@ -1058,7 +1066,6 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             *battle = Battle::default();
             magnet::reset();
             crate::shock::reset(actor);
-            mhfz_sdk::camera::reset();
             crate::bind::reset_camera();
             motion::set_mode(0, program::Mode::Slash);
             return PASS;

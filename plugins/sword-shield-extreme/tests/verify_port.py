@@ -344,7 +344,12 @@ def replay():
     g.put(0x2126A64, mgr)
     g.put(mgr, vt)
     g.put(vt + 48, load)
-    g.stub(load, lambda _, kind, name, flags: shape if kind == 0x1857810 else 0)
+    from weapon_feedback import Feedback, load_pad_bank
+    def resource(_, kind, name, flags):
+        if kind == 0x2125D8C:
+            return load_pad_bank(g, name)
+        return shape if kind == 0x1857810 else 0
+    g.stub(load, resource)
     g.put(a + 12700, shape)
     g.put(a + 5078, 100)
     template = g.alloc(56)
@@ -410,6 +415,24 @@ def replay():
         hits.clear()
         waves.clear()
         return tick(0, 1 << 22)
+
+    feedback = Feedback(g, a)
+    s.action(16, 0x8005)
+    tick(0)
+    tick(0)
+    assert feedback.requests == [(a, 8, 0)] and not feedback.waves
+    deflection = g.get(api_for(g, b"mhgu::BladeDeflectionV1", b"BDF1"))
+    pending = [1]
+    s.stub(deflection, lambda *_: pending.pop() if pending else 0)
+    s.action(16, 0x8000)
+    tick(0)
+    tick(16)
+    tick(16)
+    assert g.half(a + 9482) == 0x8005 and feedback.waves == [(67, .25)]
+    g.cpu.hook_del(g.traps.pop(deflection))
+    feedback.close()
+    s.action(1, 0)
+    g.run(s.controller, 0, 0)
 
     def apply_mind_eye():
         # GU's item effect 0x61 passes oil kind 4 and its duration to 30305C.

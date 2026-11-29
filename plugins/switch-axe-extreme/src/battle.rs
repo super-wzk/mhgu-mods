@@ -55,7 +55,6 @@ const EVADE_STAMINA_COST: f32 = 150.;
 // FZ 8121C8D6 spends param 31 in half the units GU uses for stamina.
 const AXE_SWING_STAMINA_COST: f32 = (2 * program::param(31)) as f32;
 const SPRINT_COMMAND_TABLE: u32 = 2000;
-const FORWARD_ROLL: (u16, u16) = (1, 6);
 const SPRINT_STEER_DELAY: f32 = 52.;
 const SPRINT_TURN_THRESHOLD: u16 = 910;
 
@@ -92,7 +91,15 @@ unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     }
 }
 
-unsafe fn strike(actor: u32, burst: bool, id: u16, frame: f32, late: f32, in_area: bool) {
+unsafe fn strike(
+    actor: u32,
+    state: u8,
+    burst: bool,
+    id: u16,
+    frame: f32,
+    late: f32,
+    in_area: bool,
+) {
     let Some(row) = program::strike(burst, id) else {
         return;
     };
@@ -148,6 +155,12 @@ unsafe fn strike(actor: u32, burst: bool, id: u16, frame: f32, late: f32, in_are
             actor,
             mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
         );
+        if submitted
+            && !program::ignores_deflection(state)
+            && OWNER.load(Relaxed) == actor
+        {
+            action::melee::first_impact(actor, usize::from(burst), axe_impact);
+        }
         if submitted && !burst {
             let kind = u32::from(!sword_pose) | (u32::from(program::counts_for_discharge(id)) << 1);
             if OWNER.load(Relaxed) == actor {
@@ -155,6 +168,15 @@ unsafe fn strike(actor: u32, burst: bool, id: u16, frame: f32, late: f32, in_are
             } else if let Some(index) = peer::index_of(actor) {
                 peer::BLADE_KIND[index].store(kind, Relaxed);
             }
+        }
+    }
+}
+
+// FZ 812132C4 requests presets SAPR[72/73] on the first axe contact.
+unsafe extern "C" fn axe_impact(actor: u32, hitzone: f32) {
+    unsafe {
+        if read::<u32>(actor, motion::SWORD_POSE) == 0 {
+            mhfz_sdk::feedback::camera(actor, program::param(72 + usize::from(hitzone >= 0.45)));
         }
     }
 }
@@ -501,7 +523,15 @@ impl Battle {
                             native!(0x28321c, actor, 0, 16, 0);
                         }
                     }
-                    4 | 5 => strike(actor, kind == 5, value, c.time.frame, late, in_area),
+                    4 | 5 => strike(
+                        actor,
+                        c.state,
+                        kind == 5,
+                        value,
+                        c.time.frame,
+                        late,
+                        in_area,
+                    ),
                     6 => write(actor, 10288, duration),
                     7 => self.poise = true,
                     8 | 10 => write(actor, 11072, duration),
@@ -529,7 +559,7 @@ impl Battle {
                     }
                     18 if !resume_entry => {
                         let preset = program::param(72 + usize::from(value.min(2)));
-                        mhfz_sdk::camera::start(actor, preset);
+                        mhfz_sdk::feedback::camera(actor, preset);
                     }
                     20 => self.alternate_swing = !self.alternate_swing,
                     _ => {}
@@ -1021,6 +1051,9 @@ impl Battle {
                 && let Some(contact) = guard::take(actor)
             {
                 let monster = matches!(contact, guard::Contact::Monster);
+                if monster {
+                    crate::sound::PAD.play(actor, 0);
+                }
                 let id = match (old, monster) {
                     (Some(89), true) => 90,
                     (Some(89), false) => 58,
@@ -1277,7 +1310,8 @@ impl Battle {
 }
 
 unsafe fn is_forward_roll(actor: u32, current: (u16, u16)) -> bool {
-    current == FORWARD_ROLL && unsafe { native!(0x53a058, actor) == 28 }
+    // GU 2CF8A4 plays motion 28 for both the standing and get-up rolls.
+    matches!(current, (1, 6 | 27)) && unsafe { native!(0x53a058, actor) == 28 }
 }
 
 unsafe fn scaled_gain(actor: u32, index: usize) -> u16 {
@@ -1341,7 +1375,6 @@ pub unsafe extern "C" fn dispatch(actor: u32, raw: *const Input) -> u32 {
             *state = None;
             OWNER.store(0, Relaxed);
             HITS.store(0, Relaxed);
-            mhfz_sdk::camera::reset();
             false
         }
     });

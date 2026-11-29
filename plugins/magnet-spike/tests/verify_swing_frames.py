@@ -57,10 +57,13 @@ def socket_frames(fz, hunter, lengths):
     for clip, (length, _) in lengths.items():
         if clip < 1000:
             continue
-        fz.c.mem_write(hunter + 812, struct.pack("<H", clip))
+        fz.c.mem_write(hunter + 812, struct.pack("<H", 413 if clip == 1018 else clip))
+        if clip == 1018:
+            assert fz.call(0x8121e3ea, hunter) == 18
         for drawn in (0, 1):
             fz.c.mem_write(hunter + 18, bytes([drawn]))
-            for blending in (0, 1):
+            # FZ starts common 413 at zero blend on a Magnet Spike.
+            for blending in ((0,) if clip == 1018 else (0, 1)):
                 fz.put(hunter + 516, blending)
                 # The Vita mount sees the clock after the displayed pose was
                 # sampled. Compare full source ticks; the authored key between

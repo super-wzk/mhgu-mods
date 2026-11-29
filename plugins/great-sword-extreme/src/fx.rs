@@ -130,6 +130,7 @@ pub(super) unsafe fn motion_events(
             1449 if previous < 50. && frame >= 50. => {
                 emit(p, 3, Some(0)); // FZ scene node 2 is the pelvis.
                 ground::uppercut_burst(p, 5);
+                crate::sound::PAD.play(p, 2);
             }
             1450 if previous < 70. && frame >= 70. => ground::uppercut_burst(p, 6),
             1476 if sample.blend <= 0. => guard_counter(p, previous, frame),

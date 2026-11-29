@@ -57,7 +57,6 @@ mod entry {
     static RULES: rules::Rules = rules::Rules {
         deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(finish_ground),
-        camera_offset: Some(mhfz_sdk::camera::offset),
         ..rules::Rules::EMPTY
     };
     extern "C" fn finish_ground(slot: u16, phase: u8, motion: u32) -> bool {

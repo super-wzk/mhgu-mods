@@ -488,6 +488,7 @@ impl Battle {
                             bladescale_evade(actor, DrawnEvade::DemonStep);
                         }
                     }
+                    10 if self.peer_slot == 0 => mhfz_sdk::feedback::camera(actor, parameter),
                     11 | 12 => submit_strike(actor, state, parameter, late, kind == 12),
                     13 => {
                         let phase = parameter as u8;
@@ -507,6 +508,9 @@ impl Battle {
                         self.effects.sharpen(actor, !self.polish.active());
                         sound::sharpen(actor);
                         self.polish.activate(2. * f32::from(parameter));
+                        if self.peer_slot == 0 {
+                            sound::PAD.play(actor, 0);
+                        }
                     }
                     18 => self.effects.sharpen_slash(actor, parameter),
                     19 if demon_phase(actor, self.peer_slot) == 3 => fx::evade(actor),
@@ -603,6 +607,7 @@ impl Battle {
                 return true;
             };
             if self.deflected && self.begin(actor, DEFLECTION) {
+                sound::PAD.play(actor, 0);
                 melee::clear_hitstop(actor);
                 return true;
             }

@@ -164,7 +164,12 @@ def replay(weapon, plugin, recoil, recoil_clip):
     g.put(0x2126A64, mgr)
     g.put(mgr, lookup)
     g.put(lookup + 48, loader)
-    g.stub(loader, lambda _, kind, *__: bank if kind in (0x2125210, 0x1857810, 0x1889FDC) else 0)
+    def load(_, kind, name, __):
+        if kind == 0x2125D8C:
+            from weapon_feedback import load_pad_bank
+            return load_pad_bank(g, name)
+        return bank if kind in (0x2125210, 0x1857810, 0x1889FDC) else 0
+    g.stub(loader, load)
     g.put(bank + 80, 1)
     g.put(actor + 3844 + 15 * 4, bank)
     g.stub(0xB49E54, lambda *_: 1)
@@ -225,17 +230,64 @@ def replay(weapon, plugin, recoil, recoil_clip):
         nonlocal allow_transition
         allow_transition = accepted
 
+    from weapon_feedback import Feedback
+    feedback = Feedback(g, actor)
     hands = (12320, 12504) if dual else (12320,)
     for hand in hands:
         for ratio, expected in ((0.2299, recoil), (0.23, 0), (0.7, 0)):
             begin(0)
             assert hand in submitted, submitted
+            feedback.requests.clear()
+            feedback.waves.clear()
             contact(ratio, hand)
             contact(0.1, hands[-1], resolver=0x1748A8)
             assert tick(16) == expected, (plugin, hand, ratio)
+            if dual:
+                expected_shakes = [8] if expected == recoil else []
+            else:
+                expected_shakes = [13 if ratio >= .45 else 8]
+            assert [kind for _, kind, _ in feedback.requests] == expected_shakes
+            assert feedback.waves == ([(67, .25)] if dual and expected == recoil else [])
             if expected == recoil:
                 assert g.half(actor + 1204) == recoil_clip
                 assert tick(18) == recoil
+    if not dual:
+        begin(68)
+        feedback.waves.clear()
+        tick(86)
+        assert not feedback.waves
+        contact(.45)
+        contact(.45)
+        assert feedback.waves == [(67, .375)]
+        for struck in (False, True):
+            begin(29)
+            g.put(actor + 12320 + 176, target if struck else 0)
+            g.cpu.mem_write(actor + 12320 + 180, bytes([int(struck)]))
+            feedback.requests.clear()
+            feedback.waves.clear()
+            tick(41)
+            if struck:
+                assert 12320 in submitted
+                contact(.7)
+            assert not feedback.requests and not feedback.waves
+            tick(42)
+            tick(42)
+            assert feedback.requests == ([] if struck else [(actor, 8, 0)])
+            assert feedback.waves == ([] if struck else [(100, .375)])
+        g.put(actor + 12320 + 176, 0)
+        # GU can also play an HD wave directly in a scene without sVibration.
+        # With a manager present, the next input update stops unmanaged players.
+        g.put(0x2126F74, 0)
+        begin(29)
+        feedback.motors.clear()
+        tick(42)
+        assert feedback.motors == [2392, 2604] and len(feedback.active) == 2
+        g.put(0x2126F74, feedback.vibration)
+        # Advance past the preceding managed strike before testing the empty list.
+        feedback.update_pad(60000)
+        feedback.update_pad()
+        assert not feedback.active
+    feedback.close()
     begin(0)
     contact(0.1, owner=remote)
     assert tick(16) == 0
@@ -313,8 +365,12 @@ def replay(weapon, plugin, recoil, recoil_clip):
         assert submitted
         contact(0.1, submitted[-1])
         assert tick(22) == 21
+        feedback = Feedback(g, actor)
         begin(24)
         tick(28)  # Activate blade polish.
+        tick(28)
+        assert feedback.waves == [(67, .25)]
+        feedback.close()
         begin(0)
         g.cpu.mem_write(actor + 28, struct.pack("<f", 2.))
         for _ in range(125):

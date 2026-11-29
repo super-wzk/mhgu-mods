@@ -122,8 +122,41 @@ fn bank_assets(
     assets.push(asset(path, REQUEST, sr));
     Ok(assets)
 }
+// FZ 825B8108 stores peak in eighths and length in 30 Hz ticks. GU's
+// rVibration type 2 owns an HD wave for its full duration (B6D9F8/C098F0).
+fn pad_bank(namespace: &str) -> Asset {
+    let presets = [(2u32, 10u32), (3, 10), (3, 15)];
+    let mut rows = vec![0; presets.len() * 16];
+    for (slot, (peak, ticks)) in presets.into_iter().enumerate() {
+        let length = (ticks * 200).div_ceil(30);
+        let offset = rows.len();
+        put(&mut rows, slot * 16, (offset << 8) | 2);
+        rows.resize(offset + 24, 0);
+        // Manager time is converted to the resource base rate. 60 kHz gives
+        // integral ticks for each 200 Hz sample and for 30/60/120 Hz updates.
+        put(&mut rows, offset + 20, (length * 300) as usize);
+        for word in [4u32, (200 << 16) | 3, length * 4] {
+            rows.extend(word.to_le_bytes());
+        }
+        let peak = 65535 * peak / 8;
+        let decrement = peak / (2 * ticks);
+        for i in 0..length {
+            let level = peak - decrement * (i * 60 / 200);
+            let amp = ((level * 255 + 32767) / 65535) as u8;
+            rows.extend([amp, 0x8a, amp, 0xaa]);
+        }
+    }
+    let mut file = b"VIB\0".to_vec();
+    file.extend(538313479u32.to_le_bytes());
+    file.extend((rows.len() as u32).to_le_bytes());
+    file.extend(60000u16.to_le_bytes());
+    file.extend((presets.len() as u16).to_le_bytes());
+    file.extend(rows);
+    asset(format!(r"sound\se\pl\{namespace}\feedback"), 0x358012e8, file)
+}
+
 pub fn great_sword(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
-    let mut assets = Vec::new();
+    let mut assets = vec![pad_bank("frontier_gs")];
     let (timeline, [_, common, _]) = gs::timeline(dat, 0)?;
     for (name, bank) in [
         ("blade", Bank::player(&dat.join("sound/we00.snd"), 0..35)?),
@@ -173,7 +206,7 @@ pub fn magnet_spike(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
     let effects = Bank::player_bytes(file, model.iter().copied().filter(|&cue| cue < 32))?;
     let voice = |name: &str| Bank::model_voice(&dat.join("sound").join(name), file,
         model.iter().copied().filter(|&cue| cue >= 32));
-    let mut assets = Vec::new();
+    let mut assets = vec![pad_bank("frontier_ms")];
     for (name, bank) in [
         ("blade", Bank::player(&dat.join("sound/we13.snd"), blade)?),
         ("common", Bank::player(&dat.join("sound/common01.snd"), common)?),
@@ -234,7 +267,7 @@ fn hunter_banks(
             }
         }
     }
-    let mut assets = Vec::new();
+    let mut assets = vec![pad_bank(namespace)];
     for (name, bank) in [
         (
             "blade",
