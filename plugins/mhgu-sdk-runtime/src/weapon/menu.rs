@@ -661,19 +661,37 @@ unsafe fn status_weapon_details(
     player: u32,
     other_player: u32,
 ) -> u32 {
-    let out = original!(
-        panel,
-        record,
-        compared,
-        equipment,
-        other,
-        flags,
-        player,
-        other_player
-    );
+    let weapon = unsafe { records::for_record(record) };
+    let out = if let Some(weapon) = weapon {
+        unsafe {
+            records::with_neutral_record(record, weapon, |ptr| {
+                original!(
+                    panel,
+                    ptr,
+                    compared,
+                    equipment,
+                    other,
+                    flags,
+                    player,
+                    other_player
+                )
+            })
+        }
+    } else {
+        original!(
+            panel,
+            record,
+            compared,
+            equipment,
+            other,
+            flags,
+            player,
+            other_player
+        )
+    };
     unsafe {
         let page = read::<u32>(panel, 248);
-        if let Some(weapon) = records::for_record(record) && matches!(page, 0..=2 | 5) {
+        if let Some(weapon) = weapon && matches!(page, 0..=2 | 5) {
             let compare = flags & 0x4000 != 0 && other != 0;
             details_with_stats(
                 panel,
@@ -727,6 +745,7 @@ unsafe fn load_set_preview(ui: u32, slot: u32) -> u32 {
             let pane = gu!(0x65cbe8, ui, 22);
             if pane != 0 {
                 let equipment = ui + 3052;
+                records::remember(equipment, sets::equipment_display(slot));
                 SET_PREVIEW.with(|preview| *preview = Some((pane, slot, equipment)));
             }
         }

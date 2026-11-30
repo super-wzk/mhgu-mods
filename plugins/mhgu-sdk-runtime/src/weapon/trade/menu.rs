@@ -193,6 +193,12 @@ impl Catalogue {
     }
 }
 
+fn play_cursor_sound(direction: u32) {
+    // Matches GU cursor table dword_162D0C0: mode 1 (PREV/NEXT) -> (0, 4), mode 3 (UP/DOWN) -> (0, 7).
+    let sound = if matches!(direction, PREV | NEXT) { 4 } else { 7 };
+    unsafe { gu!(0x54f260, 0, sound) };
+}
+
 unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Option<u32> {
     unsafe {
         let mut menu = MENU
@@ -271,6 +277,7 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
             DOWN if focus + 1 >= total => (focus + 1).min(count - 1),
             _ => return menu.map(|current| keep_category(current, 0)),
         };
+        let moved = next != focus;
         if next < total {
             if selected_type.is_none() {
                 return None;
@@ -294,7 +301,9 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
                 put(pad + 27700, repeat);
                 result
             } else {
-                gu!(0x54f260, 0, 0);
+                if moved {
+                    play_cursor_sound(direction);
+                }
                 0
             };
             gu!(0x557d90, cursor, next as u32);
@@ -318,7 +327,9 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
         if current.entries.is_empty() {
             return None;
         }
-        gu!(0x54f260, 0, 0);
+        if moved {
+            play_cursor_sound(direction);
+        }
         Some(keep_category(current, 0))
     }
 }

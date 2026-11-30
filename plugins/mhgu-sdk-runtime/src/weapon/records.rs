@@ -163,6 +163,22 @@ pub(super) fn with_record<T>(record: u32, weapon: DisplayEquipment, f: impl FnOn
     result
 }
 
+/// Run `f` against a transient Great Sword-shaped copy of `record` so native
+/// callers never observe a carrier weapon's category, row ID or special pages.
+pub(super) unsafe fn with_neutral_record<T>(
+    record: u32,
+    weapon: DisplayEquipment,
+    f: impl FnOnce(u32) -> T,
+) -> T {
+    let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
+    copy[1] = (copy[1] & !31) | 7 | (0xffff << 16);
+    let ptr = copy.as_mut_ptr() as u32;
+    unsafe {
+        ((ptr + 10) as *mut [u16; 3]).write_unaligned(weapon.jewels);
+    }
+    with_record(ptr, weapon, || f(ptr))
+}
+
 pub(super) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
     unsafe { super::menu::grid::projected(record).or_else(|| display(record.checked_sub(24)?)) }
 }

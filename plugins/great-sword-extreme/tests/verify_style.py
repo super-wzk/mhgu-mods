@@ -328,7 +328,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             BLOCK,
             SETTLE_GUARD,
             SHARPNESS,
-            0x27C7EC, 0xDEE34, 0x4D0788, 0x2AC990, 0x2DF9D0,
+            0x27C7EC, 0xDD4C4, 0xDEE34, 0x4D0788, 0x2AC990, 0x2DF9D0,
             GUARD_REACTION,
             DRAW_MODEL,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.

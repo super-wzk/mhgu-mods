@@ -4,17 +4,11 @@ use super::{gu, inventory, profile, read};
 use crate::weapon::records;
 
 // DDD48 writes the points through record+40. It skips jewels on an empty
-// native row, so give the temporary input a weapon category as well.
+// native row, so give the temporary input a neutral weapon category as well.
 #[forge::hook(offset = 0xddd48)]
 unsafe fn skill_points(record: u32) -> u32 {
     if let Some(w) = unsafe { records::for_record(record) } {
-        let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
-        copy[1] = (copy[1] & !31) | 7;
-        let ptr = copy.as_mut_ptr() as u32;
-        unsafe {
-            ((ptr + 10) as *mut [u16; 3]).write_unaligned(w.jewels);
-        }
-        return records::with_record(ptr, w, || original!(ptr));
+        return unsafe { records::with_neutral_record(record, w, |ptr| original!(ptr)) };
     }
     original!(record)
 }
@@ -69,6 +63,14 @@ unsafe fn magnitude(r: u32, hand: usize) -> i32 {
                 .into()
         },
     )
+}
+
+#[forge::hook(offset = 0xdd4c4)]
+unsafe fn has_effect(record: u32, effect: u32) -> u32 {
+    if unsafe { records::for_record(record) }.is_some() {
+        return 0;
+    }
+    original!(record, effect)
 }
 
 #[forge::hook(offset = 0xde16c)]
@@ -229,6 +231,7 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, skill_applicable);
     forge::install_hook!(base, sheathe_sharpness);
     forge::install_hook!(base, bladescale);
+    forge::install_hook!(base, has_effect);
     forge::install_hook!(base, special);
     forge::install_hook!(base, frenzy_affinity);
     forge::install_hook!(base, ranged_weapon);

@@ -370,6 +370,14 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
             return u32::from(ranged(entry.style.weapon));
         }
     }
+    if let Some((_, entry)) = inventory::selected()
+        && let Some(kind) = entry.kind
+    {
+        let current = unsafe { inventory::current_equipment() };
+        if current != 0 && unsafe { gu!(0xe100c, current + 4, 0) } == slot {
+            return u32::from(kind.ranged);
+        }
+    }
     original!(save, slot)
 }
 
