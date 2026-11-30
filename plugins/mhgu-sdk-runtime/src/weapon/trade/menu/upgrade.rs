@@ -95,6 +95,9 @@ unsafe fn box_details(
     let item = grid::smith_instance(page * 100 + slot);
     let enabled = item.and_then(upgrade_offer).is_some();
     unsafe {
+        // Retail 70A5FC rebuilds the branch rows read by cUIOShopSmithStreng.
+        // An SDK upgrade only advances its own level and has no branch rows.
+        core::ptr::write_bytes((owner + 11952) as *mut u8, 0, 10 * 24);
         put(owner + 11808, if enabled { 0u32 } else { 0x400 });
         if init != 0 {
             gu!(0x54edec, owner + 8072, 2, 2, 0);

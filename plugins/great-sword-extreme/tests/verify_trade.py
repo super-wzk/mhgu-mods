@@ -287,8 +287,16 @@ def verify():
     smith.press(B)
     smith.render_category()
     g.run(0x557D90, smith.cursor, 3)
+    # GU's upgrade summary shares its branch buffer across the retail and
+    # extension views. Seed all rows as if a retail weapon had been selected.
+    branch_rows = smith.owner + 11952
+    for index in range(10):
+        g.cpu.mem_write(branch_rows + 24 * index + 6, struct.pack("<H", 2))
     smith.press(A)
+    assert all(g.half(branch_rows + 24 * index + 6) == 0 for index in range(10))
     smith.press(A)
+    assert g.half(smith.owner + 10472) == 100
+    assert g.cpu.mem_read(smith.owner + 10474, 1) == b"\1"
     smith.press(A)
     smith.press(A)
     smith.press()
