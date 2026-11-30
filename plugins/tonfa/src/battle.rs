@@ -43,6 +43,7 @@ struct Battle {
     recovery: crate::recovery::Recovery,
     airborne: bool,
     flick: mhfz_sdk::sprint::Flick,
+    resume: mhfz_sdk::sprint::Resume,
 }
 static LOCAL: Shared<Option<Battle>> = Shared::new(None);
 static PEERS: PeerStates<Battle> = PeerStates::new();
@@ -492,7 +493,8 @@ impl Battle {
             153 => Some(program::HOP + direction([0, 1, 2, 3])),
             158 => Some(program::SPRINT),
             154 => Some(
-                if unsafe { movement::command_stick_yaw(actor) }
+                if pressed_yaw
+                    .unwrap_or_else(|| unsafe { movement::command_stick_yaw(actor) })
                     .is_some_and(|a| (16385..49152).contains(&a))
                 {
                     12
@@ -594,6 +596,9 @@ impl Battle {
             unsafe { action::start_weapon_state(actor) }
         }
         let mut cursor = program::cursor(id);
+        if local && id == program::SPRINT {
+            unsafe { movement::bind_drawn_ground(actor) };
+        }
         if !unsafe { self.play(actor, &mut cursor) } {
             if local {
                 unsafe { self.abort_motion(actor) }
@@ -927,8 +932,10 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             dance.then(|| crate::dragon::dance_hits(actor)),
         );
         let dash = b.flick.update(input, elapsed);
+        let resumed = unsafe { b.resume.after_terrain(actor, current,
+            b.cursor.as_ref().is_some_and(|cursor| cursor.state == program::SPRINT), input.stick_strength) };
         let stroke = crate::controls::take(actor);
-        let keys = commands(actor, input.command(8), dash, stroke);
+        let keys = commands(actor, input.command(8), dash || resumed, stroke);
         if let Some(id) = state {
             if matches!(id, program::SPRINT | program::BRAKE) {
                 if unsafe { action::activate_hunter_art(actor) } {
@@ -939,6 +946,9 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 // 817E71CA reads the brake's own command frame (w11 +0x0a).
                 let open = sample.blend <= 0. && sample.frame >= if sprint { 30. } else { 42. };
                 if sprint {
+                    if unsafe { movement::step_off_ledge(actor, 0) } {
+                        return 0;
+                    }
                     let direction = unsafe { movement::steer(actor) };
                     if open {
                         unsafe { movement::drain_running_stamina(actor) };
@@ -1024,7 +1034,8 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         {
             return 0;
         }
-        if !crate::controls::guard_stance(current)
+        let guarding = crate::controls::guard_stance(current);
+        if !guarding
             && !movement::ground_idle(current)
             && (drawn || !movement::sheathed_movement(current))
         {
@@ -1032,6 +1043,14 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         }
         if unsafe { action::activate_hunter_art(actor) } {
             return 0;
+        }
+        // Vita 81808C2A routes guard to 81ECE9FC. Its jump uses 81ECD1BE
+        // selector 154, before any of the switch-form or sprint commands.
+        if drawn && guarding && keys & (1 << 1) != 0 {
+            let yaw = stroke.map(|stroke| stroke.evade_yaw);
+            if unsafe { b.enter_with_evade_direction(actor, 154, yaw) } {
+                return 0;
+            }
         }
         let next = if !drawn {
             let moving = current.0 == 2 || input.stick_strength >= mhfz_sdk::sprint::STICK_DEADZONE;
@@ -1071,7 +1090,9 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             ]
             .into_iter()
             .find_map(|(key, id)| {
-                (keys & (1 << key) != 0 && (!matches!(key, 18 | 19) || crate::gauge::ready()))
+                (keys & (1 << key) != 0
+                    && !(guarding && key == 1)
+                    && (!matches!(key, 18 | 19) || crate::gauge::ready()))
                     .then_some(id)
             })
         };

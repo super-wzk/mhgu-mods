@@ -46,6 +46,19 @@ impl Tile<'_> {
         }
     }
 
+    // 81ED4194 switches blend mode for the EX sweep. On GU's alpha-blended
+    // sprite, store the grayscale light as opacity so black leaves the bar visible.
+    fn ex_sweep(&mut self, x: i32, u: usize) {
+        for y in 0..12 {
+            for dx in 0..27 {
+                let at = 4 * ((223 + y) * self.source.width as usize + u + dx);
+                let [r, g, b, alpha] = self.source.rgba[at..at + 4].try_into().unwrap();
+                let light = u16::from(r.max(g).max(b)) * u16::from(alpha);
+                self.pixel(x + dx as i32, y as i32, [255, 255, 255, ((light + 127) / 255) as u8]);
+            }
+        }
+    }
+
     fn base(&mut self, long: bool, timer: usize) {
         self.quad(
             105,
@@ -302,7 +315,7 @@ pub(super) fn texture(dat: &Path, color: [u8; 4]) -> Result<Vec<u8>> {
                 let (phase, cells) = ((frame - 254) / 5, (frame - 254) % 5 + 1);
                 let u = (222 * (15 - phase) + 165 * phase) / 15;
                 for n in 0..cells {
-                    tile.quad((28 * n) as i32, 0, u, 223, 27, 12);
+                    tile.ex_sweep((28 * n) as i32, u);
                 }
             }
             334..=337 => tile.quad(0, 0, 154 + 16 * (frame - 334), 235, 15, 15),

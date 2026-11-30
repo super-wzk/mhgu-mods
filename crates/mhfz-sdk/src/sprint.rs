@@ -157,7 +157,7 @@ mod tests {
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod native {
-    use mhgu_sdk::weapon::style::{action, movement::CLIMBS};
+    use mhgu_sdk::weapon::style::{action, movement::{self, CLIMBS}};
 
     pub fn can_brake(frame: f32, cycles: u16) -> bool {
         frame >= 30. || cycles != 0
@@ -171,6 +171,22 @@ mod native {
     pub struct Resume(bool);
 
     impl Resume {
+        pub const EMPTY: Self = Self(false);
+
+        /// Recover the held run input when GU finishes a climb or landing.
+        /// # Safety
+        /// Call for the local hunter before clearing the previous action cursor.
+        pub unsafe fn after_terrain(
+            &mut self, actor: u32, current: (u16, u16), was_running: bool, stick: i16,
+        ) -> bool {
+            if action::custom(current.0, current.1) {
+                self.set(false);
+                return false;
+            }
+            let ground = movement::ground_idle(current);
+            unsafe { self.on_native(actor, current, ground, action::weapon_drawn(actor), was_running) };
+            ground && self.pending() && self.ready(stick >= super::STICK_DEADZONE, unsafe { movement::has_stamina(actor) })
+        }
         pub fn set(&mut self, pending: bool) {
             self.0 = pending;
         }

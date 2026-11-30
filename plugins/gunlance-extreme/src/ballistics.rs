@@ -33,6 +33,7 @@ pub enum Kind {
     IgnitedBurst,
     Wyvern,
     Overload,
+    Vent,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +53,7 @@ struct Profile {
     attribute: Element,
     stagger: u8,
     duration: f32,
+    repeat: u8,
 }
 
 struct ShotContact {
@@ -63,6 +65,8 @@ struct ShotContact {
     expands: bool,
     age: f32,
     duration: f32,
+    repeat: u8,
+    next_hit: f32,
     contact: ContactPool,
 }
 
@@ -72,6 +76,19 @@ fn word(data: &[u8], at: usize) -> u16 {
 
 fn number(data: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+pub(super) unsafe fn weapon_element(actor: u32) -> Element {
+    unsafe {
+        match native!(0x27c708, actor, 17) {
+            1 => Element::FIRE,
+            2 => Element::WATER,
+            3 => Element::THUNDER,
+            4 => Element::DRAGON,
+            5 => Element::ICE,
+            _ => Element::NONE,
+        }
+    }
 }
 
 fn profile(
@@ -88,6 +105,7 @@ fn profile(
     let row = &PARAMETERS[16 * model..][..16];
     let attack_scale = number(PARAMETERS, ATTACK_SCALE + family * 4);
     let (attack_row, mut raw, mut elemental, attribute, mut stagger) = match shot.kind {
+        Kind::Vent => (6, 0, 0, Element::NONE, 0),
         Kind::Wyvern | Kind::Overload => {
             let gain = attack * attack_scale * number(PARAMETERS, ATTACK_SCALE + 12);
             let row_id = if shot.kind == Kind::Overload {
@@ -201,6 +219,7 @@ fn profile(
         attribute,
         stagger,
         duration,
+        repeat: GEOMETRY[at + 31],
     }
 }
 
@@ -235,13 +254,12 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
         let Some(shape) = SHAPE.load() else {
             return;
         };
-        let Some(matrix) = particle::joint_matrix(actor, 8) else {
-            return;
-        };
-        let pose = read(matrix, 0);
+        let pose = crate::fx::shell_pose(actor);
         let level = native!(0x27c708, actor, 28).clamp(1, 9) as usize;
         let index = (level - 1) * 3 + family;
-        let attack = f32::from(read::<u16>(actor, 11120));
+        // GU DEE34 caches DB7E0's weapon-level attack before applying hunter skills.
+        let equipment: u32 = read(actor, 5060);
+        let attack = (native!(0xe0b54, equipment + 4, 0) as i32).max(0) as f32;
         let grade = hunter::sharpness_grade(actor);
         // GU exposes two tiers. Map its upper tier to Frontier's upper tier.
         let artillery = if shell::artillery_expert(actor) {
@@ -249,19 +267,12 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
         } else {
             u32::from(hunter::has_skill(actor, 176))
         };
-        let attribute = match native!(0x27c708, actor, 17) {
-            1 => Element::FIRE,
-            2 => Element::WATER,
-            3 => Element::THUNDER,
-            4 => Element::DRAGON,
-            5 => Element::ICE,
-            _ => Element::NONE,
-        };
         let element = (
-            attribute,
+            weapon_element(actor),
             (native!(0x27c708, actor, 2) as i32).max(0) as u16,
         );
         let directions: &[u8] = match shot.angle {
+            3 => &[3],
             2 => &[2, 3],
             1 => &[1],
             _ => &[0],
@@ -288,6 +299,8 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
                             expands: false,
                             age: 0.,
                             duration: 0.,
+                            repeat: 0,
+                            next_hit: 0.,
                             contact: ContactPool::new(1),
                         });
                         contacts.len() - 1
@@ -301,6 +314,8 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
                 hit.expands = p.shape <= 4 && (shot.kind as u8) <= Kind::IgnitedBurst as u8;
                 hit.age = 0.;
                 hit.duration = p.duration;
+                hit.repeat = p.repeat;
+                hit.next_hit = 0.;
                 hit.contact.iter().next().unwrap().prepare_fixed_damage(
                     actor,
                     FixedDamage {
@@ -353,6 +368,22 @@ unsafe extern "C" fn pass(manager: u32) {
                 hit.shape += 4;
                 hit.expands = false;
             }
+            // Vita 816FB754 consumes one repeat only after contact. The high
+            // nibble delays the new serial in 30 Hz ticks, the low nibble counts repeats.
+            if hit.repeat != 0 && contact.struck_monster() {
+                if hit.repeat & 15 == 0 {
+                    contact.disable();
+                    hit.owner = 0;
+                    continue;
+                }
+                if hit.age < hit.next_hit {
+                    hit.age += frames;
+                    continue;
+                }
+                unsafe { contact.renew_hit_serial(manager) };
+                hit.repeat -= 1;
+            }
+            hit.next_hit = hit.age + 2. * f32::from(hit.repeat >> 4);
             unsafe { contact.enqueue(manager) };
             hit.age += frames;
         }

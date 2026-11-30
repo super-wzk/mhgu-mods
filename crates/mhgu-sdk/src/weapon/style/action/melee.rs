@@ -67,6 +67,7 @@ impl Strike {
     }
 
     /// Submit a sphere with this style's registered target selection rule.
+    /// A repeated peer packet for the active action preserves this contact's hit ID and lifetime.
     pub fn submit_targeted(&self, actor: u32, shape: &HitShape) -> bool {
         self.submit_contact(actor, shape, true)
     }

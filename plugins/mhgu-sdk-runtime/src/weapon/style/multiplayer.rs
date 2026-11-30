@@ -1,5 +1,5 @@
 //! GU action packets and dispatch for remote weapon styles.
-use super::{Entry, Subscribers, entries, local_entry, local_hunter, registered_entry};
+use super::{Entry, Subscribers, attack::PeerContacts, entries, local_entry, local_hunter, registered_entry};
 use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
@@ -179,13 +179,22 @@ unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
 
 #[forge::hook(offset = 0x1ff308)]
 unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
+    let mut repeat = None;
     if packet != 0
         && actor != 0
         && let Some(index) = unsafe { remote::Roster::current() }.and_then(|r| r.peer_index(actor))
     {
+        let requested = unsafe { packet_action(packet) };
+        if action::custom(requested.0, requested.1)
+            && unsafe { action::current(actor) } == requested
+        {
+            repeat = Some((requested, unsafe {
+                PeerContacts::active(actor, index, requested.1)
+            }));
+        }
         let flags = unsafe { *((packet + 16) as *const u32) };
         let hint = if flags & SHEATHE_PRESENT != 0
-            && unsafe { packet_action(packet) } == Sheathe::ACTION
+            && requested == Sheathe::ACTION
         {
             unsafe { peer_entry(actor) }
                 .filter(|entry| entry.multiplayer.sheathe().is_some())
@@ -204,6 +213,11 @@ unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
     unsafe {
         if packet == 0 || actor == 0 {
             return result;
+        }
+        if let Some((requested, contacts)) = repeat
+            && action::current(actor) == requested
+        {
+            contacts.restore(actor);
         }
         if let Some((shift, codec)) = peer_binding(actor, |entry| {
             Some((action_state_shift(entry), entry.multiplayer.action_state()?))
@@ -226,6 +240,16 @@ unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
 // of the receiver's equipment-box selection. Private IDs are per weapon.
 pub(super) unsafe fn peer_entry(actor: u32) -> Option<&'static Entry> {
     unsafe { peer_playback(actor) }.map(|(entry, _)| entry)
+}
+
+pub(super) unsafe fn advertised_entry(actor: u32) -> Option<&'static Entry> {
+    unsafe {
+        let index = remote::Roster::current()?.peer_index(actor)?;
+        if !hunter::is_quest(actor) {
+            return None;
+        }
+        super::profile::peer_style(index, super::inventory::actor_equipment(actor)).flatten()
+    }
 }
 
 unsafe fn peer_playback(actor: u32) -> Option<(&'static Entry, &'static remote::Playback)> {

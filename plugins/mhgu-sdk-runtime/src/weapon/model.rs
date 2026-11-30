@@ -14,6 +14,15 @@ pub(super) fn preview(equipment: u16) {
     PREVIEW.store(equipment, Ordering::Relaxed);
 }
 
+pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16) -> bool {
+    if PREVIEW.swap(equipment, Ordering::Relaxed) == equipment {
+        return false;
+    }
+    // 4AD8CC skips building the preview hunter's equipment while +44 is 2.
+    unsafe { set(viewer, 44, 0u32) };
+    true
+}
+
 unsafe fn read(addr: u32) -> u32 {
     unsafe { (addr as *const u32).read_unaligned() }
 }
@@ -76,11 +85,13 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
     unsafe {
         let actor = read(part + 48);
         let manager = read(forge::mem::text_addr() + 0x1885b58);
-        if actor == 0
-            || manager == 0
-            || read(actor + 5060) != manager + 13884
-            || !mhgu_sdk::service::on_game_thread()
-        {
+        if actor == 0 || manager == 0 {
+            return original!(part);
+        }
+        let source = read(actor + 5060);
+        let trade = PREVIEW.load(Ordering::Relaxed) != 0
+            && (source == manager + 12508 || actor == read(manager + 44));
+        if (!trade && source != manager + 13884) || !mhgu_sdk::service::on_game_thread() {
             return original!(part);
         }
         let index = if read(actor + 9120) == part {
@@ -90,13 +101,19 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
         } else {
             return original!(part);
         };
-        let Some(model) = equipment(manager, actor).and_then(|w| w.part_model(index)) else {
+        let Some(weapon) = equipment(manager, actor) else {
+            return original!(part);
+        };
+        let Some(model) = weapon.part_model(index) else {
             return original!(part);
         };
         // 289670 binds once. The archive and its rModel can finish loading
-        // on different frames; retry on the live primary part until it owns the mesh.
+        // on different frames. The primary bind also creates a secondary
+        // part whose resource became available after the initial bind.
         if let Some(ready) = mesh(model)
-            && read(part + 240) != ready
+            && (read(part + 240) != ready
+                || index == 0 && read(actor + 9124) == 0
+                    && weapon.part_model(1).and_then(mesh).is_some())
         {
             let args = [
                 index as u32,

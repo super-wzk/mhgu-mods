@@ -294,6 +294,7 @@ fn convert_assets(
             playback.sword_flash(0)?;
             playback.gunlance_blade()?;
             playback.gunlance_shell_feedback()?;
+            playback.wyvern_blast(&load_bank(4004)?)?;
             Some(9)
         }
         WeaponEffect::SwordShield => {

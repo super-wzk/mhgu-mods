@@ -228,11 +228,24 @@ impl Monster<'_> {
         }
     }
 
-    /// Queue ordinary damage on an active GU stagger part. GU 97DDC settles
-    /// accumulated damage and evaluates its native break and recoil reactions.
+    /// Queue damage on a GU stagger part without marking a new hit.
     pub fn queue_part_damage(&self, part: u8, amount: u16) {
+        self.queue_damage(part, amount, false);
+    }
+
+    /// Queue a hit on a GU stagger part. GU 97DDC evaluates the resulting
+    /// part threshold and chooses the reaction using the monster's native rules.
+    pub fn queue_part_hit(&self, part: u8, amount: u16) {
+        self.queue_damage(part, amount, true);
+    }
+
+    fn queue_damage(&self, part: u8, amount: u16, hit: bool) {
         if amount == 0 || part >= 8 || !self.locally_owned() {
             return;
+        }
+        if hit {
+            // 176AD0 marks the hit separately from its 9D6F8 damage submission.
+            self.status.set(Field::at(1092), 1u8);
         }
         unsafe {
             let queue: unsafe extern "C" fn(u32, u32, u32, u32) -> i32 =

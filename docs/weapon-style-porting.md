@@ -14,7 +14,7 @@
 | [极之型斩斧F](../plugins/switch-axe-extreme/README.md) | 12，`motion/w12.mot` | 8 | 13 |
 | [极之型单手剑](../plugins/sword-shield-extreme/README.md) | 4，`motion/w04.mot` | 1 | 14 |
 | [极之型铳枪](../plugins/gunlance-extreme/README.md) | 9，`motion/w09.mot` | 9 | 15 |
-| [试制磁斩锤](../plugins/magnet-spike/README.md) | 13，`motion/w13.mot` 和 `motion/w13w.mot` | SDK 类型 16 | 16 |
+| [试作型磁斩锤－α](../plugins/magnet-spike/README.md) | 13，`motion/w13.mot` 和 `motion/w13w.mot` | SDK 类型 16 | 16 |
 
 每招先记录输入及优先级、前置状态、源状态、片段组和槽、起始帧、混合及循环、出判定与音效帧、派生窗口、结束动作。命中、格挡、落地或该层播放到末帧才允许的转移，应注明触发条件。由原生函数补充的分支也要登记，动作表的记录数只说明有多少状态槽。
 
@@ -42,7 +42,7 @@
 - 风格动作 ID 为 0–255，编码为 GU 武器组 `16` 的 `0x8000..0x80ff` 槽。与 GU 切招交接用 `action::enter`、`action::transition_to` 等现有接口。启动新招式时可用 `accept_custom_start` 接受 GU 已排定且尚未启动的目标动作。等 GU 接受目标后再更新朝向、建立游标、播放动作并安装命中和派生窗口。
 - 从 `Input::command`、`Input::weapon_command` 与原生 `ActionRequest` 取用 GU 已解析的输入。逐项核对按下、持续、松开和组合键优先级。附加肩键读取 `Input::auxiliary_pressed`，由 GU 原生键位查询处理默认 ZR 和交换布局。收刀冲刺的原生过滤可能只保留冲刺键，注册器从 GU 的过滤前按键中恢复附加肩键。`request` 返回已注册的动作 ID 可接手请求。普通武器切招中 `NATIVE_ACTION` 放行原生槽，`PASS` 拒绝本次请求。拔刀路由中的 `PASS` 保留 GU 选中的路由。见[请求解析](../plugins/mhgu-sdk-runtime/src/weapon/style/mod.rs)和[武器路由](../plugins/mhgu-sdk-runtime/src/weapon/style/routes.rs)。
 - 固定的输入窗口优先用 `Style::commands` 绑定到 GU 命令表，分别声明接收起点、可执行帧和停止接收帧。GU 正等待 `X+A` 时，`WeaponAfterCombo` 可暂缓单键，`AttackChord` 可接收 GU 的肩键加 `X+A` 组合。发现原版命令抢占时，查清表号及冲突的目标槽，只调整冲突行并保留需透传的地形或狩技行。动态派生由风格选定后交给 GU，一个输入由对应的命令表或风格分支消费一次。见[命令表接口](../crates/mhgu-sdk/src/weapon/style/action/command.rs)。
-- 扩展武器在本地角色装备记录上生效时，GU `282DA8` 派发其注册风格，`2E9B7C` 的绑定钩子过滤回退武器的专属行，`2AB670` 的切招钩子只放行已注册的私有动作及 GU 公共动作和狩技。用 [扩展武器控制回放](../plugins/great-sword-extreme/tests/verify_menu.py) 核对输入派发、命令表和斗技场固定配装。
+- 扩展武器在本地角色装备记录上生效时，GU `282DA8` 派发其注册风格。注册器共用 `2E9B7C` 命令表和 `2AB670` 切招的动作归属判断，覆盖 `2CBFCC` 中由 GU 武器虚表处理的跳步、滑步和风格专属动作。扩展武器需要 GU 的举盾动作时登记 `guard::bind_stance`。用[扩展武器控制回放](../plugins/great-sword-extreme/tests/verify_menu.py)核对输入派发、命令表和固定配装，用[联机动作回放](../plugins/magnet-spike/tests/verify_peer.py)核对带扩展装备标签的队友。
 - 转向通过 GU 的方向判定和 `movement::set_facing`、`movement::turn` 更新当前与目标朝向。前后左右派生用 `command_stick_yaw` 读取 GU 的「指定方向类型」和摇杆死区。攻击执行帧的转向用 `attack_turn_yaw`，类型 1 跟随实时相机，类型 2 以猎人自身为基准。持刀冲刺等世界移动继续用 `live_relative_stick_yaw`。若派生有输入缓冲，按该招的源规则保存方向或到执行帧再取方向。见[移动接口](../crates/mhgu-sdk/src/weapon/style/movement.rs)。
 - 按键方向负责选招时，可通过 `DeferredAttack` 保留 GU 确认 X 或 A 前的采样。风格自己延后确认的输入可把方向存入同一个按键缓冲。回放应分别覆盖持续推杆、按下后先回中、从回中起手，以及追加另一键成立组合。见[输入接口](../crates/mhgu-sdk/src/weapon/style/input.rs)。
 - 公共移动、收刀、落地、受击、骑乘和狩技继续走 GU。`art_slots` 配置装备页槽位数，允许出招的窗口提交 `Transition::HUNTER_ART`。武器专属狩技要从本武器原版派发表确认起手、后续动作、槽更新和收尾。通过 `guard::Policy` 交付防御结果，使用 `guard::take` 取得已发生的格挡。风格通过 `StyleRulesV2` 声明格挡半角及其他可选规则。注册器处理 GU 来袭角、防御强化与伤害结算，具体防御窗口、接招和资源收益由风格决定。见[防御接入](../plugins/mhgu-sdk-runtime/src/weapon/style/guard.rs)。
@@ -76,6 +76,10 @@
 | 音效与绘制 | 回放至少一招在空挥、命中及中断时的实际音效和发射事件。按 FZ 源层核对挂点、颜色、Alpha、材质、混合和深度淡化，在 GU 绘制提交中确认参数已生效。检查干地与水面分支以及持续效果的清理。 |
 | 切换与联机 | 覆盖切风格、换武器、换区和任务与集会所交接。回放发送、接收和远端角色换槽，核对动作、伤害归属及持续效果清理。 |
 
+连续派生还需覆盖最后一次合法输入、再多按一次，以及收招后重新按键。回放按 GU 的顺序执行按键映射、原生命令表、风格控制器。检查公共组中经武器虚表派发的动作，记录请求的组号和槽号。双刀和铳枪的实例见[输入排查](weapon-style-troubleshooting.md#注册输入和状态)。
+
 组合键回放从完整前置连段进入，保留 GU 的原生命令表。至少比较同次采样、各键错开一次采样、先按住一键再补按、两种松键顺序，以及松开后重新按下。分别在派生窗口开启前、接收与执行之间、关闭前检查动作槽。确认合法的单键或双键派生也能独立完成。有肩键时覆盖两种布局。
+
+公共回避要比较实际坐标与朝向，同一片段可由多个公共动作叠加不同位移。按源声音表逐行追踪到成品，包含地形、防具、语音、概率静默及从非零帧起播的续段。动作事件里不同的保护计时应分别验证对应的受击判定和到期边界。[铳枪验收实例](../plugins/gunlance-extreme/tests/verify_port.py)
 
 打包后运行 `python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py`。它从 `plugins/*-extreme/Cargo.toml` 发现新武器，缺少验收用例时会报出插件名。共用回放检查风格注册顺序、手册、预读和首次动作库绑定、PEL 到 TEX 的资源引用，以及各模型路径实际经过的共用绘制入口。武器特有的输入和招式走各自的回放。已知故障和可复用用例见[常见故障与排查](weapon-style-troubleshooting.md)。交付前按[文档同步流程](development.md#文档同步)更新对应说明。

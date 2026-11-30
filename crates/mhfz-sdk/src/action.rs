@@ -168,6 +168,11 @@ impl Cursor {
         self.branch_with_press_time(commands, eligible, |_| None)
     }
 
+    /// Take ownership of the selected branch after its execution window opens.
+    pub fn consume_branch(&mut self) {
+        self.pending = None;
+    }
+
     /// Whether an unresolved input can still belong to this action.
     pub fn press_window(&self, commands: u32, time: Time, eligible: impl Fn(u16) -> bool) -> bool {
         self.branches.chunks_exact(40).any(|row| {

@@ -7,7 +7,7 @@ use crate::{
 };
 use mhfz_sdk::{action::Cursor, effects::MotionClock};
 use mhgu_sdk::{
-    combat::collision::hurt::HurtScene,
+    combat::collision::hurt::{HurtScene, MonsterSpawn},
     weapon::style::{
         action, hunter,
         remote::{self, PeerStates, Roster},
@@ -119,6 +119,7 @@ struct Replay {
     airborne: bool,
     coast_played: bool,
     finisher: Finisher,
+    finisher_target: Option<(MonsterSpawn, u16)>,
     finisher_media_until: f32,
     audio: MotionClock,
     particles: MotionClock,
@@ -127,16 +128,16 @@ struct Replay {
     motion_accent: bool,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 enum Finisher {
     #[default]
     Waiting,
-    Armed,
-    Submitted,
+    Armed { since: f32 },
+    Done,
 }
 
 impl Replay {
-    unsafe fn play_step(&mut self, actor: u32, index: usize) {
+    unsafe fn play_step(&mut self, actor: u32, owns_target: bool) {
         let Some(cursor) = self.cursor.as_mut() else {
             return;
         };
@@ -158,7 +159,7 @@ impl Replay {
         };
         if self.packed.is_some() {
             unsafe {
-                events(actor, index, cursor, &mut self.finisher, &mut self.charge)
+                events(actor, owns_target, cursor, &mut self.finisher, &mut self.charge)
             };
         }
     }
@@ -169,11 +170,18 @@ impl Replay {
             .cursor
             .as_ref()
             .is_some_and(|cursor| cursor.state == state);
-        if starting && same_action && matches!(state, 105 | 157) {
+        let finishing = matches!(state, 105 | 157);
+        let target = if finishing {
+            bind::peer_finisher_target(actor, index, unsafe { hunter::area(actor) })
+        } else {
+            None
+        };
+        let new_bind = self.finisher_target.zip(target).is_some_and(|(old, new)| old != new);
+        if starting && same_action && finishing && !new_bind {
             // A repeat of the accepted finisher can reset GU's entry flag.
             // Consume the flag without rearming its once-only hit and effects.
             unsafe { action::start_weapon_state(actor) };
-        } else if starting || !same_action {
+        } else if starting || !same_action || new_bind {
             POSES.update(index, actor, |saved, _| {
                 let pose = &mut saved.get_or_insert_with(PeerPose::default).pose;
                 pose.mode = pose.mode.for_state(state);
@@ -192,6 +200,7 @@ impl Replay {
             self.packed = None;
             self.coast_played = false;
             self.finisher = Finisher::Waiting;
+            self.finisher_target = None;
             self.finisher_media_until = 12.;
             self.charge = Default::default();
             self.motion_accent = false;
@@ -208,6 +217,9 @@ impl Replay {
                 },
                 _ => {}
             }
+        }
+        if target.is_some() {
+            self.finisher_target = target;
         }
         // Position updates keep moving the hunter through GU's interpolation.
         // A received coast pose replaces the launch clip within the same action.
@@ -240,7 +252,7 @@ impl Replay {
             return;
         }
         let Some(packed) = self.packed else {
-            unsafe { self.play_step(actor, index) };
+            unsafe { self.play_step(actor, target.is_some()) };
             return;
         };
         let cursor = self.cursor.as_mut().unwrap();
@@ -293,7 +305,7 @@ impl Replay {
         };
         let wrapped = unsafe { motion::observe_step(actor, step.clip, &mut cursor.time, sample) };
         unsafe {
-            events(actor, index, cursor, &mut self.finisher, &mut self.charge)
+            events(actor, target.is_some(), cursor, &mut self.finisher, &mut self.charge)
         };
         if !self.airborne && matches!(step.clip, 1460 | 1472) && sample.frame >= 34. {
             self.airborne = true;
@@ -301,42 +313,46 @@ impl Replay {
         }
         if program::step_complete(step, cursor.time, sample, wrapped) {
             cursor.time.step += 1;
-            unsafe { self.play_step(actor, index) };
+            unsafe { self.play_step(actor, target.is_some()) };
         }
     }
 }
 
 unsafe fn events(
     actor: u32,
-    index: usize,
+    owns_target: bool,
     cursor: &mut Cursor,
     finisher: &mut Finisher,
     charge: &mut crate::battle::Charge,
 ) {
     let bonus = unsafe { power_bonus(actor) };
     let finishing = matches!(cursor.state, 105 | 157) && cursor.time.step == 0;
+    let frame = cursor.time.frame;
     unsafe {
         combat::events(actor, cursor, bonus, |event, _, _| {
             if event == 26 {
                 charge.start(actor, false);
             }
-            if finishing && matches!(event, 43 | 44) && *finisher == Finisher::Waiting {
-                *finisher = Finisher::Armed;
+            if finishing && matches!(event, 43 | 44) && matches!(finisher, Finisher::Waiting) {
+                // 812264B4 creates family 121 when the event runs on the owner.
+                // A pose correction may deliver both events in the same update.
+                // Keep the caster's 184-frame window for a failed early
+                // submission or a controller taking over from an observer.
+                let since = if owns_target { frame.max(184.) } else { 184. };
+                *finisher = Finisher::Armed { since };
             }
         });
-        // FZ 812264B4 uses event 44 (164) for the monster controller.
-        // Keep it armed across packet order and ownership changes. A late
-        // controller can use only the remaining window from event 43 (184).
-        let late = (cursor.time.frame - 184.).max(0.);
-        if finishing
-            && *finisher == Finisher::Armed
+        if let Finisher::Armed { since } = *finisher
+            && finishing
             && cursor.time.blend <= 0.
-            && cursor.time.frame >= 164.
-            && combat::bind_finisher_in_window(late)
-            && bind::hosts_peer_finisher(actor, index, hunter::area(actor))
-            && combat::bind_finisher(actor, bonus, late)
+            && frame >= 164.
         {
-            *finisher = Finisher::Submitted;
+            let late = (frame - since).max(0.);
+            if !combat::bind_finisher_in_window(late)
+                || owns_target && combat::bind_finisher(actor, bonus, late)
+            {
+                *finisher = Finisher::Done;
+            }
         }
     }
 }

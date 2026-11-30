@@ -34,8 +34,16 @@ static STYLE: Style = Style {
     request: None,
     actions: program::ACTIONS,
     guard: Some(battle::guard),
-    commands: None,
+    commands: Some(run_commands),
 };
+unsafe extern "C" fn run_commands(actor: u32, table: u32) -> *const mhgu_sdk::weapon::style::action::command::CommandSet {
+    use mhgu_sdk::weapon::style::{action, movement};
+    if unsafe { action::current(actor) } == (action::GROUP, action::slot(program::SPRINT)) {
+        movement::climb_commands(table)
+    } else {
+        core::ptr::null()
+    }
+}
 static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     deflection: Some(mhfz_sdk::combat::deflection),

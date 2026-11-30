@@ -401,8 +401,7 @@ impl Battle {
                 native!(0x2e9b7c, actor, 2000, 0);
             }
             if sprint || matches!(state, 36..=40 | 73..=77 | 83..=88) {
-                // GU's ground collision uses the roll flag to select 4:14 or 4:23 at a ledge.
-                native!(0x283238, actor, 0, 0x1000, 0);
+                movement::ground_evade_terrain(actor);
             }
             if let Some(aerial) = aerial.filter(|_| self.peer_slot == 0) {
                 let yaw = f32::from(read::<u16>(actor, 4076)) * (core::f32::consts::TAU / 65536.);
@@ -586,23 +585,6 @@ impl Battle {
         }
     }
 
-    unsafe fn slide_off_ledge(&mut self, actor: u32, clip: u16) -> bool {
-        // These root motions move relative to the hunter's facing.
-        let offset = match clip {
-            1426 => 0,
-            1429 | 1447 => 0x8000,
-            1427 | 1445 => 0x4000,
-            1428 | 1446 => 0xc000,
-            _ => return false,
-        };
-        if unsafe { movement::step_off_ledge(actor, offset) } {
-            unsafe { self.clear_action(actor) };
-            true
-        } else {
-            false
-        }
-    }
-
     unsafe fn advance(&mut self, actor: u32, commands: Commands) -> bool {
         unsafe {
             let Some(cursor) = &self.cursor else {
@@ -616,9 +598,6 @@ impl Battle {
             if self.deflected && self.begin(actor, DEFLECTION) {
                 sound::PAD.play(actor, 0);
                 melee::clear_hitstop(actor);
-                return true;
-            }
-            if self.elapsed > 0. && self.slide_off_ledge(actor, step.clip) {
                 return true;
             }
             let cursor = self.cursor.as_mut().unwrap();

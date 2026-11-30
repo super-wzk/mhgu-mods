@@ -208,6 +208,8 @@ def gunlance():
     )
     configure_target(g, target)
     collision = target[2]
+    g.put(target[1] + 880, 10000)
+    g.put(target[1] + 884, 10000)
     matrix = g.alloc(64)
     g.cpu.mem_write(matrix, struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0,
                                        0, 0, 1, 0, 0, 0, 0, 1))
@@ -227,7 +229,9 @@ def gunlance():
         g.put(actor + 12, 1)
         g.put(actor + 1172, matrix)
         g.put(actor + 1176, matrix)
-        g.put(actor + 11120, 100)
+        half(g, g.get(actor + 5060) + 336, 100)
+        half(g, g.get(actor + 5060) + 800, 180)
+        g.put(actor + 11120, 0x5152)
         g.cpu.mem_write(actor + 13100, b"\x01\x01\x01")
 
     def reject_stock(*_):
@@ -279,6 +283,22 @@ def gunlance():
     def damage(hit):
         return g.half(hit + 56), g.half(hit + 80)
 
+    def discharge(hit, player, count, step):
+        serials = []
+        damage_dealt = []
+        for i in range(count):
+            if i:
+                shot, = contacts()
+                assert shot == hit
+            serials.append(g.half(hit + 52))
+            damage_dealt.append(settle(g, target, hit, player))
+            assert damage_dealt[-1] >= damage(hit)[0]
+            if step == 1 and i + 1 < count:
+                assert not contacts()
+        assert len(set(serials)) == count and not contacts(), serials
+        number(g, clock + 104, 2)
+        return damage_dealt
+
     def shape(hit):
         g.put(collision + 10288, 0)
         assert g.run(g.hooks[0x1696FC], hit) == 1
@@ -301,6 +321,34 @@ def gunlance():
     for _ in range(3):
         assert contacts() == [normal]
     assert not contacts()
+
+    # Same shell, armor-skill attack and action flags. Only the weapon's base raw changes.
+    equipment = g.get(peer + 5060)
+    half(g, equipment + 336, 200)
+    send(peer, 1, 1)
+    stronger, = contacts()
+    assert damage(stronger) == (38, 5), damage(stronger)
+    clear()
+    half(g, equipment + 336, 100)
+    half(g, equipment + 800, 360)
+    for family, expected in enumerate(((27, 5), (40, 15), (34, 11))):
+        half(g, equipment + 800 + 2 * 27, family)
+        send(peer, 1, 1)
+        shell, = contacts()
+        assert damage(shell) == expected, (family, damage(shell))
+        clear()
+    half(g, equipment + 800 + 2 * 27, 0)
+
+    send(peer, 66, 1)
+    replay_frame(g, peer, 7)
+    assert not contacts()
+    replay_frame(g, peer, 8)
+    replay_frame(g, peer, 8)
+    vent, = contacts()
+    assert ammo(peer) == 1 and damage(vent) == (1, 0)
+    assert shape(vent) == (1, 120, 0, 0, 180, 0, 0, 0)
+    assert settle(g, target, vent, 1) == 1
+    clear()
 
     grade = 1
     skilled = True
@@ -359,7 +407,7 @@ def gunlance():
     short, = contacts()
     assert damage(short) == (190, 40), damage(short)
     assert shape(short) == (2, 150, 0, 0, 0, 0, 0, 750)
-    assert settle(g, target, short, 1) >= 190
+    discharge(short, 1, 2, 2)
     clear()
 
     send(peer, 73, 0, chambers=2)
@@ -372,18 +420,42 @@ def gunlance():
     overcharged, = contacts()
     assert damage(overcharged) == (244, 52)
     assert shape(overcharged) == (2, 300, 0, 0, 0, 0, 0, 1400)
-    assert settle(g, target, overcharged, 1) >= 244
+    discharge(overcharged, 1, 2, 2)
     clear()
 
+    other_equipment = g.get(other + 5060)
+    half(g, other_equipment + 800 + 2 * 17, 3)
+    half(g, other_equipment + 800 + 2 * 2, 24)
+    g.cpu.hook_del(g.traps.pop(0x173944))
+    fire_zone = g.run(0xBAB60, target[0], 0)
+    g.cpu.mem_write(fire_zone + 3, b"\x64")
     send(other, 59, 3)
     replay_frame(g, other, 1)
     assert not contacts()
     replay_frame(g, other, 2)
+    number(g, clock + 104, 1)
     wyvern, = contacts()
     assert ammo(other) == 3 and damage(wyvern) == (56, 12)
-    assert settle(g, target, wyvern, 2) >= 56
+    attribute = g.get(wyvern + 72)
+    assert attribute & 0x2f0 == 0x10, hex(attribute)  # Fire even on a thunder weapon.
+    # Missing the first two collision passes must leave all five hits available.
+    before_contact = g.half(wyvern + 52)
+    assert contacts() == [wyvern] and contacts() == [wyvern]
+    assert g.half(wyvern + 52) == before_contact
+    assert discharge(wyvern, 2, 5, 1) == [68] * 5
     clear()
-    print("GL: Frontier contacts bypassed the native queue, used source damage, and credited each hunter")
+    for aimed_state, clip in ((88, 1220), (104, 1236)):
+        send(peer, aimed_state, 3)
+        assert g.half(peer + 1204) == clip
+        replay_frame(g, peer, 1)
+        assert not contacts()
+        replay_frame(g, peer, 2)
+        aimed, = contacts()
+        assert ammo(peer) == 3 and damage(aimed) == (56, 12)
+        assert shape(aimed) == (2, 140, 0, 0, 140, 0, 0, 640), shape(aimed)
+        discharge(aimed, 1, 5, 2)
+        clear()
+    print("GL: weapon base attack, three shell types, and 5/2/2 Wyvern Fire HP hits with hunter credit passed")
 
 
 if __name__ == "__main__":

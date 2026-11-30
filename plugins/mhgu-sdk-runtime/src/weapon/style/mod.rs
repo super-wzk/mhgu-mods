@@ -40,6 +40,7 @@ pub(super) struct Entry {
     next: Option<&'static Entry>,
     multiplayer: multiplayer::Bindings,
     input_filter: AtomicPtr<()>,
+    native_command_filter: AtomicPtr<()>,
     stance_angle: AtomicU32,
     sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
@@ -125,6 +126,7 @@ pub(super) unsafe fn register_entry(
             next: unsafe { head.as_ref() },
             multiplayer: multiplayer::Bindings::new(),
             input_filter: AtomicPtr::new(ptr::null_mut()),
+            native_command_filter: AtomicPtr::new(ptr::null_mut()),
             stance_angle: AtomicU32::new(0),
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
@@ -595,11 +597,20 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     if unsafe { ground_input::blocked(actor, group as u16, slot as u16) } {
         return 0;
     }
+    let entry = unsafe { local_entry(actor) };
     let slot = if group == u32::from(action::GROUP) {
-        match unsafe { resolve_weapon_slot(actor, slot as u16, flags as u16) } {
+        match unsafe { resolve_weapon_slot(actor, entry, slot as u16, flags as u16) } {
             Some(slot) => u32::from(slot),
             None => return 0,
         }
+    } else if routes::filtered_shared_slot(group as u16, slot as u16)
+        && entry
+            .or_else(|| unsafe { multiplayer::advertised_entry(actor) })
+            .is_some_and(|entry| {
+                !routes::allows_filtered_shared_action(entry, actor, group as u16, slot as u16)
+            })
+    {
+        return 0;
     } else {
         slot
     };
@@ -613,8 +624,12 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     out
 }
 
-unsafe fn resolve_weapon_slot(actor: u32, slot: u16, flags: u16) -> Option<u16> {
-    let entry = unsafe { local_entry(actor) };
+unsafe fn resolve_weapon_slot(
+    actor: u32,
+    entry: Option<&Entry>,
+    slot: u16,
+    flags: u16,
+) -> Option<u16> {
     if let Some(id) = action::custom_id(action::GROUP, slot) {
         return entry
             .or_else(|| unsafe { multiplayer::peer_entry(actor) })?
@@ -624,6 +639,13 @@ unsafe fn resolve_weapon_slot(actor: u32, slot: u16, flags: u16) -> Option<u16> 
             .then_some(slot);
     }
     let Some(entry) = entry.filter(|e| e.kind.is_some() || e.style.controller.is_some()) else {
+        // A bare native weapon ID does not establish that a peer uses a style.
+        // Only an advertised expansion owns all non-shared weapon slots.
+        if unsafe { multiplayer::advertised_entry(actor) }
+            .is_some_and(|entry| entry.kind.is_some() && routes::owns_weapon_moves(entry))
+        {
+            return unsafe { routes::shared_weapon_slot(actor, slot) }.then_some(slot);
+        }
         return Some(slot);
     };
     if unsafe { routes::allows_native_art(actor, entry.style, slot, flags) } {

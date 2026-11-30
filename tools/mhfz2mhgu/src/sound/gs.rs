@@ -100,7 +100,7 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         }
     }
     let mut emit = |clip: usize, frame: u16, bank: u8, options: &[(u8, u8)]| -> Result<()> {
-        if !matches!(weapon, 11 | 13) && bank == 2 && options.iter().all(|c| c.0 >= 32) {
+        if !matches!(weapon, 9 | 11 | 13) && bank == 2 && options.iter().all(|c| c.0 >= 32) {
             return Ok(());
         }
         ensure!(options.len() <= 4, "too many sound variants");
@@ -151,8 +151,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
             let r = word(&b, p + 4)? + 22 * j;
             let bank = match h(r + 2)? {
                 0 => 1,
-                1 if matches!(weapon, 11 | 13) => 3, // Hunter's current floor material.
-                5 if matches!(weapon, 11 | 13) => 4, // Armour attached to the source body slot.
+                1 if matches!(weapon, 9 | 11 | 13) => 3, // Hunter's current floor material.
+                5 if matches!(weapon, 9 | 11 | 13) => 4, // Armour attached to the source body slot.
                 3 | 4 => 2,
                 6 => 0,
                 _ => continue,

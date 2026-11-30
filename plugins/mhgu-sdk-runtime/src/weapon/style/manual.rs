@@ -23,7 +23,13 @@ impl Page {
             ("{B}", "PAD_B"),
             ("{R}", "PAD_R"),
             ("{Y}", "PAD_Y"),
-            ("{摇杆}", "ANALOG"),
+            ("{ZL}", "PAD_ZL"),
+            ("{ZR}", "PAD_ZR"),
+            ("{ANALOG}", "ANALOG"),
+            ("{ANALOG_U}", "ANALOG_U"),
+            ("{ANALOG_D}", "ANALOG_D"),
+            ("{ANALOG_L}", "ANALOG_L"),
+            ("{ANALOG_R}", "ANALOG_R"),
         ] {
             if text.contains(key) {
                 text = text.replace(

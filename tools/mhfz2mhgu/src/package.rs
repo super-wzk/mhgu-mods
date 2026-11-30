@@ -161,6 +161,6 @@ pub(crate) fn weapon_assets(
     let pac = pac::decode(pac::mha_member(&source, member)?.to_vec())?;
     let model = pac::member(&pac, 0)?;
     let rig = mhf_resource::rig::Rig::parse(&pac::member(&pac, 1)?)?;
-    let texture_v = if member == "wk451.bin" { TextureV::Source } else { TextureV::Flip };
+    let texture_v = if matches!(member, "wk400.bin" | "wk451.bin") { TextureV::Source } else { TextureV::Flip };
     appearance(&model, &pac::member(&pac, 2)?, &rig, name, material, texture_v)
 }

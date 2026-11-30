@@ -1,5 +1,10 @@
+use crate::native;
 use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
-use mhgu_sdk::weapon::style::{PASS, action};
+use mhgu_sdk::weapon::style::{
+    PASS, action, hunter,
+    input::{Pad, PadButton, attack_chord_held, attack_chord_with_shoulder},
+    movement,
+};
 
 const PRIVATE: u32 = 0x1_0000;
 // FZ common action 202, weapon row in 825901F4.
@@ -65,17 +70,81 @@ pub unsafe fn play(actor: u32, clip: u16, start: u16, blend: u16) -> Option<u16>
     unsafe { mhfz_sdk::motion::play_step(actor, PRIVATE | u32::from(clip), start, blend) }
 }
 
+pub(super) unsafe fn ground_draw(actor: u32) -> u8 {
+    let running_chord = unsafe { movement::sheathed_movement(action::current(actor)) } && {
+        let pad = unsafe { Pad::sample(actor) };
+        pad.held(PadButton::X) && pad.held(PadButton::A)
+    };
+    if (running_chord || unsafe { attack_chord_held(actor) })
+        && !unsafe { attack_chord_with_shoulder(actor) }
+    {
+        crate::program::DRAW_SWEEP
+    } else {
+        crate::program::DRAW
+    }
+}
+
+unsafe fn sprint_reload_open(actor: u32) -> bool {
+    unsafe {
+        action::current(actor) == (action::GROUP, action::slot(67))
+            && hunter::equipped_weapon(actor) == Some(crate::WEAPON)
+            && {
+                let frame = crate::read::<f32>(actor, 1280);
+                frame > 38. && frame < 88.
+            }
+    }
+}
+
+#[forge::hook(offset = 0x312ab4)]
+unsafe fn weapon_parts(
+    model: u32, kind: u32, actor: u32, grip: *mut u8, resting: *mut u8,
+    heated: *mut u8, normal: *mut u8, open: *mut u8, closed: *mut u8,
+    heated_rest: *mut u8, heated_grip: *mut u8,
+) -> u32 {
+    let result = original!(model, kind, actor, grip, resting, heated, normal,
+        open, closed, heated_rest, heated_grip);
+    unsafe {
+        if sprint_reload_open(actor) {
+            // FZ 1482 leaves the closed pose after frame 38 and returns at 88.
+            open.write(1);
+            closed.write(0);
+        }
+    }
+    result
+}
+
+#[forge::hook(offset = 0x3082a8)]
+unsafe fn clear_part_layer(model: u32, actor: u32, layer: u32) -> u32 {
+    unsafe {
+        if layer == 3 && actor != 0 && actor == crate::read::<u32>(model, 48)
+            && model == crate::read::<u32>(actor, 9120)
+            && crate::read::<u32>(model, 5104) != 11 && sprint_reload_open(actor)
+        {
+            // GU 312728 pairs the open mesh with weapon-layer clip 240.
+            // It normally clears the layer when the hunter plays a private clip.
+            return native!(0x308210, model, actor, layer, 1, 240, 0);
+        }
+    }
+    original!(model, actor, layer)
+}
+
 #[forge::hook(offset = 0x11a9d08)]
 unsafe fn draw_route(actor: u32, kind: u32) -> u32 {
     static DRAW: [u16; 3] = [action::GROUP, action::slot(crate::program::DRAW), 0];
-    // w09_m rows 0, 1 and 3 draw with a thrust. GU owns the guard and
-    // airborne rows of this same table.
+    static SWEEP: [u16; 3] = [action::GROUP, action::slot(crate::program::DRAW_SWEEP), 0];
+    // 81207C52 routes the ground draw chord to w09 state 29.
     if matches!(kind, 0 | 1 | 3) && unsafe { crate::active(actor) } {
-        return DRAW.as_ptr() as u32;
+        return if unsafe { ground_draw(actor) } == crate::program::DRAW_SWEEP {
+            SWEEP.as_ptr() as u32
+        } else {
+            DRAW.as_ptr() as u32
+        };
     }
     original!(actor, kind)
 }
 
 pub(super) fn install() {
     forge::install_hook!(forge::mem::text_addr(), draw_route);
+    forge::install_hook!(forge::mem::text_addr(), weapon_parts);
+    forge::install_hook!(forge::mem::text_addr(), clear_part_layer);
 }

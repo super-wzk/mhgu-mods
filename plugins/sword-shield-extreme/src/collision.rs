@@ -56,7 +56,9 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
                 0
             };
             if shield {
-                (3, flags)
+                // FZ 81DBE87E feeds the shield rows through 81EC7692,
+                // which applies weapon elements and calls 81EC73F0 for affinity.
+                (3, flags | Attack::WEAPON_MODIFIERS)
             } else {
                 let draw_ko = if state == program::DRAW {
                     Attack::PUNISHING_DRAW

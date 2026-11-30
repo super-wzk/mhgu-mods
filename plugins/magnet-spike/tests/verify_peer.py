@@ -76,6 +76,10 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
         g.stub(address, callback)
 
     def raw_action(actor, group, slot):
+        # 2AB670 disables both blade contacts on every action entry, even
+        # when 1FF308 replays the same weapon action.
+        for offset in (12320, 12504):
+            g.cpu.mem_write(actor + offset + 5, b"\0\xff")
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", group, slot))
         g.cpu.mem_write(actor + 5, b"\0")
         return 1
@@ -180,6 +184,24 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     def receive(actor, packet):
         g.cpu.mem_write(actions, packet)
         g.run(0x1FF308, actions, actor)
+
+    # Keep the identical native fallback equipment and vary only the SDK tag.
+    # Carrier weapon attacks/guards apply only to the untagged stock peer.
+    tag = g.get(profile + 1400)
+    g.put(profile + 1400, 0)
+    g.run(0x202894, g.alloc(64), profile, 2)
+    requested = bytearray(impact_bind)
+    for group, slot in ((1, 159), (1, 276), (32, 0), (32, 3), (16, 3),
+                        (1, 6), (64, 6), (16, 803)):
+        struct.pack_into("<HH", requested, 54, group, slot)
+        shared = (group, slot) in ((1, 6), (64, 6), (16, 803))
+        for actor, expected in ((first, (group, slot) if shared else (1, 0)),
+                                (second, (group, slot))):
+            raw_action(actor, 1, 0)
+            receive(actor, bytes(requested))
+            assert (g.half(actor + 9478), g.half(actor + 9482)) == expected, (actor, group, slot)
+    g.put(profile + 1400, tag)
+    g.run(0x202894, g.alloc(64), profile, 2)
 
     def frame(actor, number, ended=False, next_frame=None):
         g.cpu.mem_write(actor + 1280, struct.pack("<f", number))

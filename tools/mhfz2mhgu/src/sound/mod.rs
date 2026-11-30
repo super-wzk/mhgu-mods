@@ -200,18 +200,25 @@ pub fn long_sword(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
 
 pub fn tonfa(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
     // 81845A28, mhfdat[0x724][6007] maps this model to its own sound bank.
-    model_voice_banks(dat, 11, "frontier_tf", "wk007.snd")
+    model_voice_banks(dat, 11, "frontier_tf", "wk007.snd", "wi000snd.abn", "wi010.snd")
 }
 
 pub fn magnet_spike(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
-    model_voice_banks(dat, 13, "frontier_ms", "wk416.snd")
+    model_voice_banks(dat, 13, "frontier_ms", "wk416.snd", "wk000snd.abn", "wk400.snd")
 }
 
-fn model_voice_banks(dat: &Path, weapon: usize, namespace: &str, member: &str) -> Result<(Vec<Asset>, Vec<u8>)> {
+fn model_voice_banks(dat: &Path, weapon: usize, namespace: &str, member: &str, trial_archive: &str, trial_member: &str) -> Result<(Vec<Asset>, Vec<u8>)> {
     let (timeline, [blade, common, model]) = gs::timeline(dat, weapon)?;
     let archive = std::fs::read(dat.join("extend/wk000snd.abn"))?;
     let file = mhf_resource::pac::mha_member(&archive, member)?;
-    let effects = Bank::player_bytes(file, model.iter().copied().filter(|&cue| cue < 32))?;
+    let other;
+    let trial = if trial_archive == "wk000snd.abn" {
+        &archive
+    } else {
+        other = std::fs::read(dat.join("extend").join(trial_archive))?;
+        &other
+    };
+    let effects = |data: &[u8]| Bank::player_bytes(data, model.iter().copied().filter(|&cue| cue < 32));
     let voice = |name: &str| Bank::model_voice(&dat.join("sound").join(name), file,
         model.iter().copied().filter(|&cue| cue >= 32));
     let mut assets = Vec::new();
@@ -221,7 +228,8 @@ fn model_voice_banks(dat: &Path, weapon: usize, namespace: &str, member: &str) -
     for (name, bank) in [
         ("blade", Bank::player(&dat.join(format!("sound/we{weapon:02}.snd")), blade)?),
         ("common", Bank::player(&dat.join("sound/common01.snd"), common)?),
-        ("weapon", effects),
+        ("weapon", effects(file)?),
+        ("trial", effects(mhf_resource::pac::mha_member(trial, trial_member)?)?),
         ("voice_m", voice("vom00.snd")?),
         ("voice_f", voice("vof00.snd")?),
     ] {
@@ -249,7 +257,7 @@ fn hunter_banks(
         dat,
         archive,
         model,
-        weapon.into_iter().filter(|&id| id < 32),
+        weapon.iter().copied().filter(|&id| id < 32),
     )?;
     if id == 9 {
         // wi010 lacks zones for 20/28 and points 3/12/13 to a silent placeholder.
@@ -279,6 +287,22 @@ fn hunter_banks(
         }
     }
     let mut assets = vec![pad_bank(namespace)];
+    if id == 9 {
+        let bytes = std::fs::read(dat.join("extend").join(archive))?;
+        let name = std::ffi::CStr::from_bytes_with_nul(model)?.to_str()?;
+        let member = mhf_resource::pac::mha_member(&bytes, name)?;
+        for (name, file) in [("voice_m", "vom00.snd"), ("voice_f", "vof00.snd")] {
+            let cues = weapon.iter().copied().filter(|&cue| cue >= 32);
+            let bank = Bank::model_voice(&dat.join("sound").join(file), member, cues.clone())?;
+            ensure!(
+                cues.clone().all(|cue| bank.voices.contains_key(&cue)),
+                "missing w09 voice zone"
+            );
+            let path = format!(r"sound\se\pl\{namespace}\{name}");
+            assets.extend(bank_assets(&bank, cues.collect(), &path, 1, |i| format!(r"{path}\w{i:02}"))?);
+        }
+    }
+
     for (name, bank) in [
         (
             "blade",

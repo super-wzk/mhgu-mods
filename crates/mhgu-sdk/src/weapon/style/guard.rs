@@ -81,7 +81,41 @@ pub unsafe fn is_monster_contact(actor: u32) -> bool {
 /// The actor must be the live local hunter during the style controller callback.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn take(actor: u32) -> Option<Contact> {
-    match unsafe { super::registry::take_guard(actor) } {
+    contact(unsafe { super::registry::take_guard(actor) })
+}
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+const FOLLOWUP: &core::ffi::CStr = c"mhgu::GuardFollowupV1";
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+const FOLLOWUP_MAGIC: u32 = u32::from_le_bytes(*b"GFU1");
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct FollowupService(pub unsafe extern "C" fn(u32) -> u32);
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[doc(hidden)]
+pub unsafe fn publish_followup(api: &'static FollowupService) -> bool {
+    unsafe { crate::service::publish(FOLLOWUP, FOLLOWUP_MAGIC, api) }
+}
+
+/// Consume a confirmed block before playing a style-owned follow-up pose.
+/// # Safety
+/// Call for the live local hunter during its style controller update.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn take_for_followup(actor: u32) -> Option<Contact> {
+    unsafe {
+        match crate::service::find::<FollowupService>(FOLLOWUP, FOLLOWUP_MAGIC) {
+            Some(api) => contact((api.0)(actor)),
+            None => take(actor),
+        }
+    }
+}
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+fn contact(code: u32) -> Option<Contact> {
+    match code {
         1 => Some(Contact::Other),
         2 => Some(Contact::Monster),
         _ => None,
@@ -122,8 +156,8 @@ mod stance {
     #[repr(C)]
     pub struct Stance(pub extern "C" fn(u32, u16) -> bool);
 
-    /// Set an extension weapon's ordinary guard cone in GU angle units.
-    /// Zero restores GU's weapon-type check. Recoil and costs remain native.
+    /// Enable an extension weapon's ordinary guard using a cone in GU angle units.
+    /// Zero disables the stance. Recoil and costs remain native.
     pub fn bind_stance(style: u32, half_angle: u16) -> bool {
         service::on_game_thread()
             && unsafe { service::find::<Stance>(NAME, MAGIC) }

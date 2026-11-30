@@ -84,11 +84,37 @@ impl CommandSet {
 /// A null pointer keeps GU's table. The callback runs on the game thread.
 pub type Bind = unsafe extern "C" fn(actor: u32, table_id: u32) -> *const CommandSet;
 
+/// Select which stock command destinations may enter a local style's command buffer.
+pub type KeepNative = extern "C" fn(group: u16, slot: u16) -> bool;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use native::bind_native_filter;
+
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub mod native {
-    use super::{CommandInput, MAX_COMMAND_FRAME};
+    use super::{CommandInput, KeepNative, MAX_COMMAND_FRAME};
     use core::ptr;
+    use crate::service;
+
+    const FILTER_NAME: &core::ffi::CStr = c"mhgu::NativeCommandFilterV1";
+    const FILTER_MAGIC: u32 = u32::from_le_bytes(*b"NCF1");
+
+    #[repr(C)]
+    pub struct FilterService(pub unsafe extern "C" fn(u32, KeepNative) -> bool);
+
+    /// # Safety
+    /// Publish once during runtime initialization.
+    pub unsafe fn publish_filter(api: &'static FilterService) -> bool {
+        unsafe { service::publish(FILTER_NAME, FILTER_MAGIC, api) }
+    }
+
+    /// Install a destination filter for stock rows across all GU table bindings.
+    pub fn bind_native_filter(style: u32, filter: KeepNative) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<FilterService>(FILTER_NAME, FILTER_MAGIC) }
+                .is_some_and(|api| unsafe { (api.0)(style, filter) })
+    }
 
     pub const CAPACITY: usize = 48;
     pub type Buffer = [u8; CAPACITY];

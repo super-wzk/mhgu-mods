@@ -1,13 +1,13 @@
 //! Extend the local hunter's command table at GU's binding point.
 use super::{Entry as StyleEntry, local_entry, routes};
-use core::{cell::UnsafeCell, ptr};
+use core::{cell::UnsafeCell, ptr, sync::atomic::Ordering};
 use mhgu_sdk::weapon::style::{
     action::{
         self,
         command::{
-            CommandSet, MAX_COMMAND_FRAME,
+            CommandSet, KeepNative, MAX_COMMAND_FRAME,
             native::{
-                ATTACK_CHORD, CAPACITY, Command, Entry, Resource, Table, WEAPON_AFTER_COMBO,
+                self, ATTACK_CHORD, CAPACITY, Command, Entry, Resource, Table, WEAPON_AFTER_COMBO,
                 WEAPON_CONDITION, buffer, table,
             },
         },
@@ -46,13 +46,25 @@ impl Binding {
         stock: Table,
         style: &StyleEntry,
         set: Option<&CommandSet>,
+        keep_native: Option<KeepNative>,
     ) {
         let mut first = 0;
         for i in 0..stock.count as usize {
             let entry = unsafe { stock.entries.add(i).read() };
             let command =
                 unsafe { entry.as_ref().and_then(|e| e.resource.as_ref()) }.map(|r| &r.command);
+            if let Some(command) = command
+                && routes::filtered_shared_slot(command.group & 0x7fff, command.slot)
+                && !routes::allows_filtered_shared_action(style, actor, command.group & 0x7fff, command.slot)
+            {
+                continue;
+            }
             if set.is_some_and(|set| !set.keeps_native(command.map(|c| (c.group, c.slot)))) {
+                continue;
+            }
+            if let (Some(keep), Some(command)) = (keep_native, command)
+                && !keep(command.group & 0x7fff, command.slot)
+            {
                 continue;
             }
             // GU may consume a buffered row before the state-change hook can
@@ -67,6 +79,9 @@ impl Binding {
             }
             self.entries[first] = entry;
             first += 1;
+        }
+        if first == stock.count as usize && set.is_none() && style.kind.is_none() {
+            return;
         }
         let rows = set.map_or(&[][..], CommandSet::rows);
         let count = first + rows.len();
@@ -125,7 +140,12 @@ unsafe fn bind(actor: u32, id: u32, origin: u32) {
         }
         let style = entry.style;
         let set = style.commands.and_then(|bind| bind(actor, id).as_ref());
-        if set.is_none() && entry.kind.is_none() {
+        let filter = entry.native_command_filter.load(Ordering::Acquire);
+        if set.is_none()
+            && entry.kind.is_none()
+            && filter.is_null()
+            && !routes::owns_weapon_moves(entry)
+        {
             return;
         }
         let stock = table(actor)
@@ -152,7 +172,9 @@ unsafe fn bind(actor: u32, id: u32, origin: u32) {
         {
             return;
         }
-        (*BINDING.0.get()).bind(actor, stock, entry, set);
+        let keep_native = (!filter.is_null())
+            .then(|| core::mem::transmute::<*mut (), KeepNative>(filter));
+        (*BINDING.0.get()).bind(actor, stock, entry, set, keep_native);
     }
 }
 
@@ -207,7 +229,18 @@ unsafe fn condition(actor: u32, command: *const Command) -> u32 {
     }
 }
 
+unsafe extern "C" fn bind_native_filter(id: u32, filter: KeepNative) -> bool {
+    let Some(entry) = super::registered_entry(id) else {
+        return false;
+    };
+    entry.native_command_filter
+        .store(filter as *mut (), Ordering::Release);
+    true
+}
+
 pub(super) fn install(base: u32) {
+    static FILTER: native::FilterService = native::FilterService(bind_native_filter);
+    unsafe { native::publish_filter(&FILTER) };
     forge::install_hook!(base, bind);
     forge::install_hook!(base, condition);
 }

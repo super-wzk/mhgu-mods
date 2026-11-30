@@ -1,6 +1,7 @@
 """Run W00/W11 netPlAction and the receiving game's weapon and damage dispatchers."""
 import itertools
 import math
+import re
 from unicorn import arm_const as arm
 import struct
 import sys
@@ -228,14 +229,23 @@ def replay(weapon, name, vtable):
     else:
         # The five strip render callbacks use distinct model paths per hunter.
         fx = nx / "effect/frontier_db"
+        local_pel = (fx / "particles.pel").read_bytes()
+        strip_layers = {}
+        for layer in set(re.findall(rb"frontier_db\\(e\d+)\0", local_pel)):
+            channels = set(re.findall(rb"frontier_db\\m50([1-5])\0", (fx / (layer.decode() + ".efl")).read_bytes()))
+            if channels:
+                strip_layers[layer.decode()] = channels
+        assert set().union(*strip_layers.values()) == {b"1", b"2", b"3", b"4", b"5"}
         for slot, prefix in enumerate("abcd", 1):
             pel = (fx / f"peer{slot}.pel").read_bytes()
-            for channel, effect in enumerate((14, 18, 21, 189, 190), 1):
-                layer = f"{prefix}{effect}"
-                model = f"m5{slot}{channel}"
+            for layer_name, channels in strip_layers.items():
+                layer = prefix + layer_name[1:]
                 assert (layer.encode() + b"\0") in pel
-                assert (model.encode() + b"\0") in (fx / (layer + ".efl")).read_bytes()
-                assert all((fx / (model + ext)).is_file() for ext in (".mod", ".mrl"))
+                peer_layer = (fx / (layer + ".efl")).read_bytes()
+                for channel in channels:
+                    model = f"m5{slot}{channel.decode()}"
+                    assert (model.encode() + b"\0") in peer_layer
+                    assert all((fx / (model + ext)).is_file() for ext in (".mod", ".mrl"))
 
     # Execute the sending NRO as a local player, then deliver its packet to
     # a receiver using w08. Neither the charge tier nor demon mode is inferred.

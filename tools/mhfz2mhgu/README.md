@@ -18,7 +18,7 @@ cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 
 `magnet-spike-battle` 还从同一 `mhf.bin` 读取组 4 的 0x3e–0x47 序列、磁缚槽底和准星图页，将形态、回充、磁缚计时和瞄准图稿编码为 GU 贴图，写入磁斩锤动作 ARC。
 
-`magnet-spike-battle "$MHFZ_DAT" -o OUTPUT_DIR` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的武器部件动作与 HTS 写入 `motions.arc`。磨刀从 `motion/plcom.mot` 取公共猎人动作 413，配对武器部件动作 18，并保留 GU 的磨刀装备事件。部件按 `wk451.bin` 中的 11 骨骼模型转换，保留源槽位、空槽和循环起点。近战 HTS 对应判定族 120 的选择器 1 至 8，保留胶囊的半径、端点和挂点。强化磁冲击的 HTS 对应判定族 121 的选择器 12，运行时按固定世界坐标展开。磁缚终结的 HTS 对应同一族的选择器 8，保留武器节点 7 上的半径 700 球形判定。传入 `--material-template` 时，输出同时包含模型、材质和贴图，文件名为 `magnet_spike.arc`。`magnet_spike.fmsa` 包含 `mhfdat.bin` 中的 165 个动作状态及 `mhfsdt.bin` 中判定族 120、121 的记录与形状。`MSHT` 段按选择器保留原始形状列表，`MSCT` 段保存各状态的磁力消耗格数，`MSPR` 段保存武器参数和状态形态分类。第 7 版在 `MSCT` 前用 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
+`magnet-spike-battle "$MHFZ_DAT" -o OUTPUT_DIR` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的武器部件动作与 HTS 写入 `motions.arc`。磨刀从 `motion/plcom.mot` 取公共猎人动作 413，配对武器部件动作 18，并保留 GU 的磨刀装备事件。wk400 和 wk451 共用相同的 11 节点骨架，部件按这套骨架转换，保留源槽位、空槽和循环起点。近战 HTS 对应判定族 120 的选择器 1 至 8，保留胶囊的半径、端点和挂点。强化磁冲击的 HTS 对应判定族 121 的选择器 12，运行时按固定世界坐标展开。磁缚终结的 HTS 对应同一族的选择器 8，保留武器节点 7 上的半径 700 球形判定。传入 `--material-template` 时，输出同时包含试作型 wk400 和幻影神威 wk451 的模型、材质和贴图，文件名为 `magnet_spike.arc`。`magnet_spike.fmsa` 包含 `mhfdat.bin` 中的 165 个动作状态及 `mhfsdt.bin` 中判定族 120、121 的记录与形状。`MSHT` 段按选择器保留原始形状列表，`MSCT` 段保存各状态的磁力消耗格数，`MSPR` 段保存武器参数和状态形态分类。第 7 版在 `MSCT` 前用 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
 
 磁斩锤的 `we13.snd`、`common01.snd`、型号音库 `wk416.snd` 和男女猎人默认语音 按用到的请求生成 ADPCM、SBKR 和 SRQR，依次装入同一 ARC。输出的 `frontier_ms_sound.flse` 保存动作帧、音效库与加权请求选项，和动作表一起编入 NRO。
 
@@ -31,3 +31,7 @@ cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 磁缠强化的粒子定义来自 4038 组第 16 项和 4037 组第 85–88 项，按启动闪光、形态脉冲和形态火花分别写入选择器表。
 
 穿龙棍的猎人、握把和活塞循环保留边境末帧与循环起点。在 GU 多出的半刻上，旋转沿短弧插值，关节位置和缩放取中间姿势。猎人根位移按重新进入循环时的取差区间补齐，覆盖从零开始的持刀移动和从第 70 帧开始的冲刺循环。
+
+铳枪声音转换保留 w09 脚步、防具和语音事件。装备请求指定的程序 1 由默认男女语音库提供音区。用解码的 `mhfdat.bin` 运行[铳枪回放](../../plugins/gunlance-extreme/tests/verify_port.py)，可从源表逐条核对转换后的时间线。
+
+铳枪转换器为普通龙击炮生成 31/1 的十一层前方爆风，为普通及追加装填的龙击炮生成 18/12 的五次排烟。爆龙轰炮另导入 `effect.bin` 的 4004 组第 5 项。这三组效果的延迟层使用 GU 原生出生等待。[炮击参数与成品回放](../../plugins/gunlance-extreme/README.md#炮击参数)

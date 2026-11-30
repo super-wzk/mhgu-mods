@@ -2,6 +2,7 @@
 
 import json
 import struct
+from contextlib import contextmanager
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
 
@@ -11,6 +12,70 @@ from verify_style import MANAGER, REPO, SAVE, api_for, boot, character_save, sav
 SHOP, SMITH = 0x6E8558, 0x6F1AE8
 PANEL_VTABLE, PAGE_VTABLE, PANEL_UPDATE = 0x176F384, 0x176F45C, 0x4C
 A, B, UP, DOWN, LEFT, RIGHT = 0x2000, 0x4000, 0x10, 0x40, 0x80, 0x20
+
+
+@contextmanager
+def preview_meshes(g, manager):
+    """Replay the viewer's native bind while the selected model streams in."""
+    actor, args, stock = (g.alloc(n) for n in (14000, 40, 560))
+    loader, loader_vt, load, part_vt, bind = (g.alloc(n) for n in (4, 56, 4, 96, 4))
+    old_manager = g.get(0x1885B58)
+    old_loader = g.get(0x2126A64)
+    g.put(0x1885B58, manager)
+    g.put(0x2126A64, loader)
+    g.put(loader, loader_vt)
+    g.put(loader_vt + 48, load)
+    g.put(part_vt + 88, bind)
+    g.put(manager + 44, actor)
+    g.put(actor + 5060, manager + 12508)
+    g.put(args + 16, stock)
+    resources = {}
+
+    def resource(_, kind, name, flags):
+        key = g.string(name)
+        if key not in resources:
+            resources[key] = g.alloc(560)
+            g.put(resources[key] + 80, int(kind == 0x2124DF0))
+        return resources[key]
+
+    stubs = {
+        load: resource,
+        bind: lambda part, mesh, *_: g.put(part + 240, mesh),
+        0x957480: lambda part, layers, *_: g.put(part + 1188, layers),
+        0x957400: lambda *_: 0,
+        g.originals[0x3077F0]: lambda *_: 0,
+    }
+    for address, callback in stubs.items():
+        g.stub(address, callback)
+
+    def check(primary, secondary=None):
+        paths = (primary,) if secondary is None else (primary, secondary)
+        for index, path in enumerate(paths):
+            part = g.alloc(5152)
+            g.put(actor + 9120 + 4 * index, part)
+            g.put(part, part_vt)
+            g.put(part + 48, actor)
+        for index, path in enumerate(paths):
+            part = g.get(actor + 9120 + 4 * index)
+            g.put(args, index)
+            g.run(g.hooks[0x307F18], part, args)
+            mesh = resources[path]
+            if g.get(mesh + 80) == 0:
+                assert g.get(part + 240) == stock
+                g.run(g.hooks[0x3077F0], part)
+                assert g.get(part + 240) == stock
+                g.put(mesh + 80, 1)
+            g.run(g.hooks[0x3077F0], part)
+            assert g.get(part + 240) == mesh, path
+
+    try:
+        yield check
+    finally:
+        for address in stubs:
+            g.cpu.hook_del(g.traps.pop(address))
+        g.put(manager + 44, 0)
+        g.put(0x1885B58, old_manager)
+        g.put(0x2126A64, old_loader)
 
 
 class Facility:
@@ -406,5 +471,101 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
     assert g.run(instance, last_instance, result)
 
 
+def verify_save_and_quit():
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    select_character(g, 2)
+
+    # Run GU's real save state machine with a prepared system buffer. The
+    # asynchronous storage service and save dialog are supplied by the replay.
+    g.cpu.hook_del(g.traps.pop(0x3E1308))
+    g.put(0x188C670, g.alloc(27704))
+    storage, buffer = g.alloc(3272), g.alloc(28)
+    g.put(0x2120320, storage)
+    g.put(MANAGER + 56, 2)
+    g.put(MANAGER + 64, 0)  # Prepared writes take the slot from the buffer.
+    g.cpu.mem_write(buffer + 6, b"\1\2")
+    for address in (0x8777F4, 0x878D54, 0x55BC4C, 0x65F190, 0x4EEB78):
+        g.stub(address, lambda *_: 0)
+
+    launches = []
+
+    def launch_write(*_):
+        launches.append(1)
+        if len(launches) == 1:
+            return 1  # Submission failed. GU falls back to the ordinary path.
+        g.put(storage + 32, 1)
+        return 0
+
+    g.stub(0x8775F4, launch_write)
+    progress = g.hooks[0x3E1308]
+    def prepare_write():
+        g.put(MANAGER + 40, buffer)
+        g.put(MANAGER + 60, 18)
+        g.cpu.mem_write(MANAGER + 25, b"\1\1")
+        g.cpu.mem_write(MANAGER + 108, bytes(5))
+        g.run(progress, MANAGER)
+
+    def complete_write():
+        assert g.get(MANAGER + 60) == 21
+        before = dict(g.files)
+        for stage in (1, 2):
+            g.run(progress, MANAGER)
+            assert g.get(MANAGER + 124) == stage and g.files == before
+            g.run(progress, MANAGER)
+            assert g.get(MANAGER + 124) == stage and g.files == before
+            g.put(storage + 32, 0)
+        g.run(progress, MANAGER)
+        assert g.get(MANAGER + 60) == 24
+
+    prepare_write()
+    assert g.get(MANAGER + 60) == 19 and not g.files
+    prepare_write()
+    complete_write()
+    assert not g.files  # SDK alone with an unmodified character.
+
+    _, grant, upgrade, instance = register_weapon(g)
+    assert g.run(grant, 16) == 1
+    prepare_write()
+    complete_write()
+    assert len(launches) == 5  # Failed start, then system and system_backup twice.
+    slot_save = SAVE.replace("-0.json", "-2.json")
+    assert set(g.files) == {slot_save}
+    assert json.loads(g.files[slot_save])["data"]["inventory"]["instances"] == {
+        "1": {"equipment": 16, "upgrade": 0},
+    }
+    # Ordinary menu save (20 -> 21), after upgrading an existing instance.
+    # GU's 3E0980 stamps +7 in the newly serialized buffer just before I/O.
+    assert g.run(upgrade, 1)
+    def serialize(manager, slot, *_):
+        g.cpu.mem_write(g.get(manager + 40) + 7, bytes([slot]))
+        g.put(manager + 124, 0)
+        g.put(storage + 32, 1)
+        return 1
+    g.cpu.hook_del(g.traps.pop(0x3E0980))
+    g.stub(0x3E0980, serialize)
+    g.put(MANAGER + 56, 6)
+    g.put(MANAGER + 64, 2)
+    g.put(MANAGER + 60, 20)
+    g.cpu.mem_write(MANAGER + 108, bytes(5))
+    g.run(progress, MANAGER)
+    complete_write()
+    result = g.alloc(8)
+    select_character(g, 0)
+    assert not g.run(instance, 1, result)
+    select_character(g, 2)
+    assert g.run(instance, 1, result) and g.half(result + 6) == 1
+    assert g.run(upgrade, 1)
+    g.put(MANAGER + 56, 2)
+    g.put(MANAGER + 64, 0)
+    prepare_write()
+    complete_write()
+    select_character(g, 0)
+    assert not g.run(instance, 1, result)
+    select_character(g, 2)
+    assert g.run(instance, 1, result) and g.half(result + 6) == 2
+    print("GU prepared and serialized saves retained a forged weapon and its upgrade on slot reload")
+
+
 if __name__ == "__main__":
     verify()
+    verify_save_and_quit()

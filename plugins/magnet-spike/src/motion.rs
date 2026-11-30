@@ -205,7 +205,9 @@ fn source_motion(pose: Pose) -> Option<u16> {
     if pose.motion == WHETSTONE {
         Some(SHARPEN)
     } else if pose.motion >> 16 == 1 {
-        Some(pose.motion as u16)
+        // GU can enter its hit-reaction group before replacing the outgoing
+        // body clip. Switch the part to the common form pose at that boundary.
+        (unsafe { action::current(pose.actor) }.0 != 64).then_some(pose.motion as u16)
     } else {
         // GU decodes public locomotion to 500x even if the mode has
         // changed since the clip was selected (especially during sheathing).

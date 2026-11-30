@@ -1,10 +1,15 @@
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
+use mhgu_sdk::weapon::style::{
+    feedback::PadBank,
+    sound::{Bank, ContactSound, contact},
+};
 
-static BANKS: [Bank; 3] = [
+static BANKS: [Bank; 5] = [
     Bank::new(c"sound\\se\\pl\\frontier_gl\\blade"),
     Bank::new(c"sound\\se\\pl\\frontier_gl\\common"),
     Bank::new(c"sound\\se\\pl\\frontier_gl\\weapon"),
+    Bank::new(cr"sound\se\pl\frontier_gl\voice_m"),
+    Bank::new(cr"sound\se\pl\frontier_gl\voice_f"),
 ];
 pub(crate) static PAD: PadBank = PadBank::new(c"sound\\se\\pl\\frontier_gl\\feedback");
 
@@ -39,5 +44,22 @@ pub(super) unsafe fn update(
     frame: f32,
     first: Option<f32>,
 ) {
-    unsafe { clock.update(actor, &BANKS, TRACKS, clip, frame, first) };
+    unsafe {
+        clock.update_with(TRACKS, clip, frame, first, |bank, cue| match bank {
+            3 => contact(actor, ContactSound::Footstep(cue)),
+            4 => match cue {
+                0 => contact(actor, ContactSound::Armour),
+                3 => contact(actor, ContactSound::ArmArmour),
+                4 => contact(actor, ContactSound::WaistArmour),
+                _ => {}
+            },
+            2 if cue >= 32 => {
+                let equipment: u32 = crate::read(actor, 5060);
+                let female = equipment != 0 && crate::read::<u8>(equipment, 1240) == 1;
+                BANKS[3 + usize::from(female)].play(actor, cue);
+            }
+            0..=2 => BANKS[usize::from(bank)].play(actor, cue),
+            _ => {}
+        });
+    }
 }

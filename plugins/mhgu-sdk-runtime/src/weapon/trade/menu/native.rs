@@ -93,8 +93,8 @@ unsafe fn preview(catalogue: &Catalogue) {
     if viewer == 0 {
         return;
     }
-    model::preview(offer.equipment);
     unsafe {
+        model::select_trade_preview(viewer, offer.equipment);
         match catalogue.place {
             Place::Shop => {
                 let pad = global(0x188c670);

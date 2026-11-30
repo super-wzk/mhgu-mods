@@ -8,7 +8,7 @@ from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_S0
 
 from gu_replay import Game
 from verify_style import MANAGER, SAVE, api_for, character_save, save_character, select_character, MENU_OPEN, MENU_UPDATE, REPO, boot, hunters, load_registered_style, service, style_descriptor
-from verify_style import CHANGE_ACTION, COMMAND_BIND, DISPATCH
+from verify_style import CHANGE_ACTION, COMMAND_BIND, DISPATCH, INIT_HUNTER
 
 MANUAL_HINT = "详见猎人笔记的武器操作指南。"
 GREAT_SWORD_DETAILS = (
@@ -29,6 +29,7 @@ def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0
     g.cpu.mem_write(descriptor, struct.pack("<H?B", ident, ranged, icon))
     g.cpu.mem_write(name, b"Custom weapon\0")
     style = style_descriptor(g, style, 0x10000 | ident, art_slots=art_slots)
+    g.cpu.mem_write(style + 16, b"\1")
     g.put(style + 20, controller)
     g.put(style + 24, request)
     g.put(style + 28, actions)
@@ -98,6 +99,23 @@ def verify_expansion_controls(g):
     g.stub(0x3F8398, lambda *_: 0)
     g.stub(0x65FA04, lambda *_: 0x800)
 
+    # Exercise GU's native Art compatibility and slot setters on the game thread.
+    g.put(0x18A6190 + 56, 42)
+    g.stub(0x13EFFD4, lambda *_: 42)
+    g.stub(g.originals[INIT_HUNTER], lambda *_: 0)
+
+    def quest_arts(record):
+        g.put(actor + 5060, record)
+        for slot, art in enumerate((11, 1)):  # great-sword exclusive, universal
+            g.run(0xE79B4, record + 4, slot, art)
+            g.run(0xE7A20, record + 4, slot, 1)
+        g.run(g.hooks[INIT_HUNTER], actor)
+        arts = tuple(g.run(0xE79C8, record + 4, slot) for slot in range(2))
+        return arts, g.half(record + 582) & 3
+
+    assert quest_arts(scratch) == ((11, 1), 3)
+    assert quest_arts(equipment) == ((11, 1), 3)
+
     received, controller, request = [], g.alloc(4), g.alloc(4)
     g.stub(controller, lambda _actor, inp, *_:
            received.append(g.get(inp + 16) if inp else None))
@@ -110,6 +128,8 @@ def verify_expansion_controls(g):
     }
     g.files[SAVE] = json.dumps(saved).encode()
     select_character(g, 0)
+    assert quest_arts(scratch) == ((11, 1), 3)
+    assert quest_arts(equipment) == ((0, 1), 2)
     g.put(actor + 5156, 4)
     native_tick = []
     g.stub(g.originals[DISPATCH], lambda _actor, *_: native_tick.append(True))
@@ -126,7 +146,15 @@ def verify_expansion_controls(g):
     g.run(CHANGE_ACTION, actor, 1, 6, 0)
     assert changed == [(16, 0x8000, 0), (16, 241, 0x40), (1, 6, 0)]
 
-    rows = [(16, 3, 8), (0x8010, 12, 8), (1, 6, 6), (16, 803, 6), (0x8010, 241, 0x13)]
+    g.cpu.mem_write(actor + 9478, struct.pack("<3H", 64, 0, 6))
+    for group, slot in ((32, 0), (32, 9), (1, 55), (1, 60), (1, 64), (1, 67)):
+        assert g.run(CHANGE_ACTION, actor, group, slot, 0) == 0
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (64, 6)
+    g.run(CHANGE_ACTION, actor, 64, 7, 0)
+    assert changed[-1] == (64, 7, 0)
+
+    rows = [(16, 3, 8), (0x8010, 12, 8), (32, 0, 6), (0x8001, 64, 6),
+            (1, 6, 6), (16, 803, 6), (0x8010, 241, 0x13)]
     table, pointers = g.alloc(24), g.alloc(4 * len(rows))
     g.put(table + 8, len(rows))
     g.put(table + 12, len(rows))
@@ -141,16 +169,19 @@ def verify_expansion_controls(g):
     filtered = g.get(actor + 9384)
     entries = g.get(filtered + 20)
     assert [g.get(entries + 4 * i) for i in range(g.get(filtered + 8))] == [
-        g.get(pointers + 4 * i) for i in range(2, 5)
+        g.get(pointers + 4 * i) for i in range(4, 7)
     ]
 
     # A fixed-loadout scratch record uses GU's original controls.
     g.put(actor + 5060, scratch)
     g.run(DISPATCH, actor)
     g.run(CHANGE_ACTION, actor, 16, 3, 0x80)
+    g.run(CHANGE_ACTION, actor, 32, 0, 0)
+    g.run(CHANGE_ACTION, actor, 1, 64, 0)
     g.run(COMMAND_BIND, actor, 1000, 0)
     assert received == [4, None] and native_tick == [True]
-    assert changed[-1] == (16, 3, 0x80) and g.get(actor + 9384) == table
+    assert changed[-3:] == [(16, 3, 0x80), (32, 0, 0), (1, 64, 0)]
+    assert g.get(actor + 9384) == table
 
 
 def verify_status(g):
@@ -702,7 +733,10 @@ def verify():
     verify_stock_grid(boot(elf, character_save({})), elf)
     config = character_save({11: 11})
     g = boot(elf, config)
-    actor, eq, _ = hunters(g)
+    actor, _, _ = hunters(g)
+    eq = g.run(0x275A30, g.get(0x1885B58))
+    g.put(actor + 5060, eq)
+    g.cpu.mem_write(eq + 1241, b"\x05")
     network = g.alloc(0x16280)
     g.put(0x18843F0, network)
     ui, panel, info, widgets = [g.alloc(256) for _ in range(4)]
@@ -816,7 +850,7 @@ def verify():
     assert restarted.run(service(restarted)[1], 0) == 10
     verify_status(restarted)
     verify_guild(boot(elf, character_save({0: 10})))
-    verify_expansion_controls(boot(elf, character_save({})))
+    verify_expansion_controls(boot(elf, character_save({}), ("registry",)))
     verify_set_styles(restarted)
     open_box()
     press(0x40)

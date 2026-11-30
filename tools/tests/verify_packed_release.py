@@ -112,14 +112,16 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
                          "romfs/nativeNX/GUI/frontier_magnet_spike/icon.tex"):
             assert (magnet / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(magnet / arc)
-        model = r"weapon\frontier\magnet_spike\wk451"
-        mesh = resources[model, KINDS[".mod"]]
-        assert mesh[:5] == b"MOD\0\xd4" and all(struct.unpack_from("<3H", mesh, 6))
-        refs = material_refs(resources[model, KINDS[".mrl"]])
-        assert len(refs) == 2 and all((ref, KINDS[".tex"]) in resources for ref in refs)
         ordered = list(resources)
+        for name in ("wk400", "wk451"):
+            model = rf"weapon\frontier\magnet_spike\{name}"
+            mesh = resources[model, KINDS[".mod"]]
+            assert mesh[:5] == b"MOD\0\xd4" and all(struct.unpack_from("<3H", mesh, 6))
+            refs = material_refs(resources[model, KINDS[".mrl"]])
+            assert len(refs) >= 2 and all((ref, KINDS[".tex"]) in resources for ref in refs)
+            assert ordered.index((model, KINDS[".mrl"])) < ordered.index((model, KINDS[".mod"]))
         for bank, required in (("blade", {8, 9, 12, 13, 15, 18, 19}), ("common", {74, 241}),
-                               ("weapon", {2, 3, 4, 8, 11}),
+                               ("weapon", {2, 3, 4, 8, 11}), ("trial", {2, 3, 4, 8, 11}),
                                ("voice_m", {35, 36}), ("voice_f", {35, 36})):
             name = rf"sound\se\pl\frontier_ms\{bank}"
             bank_key, request_key = (name, KINDS[".sbkr"]), (name, KINDS[".srqr"])
@@ -136,7 +138,6 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
                 cues.add(struct.unpack_from("<H", requests, 52 + 132 * i)[0] - 4096)
             assert required <= cues
         motion_keys = [key for key in resources if key[1] == KINDS[".lmt"]]
-        assert ordered.index((model, KINDS[".mrl"])) < ordered.index((model, KINDS[".mod"]))
         verify_weapon_effects(resources, ordered, "frontier_ms", 1347)
         anchors = [(0x4005, 0x4007), (0x4004,), (0x4005, 0x4007), (0x4004,)] + [(255,)] * 4
         for selector, joints in enumerate(anchors, 1):
@@ -172,6 +173,12 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
         plugin = f"plugins/{package.replace('-', '_')}.nro"
         assert (release / RELEASE_FOLDERS[package] / "romfs/nativeNX" / plugin).read_bytes() == (nx / plugin).read_bytes()
         private = assets(release / RELEASE_FOLDERS[package] / path / f"{tag}.arc")
+        if name == "gunlance":
+            hit = private[r"player\hit\frontier_gl\shell", KINDS[".hts"]]
+            assert struct.unpack_from("<4s5I4H", hit) == (
+                b"HTS\0", 0x20131015, 1, 0, 1, 24, 255, 0, 1, 0,
+            )
+            assert len(hit) == 72
         available = dict(common)
         source = {}
         for file in nx.rglob("*"):
@@ -246,10 +253,13 @@ def verify_hooks(release):
     calls.clear()
     load_weapon(g, release, "great-sword-extreme", 0x9200000)
     load_weapon(g, release, "switch-axe-extreme", 0x9300000)
+    load_weapon(g, release, "gunlance-extreme", 0x9400000)
     assert not calls  # Registration defers mounting to the resource request.
     call(r"player\mot\frontier_gs\0", 1)
     call(r"effect\frontier_gs\particles", 2)
     call(r"effect\frontier_sa\particles", 2)  # Can also be a remote hunter's first request.
+    call(r"player\hit\frontier_gl\shell", 1)
+    call(r"effect\frontier_gl\particles", 2)
     call(r"effect\retail\particles", 2)
     assert calls == [
         (r"arc\frontier\common", 1),
@@ -258,6 +268,9 @@ def verify_hooks(release):
         (r"effect\frontier_gs\particles", 2),
         (r"arc\frontier\sa", 1),
         (r"effect\frontier_sa\particles", 2),
+        (r"arc\frontier\gl", 1),
+        (r"player\hit\frontier_gl\shell", 1),
+        (r"effect\frontier_gl\particles", 2),
         (r"effect\retail\particles", 2),
     ]
 
@@ -284,8 +297,10 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
     # creation and GPU/audio services, retaining the native directory order.
     elf = (REPO / "mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
-    bundles = [(FRONTIER_RESOURCES, "common"), ("switch-axe-extreme", "sa")]
+    bundles = [(FRONTIER_RESOURCES, "common"), ("switch-axe-extreme", "sa"),
+               ("gunlance-extreme", "gl")]
     load_weapon(g, release, "switch-axe-extreme", 0x9200000)
+    load_weapon(g, release, "gunlance-extreme", 0x9500000)
     if include_magnet_spike:
         bundles.append((MAGNET_SPIKE, "magnet_spike"))
         # Register the actual equipment archive so the runtime selects sequential loading.

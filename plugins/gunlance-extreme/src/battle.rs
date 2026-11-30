@@ -13,16 +13,19 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::{
     sync::Shared,
-    weapon::style::{
-        ActionRequest, Input, NATIVE_ACTION, PASS,
-        action::{self, Attack, MotionFrame, command::CommandSet, melee},
-        hunter,
-        input::{
-            DeferredAttack, PadButton, attack_buttons_pressed, attack_chord_pressed,
-            attack_chord_with_shoulder, attack_combo_pending,
+    weapon::{
+        Element,
+        style::{
+            ActionRequest, Input, NATIVE_ACTION, PASS,
+            action::{self, Attack, MotionFrame, command::CommandSet, melee},
+            hunter,
+            input::{
+                DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed,
+                attack_chord_with_shoulder, attack_combo_pending,
+            },
+            movement,
+            remote::{self, PeerStates, Roster},
         },
-        movement,
-        remote::{self, PeerStates, Roster},
     },
 };
 
@@ -30,6 +33,7 @@ const SHEATHE: u8 = 13;
 // Ignition keeps the loaded shells. Its packet can use the spare ammo value.
 const FAST_IGNITION: u8 = 7;
 const TERRAIN: CommandSet = CommandSet::new(&[]).retaining_native(1, movement::CLIMBS);
+const TRANSITION_RETRY: f32 = 8.;
 
 #[derive(Clone, Copy)]
 struct AttackPress {
@@ -46,6 +50,13 @@ impl AttackPress {
             (1 << 3) | (u32::from(self.yaw.is_some()) << 4)
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct PendingTransition {
+    destination: u16,
+    yaw: Option<u16>,
+    remaining: f32,
 }
 
 #[derive(Default)]
@@ -84,8 +95,15 @@ struct Battle {
     guard_pair: Option<(u16, u16)>,
     attack_direction: DeferredAttack<bool>,
     attack_press: Option<AttackPress>,
+    pending_transition: Option<PendingTransition>,
+    hop_attack: Option<u16>,
+    sprint_reload: bool,
+    sprint_shot: bool,
+    sprint_guard_elapsed: f32,
     windup: f32,
-    aimed_yaw: i32,
+    aim: i8,
+    aim_clock: f32,
+    chamber_press: bool,
     fired: bool,
 }
 
@@ -152,10 +170,23 @@ impl Battle {
         true
     }
 
+    // GU 29CF68 decrements this timer. 2F147C consults it separately from
+    // ordinary poise (+10288) and evasion (+11072).
+    fn resist_impact(&self, frames: f32) {
+        if self.local {
+            unsafe { write(self.actor, 10296, frames.max(read::<f32>(self.actor, 10296))) };
+        }
+    }
+
     fn start(&mut self, state: u8) {
         self.cursor = Some(program::cursor(state));
         self.guard_pair = None;
         self.attack_press = None;
+        self.pending_transition = None;
+        self.sprint_reload = false;
+        self.sprint_shot = false;
+        self.sprint_guard_elapsed = 0.;
+        self.hop_attack = None;
         let resumed = state == program::SPRINT && self.resume.pending();
         self.resume.set(false);
         self.rounds = 0;
@@ -171,12 +202,14 @@ impl Battle {
         }
         self.poise = 0.;
         self.windup = 0.;
+        self.chamber_press = false;
         self.fired = false;
         if !matches!(state, 47..=50 | 73 | 74) {
             self.chambered = 0;
         }
         if matches!(state, 3 | 37 | 38) {
-            self.aimed_yaw = 0;
+            self.aim = 0;
+            self.aim_clock = 0.;
         }
         unsafe {
             let a = self.actor;
@@ -208,6 +241,12 @@ impl Battle {
                 native!(0x2a264c, a, 1);
             }
             native!(0x2a2560, a, 1);
+            if self.local && program::common_hop(state) {
+                movement::stamina(a, -150., false);
+                movement::defer_stamina_recovery(a);
+                movement::set_evade_invulnerability(a, 14. + evade_bonus_frames(a));
+                movement::record_drawn_evade(a, movement::DrawnEvade::LanceHop);
+            }
             if self.replay_shells() && matches!(state, 47 | 49) {
                 self.chambered = shell::consume(a, 1);
             }
@@ -227,7 +266,11 @@ impl Battle {
             }
         }
         self.play_step_at(resumed.then_some(56));
+        if matches!(state, 47 | 49) {
+            self.resist_impact(16.); // 812031BA writes eight ticks on every update.
+        }
         if matches!(state, 48 | 50) {
+            self.resist_impact(32.); // 8120300A writes sixteen ticks on entry.
             self.wyvern_fire(state);
         }
     }
@@ -310,7 +353,8 @@ impl Battle {
             self.windup = program::timer(program::FIRST_CHAMBER);
         }
         let start = start.unwrap_or(step.start);
-        let Some(packed) = (unsafe { motion::play(self.actor, step.clip, start, step.blend) })
+        let clip = program::wyvern_motion(cursor.state, step.clip);
+        let Some(packed) = (unsafe { motion::play(self.actor, clip, start, step.blend) })
         else {
             self.finish();
             return;
@@ -342,10 +386,7 @@ impl Battle {
         let over = matches!(state, 73 | 74);
         unsafe {
             if self.replay_shells() {
-                let angle = match state {
-                    50 | 60 | 61 => 1,
-                    _ => 0,
-                };
+                let angle = u8::from(state == 50 || program::high_wyvern(state));
                 ballistics::fire(self.actor, Shot {
                     kind: if over { Kind::Overload } else { Kind::Wyvern },
                     angle,
@@ -360,7 +401,9 @@ impl Battle {
                 crate::sound::PAD.play(self.actor, 2);
                 mhfz_sdk::feedback::camera(self.actor, 2);
             }
-            fx::muzzle_flash(self.actor, true);
+            if !over {
+                fx::wyvern_fire(self.actor, self.chambered != 0);
+            }
         }
         self.fired = true;
         self.chambered = 0;
@@ -370,38 +413,33 @@ impl Battle {
     fn native_step(&mut self, state: u8, bits: u32, yaw: Option<u16>, dt: f32) -> bool {
         let actor = self.actor;
         let phase = self.cursor.as_ref().unwrap().time.step;
+        let load = bits & ((1 << 6) | (1 << 8)) != 0;
+        if matches!(state, 3 | 37 | 38 | 47 | 49) {
+            self.chamber_press |= load;
+        }
         unsafe {
             match state {
                 3 | 37 | 38 if phase == 1 => {
-                    self.windup += dt;
-                    if self.windup >= program::timer(program::WYVERN_WINDUP) {
-                        let turn = self.aimed_yaw as u16;
-                        if self.begin(match state {
-                            3 => 59,
-                            37 => 60,
-                            _ => 61,
-                        }) {
-                            movement::turn(actor, turn);
+                    if core::mem::take(&mut self.chamber_press) && shell::ammo(actor) != 0 {
+                        self.commit_transition(if state == 3 { 104 } else { 105 }, yaw);
+                        return true;
+                    }
+                    let duration = program::timer(program::WYVERN_WINDUP);
+                    let elapsed = dt.min((duration - self.windup).max(0.));
+                    self.windup += elapsed;
+                    self.aim_wyvern(state, yaw, elapsed);
+                    if self.windup >= duration {
+                        let turn = (0.5 - 81.92 * f32::from(self.aim)) as i16;
+                        if self.begin(program::wyvern_discharge(state, self.aim)) {
+                            if state == 3 && turn != 0 {
+                                movement::turn(actor, turn as u16);
+                            }
                             return true;
                         }
                     }
-                    if let Some(yaw) = yaw {
-                        let side = match yaw {
-                            0x2000..=0x6000 => -1,
-                            0xa000..=0xe000 => 1,
-                            _ => 0,
-                        };
-                        self.aimed_yaw =
-                            (self.aimed_yaw + side * (82. * dt) as i32).clamp(-8192, 8192);
-                    }
-                    if bits & (1 << 6) != 0
-                        && self.transition(if state == 3 { 104 } else { 105 }, yaw)
-                    {
-                        return true;
-                    }
                 }
                 47 | 49 if phase == 1 => {
-                    if bits & (1 << 6) != 0 && !self.overchambered {
+                    if core::mem::take(&mut self.chamber_press) && !self.overchambered {
                         if self.chambered < 8 && shell::consume(actor, 1) != 0 {
                             self.chambered += 1;
                             self.windup = program::timer(program::NEXT_CHAMBER);
@@ -426,6 +464,43 @@ impl Battle {
             }
         }
         false
+    }
+
+    fn aim_wyvern(&mut self, state: u8, yaw: Option<u16>, dt: f32) {
+        // FZ 81206EFE updates its pose weight by five on each 30 Hz tick.
+        let elapsed = self.aim_clock + dt;
+        self.aim_clock = elapsed % 2.;
+        let side = match yaw {
+            Some(0x2000..=0x6000) => -1,
+            Some(0xa000..=0xe000) => 1,
+            _ => 0,
+        };
+        let (min, max) = match state {
+            37 => (-100, 0),
+            38 => (0, 100),
+            _ => (-100, 100),
+        };
+        let aim = (i32::from(self.aim) + side * 5 * ((elapsed / 2.) as i32).min(40))
+            .clamp(min, max) as i8;
+        if aim == 0 && self.aim == 0 {
+            return;
+        }
+        let (clip, frame) = if aim == 0 {
+            (program::step(state, 1).unwrap().clip, 0)
+        } else {
+            program::wyvern_pose(state, aim)
+        };
+        unsafe {
+            if aim != self.aim {
+                let Some(packed) = motion::play(self.actor, clip, frame, 0) else {
+                    return;
+                };
+                self.packed = packed;
+                self.aim = aim;
+            }
+            // Hold the selected sample while the native Wyvern windup clock runs.
+            write(self.actor, 1276, f32::from(frame));
+        }
     }
 
     fn fire_burst(&mut self, state: u8, sample: MotionFrame) {
@@ -470,7 +545,7 @@ impl Battle {
                     if self.local {
                         crate::sound::PAD.play(actor, 1);
                     }
-                    fx::muzzle_flash(actor, ignited || shell::shell_type(actor) != 0);
+                    fx::muzzle_flash(actor, fx::Flash::shell(ignited || shell::shell_type(actor) != 0));
                     sound::full_burst(actor);
                     self.fired = true;
                 }
@@ -479,6 +554,23 @@ impl Battle {
                 self.quick_reload = 0.;
             }
         }
+    }
+
+    fn vent(&mut self) {
+        if self.fired {
+            return;
+        }
+        unsafe {
+            ballistics::fire(self.actor, Shot {
+                kind: Kind::Vent,
+                angle: 3,
+                chambers: 0,
+                rounds: 1,
+                primed: false,
+            }, self.local);
+            fx::muzzle_flash(self.actor, fx::Flash::Shell);
+        }
+        self.fired = true;
     }
 
     fn events(&mut self) {
@@ -503,8 +595,12 @@ impl Battle {
                     2 => {
                         native!(0x2a2560, actor, u32::from(value != 0));
                     }
-                    3 if self.local => self.poise = span,
-                    4 if self.local => self.poise = f32::INFINITY,
+                    3 | 4 if self.local => {
+                        self.poise = if kind == 3 { span } else { f32::INFINITY };
+                        let initial = if kind == 3 { span } else { 4. };
+                        write(actor, 10288, read::<f32>(actor, 10288).max(initial));
+                    }
+                    5 => self.resist_impact(span),
                     6 | 7 if self.local => {
                         let bonus = if kind == 7 {
                             evade_bonus_frames(actor)
@@ -526,9 +622,13 @@ impl Battle {
                                 HitWindow::new(row.start, row.duration, cursor.time.frame, late)
                         {
                             let heat_blade = self.heat_blade > 0.;
-                            let mut flags = if heat_blade { 0 } else { Attack::DEFLECTABLE };
-                            if cursor.state == program::DRAW {
-                                // GU w09 HDP 7 uses -30 KO on the draw thrust.
+                            // Keep GU's weapon element without its native heat-gauge modifier.
+                            let mut flags = 1 << 1; // 2B76CC loads the equipped element or status.
+                            if !heat_blade {
+                                flags |= Attack::DEFLECTABLE;
+                            }
+                            if matches!(state, program::DRAW | program::DRAW_SWEEP) {
+                                // GU w09 HDP 7 uses -30 KO for draw attacks.
                                 flags |= Attack::AFFINITY | Attack::PUNISHING_DRAW;
                             }
                             Attack {
@@ -544,6 +644,9 @@ impl Battle {
                                 actor,
                                 mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
                             );
+                        }
+                        if self.heat_blade > 0. {
+                            ignition_strike(actor, value, cursor.time.frame, late);
                         }
                     }
                     12 => {
@@ -596,11 +699,9 @@ impl Battle {
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
-                        fx::muzzle_flash(actor, charged || shell::shell_type(actor) != 0);
+                        fx::muzzle_flash(actor, fx::Flash::shell(charged || shell::shell_type(actor) != 0));
                     }
-                    19 => {
-                        fx::muzzle_flash(actor, shell::shell_type(actor) != 0);
-                    }
+                    19 => self.vent(),
                     20 => self.wyvern_fire(state),
                     21 if self.local => mhfz_sdk::feedback::camera(actor, value),
                     22 if self.local => crate::sound::PAD.play(actor, value),
@@ -630,6 +731,19 @@ impl Battle {
         let sample = unsafe { MotionFrame::sample(actor) };
         if input.is_some() {
             use mhfz_sdk::combat::{EvadeClock, EvadeDistance as Travel};
+            // 817DBF18/817DC0AC apply translation in addition to the clip root,
+            // including during blend. 817332B0 tests the next source playhead.
+            let (side, forward) = match state {
+                program::LEFT_HOP if sample.blend > 0. || sample.next < 20. => (9., 0.),
+                program::RIGHT_HOP if sample.blend > 0. || sample.next < 20. => (-9., 0.),
+                // w09 parameter block +264 is 12 units per 30 Hz tick.
+                program::LONG_BACK_HOP if sample.blend > 0. || sample.next < 28. => (0., -12.),
+                _ => (0., 0.),
+            };
+            if side != 0. || forward != 0. {
+                let ticks = unsafe { movement::motion_frames(actor) } * 0.5;
+                unsafe { movement::displace_horizontal(actor, side * ticks, forward * ticks) };
+            }
             let travel = match step.clip {
                 1014 => Some(Travel::side(180., 0., 18.)),
                 1015 => Some(Travel::side(-180., 0., 18.)),
@@ -657,7 +771,16 @@ impl Battle {
             }
         }
         let previous = cursor.time.frame;
-        let wrapped = cursor.time.observe(sample.frame, sample.blend * 0.5);
+        let blend = sample.blend * 0.5;
+        let wrapped = if sample.frame < previous
+            && (blend > 0. || unsafe { read::<u32>(actor, 1212) } & 4 != 0)
+        {
+            cursor.time.frame = sample.frame;
+            cursor.time.blend = blend;
+            false
+        } else {
+            cursor.time.observe(sample.frame, blend)
+        };
         let phase = cursor.time.step;
         let mut press = None;
         if input.is_some() {
@@ -715,7 +838,9 @@ impl Battle {
                         }
                     }
                 }
-                (48 | 50 | 59..=61, _) if previous < 44. && sample.frame >= 44. => {
+                _ if (matches!(state, 48 | 50 | 59) || program::high_wyvern(state))
+                    && previous < 44. && sample.frame >= 44. =>
+                {
                     self.cooldown_steam();
                 }
                 _ => {}
@@ -723,19 +848,27 @@ impl Battle {
             sound::update(&mut self.sound, actor, Some(step.clip), sample.frame, None);
             fx::update(&mut self.motion_fx, actor, step.clip, sample);
         }
-        if matches!(state, 59..=61) && sample.blend <= 0. && sample.frame >= 2. {
+        // The FZ hop/propulsion handler 81202F38 tests 8.0 before type 38/6.
+        if state == 66 && sample.blend <= 0. && sample.frame >= 8. {
+            self.vent();
+        }
+        if (state == 59 || program::high_wyvern(state)) && sample.blend <= 0. && sample.frame >= 2. {
             self.wyvern_fire(state);
         }
         self.events();
         if self.burst != 0 {
             self.fire_burst(state, sample);
         }
+        let heat_blade = self.heat_blade > 0.;
+        let eligible = |condition| {
+            let artillery = matches!(condition, 2 | 3)
+                && unsafe { shell::artillery_expert(actor) || hunter::has_skill(actor, 176) };
+            program::eligible(condition, heat_blade, artillery)
+        };
         if let Some(input) = input {
-            if self.native_step(state, bits, yaw, dt) {
-                return;
+            if matches!(state, 47 | 49) {
+                self.resist_impact(16.);
             }
-            let heat_blade = self.heat_blade > 0.;
-            let eligible = |condition| program::eligible(condition, heat_blade);
             let cursor = self.cursor.as_mut().unwrap();
             if (matches!(state, program::SPRINT | program::BRAKE) || cursor.art_window(eligible))
                 && unsafe { action::activate_hunter_art(actor) }
@@ -747,20 +880,68 @@ impl Battle {
                 unsafe { melee::clear_hitstop(actor) };
                 return;
             }
+            if let Some(mut pending) = self.pending_transition.take() {
+                pending.remaining -= dt;
+                if pending.remaining >= 0. && self.transition(pending.destination, pending.yaw) {
+                    return;
+                }
+                if pending.remaining > 0. {
+                    self.pending_transition = Some(pending);
+                    return;
+                }
+            }
+            if self.native_step(state, bits, yaw, dt) {
+                return;
+            }
+            // 817DBF74 receives the attack in the last 30 frames and
+            // 817DBFB4 executes it in the last ten. Venting has its own gate.
+            if program::common_hop(state) && sample.end > 0. && sample.blend <= 0.
+                && sample.next >= sample.end - 30.
+            {
+                let direction = unsafe { movement::attack_turn_yaw(actor) };
+                if let Some(dest) = Self::hop_attack_input(bits) {
+                    self.hop_attack = Some(dest);
+                } else if state != program::LONG_BACK_HOP && bits & 1 != 0
+                    && sample.next >= sample.end - 24. && self.vent_hop(direction)
+                {
+                    return;
+                }
+                if sample.next >= sample.end - 10.
+                    && let Some(dest) = self.hop_attack
+                    && self.transition(dest, direction)
+                {
+                    return;
+                }
+            }
             let cursor = self.cursor.as_mut().unwrap();
             let branch = cursor
                 .branch_at_press_time(bits, eligible, |command| {
                     press.filter(|press| press.commands() & (1 << command) != 0)
                         .map(|press| press.time)
                 })
-                .map(|dest| (dest, press.map_or(yaw, |press| press.yaw)));
-            if let Some((dest, yaw)) = branch
-                && self.transition(dest, yaw)
-            {
+                .map(|dest| {
+                    let direction = if dest == 82 {
+                        unsafe { movement::attack_turn_yaw(actor) }
+                    } else {
+                        press.map_or(yaw, |press| press.yaw)
+                    };
+                    (dest, direction)
+                });
+            if let Some((dest, yaw)) = branch {
+                cursor.consume_branch();
+                self.commit_transition(dest, yaw);
                 return;
             }
             if state == program::SPRINT {
                 unsafe {
+                    let can_reload = shell::can_reload(actor);
+                    self.sprint_reload = can_reload && (self.sprint_reload || bits & (1 << 8) != 0);
+                    self.sprint_shot = !self.sprint_reload
+                        && (self.sprint_shot || bits & (1 << 6) != 0);
+                    // Let the second key arrive through GU's two-poll chord resolver.
+                    let guard = bits & (1 << 11) != 0;
+                    let guard_ready = guard && self.sprint_guard_elapsed >= 4.;
+                    self.sprint_guard_elapsed = if guard { self.sprint_guard_elapsed + dt } else { 0. };
                     if movement::step_off_ledge(actor, 0) {
                         self.resume.set(true);
                         return;
@@ -770,13 +951,13 @@ impl Battle {
                     }
                     if sample.frame >= 30. && sample.blend <= 0. {
                         // FZ 81207FE8 handles the drawn run's own follow-ups.
-                        let next = if bits & 1 != 0 {
+                        let next = if bits & 3 != 0 {
                             Some(66)
                         } else if bits & (1 << 5) != 0 {
                             Some(76)
                         } else if bits & (1 << 3) != 0 {
                             Some(75)
-                        } else if bits & (1 << 6) != 0 {
+                        } else if self.sprint_shot {
                             Some(if !self.can_fire() {
                                 78
                             } else if self.heat_blade > 0. {
@@ -784,7 +965,7 @@ impl Battle {
                             } else {
                                 77
                             })
-                        } else if bits & (1 << 8) != 0 && shell::can_reload(actor) {
+                        } else if self.sprint_reload {
                             Some(67)
                         } else {
                             None
@@ -794,11 +975,14 @@ impl Battle {
                         {
                             return;
                         }
-                        if bits & (1 << 11) != 0 && action::transition_to(actor, 32, 0) {
+                        if !self.sprint_reload && guard_ready
+                            && action::transition_to(actor, 32, 0)
+                        {
                             return;
                         }
                     }
                     if (!movement::steer(actor) || read::<f32>(actor, 5088) <= 0.)
+                        && !guard && !self.sprint_reload && !self.sprint_shot
                         && sprint::can_brake(
                             sample.frame,
                             self.cursor.as_ref().unwrap().time.cycles,
@@ -818,9 +1002,7 @@ impl Battle {
             unsafe { write(actor, 10288, read::<f32>(actor, 10288).max(4.)) };
         }
         let awaiting_attack = self.attack_press.is_some_and(|press| {
-            cursor.press_window(press.commands(), press.time, |condition| {
-                program::eligible(condition, self.heat_blade > 0.)
-            })
+            cursor.press_window(press.commands(), press.time, eligible)
         });
         if step.complete(cursor.time, sample, wrapped)
             && self.burst == 0
@@ -831,6 +1013,38 @@ impl Battle {
         }
     }
 
+    fn hop_followup(&mut self, bits: u32, yaw: Option<u16>) -> bool {
+        if bits & 2 != 0 {
+            return self.begin(66);
+        }
+        if let Some(dest) = Self::hop_attack_input(bits) {
+            return self.transition(dest, yaw);
+        }
+        bits & 1 != 0 && self.vent_hop(yaw)
+    }
+
+    fn hop_attack_input(bits: u32) -> Option<u16> {
+        if bits & (1 << 8) != 0 {
+            Some(87)
+        } else if bits & (1 << 3) != 0 {
+            Some(85)
+        } else if bits & (1 << 5) != 0 {
+            Some(86)
+        } else if bits & (1 << 6) != 0 {
+            Some(87)
+        } else {
+            None
+        }
+    }
+
+    fn vent_hop(&mut self, yaw: Option<u16>) -> bool {
+        self.begin(match program::hop(yaw) {
+            program::LEFT_HOP => 64,
+            program::RIGHT_HOP => 65,
+            _ => 63,
+        })
+    }
+
     unsafe fn can_fire(&self) -> bool {
         unsafe {
             shell::ammo(self.actor) != 0
@@ -838,17 +1052,21 @@ impl Battle {
         }
     }
 
+    fn commit_transition(&mut self, destination: u16, yaw: Option<u16>) {
+        if !self.transition(destination, yaw) {
+            self.pending_transition = Some(PendingTransition {
+                destination,
+                yaw,
+                remaining: TRANSITION_RETRY,
+            });
+        }
+    }
+
     fn transition(&mut self, dest: u16, yaw: Option<u16>) -> bool {
         let actor = self.actor;
         unsafe {
             match dest {
-                82 => {
-                    let accepted = action::transition_to(actor, 1, 6);
-                    if accepted {
-                        self.cursor = None;
-                    }
-                    return accepted;
-                }
+                82 => return self.begin(program::hop(yaw)),
                 83 | 84 => {
                     let run = yaw.is_some() && read::<f32>(actor, 5088) > 0.;
                     return self.begin(if run { program::SPRINT } else { program::BRAKE });
@@ -867,14 +1085,16 @@ impl Battle {
                 sharp && shell::cooled(actor),
                 sharp && self.ignition_cooldown == 0.,
             );
-            if (85..=87).contains(&dest) && yaw.is_some() {
-                let turn = if (yaw.unwrap() as i16) < 0 {
-                    5461
-                } else {
-                    -5461
+            if (85..=87).contains(&dest) {
+                let turn: i16 = match yaw {
+                    Some(0x2001..=0x6000) => -5461,
+                    Some(0xa000..=0xdfff) => 5461,
+                    _ => 0,
                 };
                 if self.begin(state) {
-                    movement::turn(actor, turn as u16);
+                    if turn != 0 {
+                        movement::turn(actor, turn as u16);
+                    }
                     return true;
                 }
                 return false;
@@ -913,6 +1133,8 @@ impl Battle {
             let sprint = self.flick.update(input, dt);
             let current = action::current(actor);
             let (group, slot) = current;
+            let state = action::custom_id(group, slot);
+            let guarding = matches!(current, (32, 0 | 1 | 6 | 9));
             // 27CA28 resolves R+X (0x80) and R+A (0x100) before seeing a
             // third key on the next poll. Keep that poll available if the
             // pair did not already start a move or leave this action.
@@ -925,10 +1147,11 @@ impl Battle {
                 if x { PadButton::X as u16 } else { 0 },
                 yaw.is_some(),
             );
+            let guard_down = guard_held(actor, input);
             let buttons = commands_pressed(
                 actor,
                 input,
-                yaw,
+                guard_down,
                 if movement::ground_idle(current) {
                     directed_x
                 } else {
@@ -936,10 +1159,16 @@ impl Battle {
                 },
                 sprint,
                 completing_guard_pair,
+                state,
             );
             let area = read(actor, 4180);
             let same_area = self.area == area;
-            let state = action::custom_id(group, slot);
+            if !same_area {
+                self.pending_transition = None;
+                self.sprint_reload = false;
+                self.sprint_shot = false;
+                self.chamber_press = false;
+            }
             if !same_area || state.is_none() {
                 self.flame.stop();
             } else {
@@ -977,53 +1206,61 @@ impl Battle {
             if let Some(state) = knockback_recovery(actor, current, drawn, input, [69, 68]) {
                 return self.begin(state);
             }
-            // FZ evasion uses 812080B4 after the hop's initial
-            // movement. Let the native GU hop provide that movement first.
-            if drawn && (group, slot) == (1, 6) && sample.frame >= 30. {
-                if buttons & (1 << 8 | 1 << 6) != 0 {
-                    return self.transition(87, yaw);
-                }
-                if buttons & (1 << 5) != 0 {
-                    return self.transition(86, yaw);
-                }
-                if buttons & (1 << 3) != 0 {
-                    return self.transition(85, yaw);
-                }
-                if buttons & 1 != 0 {
-                    return self.begin(match yaw {
-                        Some(0xa000..=0xffff) => 64,
-                        Some(0..=0x6000) => 65,
-                        _ => 63,
-                    });
+            // Preserve follow-ups if a native action forces a GU evade.
+            if drawn && (group, slot) == (1, 6) && sample.frame >= 30.
+                && self.hop_followup(buttons, yaw)
+            {
+                return true;
+            }
+            if !drawn && (ground || movement::sheathed_movement(current)) {
+                // GU's sheathed sprint can mask the filtered face-button edge.
+                let running_chord = movement::sheathed_movement(current)
+                    && motion::ground_draw(actor) == program::DRAW_SWEEP
+                    && {
+                        let pad = Pad::sample(actor);
+                        pad.pressed(PadButton::X) || pad.pressed(PadButton::A)
+                    };
+                if (buttons & (1 << 5) != 0
+                    || buttons & (1 << 7) == 0 && (attack_chord_pressed(actor) || running_chord))
+                    && action::enter_draw_attack(actor, program::DRAW_SWEEP)
+                {
+                    self.start(program::DRAW_SWEEP);
+                    return true;
                 }
             }
-            let guarding = matches!((group, slot), (32, 0 | 1 | 9));
             if !(ground || guarding) || !drawn {
                 return false;
             }
             if action::activate_hunter_art(actor) {
                 return true;
             }
-            if guarding && buttons & 2 != 0 {
+            if buttons & 2 != 0 {
                 return self.begin(66);
             }
-            if guarding && buttons & (1 << 8) != 0 && shell::can_reload(actor) {
+            if buttons & (1 << 8) != 0 && shell::can_reload(actor) {
                 return self.begin(5);
             }
-            if guarding && buttons & ((1 << 3) | (1 << 5)) != 0 {
+            if (guarding || guard_down) && buttons & (1 << 3) != 0 {
                 return self.begin(2);
-            }
-            if !guarding && buttons & (1 << 8) != 0 && shell::can_reload(actor) {
-                return self.begin(67);
             }
             if buttons & (1 << 7) != 0 {
                 return self.transition(101, yaw);
+            }
+            if buttons & 1 != 0 {
+                return self.begin(program::BACK_HOP);
             }
             if buttons & (1 << 12) != 0 {
                 return self.transition(106, yaw);
             }
             if buttons & (1 << 6) != 0 {
-                return self.transition(91, yaw);
+                // 81207D84 uses the full entry from an idle drawn stance.
+                return self.begin(if !self.can_fire() {
+                    program::EMPTY
+                } else if self.heat_blade > 0. {
+                    33
+                } else {
+                    23
+                });
             }
             if sprint && read::<f32>(actor, 5088) > 0.
                 || self
@@ -1046,41 +1283,103 @@ impl Battle {
     }
 }
 
+unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
+    let Some((row, element_base)) = program::ignition_strike(id) else {
+        return;
+    };
+    let Some(window) = HitWindow::new(row.start, row.duration, frame, late) else {
+        return;
+    };
+    unsafe {
+        let attribute = match ballistics::weapon_element(actor) {
+            Element::FIRE => 0x10,
+            Element::WATER => 0x20,
+            Element::THUNDER => 0x40,
+            Element::DRAGON => 0x80,
+            Element::ICE => 0x200,
+            _ => 0,
+        };
+        // 81DBE87E uses w09 parameters +292 for a weapon without an element.
+        let power = row.power + if attribute == 0 { 4 } else { 0 };
+        let followup = Attack {
+            template: 1,
+            power,
+            delay: window.delay,
+            duration: window.duration,
+            flags: Attack::SECONDARY,
+            shape: 0,
+            no_sharpness_cost: 1,
+        };
+        if followup.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+            && attribute != 0
+        {
+            let level = native!(0x27c708, actor, 28).clamp(1, 9) as u16;
+            let contact = actor + melee::BLADE_CONTACT_OFFSETS[1];
+            // Fill the GU element fields after 2B72D4 initializes the blade.
+            write(contact, 72, read::<u32>(contact, 72) | attribute);
+            write(contact, 80, element_base + 2 * (level - 1));
+        }
+    }
+}
+
+fn guard_held(actor: u32, input: &Input) -> bool {
+    let shoulder = if unsafe { mhgu_sdk::weapon::style::input::auxiliary_shoulder_mask() } == 0x40 {
+        PadButton::Zr as u16
+    } else {
+        PadButton::R as u16
+    };
+    input.command(27) || unsafe { read::<u16>(actor, 5108) & shoulder != 0 }
+}
+
 fn commands_pressed(
     actor: u32,
     input: &Input,
-    yaw: Option<u16>,
+    r: bool,
     directed_x: bool,
     sprint: bool,
     completing_guard_pair: bool,
+    state: Option<u8>,
 ) -> u32 {
     let evade = input.command(3) && unsafe { read::<f32>(actor, 5088) >= 150. };
-    let r = input.command(27);
+    let pair = unsafe { read::<u32>(actor, 5188) };
     let x = input.weapon_command(0) || input.weapon_command(1);
     let a = input.weapon_command(2);
-    let guard_shot = input.weapon_command(3) || (r && input.weapon_command(24));
+    let guard_shot = input.weapon_command(3)
+        || (r && (pair & 0x100 != 0 || input.weapon_command(24)));
     let guard_thrust = r && (input.weapon_command(7) || input.command(16));
     let rising = input.weapon_command(5);
     // GU may emit ordinary X+A when the guard shoulder is already held.
     let wyvern_fire =
         (r && (rising || completing_guard_pair)) || unsafe { attack_chord_with_shoulder(actor) };
-    let mut bits =
-        u32::from(evade) | (u32::from(evade && yaw.is_some()) << 1) | (u32::from(sprint) << 2);
+    let shoulder_x = r && (pair & 0x80 != 0 || guard_thrust || x);
+    let propulsion = !wyvern_fire
+        && !guard_shot
+        && r
+        && (evade || unsafe { read::<u16>(actor, 5112) } & PadButton::B as u16 != 0)
+        && unsafe { read::<f32>(actor, 5088) >= 150. };
+    let mut bits = u32::from(evade && !propulsion)
+        | (u32::from(propulsion) << 1) | (u32::from(sprint) << 2);
     if wyvern_fire {
         bits |= 1 << 7;
     } else if guard_shot {
-        bits |= 1 << 8;
-    } else if rising || guard_thrust {
+        // FZ w09 accepts command 6 from guard thrusts and propulsion.
+        // GU reports the same face edge as its shoulder+A command.
+        bits |= if matches!(state, Some(2 | 15 | 16 | 21 | 22 | 66)) {
+            1 << 6
+        } else {
+            1 << 8
+        };
+    } else if rising {
         bits |= 1 << 5;
     } else if a {
         bits |= 1 << 6;
-    } else if x {
+    } else if !propulsion && (x || shoulder_x) {
         bits |= 1 << 3;
         if directed_x {
             bits |= 1 << 4;
         }
     }
-    if r && !wyvern_fire && !guard_thrust && !guard_shot {
+    if r && !wyvern_fire && !guard_thrust && !guard_shot && !propulsion {
         bits |= (1 << 9) | (1 << 11);
     }
     if input.command(8) {
@@ -1139,13 +1438,13 @@ pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
     let (group, current) = unsafe { action::current(actor) };
     if request.draw_route {
         return if request.slot == 3 {
-            u32::from(program::DRAW)
+            u32::from(unsafe { motion::ground_draw(actor) })
         } else {
             PASS
         };
     }
     if unsafe { native!(0x2a2444, actor) } == 0 && request.slot == 3 {
-        return u32::from(program::DRAW);
+        return u32::from(unsafe { motion::ground_draw(actor) });
     }
     // GU 11AFFE4 requests the tier's Wyvern Fire at the end of the
     // AA Flare lift. 11B0244 owns firing, barrel feedback and recovery.

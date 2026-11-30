@@ -14,11 +14,13 @@ static BANKS: [Bank; 5] = [
     Bank::new(c"sound\\se\\pl\\frontier_ms\\voice_f"),
 ];
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_ms_sound.flse");
+static TRIAL: Bank = Bank::new(cr"sound\se\pl\frontier_ms\trial");
 
 pub(super) static PAD: PadBank = PadBank::new(cr"sound\se\pl\frontier_ms\feedback");
 
 pub(super) unsafe fn preload() {
     unsafe { PAD.preload() };
+    unsafe { TRIAL.preload() };
     for bank in &BANKS {
         unsafe { bank.preload() };
     }
@@ -43,6 +45,7 @@ pub(super) unsafe fn sample(clock: &mut MotionClock, actor: u32, clip: u16, samp
                     let female = equipment != 0 && ((equipment + 1240) as *const u8).read() == 1;
                     BANKS[3 + usize::from(female)].play(actor, cue);
                 }
+                2 if mhgu_sdk::weapon::style::hunter::uses_primary_model(actor, cr"weapon\frontier\magnet_spike\wk400") => TRIAL.play(actor, cue),
                 0..=2 => BANKS[usize::from(bank)].play(actor, cue),
                 _ => {}
             },

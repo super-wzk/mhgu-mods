@@ -332,10 +332,20 @@ pub enum DrawnEvade {
     DemonStep,
 }
 
-/// Apply GU's evade entry effects, including Bladescale Hone (2DF9D0).
+/// Match the terrain flags of GU's drawn roll (2CF8A4). The wall sweep
+/// (2E7AA0) includes layer 0x400 and 2A9098 chooses the native drop.
 /// # Safety
-/// Call once per accepted local drawn evade that bypasses GU's evade action.
+/// The hunter must have entered a ground roll, step or evasive attack.
+pub unsafe fn ground_evade_terrain(actor: u32) {
+    let flags = (actor + 9488) as *mut u32;
+    unsafe { flags.write((flags.read() & !0x8000_0000) | 0x1000) };
+}
+
+/// Apply GU's ground evade terrain flags and entry effects, including Bladescale Hone (2DF9D0).
+/// # Safety
+/// Call once per accepted local ground evade that bypasses GU's evade action.
 pub unsafe fn record_drawn_evade(actor: u32, evade: DrawnEvade) {
+    unsafe { ground_evade_terrain(actor) };
     let kind = match evade {
         DrawnEvade::Roll => 0,
         DrawnEvade::Step => {
@@ -536,6 +546,21 @@ pub unsafe fn attack_turn_yaw(actor: u32) -> Option<u16> {
 }
 
 pub const CLIMBS: &[u16] = &[137, 138, 139];
+
+/// Bind GU's drawn terrain commands for a controller-owned ground run.
+/// # Safety
+/// Call on the local quest hunter after starting the weapon state.
+pub unsafe fn bind_drawn_ground(actor: u32) {
+    let bind: unsafe extern "C" fn(u32, u32, u32) = unsafe { core::mem::transmute(entry(0x2e9b7c)) };
+    unsafe { bind(actor, 2000, 0) };
+}
+
+/// Table selection for a controller-owned run that uses GU's climb actions.
+pub fn climb_commands(table: u32) -> *const action::command::CommandSet {
+    static TERRAIN: action::command::CommandSet =
+        action::command::CommandSet::new(&[]).retaining_native(1, CLIMBS);
+    if table == 2000 { &TERRAIN } else { core::ptr::null() }
+}
 const ROLL_OFF_LEDGE: (u16, u16) = (4, 14);
 
 pub fn ground_idle(current: (u16, u16)) -> bool {

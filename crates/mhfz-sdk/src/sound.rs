@@ -26,6 +26,27 @@ impl Clock {
         frame: f32,
         first: Option<f32>,
     ) {
+        unsafe {
+            self.update_with(timeline, clip, frame, first, |bank, cue| {
+                if let Some(bank) = banks.get(usize::from(bank)) {
+                    bank.play(actor, cue);
+                }
+            });
+        }
+    }
+
+    /// Dispatch crossed cues to content-specific banks or native contact sounds.
+    ///
+    /// # Safety
+    /// Call on the game thread for access to the hunter random generator.
+    pub unsafe fn update_with(
+        &mut self,
+        timeline: &[u8],
+        clip: Option<u16>,
+        frame: f32,
+        first: Option<f32>,
+        play: impl FnMut(u8, u8),
+    ) {
         let Some(clip @ 1000..1500) = clip else {
             self.clip = 0;
             return;
@@ -39,9 +60,7 @@ impl Clock {
         };
         self.clip = clip;
         self.frame = frame;
-        unsafe { play_events(timeline, clip, |time| from < time && time <= frame, |bank, cue| {
-            if let Some(bank) = banks.get(usize::from(bank)) { bank.play(actor, cue); }
-        }) };
+        unsafe { play_events(timeline, clip, |time| from < time && time <= frame, play) };
     }
 }
 

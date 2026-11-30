@@ -35,6 +35,7 @@ static HIT_DATA: AtomicPtr<HitData> = AtomicPtr::new(ptr::null_mut());
 struct RegisteredStrike {
     actor: u32,
     style: u32,
+    slot: u16,
     serial: u16,
     power: StrikePower,
     reaction: MonsterReaction,
@@ -53,6 +54,46 @@ struct MeleeRow {
 
 static LOCAL_STRIKES: Shared<[Option<RegisteredStrike>; 2]> = Shared::new([None; 2]);
 static PEER_STRIKES: PeerStates<[Option<RegisteredStrike>; 2]> = PeerStates::new();
+
+pub(super) struct PeerContacts([Option<(u16, u16)>; BLADE_CONTACT_OFFSETS.len()]);
+
+impl PeerContacts {
+    pub(super) unsafe fn active(actor: u32, index: usize, slot: u16) -> Self {
+        let mut contacts = Self([None; BLADE_CONTACT_OFFSETS.len()]);
+        PEER_STRIKES.update(index, actor, |strikes, _| {
+            let Some(strikes) = strikes else { return };
+            for (hand, (&offset, strike)) in BLADE_CONTACT_OFFSETS.iter().zip(strikes).enumerate() {
+                let Some(strike) = strike.filter(|strike| strike.targeted && strike.slot == slot)
+                else {
+                    continue;
+                };
+                let hit = actor + offset;
+                let flags = unsafe { read::<u16>(hit, 5) };
+                if flags as u8 != 0 && unsafe { super::deflection::contact_serial(hit) } == strike.serial {
+                    contacts.0[hand] = Some((strike.serial, flags));
+                }
+            }
+        });
+        contacts
+    }
+
+    pub(super) unsafe fn restore(self, actor: u32) {
+        // 2AB670 clears +5/+6 on every action entry. For a replay of the
+        // same action, restore its existing targeted contact and hit ID.
+        for (&offset, saved) in BLADE_CONTACT_OFFSETS.iter().zip(self.0) {
+            if let Some((serial, flags)) = saved {
+                let hit = actor + offset;
+                unsafe {
+                    if read::<u16>(hit, 5) == 0xff00
+                        && super::deflection::contact_serial(hit) == serial
+                    {
+                        crate::weapon::set(hit, 5, flags);
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn begin_hunt() {
     stop::reset();
@@ -554,6 +595,7 @@ unsafe fn submit_row(
         let recorded = registered.map(|melee| RegisteredStrike {
             actor,
             style: style.id,
+            slot,
             serial: super::deflection::contact_serial(hit),
             power: melee.power,
             reaction: melee.reaction,

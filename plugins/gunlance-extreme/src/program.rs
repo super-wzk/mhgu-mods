@@ -6,7 +6,29 @@ const DATA: &[u8] = include_bytes!("../target/assets/gunlance.fgla");
 const STATES: u8 = 82;
 pub const SPRINT: u8 = 82;
 pub const BRAKE: u8 = 83;
+pub const BACK_HOP: u8 = 84;
+pub const LEFT_HOP: u8 = 85;
+pub const RIGHT_HOP: u8 = 86;
+const AIMED_WYVERN_FIRST: u8 = 87;
+const AIMED_WYVERN_LAST: u8 = AIMED_WYVERN_FIRST + 18;
+
+pub const LONG_BACK_HOP: u8 = AIMED_WYVERN_LAST + 1;
+
+pub fn common_hop(state: u8) -> bool {
+    matches!(state, BACK_HOP..=RIGHT_HOP | LONG_BACK_HOP)
+}
+
+pub fn hop(yaw: Option<u16>) -> u8 {
+    // FZ 812063F8 routes command 82 through common actions 107–110.
+    match yaw {
+        Some(0..=0x6000) => RIGHT_HOP,
+        Some(0xa000..=0xffff) => LEFT_HOP,
+        Some(_) => LONG_BACK_HOP,
+        None => BACK_HOP,
+    }
+}
 pub const DRAW: u8 = 20;
+pub const DRAW_SWEEP: u8 = 29;
 
 pub const EMPTY: u8 = 14;
 pub const HEAT_BLADE: u8 = 28;
@@ -79,7 +101,8 @@ const fn word(at: usize) -> u32 {
 pub const ACTIONS: Actions = {
     assert!(word(0) == u32::from_le_bytes(*b"FGLA") && half(4) == 2 && half(6) == STATES as u16);
     assert!(word(PARAMS) == u32::from_le_bytes(*b"GLP1"));
-    let mut actions = Actions::new(0).with(SPRINT).with(BRAKE);
+    let mut actions = Actions::new(0)
+        .with(SPRINT).with(BRAKE).with(BACK_HOP).with(LEFT_HOP).with(RIGHT_HOP).with(LONG_BACK_HOP);
     let mut state = 0;
     while state < STATES {
         if word(16 + 24 * state as usize) != 0 || native_motion(state, 0).is_some() {
@@ -87,8 +110,48 @@ pub const ACTIONS: Actions = {
         }
         state += 1;
     }
+    state = AIMED_WYVERN_FIRST;
+    while state <= AIMED_WYVERN_LAST {
+        actions = actions.with(state);
+        state += 1;
+    }
     actions
 };
+
+pub fn high_wyvern(state: u8) -> bool {
+    matches!(state, 60 | 61 | AIMED_WYVERN_FIRST..=AIMED_WYVERN_LAST)
+}
+
+pub fn wyvern_discharge(state: u8, aim: i8) -> u8 {
+    // FZ 824F05D0 blends 1452 into 1451; state 38 starts at the other end.
+    let weight = match state {
+        37 => aim.unsigned_abs() / 5,
+        38 => 20 - aim.unsigned_abs() / 5,
+        _ => return 59,
+    };
+    match weight {
+        0 => 60,
+        20 => 61,
+        _ => AIMED_WYVERN_FIRST + weight - 1,
+    }
+}
+
+pub fn wyvern_motion(state: u8, source: u16) -> u16 {
+    match state {
+        AIMED_WYVERN_FIRST..=AIMED_WYVERN_LAST => 1219 + u16::from(state - AIMED_WYVERN_FIRST),
+        _ => source,
+    }
+}
+
+pub fn wyvern_pose(state: u8, aim: i8) -> (u16, u16) {
+    let clip = match state {
+        37 => 1217,
+        38 => 1218,
+        _ if aim < 0 => 1216,
+        _ => 1215,
+    };
+    (clip, 4 * u16::from(aim.unsigned_abs() / 5))
+}
 
 static BRANCH_RULES: BranchRules = BranchRules {
     // Local player command priority in Vita 81205A28.
@@ -128,6 +191,7 @@ const fn native_motion(state: u8, index: u8) -> Option<(u16, u16, u16)> {
         (59, 0) => Some((1408, 0, 3)),
         (60, 0) => Some((1452, 0, 3)),
         (61, 0) => Some((1451, 0, 3)),
+        (AIMED_WYVERN_FIRST..=AIMED_WYVERN_LAST, 0) => Some((1452, 0, 3)),
         // 824F04BC and 824F04D0, loading and short discharge.
         (47, 0) => Some((1437, 4, 3)),
         (47, 1) => Some((1438, 0, 5)),
@@ -137,6 +201,9 @@ const fn native_motion(state: u8, index: u8) -> Option<(u16, u16, u16)> {
         (50, 0) => Some((1463, 0, 3)),
         (SPRINT, 0) => Some((1030, 2, 5)),
         (BRAKE, 0) => Some((1031, 4, 3)),
+        (BACK_HOP | LONG_BACK_HOP, 0) => Some((1016, 4, 3)),
+        (LEFT_HOP, 0) => Some((1014, 4, 3)),
+        (RIGHT_HOP, 0) => Some((1015, 4, 3)),
         _ => None,
     }
 }
@@ -163,6 +230,22 @@ pub struct Strike {
     pub source_hitstop: u8,
 }
 
+// 81DBE87E creates a second SDT contact while w09's ignition flag is set.
+pub fn ignition_strike(id: u16) -> Option<(Strike, u16)> {
+    let id = match id {
+        63..=67 => id + 61,
+        70 => 129,
+        150 => 171,
+        151 => 172,
+        169 => 173,
+        209 => 210,
+        254 => 269,
+        _ => return None,
+    };
+    let at = word(12) as usize + 40 * usize::from(id);
+    Some((strike(id)?, half(at + 24)))
+}
+
 pub fn strike(id: u16) -> Option<Strike> {
     if u32::from(id) >= word(8) {
         return None;
@@ -176,9 +259,15 @@ pub fn strike(id: u16) -> Option<Strike> {
     })
 }
 
-// FZ 81206314. The GU overlay uses the standard reload and shell routes.
-pub fn eligible(condition: u16, heat_blade: bool) -> bool {
-    matches!(condition, 0 | 1 | 2 | 4 | 6) || (condition == 7 && heat_blade)
+// FZ 81206314 selects opposite branch rows with and without Artillery.
+pub fn eligible(condition: u16, heat_blade: bool, artillery: bool) -> bool {
+    match condition {
+        0 | 1 | 4 | 6 => true,
+        2 => !artillery,
+        3 => artillery,
+        7 => heat_blade,
+        _ => false,
+    }
 }
 
 // FZ 812063F8 resolves transition IDs 82..107 before playing an action.

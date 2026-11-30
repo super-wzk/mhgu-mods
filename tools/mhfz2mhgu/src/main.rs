@@ -334,12 +334,15 @@ fn main() -> Result<()> {
             let weapon = hunter::Weapon::MagnetSpike;
             let motions = hunter::motion_assets(&dat, weapon)?;
             let (archive, mut assets) = if let Some(template) = material_template {
-                let mut appearance = package::weapon_assets(
-                    &dat.join("extend/wk000.abn"),
-                    "wk451.bin",
-                    &template,
-                    r"weapon\frontier\magnet_spike\wk451",
-                )?;
+                let mut appearance = Vec::new();
+                for name in ["wk400", "wk451"] {
+                    appearance.extend(package::weapon_assets(
+                        &dat.join("extend/wk000.abn"),
+                        &format!("{name}.bin"),
+                        &template,
+                        &format!(r"weapon\frontier\magnet_spike\{name}"),
+                    )?);
+                }
                 appearance.extend(motions);
                 ("magnet_spike.arc", appearance)
             } else {

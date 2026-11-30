@@ -390,7 +390,7 @@ impl Battle {
                 native!(0x2e9b7c, actor, SPRINT_COMMAND_TABLE, 0);
                 native!(0x2a25a8, actor, 1);
             } else if matches!(id, 36 | 37 | 119 | 120) {
-                native!(0x283238, actor, 0, 0x1000, 0);
+                movement::ground_evade_terrain(actor);
             }
             if native!(0x2a2444, actor) == 0 {
                 native!(0x2a264c, actor, 1);
@@ -793,17 +793,6 @@ impl Battle {
                     bits |= self.buffered_slash;
                 }
                 self.buffered_slash = 0;
-            }
-            if matches!(state, 36 | 37 | 119 | 120) && frame > 0. {
-                let offset = if matches!(state, 36 | 119) {
-                    0xc000
-                } else {
-                    0x4000
-                };
-                if movement::step_off_ledge(actor, offset) {
-                    self.cursor = None;
-                    return true;
-                }
             }
             if self.poise {
                 write(actor, 10288, read::<f32>(actor, 10288).max(4.));

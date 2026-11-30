@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import struct
 import zlib
-from unicorn.arm_const import UC_ARM_REG_S1
+from unicorn.arm_const import UC_ARM_REG_S1, UC_ARM_REG_SP
 from verify_style import (
     character_save,
     DISPATCH,
@@ -152,11 +152,38 @@ def replay(repo, root):
     g.run(tick, 0, 0)
     g.run(0x11A8BBC, actor, 0)
 
-    for s, yaw in ((36, 0xC000), (37, 0x4000), (119, 0xC000), (120, 0x4000)):
+    for s in (36, 37, 119, 120):
         half(actor + 4076, 0)
         enter(s)
         frame(4)
-        assert state() == (4, 14) and turns[-1] == yaw
+        assert state() == (16, 0x8000 + s) and not turns
+        assert g.get(actor + 9488) & 0x80001000 == 0x1000
+        for edge, slot in ((0, 14), (1, 23)):
+            assert g.run(0x2A9098, actor, edge) and state() == (4, slot)
+            enter(s)
+    # Run the GU body sweep against the vertical face of a step. The scene
+    # supplies a contact on layer 0x400, sampled between the two root poses.
+    masks = []
+    def step_face(_, hunter, area, endpoint):
+        mask = g.get(g.cpu.reg_read(UC_ARM_REG_SP) + 4)
+        masks.append(mask)
+        if mask & 0x400 and struct.unpack("<f", g.cpu.mem_read(endpoint, 4))[0] > 0:
+            g.put(endpoint, 0)
+            return 1
+        return 0
+    stub(0x182374, step_face)
+    for slide, x, z, resolved_x in ((False, 8., 0., 8.), (True, 8., 0., 0.),
+                                    (True, 8., 6., 0.), (True, 0., 6., 0.)):
+        g.put(actor + 9488, 0x80000001)
+        if slide:
+            enter(36)
+            frame(4)
+        number(actor + 64, x)
+        number(actor + 72, z)
+        g.run(0x2E7AA0, actor, 0)
+        assert bool(masks[-1] & 0x400) == slide, masks
+        assert struct.unpack("<3f", g.cpu.mem_read(actor + 64, 12))[::2] == (resolved_x, z)
+    g.cpu.hook_del(g.traps.pop(0x182374))
     for s in (103, 148):
         enter(s)
         assert flags[-1] == 0x1180 and tables[-1] == 2000

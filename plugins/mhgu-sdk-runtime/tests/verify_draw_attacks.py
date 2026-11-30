@@ -117,12 +117,13 @@ def ground_draws():
         # The light-sword draw is selected by the controller after unlock.
         (8, "switch-axe", 0x174D838, None, 0x8004, 4, (0, 46, 38), 30, 1, []),
         (9, "gunlance", 0x174E110, 0x11A9D08, 0, 20, (0, 85, 42), 30, 1, []),
+        (9, "gunlance", 0x174E110, 0x11A9D08, 3, 29, (0, 90, 40), 30, 1, []),
         (11, "dual-blades", 0x174F2B4, DB_DRAW_ROUTE, 0, 16, (0, 86, 28, 36), 8, 2, []),
         # GU's sheathed-run slot 73 becomes the Frontier dash slash.
         (11, "dual-blades", 0x174F2B4, None, 73, 82, (4,), 8, 1, []),
     )
     # Source SDT ticks by state, including the paired shield/blade opener.
-    ticks = {(1, 9): (0, 2), (8, 10): (3,), (8, 4): (1,), (9, 20): (2,),
+    ticks = {(1, 9): (0, 2), (8, 10): (3,), (8, 4): (1,), (9, 20): (2,), (9, 29): (2,),
              (11, 16): (1, 1), (11, 82): (2,)}
     for weapon, name, vt, route, kind, state, frames, ko, hits, other in cases:
         s = DrawScene(weapon, name, vt)
@@ -134,7 +135,10 @@ def ground_draws():
             elif route is None:
                 s.change(16, kind)
             else:
+                if (weapon, state) == (9, 29):
+                    s.g.put(s.actor + 5108, 0x120)
                 s.draw(route, kind)
+                s.g.put(s.actor + 5108, 0)
             assert s.active() == 0x8000 + state, (name, hex(s.active()))
             contacts = []
             hitstop = []
@@ -182,6 +186,54 @@ def dual_blade_openings():
             assert g.get(actor + 1268) == float_bits(remaining)
             assert g.get(actor + 1276) == float_bits(0 if remaining else 2)
     print("Dual Blades: stationary X/A enter their clip directly in all four modes; first pose and release clock passed")
+
+
+def gunlance_draw_chord():
+    s = DrawScene(9, "gunlance", 0x174E110)
+    g, actor = s.g, s.actor
+    s.skills = {91, 92}
+    for group, slot in ((1, 0), (2, 1)):
+        s.idle(False)
+        s.change(group, slot)
+        if group == 1:
+            g.cpu.mem_write(actor + 5108, struct.pack("<H2xH", 0x120, 0x120))
+        else:
+            g.put(actor + 5116, 0x120)
+            g.put(actor + 5124, 0x120)
+        assert not s.frame(0)
+        assert s.active() == 0x801D and s.marked_draw()
+        g.cpu.mem_write(actor + 5108, bytes(20))
+        g.cpu.mem_write(actor + 1206, b"\x04")
+        assert s.frame(90) == [(100, 30)]
+
+
+def gunlance_blade_element():
+    s = DrawScene(9, "gunlance", 0x174E110)
+    g, actor = s.g, s.actor
+    properties = g.get(actor + 5060) + 800
+    for element, strength, mask in ((0, 0, 0), (3, 24, 0x40)):
+        g.cpu.mem_write(properties + 34, struct.pack("<h", element))
+        g.cpu.mem_write(properties + 4, struct.pack("<h", strength))
+        s.idle(True)
+        s.change(16, 0x8000)
+        s.frame(0)
+        hit, = s.hits
+        assert (g.get(hit + 72), g.half(hit + 80)) == (mask, strength)
+    g.cpu.mem_write(properties + 56, struct.pack("<h", 3))
+    s.change(16, 0x801C)
+    s.frame(0)
+    for _ in range(2):
+        s.frame(100)
+        g.cpu.mem_write(actor + 1206, b"\x04")
+        s.frame(147)
+        g.cpu.mem_write(actor + 1206, b"\0")
+    s.change(16, 0x8000)
+    s.frame(0)
+    assert s.hits == [actor + 12320, actor + 12504], s.hits
+    assert [(g.half(hit + 56), g.get(hit + 72), g.half(hit + 80)) for hit in s.hits] == [
+        (33, 0x40, 24), (5, 0x40, 14),
+    ]
+    print("Gunlance: native thrust carries its weapon element and a separate ignition hit")
 
 
 def aerial_hitstop():
@@ -252,6 +304,8 @@ def axe_charge():
 
 if __name__ == "__main__":
     ground_draws()
+    gunlance_draw_chord()
+    gunlance_blade_element()
     dual_blade_openings()
     aerial_hitstop()
     axe_charge()

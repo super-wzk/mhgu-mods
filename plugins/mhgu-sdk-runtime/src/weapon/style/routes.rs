@@ -1,5 +1,6 @@
 //! GU weapon-specific entry points used by registered styles.
-use super::{local_style, resolve_request};
+use super::{Entry, local_style, resolve_request};
+use core::sync::atomic::Ordering::Relaxed;
 use mhgu_sdk::weapon::style::{ActionRequest, Style, action, rules::GroundMotion};
 
 fn great_sword_art(slot: u16) -> bool {
@@ -88,6 +89,32 @@ pub(super) unsafe fn shared_weapon_slot(actor: u32, slot: u16) -> bool {
     // knife attacks. Drawn special input still belongs to the style.
     matches!(slot, 803..=805 | 810)
         || (slot == 800 && unsafe { *((actor + 10057) as *const u8) & 1 == 0 })
+}
+
+pub(super) fn owns_weapon_moves(entry: &Entry) -> bool {
+    entry.style.independent && entry.style.controller.is_some()
+}
+
+pub(super) fn filtered_shared_slot(group: u16, slot: u16) -> bool {
+    match group {
+        // 2CBFCC's weapon hops, style-specific weapon follow-ups and Valor
+        // sheathe, evade and recovery branches.
+        1 => matches!(
+            slot,
+            55..=67 | 159 | 160 | 171..=173 | 193..=195 | 198 | 201..=204 | 207 | 261 | 265
+                | 276..=281 | 283..=285 | 289 | 290 | 292 | 376 | 382..=385
+        ),
+        32 => slot <= 14,
+        _ => false,
+    }
+}
+
+pub(super) fn allows_filtered_shared_action(entry: &Entry, actor: u32, group: u16, slot: u16) -> bool {
+    !owns_weapon_moves(entry)
+        || (group == 32
+            && (entry.kind.is_none()
+                || entry.stance_angle.load(Relaxed) != 0
+                || (matches!(slot, 3..=5 | 8) && super::guard::pending(actor))))
 }
 
 unsafe fn keeps_native_slot(actor: u32, style: &Style, slot: u16, flags: u16) -> bool {

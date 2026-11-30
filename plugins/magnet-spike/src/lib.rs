@@ -33,7 +33,7 @@ static WEAPON: Weapon = Weapon {
     icon: MAGNET_SPIKE_ICON,
 };
 
-static TRIAL_SPIKE: WeaponEquipment = WeaponEquipment {
+const TRIAL_SPIKE: WeaponEquipment = WeaponEquipment {
     id: EquipmentId::new(0x1001).unwrap(),
     weapon: MAGNET_SPIKE,
     rarity: 1,
@@ -42,8 +42,13 @@ static TRIAL_SPIKE: WeaponEquipment = WeaponEquipment {
     sound_material: 0,
     sound_request: 0,
 };
+const PHANTOM: WeaponEquipment = WeaponEquipment {
+    id: EquipmentId::new(0x1002).unwrap(),
+    rarity: 9,
+    ..TRIAL_SPIKE
+};
 
-const fn trial_level(
+const fn level(
     attack: i16,
     sharpness_type: u8,
     sharpness_level: u8,
@@ -60,16 +65,22 @@ const fn trial_level(
     }
 }
 
-// From Lv.2, attack and slots follow GU w07 series 1, levels 5 through 11.
 static TRIAL_LEVELS: [EquipmentLevel; 8] = [
-    trial_level(100, 12, 0, 0),
-    trial_level(110, 17, 5, 0),
-    trial_level(140, 13, 7, 1),
-    trial_level(170, 16, 9, 1),
-    trial_level(210, 18, 9, 1),
-    trial_level(240, 68, 9, 2),
-    trial_level(290, 14, 10, 2),
-    trial_level(320, 129, 10, 3),
+    level(100, 12, 0, 0),
+    level(110, 17, 5, 0),
+    level(140, 13, 7, 1),
+    level(170, 16, 9, 1),
+    level(210, 18, 9, 1),
+    level(240, 68, 9, 2),
+    level(270, 14, 10, 2),
+    level(300, 129, 10, 3),
+];
+// Original raw 520:450 (mhfdat rows 16881 and 16975). Translate tower
+// customization to GU's three slots and a short purple bar with Sharpness +2.
+static PHANTOM_LEVELS: [EquipmentLevel; 3] = [
+    level(300, 68, 9, 3),
+    level(320, 68, 10, 3),
+    level(335, 68, 10, 3),
 ];
 
 const POTION_RECIPE: Recipe = Recipe {
@@ -96,8 +107,17 @@ static STYLE: Style = Style {
     request: None,
     actions: program::ACTIONS,
     guard: Some(battle::guard_policy),
-    commands: None,
+    commands: Some(run_commands),
 };
+unsafe extern "C" fn run_commands(actor: u32, table: u32) -> *const mhgu_sdk::weapon::style::action::command::CommandSet {
+    use mhgu_sdk::weapon::style::{action, movement};
+    let (group, slot) = unsafe { action::current(actor) };
+    if matches!(action::custom_id(group, slot), Some(40 | 41 | 44 | 45)) {
+        movement::climb_commands(table)
+    } else {
+        core::ptr::null()
+    }
+}
 
 static RULES: rules::Rules = rules::Rules {
     // FZ 81813350 reads w13's 90-degree half-angle at mhfdat[0x65c].
@@ -136,13 +156,23 @@ fn register_weapon() -> Result<(), RegisterError> {
         &STYLE,
         c"磁斩锤",
         c"极之型磁斩锤",
-        c"磁斩锤专属极之型。\r\n          工房消耗回复药，武器商店可直接购买。",
+        c"磁斩锤专属极之型。",
     )?;
     registry.register_equipment(
         &TRIAL_SPIKE,
         &TRIAL_LEVELS,
-        c"试制磁斩锤",
-        c"使用回复药即可逐级强化，最高 Lv.8。",
+        c"试作型磁斩锤－α",
+        c"运用西方流传的技术打造的第一把磁斩锤。能够操纵磁力的全新力量。",
+        Some(EquipmentModel {
+            archive: cr"arc\frontier\magnet_spike",
+            model: cr"weapon\frontier\magnet_spike\wk400",
+        }),
+    )?;
+    registry.register_equipment(
+        &PHANTOM,
+        &PHANTOM_LEVELS,
+        c"幻影神威",
+        c"运用在天廊发现的未知技术制成的武器。扩展性出色。≪天廊武器≫",
         Some(EquipmentModel {
             archive: c"arc\\frontier\\magnet_spike",
             model: c"weapon\\frontier\\magnet_spike\\wk451",
@@ -174,7 +204,7 @@ fn register_weapon() -> Result<(), RegisterError> {
         return Err(RegisterError::Invalid);
     }
     mhfz_sdk::effects::model::install();
-    // Use the same GU w07 series as the trial weapon stats, from Lv.4 to Lv.11.
+    // Use GU w07 series 1, levels 4–11 for the shop badges and sale prices.
     for level in 0..TRIAL_LEVELS.len() {
         trade::register_native_level(TRIAL_SPIKE.id, level as u16, mhgu_sdk::weapon::WeaponKind::from_gu(7).unwrap(), 1, level as u8 + 4)?;
     }
@@ -182,6 +212,22 @@ fn register_weapon() -> Result<(), RegisterError> {
     trade::register_recipe(TRIAL_SPIKE.id, POTION_RECIPE)?;
     for level in 0..TRIAL_LEVELS.len() - 1 {
         trade::register_upgrade(TRIAL_SPIKE.id, level as u16, POTION_RECIPE)?;
+    }
+    // GU Meldspar Ore, Purecrystal and Dragonbone Artifact.
+    let materials = |zenny, ore, crystal, bone| Recipe {
+        zenny,
+        materials: [
+            Material { item: 331, quantity: ore },
+            Material { item: 333, quantity: crystal },
+            Material { item: 428, quantity: bone },
+            Material::EMPTY,
+        ],
+    };
+    trade::register_recipe(PHANTOM.id, materials(30000, 5, 1, 1))?;
+    trade::register_upgrade(PHANTOM.id, 0, materials(45000, 8, 2, 2))?;
+    trade::register_upgrade(PHANTOM.id, 1, materials(60000, 10, 3, 3))?;
+    for (index, price) in [15000, 22500, 30000].into_iter().enumerate() {
+        trade::register_sale_price(PHANTOM.id, index as u16, price)?;
     }
     Ok(())
 }

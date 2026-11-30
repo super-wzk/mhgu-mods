@@ -9,8 +9,6 @@ use mhgu_resource::{
 };
 use std::{fs, path::Path};
 
-const MODEL: &str = r"weapon\frontier\tonfa\wk007";
-
 // 8173208A wraps after the last inclusive 30 Hz pose. GU evaluates the
 // intervening half tick too. Keep the original poses at both ends.
 pub(super) fn finish_loop(tracks: &mut [Track], restart: u32, frames: u32) -> Result<()> {
@@ -47,29 +45,33 @@ pub(super) fn finish_loop(tracks: &mut [Track], restart: u32, frames: u32) -> Re
     Ok(())
 }
 
-pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Result<()> {
-    fs::create_dir_all(output)?;
-    let file = dat.join("extend/wk000.abn");
-    let archive = read(&file)?;
-    let model = pac::decode(pac::mha_member(&archive, "wk007.bin")?.to_vec())?;
+fn weapon_parts(dat: &Path, material: &Path, archive: &str, name: &str) -> Result<(Vec<Asset>, Rig)> {
+    let archive = read(&dat.join("extend").join(archive))?;
+    let model = pac::decode(pac::mha_member(&archive, &format!("{name}.bin"))?.to_vec())?;
     let rig = Rig::parse(&pac::member(&model, 1)?)?;
     let mesh = pac::member(&model, 0)?;
     ensure!(
         rig.roots.len() == 2,
         "expected a separate root for each tonfa"
     );
-    let mut assets = package::material_assets(&mesh, &pac::member(&model, 2)?, MODEL, material)?;
-    let secondary = format!("{MODEL}_off");
+    let primary = format!(r"weapon\frontier\tonfa\{name}");
+    let mut assets = package::material_assets(&mesh, &pac::member(&model, 2)?, &primary, material)?;
+    let secondary = format!("{primary}_off");
     let mrl = assets
-        .iter()
+        .iter_mut()
         .find(|a| a.kind == arc::MATERIAL)
         .context("missing tonfa material")?;
+    if name == "wk007" {
+        // Its open surfaces disappear from behind with the stock em030 RSMesh.
+        mhgu_resource::mrl::show_backfaces(&mut mrl.data)?;
+    }
+    let offhand_material = mrl.data.clone();
     assets.push(Asset {
         name: secondary.clone(),
         kind: arc::MATERIAL,
-        data: mrl.data.clone(),
+        data: offhand_material,
     });
-    for (name, root) in [MODEL.to_owned(), secondary].into_iter().zip(&rig.roots) {
+    for (name, root) in [primary, secondary].into_iter().zip(&rig.roots) {
         assets.push(Asset {
             name,
             kind: arc::MODEL,
@@ -81,6 +83,14 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
             )?,
         });
     }
+    Ok((assets, rig))
+}
+
+pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Result<()> {
+    fs::create_dir_all(output)?;
+    // wi010 and wk007 have byte-identical FSKL records and share w11 part motions.
+    let (mut assets, rig) = weapon_parts(dat, material, "wi000.abn", "wi010")?;
+    assets.extend(weapon_parts(dat, material, "wk000.abn", "wk007")?.0);
     assets.extend(hunter::motion_assets(dat, hunter::Weapon::Tonfa)?);
     // Both forearms have their own root, grip tracks (tags 0/2) and piston
     // tracks (tags 1/3). Preserve the source slot numbers and sparse tracks.

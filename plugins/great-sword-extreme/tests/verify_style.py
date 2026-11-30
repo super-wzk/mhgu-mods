@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import struct
 import sys
 import zlib
@@ -54,7 +55,7 @@ GAME_STYLE = 0x268818
 ART_READY = 0x2A26C8
 ART_CAPACITY = 0x2778AC
 VALOR_HUD = 0x639BD0
-WEAPON_HUD_HOOKS = {0x60DB68, 0x61225C, 0x634124, 0x657338, 0x64571C, 0x544CC8, 0x544DB8}
+WEAPON_HUD_HOOKS = {0x60DB68, 0x61225C, 0x634124, 0x634314, 0x657338, 0x64571C, 0x544CC8, 0x544DB8}
 FX_RELEASE = 0x32A104
 DRAW_ROUTE = 0x115FCF4
 DB_DRAW_ROUTE = 0x11BA2A0
@@ -118,6 +119,36 @@ def load_registered_style(g, nro, *, base=0x9200000):
     return descriptor
 
 
+def guild_evade_table(g, weapon):
+    # Replay the B rows of the first (2000) table, in retail priority order.
+    resources = {n: zlib.decompress(raw) for n, k, raw in quest_entries(f"w{weapon:02}_m0.arc")
+                 if k in (0x4B4C2BD3, 0x5139901D)}
+    data = next(raw for name, raw in resources.items() if name.endswith(b"_guild"))
+    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", data))
+    count, = struct.unpack_from("<I", data, refs[0].start() - 22)
+    rows = []
+    for ref in refs[:count]:
+        raw = resources[ref[1]]
+        fields = [struct.unpack_from("<H", raw, off)[0] for off in (504, 510, 516, 522)]
+        params = [struct.unpack_from("<I", raw, off)[0] for off in (528, 536, 544, 552)]
+        if fields[0] == 1 and fields[3] & 255 == 6 and params[0] in (4, 24, 48, 49, 50):
+            times = struct.unpack_from("<IfIfIf", data, ref.end())[1::2]
+            row, resource = g.alloc(24), g.alloc(124)
+            g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *params))
+            g.cpu.mem_write(row, struct.pack("<3I3f", 0, 1, resource, *times))
+            rows.append((row, fields[1]))
+    assert [slot for _, slot in rows] == {9: [56, 55], 11: [64, 6]}[weapon]
+    table, entries, table_list, tables = (g.alloc(n) for n in (24, 4 * len(rows), 120, 4))
+    for i, (row, _) in enumerate(rows):
+        g.put(entries + i * 4, row)
+    g.cpu.mem_write(table, struct.pack("<6I", 0, 0, len(rows), len(rows), 0, entries))
+    g.put(table_list + 104, 1)
+    g.put(table_list + 116, tables)
+    g.put(tables, table)
+    g.stub(0x285F68, lambda *_: table_list)
+    return table
+
+
 def setup_controller(g, actor, *, accept_transition=lambda: True):
     def set_action(group, slot):
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", group, slot))
@@ -171,8 +202,11 @@ def select_character(g, slot):
 
 def save_character(g, slot=0, *, success=True):
     g.write_success = success
-    g.run(g.hooks[0x3E0980], MANAGER, slot)
-    g.put(MANAGER + 60, 21)
+    buffer = g.alloc(28)
+    g.cpu.mem_write(buffer + 7, bytes([slot]))
+    g.put(MANAGER + 40, buffer)
+    g.put(MANAGER + 60, 20)
+    g.run(g.hooks[0x3E1308], MANAGER)
     g.run(g.hooks[0x3E1308], MANAGER)
 
 
@@ -299,7 +333,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             DRAW_MODEL,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
-            0x3DFAFC, 0x3E21B8, 0x3E0980, 0x3E1308, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
+            0x3DFAFC, 0x3E21B8, 0x3E1308, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8,
             0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
         }
@@ -2459,6 +2493,18 @@ def verify_dash_drop(g, p, tick, action, neutral):
         assert (g.half(p + 9478), g.half(p + 9482)) == (
             (16, 0x8000 + 200) if resume else (1, 0)
         ), (mode, landing, stick, stamina)
+    for edge, height, drop in ((0, 80., 14), (1, 20., 23)):
+        neutral()
+        action(1, 6)
+        g.put(p + 9488, 0x80000001)
+        g.run(0x2CF8A4, p, 0)
+        assert g.get(p + 9488) & 0x80001001 == 0x1001, hex(g.get(p + 9488))
+        g.cpu.mem_write(p + 68, struct.pack("<f", height))
+        g.put(p + 4336, 0)
+        g.cpu.mem_write(p + 11936, bytes(g.cpu.mem_read(p + 64, 12)))
+        g.cpu.mem_write(p + 11984, bytes((1, 0, edge)))
+        g.run(0x2E846C, p)
+        assert (g.half(p + 9478), g.half(p + 9482)) == (4, drop)
     g.put(p + 68, original_height)
     g.put(p + 4336, original_ground)
     g.cpu.mem_write(p + 11936, original_terrain)

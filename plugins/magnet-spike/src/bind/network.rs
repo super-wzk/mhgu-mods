@@ -88,6 +88,8 @@ struct Hosted {
     target: GroundHold,
     elapsed: f32,
     ended: bool,
+    // A transferred monster snapshot may precede the caster's action packet.
+    await_action: f32,
 }
 
 struct Peer {
@@ -340,6 +342,7 @@ impl Network {
             target,
             elapsed: hold.elapsed,
             ended,
+            await_action: WAIT,
         });
         peer.last_serial = Some(hold.serial);
         peer.request = None;
@@ -366,11 +369,22 @@ impl Network {
                 action::custom_id(group, slot)
             });
             if let Some(held) = &mut peer.held {
+                let binding = matches!(state, Some(98 | 99 | 105 | 157));
+                if binding {
+                    held.await_action = 0.;
+                } else {
+                    held.await_action = (held.await_action - frames).max(0.);
+                }
+                let awaiting_caster = held.await_action > 0.
+                    && (matches!(state, Some(94 | 97))
+                        || caster.is_some_and(|actor| {
+                            movement::ground_idle(unsafe { action::current(actor) })
+                        }));
                 if !held.target.locally_owned() {
                     peer.held = None;
                 } else if !held.ended
                     && held.ticket.area == scene.area()
-                    && matches!(state, Some(98 | 99 | 105 | 157))
+                    && (binding || awaiting_caster)
                     && held.target.active()
                 {
                     held.elapsed += frames;
@@ -436,6 +450,7 @@ impl Network {
                         target,
                         elapsed: 0.,
                         ended: false,
+                        await_action: 0.,
                     });
                     continue;
                 }
@@ -457,11 +472,7 @@ impl Network {
         })
     }
 
-    pub fn hosts_caster(&self, actor: u32, member: usize, area: u8) -> bool {
-        self.caster_target(actor, member, area).is_some()
-    }
-
-    pub fn caster_target(&self, actor: u32, member: usize, area: u8) -> Option<MonsterSpawn> {
+    pub fn caster_target(&self, actor: u32, member: usize, area: u8) -> Option<(MonsterSpawn, u16)> {
         let peer = self.peers.get(member)?;
         let held = peer.held.as_ref()?;
         (peer.actor == actor
@@ -469,7 +480,7 @@ impl Network {
             && held.ticket.area == area
             && held.target.locally_owned()
             && held.target.active())
-        .then_some(held.ticket.spawn)
+        .then_some((held.ticket.spawn, held.ticket.serial))
     }
 
     pub fn take_outgoing(&mut self) -> Vec<MonsterExchange> {

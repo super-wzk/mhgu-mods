@@ -197,9 +197,12 @@ impl BoxMenu {
     }
 }
 
-// 286318 clears incompatible Arts through the native slot setters.
+// 286318 clears incompatible Arts in the equipment record bound to the actor.
 pub(in crate::weapon) fn validate_arts(actor: u32, equipment: u32) {
-    let Some((_, entry)) = inventory::selected().filter(|_| actor != 0 && equipment != 0) else {
+    if actor == 0 || !unsafe { inventory::is_native_local(equipment) } {
+        return;
+    }
+    let Some((_, entry)) = inventory::selected() else {
         return;
     };
     unsafe {

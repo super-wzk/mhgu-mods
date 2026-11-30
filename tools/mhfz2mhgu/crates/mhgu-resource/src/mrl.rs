@@ -14,6 +14,16 @@ pub struct Material {
     pub albedo: usize,
     pub cutout: bool,
 }
+
+/// Use the native RSMeshCN rasterizer for a mesh that exposes both faces.
+pub fn show_backfaces(mrl: &mut [u8]) -> Result<()> {
+    let start = word(mrl, 24)? as usize;
+    let count = word(mrl, 8)? as usize;
+    for row in mrl.get_mut(start..start + 60 * count).context("short MRL material table")?.chunks_exact_mut(60) {
+        row[20..24].copy_from_slice(&0x923331d0u32.to_le_bytes());
+    }
+    Ok(())
+}
 /// Retarget a stock GU model-particle material to a Frontier atlas.
 pub fn effect(template: &[u8], name: &str, atlas: &str, wrap: bool) -> Result<Vec<u8>> {
     ensure!(

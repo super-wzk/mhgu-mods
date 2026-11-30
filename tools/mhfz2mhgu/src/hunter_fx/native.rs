@@ -322,6 +322,7 @@ pub(super) struct Compiler {
     pub(super) meshes: BTreeSet<usize>,
     pub(super) sheets: Vec<Sheet>,
     namespace: &'static str,
+    native_delay: bool,
 }
 impl Compiler {
     pub fn new(
@@ -377,6 +378,7 @@ impl Compiler {
             meshes: BTreeSet::new(),
             sheets: Vec::new(),
             namespace,
+            native_delay: namespace == "frontier_ms",
         })
     }
     fn layer(&mut self, mut layer: Layer, sheet: Option<Sheet>) -> Result<()> {
@@ -450,9 +452,9 @@ impl Compiler {
                 }
             }
         }
-        // Magnetic guard sparks must wait to emit. GU can retire an all-zero
-        // model before a scale/alpha envelope would make it visible.
-        let native_delay = self.namespace == "frontier_ms";
+        // The gunlance blast and magnetic guard sparks have delayed births.
+        // GU can retire an all-zero model before its envelope becomes visible.
+        let native_delay = self.native_delay;
         // Signed ranges become native [minimum, width] random curves.
         let delay = if native_delay { 0 } else { u32::from(layer.delay) };
         for (frame, _) in &mut layer.rotation {
@@ -1326,6 +1328,9 @@ impl Compiler {
         let opacity = [(6, 14, 26), (5, 16, 26), (9, 16, 0), (9, 16, 0), (6, 13, 0), (6, 13, 0)];
         for (i, (scale, (hold, end, alpha))) in scales.into_iter().zip(opacity).enumerate() {
             let mut layer = Layer::legacy(if i == 0 { 65 } else { 64 }, end as u16);
+            // 81F99FA4 starts the last layer at -2. All six layers share
+            // the generator's angle; independent ranges break the cross.
+            layer.delay = if i == 5 { 2 } else { 0 };
             let size = if i == 0 { 2. } else { 1. };
             layer.scale = scale
                 .iter()
@@ -1338,8 +1343,9 @@ impl Compiler {
             ];
             layer.facing = Facing::Camera;
             layer.camera_depth = vec![(0, [0., 0., 30.])];
-            layer.rotation_range[2] = core::f32::consts::PI;
-            layer.rotation.push((end, [0., 0., (end as f32).to_radians()]));
+            let start = f32::from(layer.delay);
+            layer.rotation[0].1[2] = start.to_radians();
+            layer.rotation.push((end, [0., 0., (start + end as f32).to_radians()]));
             self.layer(layer, None)?;
         }
         let route = (self.routes.len() / 4) as u16;
@@ -1422,7 +1428,7 @@ impl Compiler {
 
         // Type 31/0 (81FC3396). The muzzle flash uses meshes 16, 17 and 81
         // with the scale and color curves at 82C8B038..82C8B130.
-        for size in [0.8, 1.2] {
+        for size in [0.8, 1.2, 2.] {
             let first = self.count;
             for (mesh, facing, peak, start, middle, end) in [
                 (16, Facing::World, 2, [0.; 3], [6., 6., 1.], [3., 3., 1.]),
@@ -1447,6 +1453,58 @@ impl Compiler {
             self.route(first);
         }
         Ok(())
+    }
+
+    pub fn wyvern_blast(&mut self, chamber_bank: &[u8]) -> Result<()> {
+        let previous = self.native_delay;
+        self.native_delay = true;
+        // Vita 81FC250A, type 31/1 variant 3. The three groups reuse the
+        // same source positions at 82C8B2E8 and draw meshes 74, 78 and 94.
+        let first = self.count;
+        for (mesh, delay, distance, size) in [
+            (74, 14, 320., 1.4), (74, 17, 480., 1.6), (74, 20, 640., 1.6),
+            (78, 8, 320., 1.4), (78, 11, 480., 1.6), (78, 14, 640., 1.6),
+            (94, 6, 320., 1.4), (94, 9, 480., 1.6), (94, 12, 640., 1.6),
+            (78, 5, 160., 1.2), (94, 3, 160., 1.2),
+        ] {
+            let (life, start, end, color) = match mesh {
+                74 => (30, 10., 12., vec![(0, [192, 96, 0, 0]), (3, [192, 96, 0, 255]),
+                                           (10, [0, 0, 0, 255]), (30, [0; 4])]),
+                78 => (25, 1., 1.5, vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])]),
+                _ => (3, 10., 12., vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])]),
+            };
+            let mut layer = Layer::legacy(mesh, life);
+            layer.delay = delay;
+            layer.facing = Facing::Camera;
+            layer.position = [0., 0., distance];
+            layer.color = color;
+            layer.scale = vec![(0, [start * size, start * size, 1.]),
+                               (u32::from(life), [end * size, end * size, 1.])];
+            if mesh == 74 {
+                layer.blend = Blend::Alpha;
+                layer.spread = [25.; 3];
+                layer.movement.push((30, [0., 48., 0.]));
+            }
+            self.layer(layer, None)?;
+        }
+        self.route(first);
+
+        // 81FA9078(3), type 18/12. Five delayed puffs use mesh 20.
+        let first = self.count;
+        for i in 0..5 {
+            let mut smoke = Layer::legacy(20, 20);
+            smoke.delay = 60 + 3 * i;
+            smoke.facing = Facing::Camera;
+            smoke.scale = vec![(0, [0.5; 3]), (20, [2.; 3])];
+            smoke.color = vec![(0, [255; 4]), (10, [255; 4]), (20, [255, 255, 255, 0])];
+            smoke.movement.push((20, [0., 10., 0.]));
+            self.layer(smoke, None)?;
+        }
+        self.route(first);
+        // 81E482A0 -> 812025C2 submits 4004:5 at node 14 for chambered fire.
+        let result = self.bank(chamber_bank, 4004, &[5]);
+        self.native_delay = previous;
+        result
     }
 
     pub fn gunlance_blade(&mut self) -> Result<()> {

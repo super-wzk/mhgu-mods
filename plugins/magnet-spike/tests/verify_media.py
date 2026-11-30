@@ -22,6 +22,10 @@ def verify_audio(g, actor, sounds, contact):
     g.stub(rng, lambda *_: rolls[0])
     equipment = g.get(actor + 5060)
     old_sex = bytes(g.cpu.mem_read(equipment + 1240, 1))
+    old_part = g.get(actor + 9120)
+    part, mesh = g.alloc(256), g.alloc(100)
+    g.put(actor + 9120, part)
+    g.put(part + 240, mesh)
     tested, clips = 0, 0
     for index in range(500):
         offset, count = struct.unpack_from("<HH", tracks, 4 * index)
@@ -38,6 +42,9 @@ def verify_audio(g, actor, sounds, contact):
             for roll in range(total):
                 rolls[0] = roll
                 for sex in (0, 1):
+                    trial = (clip + sex) % 2
+                    model = "wk400" if trial else "wk451"
+                    g.cpu.mem_write(mesh + 8, rf"weapon\frontier\magnet_spike\{model}".encode() + b"\0")
                     g.cpu.mem_write(equipment + 1240, bytes([sex]))
                     g.cpu.mem_write(clock, bytes(16))
                     first, floor = len(sounds), len(contact)
@@ -59,7 +66,7 @@ def verify_audio(g, actor, sounds, contact):
                         if bank in (3, 4):
                             native.append((9, cue) if bank == 3 else (5, 2 if cue == 4 else 0))
                         else:
-                            name = ("blade", "common", "weapon")[bank]
+                            name = ("blade", "common", "trial" if trial else "weapon")[bank]
                             if bank == 2 and cue >= 32:
                                 name = ("voice_m", "voice_f")[sex]
                             expected.append((name, cue))
@@ -67,6 +74,7 @@ def verify_audio(g, actor, sounds, contact):
                     assert contact[floor:] == native, (clip, frame, native)
             tested += len(events)
     g.cpu.mem_write(equipment + 1240, old_sex)
+    g.put(actor + 9120, old_part)
     g.cpu.hook_del(g.traps.pop(rng))
     assert tested == 1325, tested
     print(f"{tested} sound rows in {clips} clips matched both actors, all weighted choices, blend and repeat", flush=True)

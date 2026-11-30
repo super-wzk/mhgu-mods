@@ -10,8 +10,10 @@ static BANKS: [Bank; 5] = [
     Bank::new(c"sound\\se\\pl\\frontier_tf\\voice_f"),
 ];
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_tf_sound.flse");
+static TRIAL: Bank = Bank::new(cr"sound\se\pl\frontier_tf\trial");
 
 pub(super) unsafe fn preload() {
+    unsafe { TRIAL.preload() };
     for shape in &SHAPES {
         unsafe { shape.preload() };
     }
@@ -37,8 +39,8 @@ pub(super) unsafe fn sample(
             clip,
             |frame| window.contains(&frame),
             |bank, cue| match bank {
-                5 if form == 0 => BANKS[2].play(actor, cue),
-                6 if form == 2 => BANKS[2].play(actor, cue),
+                5 if form != 0 => {}
+                6 if form != 2 => {}
                 3 => contact(actor, ContactSound::Footstep(cue)),
                 4 if cue == 0 => contact(actor, ContactSound::Armour),
                 4 if cue == 4 => contact(actor, ContactSound::WaistArmour),
@@ -47,7 +49,15 @@ pub(super) unsafe fn sample(
                     let female = equipment != 0 && ((equipment + 1240) as *const u8).read() == 1;
                     BANKS[3 + usize::from(female)].play(actor, cue);
                 }
-                0..=2 => BANKS[usize::from(bank)].play(actor, cue),
+                2 | 5 | 6 => {
+                    let bank = if mhgu_sdk::weapon::style::hunter::uses_primary_model(actor, cr"weapon\frontier\tonfa\wi010") {
+                        &TRIAL
+                    } else {
+                        &BANKS[2]
+                    };
+                    bank.play(actor, cue);
+                }
+                0..=1 => BANKS[usize::from(bank)].play(actor, cue),
                 _ => {}
             },
         )

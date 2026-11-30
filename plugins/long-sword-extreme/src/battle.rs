@@ -1134,7 +1134,7 @@ impl Battle {
                 && c.state == 78
             {
                 if self.guard_follow.is_none()
-                    && let Some(contact) = guard::take(actor)
+                    && let Some(contact) = guard::take_for_followup(actor)
                 {
                     // GU has already switched to recoil. Its animation clock is
                     // unrelated to the stance frame captured by the collision policy.

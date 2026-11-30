@@ -210,36 +210,65 @@ unsafe fn draw(panel: u32, group: u32, part: u32, atlas: u32, icon: u32) -> u32 
 }
 
 // The quest member panel draws hunters from atlas 4 and companions from atlas 5.
-// Keep GU's player tint and only replace the hunter sprite on the drawn row.
+unsafe fn member_weapon(panel: u32) -> Option<u8> {
+    unsafe {
+        let slot = read(panel + 76);
+        let manager = read(forge::mem::text_addr() + 0x1885b58);
+        if read(panel + 80) != 0 || slot >= 4 || manager == 0 {
+            return None;
+        }
+        let actor = gu!(0x274ce4, manager, slot);
+        if actor == 0 || gu!(0x27c6f8, actor) != 0 {
+            return None;
+        }
+        let equipment = read(actor + 5060);
+        super::profile::peer_display_in_slot(slot as usize, equipment)
+            .or_else(|| super::records::display(equipment))
+            .map(|weapon| weapon.definition.kind.icon)
+    }
+}
+
 #[forge::hook(offset = 0x634124)]
 unsafe fn member_icon(panel: u32) -> u32 {
     let result = original!(panel);
     unsafe {
-        let base = forge::mem::text_addr() as u32;
-        let slot = read(panel + 76);
-        if read(panel + 80) == 0 && slot < 4 {
-            let manager = read(base + 0x1885b58);
-            if manager != 0 {
-                let actor = gu!(0x274ce4, manager, slot);
-                if actor != 0 && gu!(0x27c6f8, actor) == 0 {
-                    let equipment = read(actor + 5060);
-                    if let Some(weapon) = crate::weapon::records::display(equipment)
-                        .or_else(|| crate::weapon::profile::peer_model(actor, equipment))
-                    {
-                        let part = read(base + 0x189fe2c + 32 * read(panel + 84));
-                        gu!(0x56e6a8, panel, read(panel + 88), part, 0, u32::from(weapon.definition.kind.icon));
+        if let Some(icon) = member_weapon(panel) {
+            let part = read(forge::mem::text_addr() + 0x189fe2c + 32 * read(panel + 84));
+            gu!(0x56e6a8, panel, read(panel + 88), part, 0, u32::from(icon));
+        }
+    }
+    result
+}
+
+#[forge::hook(offset = 0x634314)]
+unsafe fn update_member_icon(panel: u32) -> u32 {
+    unsafe {
+        // GU initializes the icon once. A peer's equipment packet (or the
+        // texture) can arrive after the row has already been shown.
+        if read(panel + 108) == 2 {
+            let group = read(panel + 88);
+            let part = read(forge::mem::text_addr() + 0x189fe2c + 32 * read(panel + 84));
+            if let Some(sprite) = sprite(read(panel + 36), group, part) {
+                let bound = read(sprite + 260);
+                if let Some(slot) = member_weapon(panel) {
+                    let icon = ICONS.with(|icons| icons.get(&slot).copied());
+                    if icon.and_then(|icon| descriptor(slot, icon)).is_some_and(|desc| desc != bound) {
+                        gu!(0x56e6a8, panel, group, part, 0, u32::from(slot));
                     }
+                } else if bound != 0 && read(bound) == PRIVATE_DESCRIPTOR {
+                    gu!(0x634124, panel);
                 }
             }
         }
     }
-    result
+    original!(panel)
 }
 
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, player_info);
     forge::install_hook!(base, quest_board);
     forge::install_hook!(base, member_icon);
+    forge::install_hook!(base, update_member_icon);
     forge::install_hook!(base, draw);
     forge::install_hook!(base, stock_crop);
 }

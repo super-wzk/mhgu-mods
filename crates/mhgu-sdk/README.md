@@ -8,7 +8,7 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 ## 武器类型
 
-用 `WeaponId` 登记武器类型，用 `EquipmentId` 登记一件可制造的武器。磁斩锤类型是 16，试制磁斩锤装备是 `0x1001`。`weapon::WeaponEquipment` 是武器专用数据结构，防具和护石继续使用 GU 原版装备系统。同一类型的多件武器共用风格，每件都有自己的名称、模型和等级表。武器插件通过 `weapon::registry::when_ready` 初始化，调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`，风格的 `weapon` 填武器类型的 `style_key()`。购买和生产类别显示 `weapon_name` 和 `Weapon.icon` 指定的图标。
+用 `WeaponId` 登记武器类型，用 `EquipmentId` 登记一件可制造的武器。磁斩锤类型是 16，试作型磁斩锤－α装备是 `0x1001`。`weapon::WeaponEquipment` 是武器专用数据结构，防具和护石继续使用 GU 原版装备系统。同一类型的多件武器共用风格，每件都有自己的名称、模型和等级表。武器插件通过 `weapon::registry::when_ready` 初始化，调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`，风格的 `weapon` 填武器类型的 `style_key()`。购买和生产类别显示 `weapon_name` 和 `Weapon.icon` 指定的图标。 `style::hunter::uses_primary_model` 可按猎人已绑定的主手模型选择装备专属反馈，也适用于同场队友。
 
 自定义图标通过 `register_icon(slot, texture)` 把 128–255 的全局槽位绑定到一张独立的 64×64 GU TEX。路径相对于 `nativeNX`，使用 GU 反斜杠且省略 `.tex`。同一类型的装备均继承 `Weapon.icon`，运行时按各自的稀有度应用 GU 颜色。原生图集槽位仍可直接使用。
 
@@ -49,6 +49,8 @@ trade::register_upgrade(EQUIPMENT.id, 0, Recipe {
 材料填写 GU 道具编号，每项数量为 1–255，同一配方内编号不重复。金额为 0–9,999,999z。运行时在确认页用游戏的道具表检查编号，同时检查角色的余额、持有量和装备箱容量。
 
 ## 武器风格插件
+
+`weapon::style::action::command::bind_native_filter(style_id, keep)` 对当前风格绑定的每张 GU 命令表检查原版行。回调接收目的动作的组号与槽号，返回 `false` 即排除该行。适用于多个表共同引用同一底层武器动作的情况。风格追加的派生和游戏直接发出的切招请求仍走原有入口。
 
 [mhfz-sdk](../mhfz-sdk/README.md) 在本 SDK 的 GU 接口上提供极型武器共用的 Frontier 动作、输入及表现逻辑。
 
@@ -108,6 +110,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 与猎人动作独立的命中可在 [world_contact](src/weapon/style/world_contact.rs) 的碰撞回调中提交。用 [ContactPool](src/combat/collision/mod.rs) 保持接触对象地址稳定，由 `prepare_world_strike` 生成 GU 接触对象，再用 `submit_world_capsule` 提供其固定世界坐标。GU 按场景时钟更新命中窗口。风格在切换区域或失去有效的猎人时停用其接触对象。[强化磁冲击示例](../../plugins/magnet-spike/src/shock.rs)
 
+风格可用 `Contact::struck_monster` 读取 GU 上次接触记录。需要再次命中时，可在加入碰撞队列前用 `renew_hit_serial` 从当前管理器分配新序号，并清空上次命中记录。新序号沿用已有的形状、威力及剩余时间。触发条件和次数由调用者决定。
+
 `world_contact::bind_cut_priority` 可为指定的单胶囊斩击启用部位优先级。运行时在 GU `16C0C0` 结算前比较已经与胶囊相交的有效受击体，使用 `BAB60 → 16DC6C` 取得当前有效斩肉质。选中的受击行连同原胶囊交给 GU 结算一次，同值沿用原版顺序。未登记或回调未选择的攻击继续由 GU 按原顺序结算。[辉烈剑回放](../../plugins/great-sword-extreme/tests/verify_style.py)
 
 [world_contact::bind_hurt](src/weapon/style/world_contact.rs) 可为当前本地任务猎人的风格登记受击检测回调。回调通过 [HurtScene](src/combat/collision/hurt.rs) 使用 GU 的地形、受击形状展开和相交函数，适合磁力标记一类只需要接触位置的效果。命中返回可跨帧保存的部位标记。在猎人动作回调中可用 `Target::position_for` 查询，SDK 会重新检查怪物身份、区域和部位，再解析当前骨骼位置。
@@ -124,11 +128,13 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 需要跟随独立场景对象的特效可使用世界坐标发射。持有单位句柄时，通过 `on_release` 在原生释放前移除记录，在游戏线程用 `move_world_unit` 更新已提交单位的位置，保留其播放进度。对象结束时，先移除记录再调用 `stop_unit`。[磁力弹与部位标记示例](../../plugins/magnet-spike/src/fx.rs)
 
-独立武器可通过 `guard::bind_stance(style, half_angle)` 登记 GU 公共举防动作的防御半角。仅在举防标志已开启、耐力达到原生要求且该次攻击可防时接受格挡，后续沿用 GU 的硬直和消耗。半角为零时恢复原生判定。
+独立武器通过 `guard::bind_stance(style, half_angle)` 启用 GU 公共举防，并登记防御半角。仅在举防标志已开启、耐力达到原生要求且该次攻击可防时接受格挡。硬直和消耗沿用 GU。设置零半角会关闭扩展武器的公共举防。
+
+风格自行播放格挡成功动作时，使用 `guard::take_for_followup` 取已确认的格挡。需要 GU 原生后退来衔接的风格使用 `guard::take`。
 
 扩展武器可以在私有动作中使用 [`guard::Decision::InPlace`](src/weapon/style/guard.rs)。风格提供格挡角度与窗口，GU 结算后通过 `GuardResult::on_block` 通知一次，当前动作继续播放，格挡免除伤害、耐力和斩味消耗。
 
-[guard::bind_sharpness](src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。独立碰撞可用 [`Contact::prepare_fixed_damage`](src/combat/collision/mod.rs) 提交已经计算的固定物理和属性值，再由风格提供世界形状。GU 按当前目标的防御、肉质和猎人归属结算。
+[guard::bind_sharpness](src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。独立碰撞可用 [`Contact::prepare_fixed_damage`](src/combat/collision/mod.rs) 提交已经计算的固定物理、属性类型和属性值，再由风格提供世界形状。GU 按当前目标的防御、肉质和猎人归属结算。
 
 扩展武器通过 [`remote::bind_playback`](src/weapon/style/remote.rs) 登记队友动作回放。`ActionState` 可随动作包携带一个 0–7 的值，例如用于选择共有动作下的武器部件姿势。注册器根据收到的装备资料选择回放，内容插件按队友分别保存游标。[磁斩锤回放实现](../../plugins/magnet-spike/src/peer.rs)
 
@@ -149,10 +155,12 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `Monster::stun_parts` 返回受击肉质含气绝系数的部位掩码，`part_has_cut_break` 读取当前破坏阶段是否使用 GU 的切断通道。`Monster::stagger_limit` 读取 GU 任务和怪物倍率计算后的部位硬直上限。`queue_cut_buildup` 调用怪物的切断积蓄入口。`grant_hit_stun` 为指定怪物开启限时零眩晕补值，由该怪物的模拟端结算。`hunter::apply_attack_bonus` 和 `restore_sharpness` 分别使用 GU 的限时攻击加成和斩味恢复入口。
 
-碰撞观察者需要提交部位伤害或切断积蓄时，使用 `observe_resolved_hurt`。该回调在 GU `16B15C` 清空旧伤害队列并结算当前接触后运行，提交的数值由怪物的 `97DDC` 消费。
+碰撞观察者需要提交部位伤害或切断积蓄时，使用 `observe_resolved_hurt`。该回调在 GU `16B15C` 清空旧伤害队列并结算当前接触后运行，提交的数值由怪物的 `97DDC` 消费。`Monster::queue_part_hit` 同时登记本次命中，让 GU 根据部位耐久和怪物当前状态选择反应。持续伤害可继续调用 `queue_part_damage`。
 
 `Strike::submit_group` 将选定的碰撞组传给 GU `2B72D4`。`PartContact::position` 提供 GU 解算后的接触点，可用于世界空间的命中特效。
 
 `Monster::hurt_part_joints` 遍历当前有效碰撞行的硬直部位与关节。`drop_material` 在指定世界坐标请求这只怪物的原版掉落物，由 GU 的 rHagi 表、剩余掉落次数和地面检测决定结果。
 
 绕开 GU 原生回避动作的持刀回避，可在动作被接受后调用一次 `movement::record_drawn_evade`。它经 `2DF9D0` 登记刃鳞研磨等原生效果。`Step` 按普通回避累计刃鳞并调用跳步的火异常恢复。`LanceHop` 使用 GU 长枪系普通跳步的刃鳞计数类别 3 和火异常恢复类别 1。`Roll` 和 `DemonStep` 只登记各自的回避类别。回避登记和无敌计时可在各自的事件帧独立调用。
+
+`weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。

@@ -186,11 +186,34 @@ def replay():
     print("Independent status rolls and overlapping forward/ring contacts passed")
 
     s.action(16, 0x802F)
+    g.put(a + 13096, 0)
+    g.put(a + 13100, 0)
+    g.put(a + 13104, 0)
+    g.put(a + 13108, 0)
+    g.run(0x1168EEC, a)
+    s.stub(g.get(vtable + 1188), lambda *_: 0)  # Neutral KO without additive oil.
+    g.cpu.mem_write(eq + 800, struct.pack("<3h", 200, 100, 21))
+    g.cpu.mem_write(eq + 834, struct.pack("<h", 1))
     tick(0)
     tick(26)
     assert (g.half(sword + 56), g.get(sword + 132)) == (20, shapes["blade_29"])
-    assert g.cpu.mem_read(sword + 86, 1) == bytes([13])
+    assert g.cpu.mem_read(sword + 86, 1) == bytes([13]), g.cpu.mem_read(sword + 86, 1)
     assert g.get(sword + 48) & 0x08000000
+    assert g.run(0x169548, sword) == 200
+    assert g.get(sword + 48) & 0x20000 and g.half(sword + 144) == 100
+    assert g.get(sword + 72) == 16 and g.half(sword + 80) == 21
+    # The damage fixture stubs affinity for earlier neutral hits. Restore GU's
+    # resolver for this explicit guaranteed-critical strike.
+    affinity = g.originals.get(0x17885C, 0x17885C)
+    g.cpu.hook_del(g.traps.pop(affinity))
+    resolve(sword, 50, (0, 0, 50))
+    g.run(s.controller, 0, 0)
+    s.action(16, 0x802F)
+    g.cpu.mem_write(eq + 802, struct.pack("<h", 0))
+    tick(0)
+    tick(26)
+    resolve(sword, 40, (0, 0, 50))
+    g.stub(affinity, lambda *_: 0)
     # The airborne attack reuses the two FZ sprint windows. A low ledge lands
     # between swings, while a tall drop may outlast the entire clip.
     returned = []
@@ -332,7 +355,7 @@ def replay():
 
     assert bytes(g.cpu.mem_read(data, len(hdp))) == hdp
     print(
-        "w01 private HTS and native HDP: blade 31 + wave 8 HP, distinct serials, shield KO 13 and sharpness exemption passed"
+        "w01: blade 31 + wave 8 HP, shield KO 13, no sharpness cost and 40/50 HP without/with affinity passed"
     )
 
 

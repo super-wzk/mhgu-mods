@@ -77,6 +77,7 @@ pub enum ContactSound {
     Footstep(u8),
     Armour,
     WaistArmour,
+    ArmArmour,
 }
 
 /// # Safety
@@ -85,7 +86,8 @@ pub unsafe fn contact(actor: u32, sound: ContactSound) {
     let (group, variant) = match sound {
         ContactSound::Footstep(cue) => (9, u32::from(cue)),
         ContactSound::Armour => (5, 0),
-        // 4F0BE8 type 5 selector 2 reads the waist sound at hunter+9364.
+        // 4F0BE8 type 5 selects the arm and waist slots at +9360/+9364.
+        ContactSound::ArmArmour => (5, 1),
         ContactSound::WaistArmour => (5, 2),
     };
     unsafe {

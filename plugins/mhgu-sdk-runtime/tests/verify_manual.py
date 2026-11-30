@@ -3,8 +3,10 @@ from verify_style import MANAGER, boot, service, style_descriptor
 
 
 def expand(text):
-    for key in ("A", "B", "X", "Y", "R", "摇杆"):
-        icon = "ANALOG" if key == "摇杆" else "PAD_" + key
+    for key, icon in [
+        *((key, "PAD_" + key) for key in ("A", "B", "X", "Y", "R", "ZL", "ZR")),
+        *((name, name) for name in ("ANALOG", "ANALOG_U", "ANALOG_D", "ANALOG_L", "ANALOG_R")),
+    ]:
         text = text.replace("{" + key + "}", f"<SIZE 28><COL E6E6E6FF><ICON {icon}></COL></SIZE>")
     assert "{" not in text and "斩味" not in text
     # The simplified Chinese GU guide joins button icons with ASCII + and /.
@@ -118,8 +120,8 @@ def replay(repo, elf, cases):
                 widgets = g.cpu.mem_read(0x163B0D4, 9)
                 for j, widget in enumerate(widgets):
                     keys, move = rows[j].split("\t") if j < len(rows) else ("", "")
-                    assert strings[-18 + 2*j] == (widget, 2, keys)
-                    assert strings[-17 + 2*j] == (widget, 3, move)
+                    assert strings[-18 + 2*j] == (widget, 2, keys), (name, page, keys)
+                    assert strings[-17 + 2*j] == (widget, 3, move), (name, page, move)
             else:
                 assert strings[-2:] == [(3, 2, title), (17, 1, body)]
             all_pages.append((title, body))

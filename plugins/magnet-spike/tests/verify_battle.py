@@ -213,6 +213,12 @@ def replay(*, inputs_only=False):
     assert retail == ["ground"]
 
     # A fixed equipment record immediately returns to GU's action handlers.
+    for run in (40, 41, 44, 45):
+        set_action(WEAPON, 0x8000 + run)
+        g.cpu.mem_write(actor + 9477, b"\2")
+        tick()
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (4, 14)
+    g.cpu.mem_write(actor + 9477, b"\0")
     g.put(actor + 5060, scratch)
     set_action(1, 0)
     tick(X)
@@ -329,7 +335,7 @@ def replay(*, inputs_only=False):
                      + [rf"player\hit\frontier_ms\melee_{i}" for i in range(1, 9)]
                      + [r"player\hit\frontier_ms\bind_finisher", r"player\hit\frontier_ms\shock"]
                      + [pel_name, flash_name, panel_name, reticle_name]
-                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("feedback", "blade", "common", "weapon", "voice_m", "voice_f")])
+                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("feedback", "trial", "blade", "common", "weapon", "voice_m", "voice_f")])
     contact = []
     def native_contact(_engine, _actor, _request, _joint):
         sp = g.cpu.reg_read(UC_ARM_REG_SP)
@@ -530,6 +536,22 @@ def verify_public_part_poses(g, actor, part, set_action, tick, update_part, reso
     g.put(actor + 1204, g.run(ENCODE, actor, PRIVATE | 1011))
     assert render(5, ()) == (8, 11)
 
+    # GU commits the reaction group before its body motion is replaced.
+    # Neither half of the forward impact combo should keep driving w13w.
+    set_action(WEAPON, 0x8000 + 32)
+    tick()
+    for clip, frame in ((1060, 20), (1424, 50)):
+        set_action(WEAPON, 0x8000 + 39)
+        select(PRIVATE | clip)
+        assert render(frame, ()) == (8, clip % 100)
+        set_action(64, 6)
+        assert render(frame, ()) == (8, 2), clip
+        select(1)
+        assert render(0, ()) == (8, 2)
+
+    set_action(1, 0)
+    g.cpu.mem_write(actor + 10057, b"\0")
+    tick()
     g.cpu.mem_write(actor + 10057, saved_drawn)
     g.stub(0x2A2444, lambda *_: 1)
     g.put(actor + 5340, 0)
@@ -2143,9 +2165,11 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     retry_hook = g.cpu.hook_add(UC_HOOK_CODE, reject_once, begin=submit, end=submit)
-    pose_state(105, frame=184., next_frame=186.)
+    # First delivery of event 43 after a correction, followed by one
+    # rejected submission. Only the two frames since delivery have elapsed.
+    pose_state(105, frame=226., next_frame=228.)
     assert rejected and not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
-    pose_state(105, frame=186., next_frame=188.)
+    pose_state(105, frame=228., next_frame=230.)
     g.cpu.hook_del(retry_hook)
     x, y, z = struct.unpack("<3f", g.cpu.mem_read(actor + 64, 12))
     impact = motion_effects[before_fx:]
@@ -2797,6 +2821,22 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         assert struct.unpack_from("<I", snapshots[-1], 24)[0] == 1 << 16
         g.run(0x76AFC, monster, 0, 0)
 
+    for cancel in (True, False):
+        g.run(g.hooks[INIT_HUNTER], successor)
+        g.run(0xB161C, monster, 1)
+        receive(start, actions)
+        receive(hold_aged)
+        g.cpu.mem_write(status + 24076, remaining)
+        set_action(WEAPON, 0x8000 + 97)
+        g.run(0xB161C, monster, 2)
+        collide(2.)
+        assert g.cpu.mem_read(status + 24076, 4) == remaining
+        if cancel:
+            receive(redirected_end)
+        collide(2. if cancel else 120.)
+        assert g.get(status + 24076) == 0
+        g.run(0x76AFC, monster, 0, 0)
+
     assets = ROOT / "target/assets"
     selectors = {(b, s): route for b, s, route in struct.iter_unpack(
         "<3H", (assets / "frontier_ms_selectors.bin").read_bytes())}
@@ -2836,13 +2876,27 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     blades = [actor + offset for offset in (12320, 12504)]
     layer_flags = g.get(actor + 1212)
     g.put(actor + 1212, layer_flags & ~4)  # A layer correction can leave the GU bit clear.
-    for state, handoff_frame in ((105, 0.), (157, 190.)):
+    for attempt, (state, handoff_frame, first_impact) in enumerate((
+        (105, 0., 165.), (157, 190., 190.), (157, 0., 226.),
+    )):
         g.run(g.hooks[INIT_HUNTER], successor)
         g.run(0xB161C, monster, 1)
         receive(start, actions)
-        receive(hold_aged)
+        # Consecutive binds on the same spawn have distinct caster serials,
+        # even when both finish in the same weapon form.
+        identity = hold_id + attempt
+        held_snapshot = bytearray(hold_aged)
+        struct.pack_into("<I", held_snapshot, 36, identity)
+        receive(bytes(held_snapshot))
         g.cpu.mem_write(status + 24076, remaining)
         impact_start = len(motion_effects)
+        if first_impact == 226.:
+            # The new controller already has the hold snapshot. Its local
+            # copy of the caster can still be playing the landing approach.
+            set_action(WEAPON, 0x8000 + 97)
+            g.run(0xB161C, monster, 2)
+            collide(2.)
+            assert g.cpu.mem_read(status + 24076, 4) == remaining, "early handoff lost the hold"
         action_packet = queue_finisher(state)
         if handoff_frame:
             # Observers play the animation. The very same playback can gain
@@ -2851,7 +2905,8 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
                 assert sample(frame) == []
         g.run(0xB161C, monster, 2)
         collide(2.)
-        assert struct.unpack_from("<If", snapshots[-1], 36) == (hold_id, 66.)
+        reported_hold, reported_age = struct.unpack_from("<If", snapshots[-1], 36)
+        assert reported_hold == identity and reported_age >= 66.
         if handoff_frame:
             assert sample(160.) == []
             strike, = sample(handoff_frame)
@@ -2867,16 +2922,23 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
             # the remote cursor stuck forever before the damage event.
             g.cpu.mem_write(actor + 1204, struct.pack("<H", 1001))
             assert sample(163.) == []
-            strike, = sample(165.)
+            # A forward correction can deliver 44 and 43 in one dispatch,
+            # even after the ordinary contact window on the sender has closed.
+            hits = sample(first_impact)
+            assert len(hits) == 1, (state, handoff_frame, first_impact, hits)
+            strike, = hits
             for _ in range(3):
                 g.run(0x16919C, strike)
         serial = g.half(strike + 52)
-        for frame in (max(187., handoff_frame), 181., max(188., handoff_frame)):
+        for frame in (max(187., first_impact), 181., max(188., first_impact)):
             assert sample(frame) == [strike] and g.half(strike + 52) == serial
         # A repeated native entry flag for this same restrained hunter must
         # neither restart the clip nor issue a second damage serial.
+        enabled = bytes(g.cpu.mem_read(strike + 5, 2))
+        assert enabled[0] != 0
         g.cpu.mem_write(wire, action_packet)
         g.run(0x1FF308, wire, actor)
+        assert bytes(g.cpu.mem_read(strike + 5, 2)) == enabled
         assert sample(192.) == [strike] and g.half(strike + 52) == serial
         impact_layers = [layer for layer, *_ in motion_effects[impact_start:] if layer in impact_selectors]
         assert len(impact_layers) == 2 * len(impact_selectors), (state, impact_layers)
@@ -2927,7 +2989,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0xB161C, monster, 2)
         g.run(0x76AFC, monster, 0, 0)
     g.put(actor + 1212, layer_flags)
-    print("Peer finishers 105/157: layer recovery, skipped impact, one damage serial and replicated HP/topple passed")
+    print("Peer finishers 105/157: late impact, consecutive binds, early controller handoff and one replicated HP/topple per bind passed")
     g.put(monster_vt + 836, previous_accept)
     for pc in scene_stubs:
         g.cpu.hook_del(g.traps.pop(pc))

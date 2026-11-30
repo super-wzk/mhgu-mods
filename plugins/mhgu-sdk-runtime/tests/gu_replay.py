@@ -158,6 +158,9 @@ class Game:
         return c.reg_read(REGS[0])
 
     def save_progress(self, mgr, *_):
+        if self.get(mgr + 60) == 20:
+            self.put(mgr + 60, 21)
+            return
         self.put(mgr + 60, 24 if self.write_success else 22)
         self.cpu.mem_write(mgr + 112, bytes([self.write_success]))
 

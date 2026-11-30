@@ -90,7 +90,8 @@ pub struct Style {
     pub weapon: u32,
     pub encode: Option<Motion>,
     pub decode: Option<Motion>,
-    /// Use a neutral index for the engine's fixed-size native style tables.
+    /// Use a neutral native style index. With a controller, own weapon-specific
+    /// evade input even when GU routes it through the common action group.
     pub independent: bool,
     pub art_slots: u8,
     pub controller: Option<Controller>,

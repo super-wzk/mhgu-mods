@@ -94,6 +94,19 @@ pub unsafe fn equipped_weapon(actor: u32) -> Option<u8> {
     }
 }
 
+/// Compare the primary part's bound rModel path (GU BCB6BC and 307F18).
+/// # Safety
+/// The actor must be a live GU hunter on the game thread.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn uses_primary_model(actor: u32, path: &core::ffi::CStr) -> bool {
+    unsafe {
+        let part = ((actor + 9120) as *const u32).read();
+        if part == 0 { return false; }
+        let model = ((part + 240) as *const u32).read();
+        model != 0 && core::ffi::CStr::from_ptr((model + 8) as *const _) == path
+    }
+}
+
 /// Read the hunter's current sharpness grade through the virtual used by GU 178030.
 ///
 /// # Safety

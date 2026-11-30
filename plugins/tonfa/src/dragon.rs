@@ -735,8 +735,11 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 let effect = Effect::for_part(monster, stun, i);
                 state.roles[i] = effect;
                 if monster.locally_owned() {
-                    let amount = (monster.max_health() as f32 * effect.damage_fraction()) as u16;
-                    monster.queue_part_damage(i as u8, amount);
+                    // GU's native damage queue floors positive hits at one after defense.
+                    // Preserve the hit when the percentage itself is below one HP.
+                    let amount =
+                        ((monster.max_health() as f32 * effect.damage_fraction()) as u16).max(1);
+                    monster.queue_part_hit(i as u8, amount);
                 }
                 let (route, duration) = match effect {
                     Effect::Stun => {

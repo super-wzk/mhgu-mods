@@ -57,7 +57,8 @@ static QUEUE: Shared<Queue> = Shared::new(Queue {
 });
 
 pub fn guard_stance(action: (u16, u16)) -> bool {
-    matches!(action, (32, 0 | 1 | 9))
+    // GU 2C5B18 handles 32:6, the walking guard.
+    matches!(action, (32, 0 | 1 | 6 | 9))
 }
 
 pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {

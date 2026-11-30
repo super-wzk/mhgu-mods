@@ -8,10 +8,6 @@ use mhgu_sdk::weapon::{
 
 const ITEM: EquipmentId = EquipmentId::new(0x1101).unwrap();
 const TIGREX: EquipmentId = EquipmentId::new(0x1102).unwrap();
-const MODEL: EquipmentModel = EquipmentModel {
-    archive: ARCHIVE,
-    model: cr"weapon\frontier\tonfa\wk007",
-};
 
 const fn level(
     attack: i16,
@@ -68,9 +64,10 @@ pub fn register(registry: &WeaponRegistry) -> Result<(), RegisterError> {
             sound_request: 0,
         },
         &TRIAL_LEVELS,
-        c"试制穿龙棍",
-        c"工房试制的双棍，每次用一瓶回复药强化，八级可达紫斩。",
-        Some(MODEL),
+        c"试作型穿龙棍",
+        c"采用特殊钢材才首次制成的穿龙棍。量产仍有许多难题。",
+        // PC mhfdat +0x7c, row 11767: 試作型穿龍棍, model 4010.
+        Some(EquipmentModel { archive: ARCHIVE, model: cr"weapon\frontier\tonfa\wi010" }),
     )?;
     // wk007 is FZ model 6007. PC mhfdat +0x7c, 52-byte rows 15491..15494.
     registry.register_equipment(
@@ -85,11 +82,11 @@ pub fn register(registry: &WeaponRegistry) -> Result<(), RegisterError> {
         },
         &TIGREX_LEVELS,
         c"死兆·加利",
-        c"粗壮的双棍由轰龙素材制成，能够在工房强化三次。",
-        Some(MODEL),
+        c"用轰龙的翼膜制成的坚固穿龙棍。为了寻找猎物而狂暴肆虐。≪辿异武器≫",
+        Some(EquipmentModel { archive: ARCHIVE, model: cr"weapon\frontier\tonfa\wk007" }),
     )?;
-    for id in [ITEM, TIGREX] {
-        if !part_motion::bind_offhand(id, &motion::OFFHAND) {
+    for (id, offhand) in [(ITEM, &motion::TRIAL_OFFHAND), (TIGREX, &motion::TIGREX_OFFHAND)] {
+        if !part_motion::bind_offhand(id, offhand) {
             return Err(RegisterError::Invalid);
         }
     }

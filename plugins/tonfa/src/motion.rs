@@ -27,15 +27,16 @@ pub static PRIMARY: Motions = Motions {
     select,
     socket: Some(primary_socket),
 };
-pub static OFFHAND: Offhand = Offhand {
-    overlay: Some(crate::piston::layer),
-    model: cr"weapon\frontier\tonfa\wk007_off",
-    motions: &Motions {
-        banks: PART_BANKS,
-        select,
-        socket: Some(offhand_socket),
-    },
+static OFFHAND_MOTIONS: Motions = Motions {
+    banks: PART_BANKS,
+    select,
+    socket: Some(offhand_socket),
 };
+const fn offhand(model: &'static core::ffi::CStr) -> Offhand {
+    Offhand { model, motions: &OFFHAND_MOTIONS, overlay: Some(crate::piston::layer) }
+}
+pub static TRIAL_OFFHAND: Offhand = offhand(cr"weapon\frontier\tonfa\wi010_off");
+pub static TIGREX_OFFHAND: Offhand = offhand(cr"weapon\frontier\tonfa\wk007_off");
 
 fn source(request: u32) -> Option<u16> {
     Some(match request {
@@ -129,10 +130,13 @@ extern "C" fn offhand_socket(p: Pose, f: f32, _: f32) -> Socket {
 }
 
 pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
-    let clip = if unsafe { mhfz_sdk::motion::sprint_sheathe(actor, request, &SHEATHE) } {
-        Some(1010)
-    } else {
-        source(request)
+    // GU's common guard handlers select recoil clips from the carrier weapon.
+    // FZ w11 uses 1450 for 2:11/60 and 1451 for 2:10.
+    let clip = match request {
+        5211 if unsafe { mhgu_sdk::weapon::style::action::current(actor) } == (32, 3) => Some(1450),
+        5212 | 5213 if matches!(unsafe { mhgu_sdk::weapon::style::action::current(actor) }, (32, 4 | 5)) => Some(1451),
+        _ if unsafe { mhfz_sdk::motion::sprint_sheathe(actor, request, &SHEATHE) } => Some(1010),
+        _ => source(request),
     };
     clip.and_then(|id| unsafe { BANKS.encode(actor, id) })
         .map_or(if request >> 16 == 1 { NO_MOTION } else { PASS }, u32::from)

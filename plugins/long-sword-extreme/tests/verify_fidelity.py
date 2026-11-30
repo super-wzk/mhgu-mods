@@ -407,17 +407,19 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     g.put(damage, 35)
     stub(0x27BCD0, lambda *_: 1)
     stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
-    stub(0x2C4EEC, lambda *_: 0)
+    recoil = []
+    stub(0x2C4EEC, lambda *_: recoil.append(True) or 0)
     assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
     assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 3)
     assert tick(0) == 80
+    assert not recoil
     assert tick(20, weapon=1) == 77
     assert g.run(g.hooks[BLOCK], actor, 0) == 0
     g.put(actor + 12820, 0)
     for address in (0x27BCD0, g.originals[CHANGE_ACTION], 0x2C4EEC):
         g.cpu.hook_del(g.traps.pop(address))
     stub(0x2864C4, lambda *_: 0)
-    print("GU LS Guard Up: native skill tiers, guard boundaries, recoil and instant slash passed")
+    print("GU LS Guard Up: native skill tiers, guard boundaries and direct counter passed")
 
     g.stub(0x2A2444, lambda *_: 1)
     for address in (0x2A2560, 0x283238):
@@ -426,7 +428,8 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     # Replay an accepted GU guard: the result arrives in a different native
     # action whose animation clock has already restarted.
     result, out = [0], g.alloc(12)
-    stub(g.get(registry + 12), lambda *_: result.pop() if result else 0)
+    stub(g.get(api_for(g, b"mhgu::GuardFollowupV1", b"GFU1")),
+         lambda *_: result.pop() if result else 0)
     for contact, expected in ((1, 79), (2, 80)):
         begin(78)
         tick(2)

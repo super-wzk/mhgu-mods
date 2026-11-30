@@ -4,7 +4,7 @@ import struct
 import zlib
 
 from verify_battle import A, B, R, SPECIAL, X, Y, ZL, ZR, replay
-from verify_style import COMMAND_UPDATE, DISPATCH, ENCODE, quest_entries
+from verify_style import CHANGE_ACTION, COMMAND_UPDATE, DISPATCH, ENCODE, quest_entries
 
 
 def native_ground_table(g, suffix=b"_006d"):
@@ -89,6 +89,14 @@ def verify_inputs(g, actor, equipment, scratch, set_action, changes):
     ground()
     assert pad.poll(R | X) & 0x80000001
     g.put(actor + 5060, equipment)
+    for reaction in (6, 7):
+        ground()
+        set_action(64, reaction)
+        pad.poll(R | ZR | B)
+        assert g.half(actor + 5108) & (R | ZR | B) == R | ZR | B
+        assert g.run(CHANGE_ACTION, actor, 32, 0, 0) == 0
+        assert state() == (64, reaction)
+        assert not changes
     for seq in ((ZL | B,), (B, ZL | B), (ZL, ZL | B)):
         ground()
         for keys in seq:

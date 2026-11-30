@@ -127,6 +127,10 @@ pub(super) unsafe fn peer_style(slot: usize, equipment: u32) -> Option<Option<&'
     unsafe { peer_in_slot(slot, equipment).map(resolved) }
 }
 
+pub(super) unsafe fn peer_display_in_slot(slot: usize, equipment: u32) -> Option<DisplayEquipment> {
+    peer_display(unsafe { peer_in_slot(slot, equipment) }?)
+}
+
 pub(super) unsafe fn peer_model(actor: u32, equipment: u32) -> Option<DisplayEquipment> {
     unsafe {
         let manager: u32 = read(forge::mem::text_addr() + MANAGER);
@@ -135,7 +139,7 @@ pub(super) unsafe fn peer_model(actor: u32, equipment: u32) -> Option<DisplayEqu
         }
         // The four native room/quest actors occupy manager +28 through +40.
         let slot = (0..PLAYERS).find(|&i| read::<u32>(manager + 28 + 4 * i as u32) == actor)?;
-        peer_display(peer_in_slot(slot, equipment)?)
+        peer_display_in_slot(slot, equipment)
     }
 }
 

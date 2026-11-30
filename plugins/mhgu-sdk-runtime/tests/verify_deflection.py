@@ -16,7 +16,7 @@ from verify_style import (
     Game,
     STYLE_IDS,
     CHANGE_ACTION, COMMAND_UPDATE, DB_DRAW_ROUTE, DISPATCH, ENCODE, WEAPON_DISPATCH, api_for, boot, hunters,
-    load_registered_style, quest_entries, setup_controller,
+    guild_evade_table, load_registered_style, quest_entries, setup_controller,
 )
 
 
@@ -384,6 +384,7 @@ def replay(weapon, plugin, recoil, recoil_clip):
         demon_effects(g, actor, inputs, vt, begin, tick, set_action)
         aerial_followup(g, actor, begin, tick, set_action)
         roll_followup(g, actor, set_action)
+        demon_step_chain(g, actor, begin, tick, set_action)
     else:
         for state in (29, 54):
             begin(state)
@@ -850,6 +851,17 @@ def cancel_windows(g, actor, begin, tick, pad, enter, skills):
     assert pad(29, 0x100, stick=100) == 89
     assert pad(30, 0x100) == 78
     g.cpu.mem_write(actor + 10500, bytes(4))
+    # The sample ahead sees a drop while both feet are still on the platform.
+    # A slide must keep its ground clip until GU resolves the actual contact.
+    g.cpu.hook_del(g.traps.pop(0x2A8458))
+    g.stub(0x2A8458, lambda *_: 1)
+    for state in (40, 73, 74, 75, 83, 84, 85, 86, 87, 88):
+        g.put(actor + 9488, 0x80000001)
+        enter(state)
+        assert pad(4) == state, state
+        assert g.get(actor + 9488) & 0x80001001 == 0x1001, state
+    g.cpu.hook_del(g.traps.pop(0x2A8458))
+    g.stub(0x2A8458, lambda *_: 0)
     print("GU DB: flurry, whirlwind and other multi-clip cancels, sprint priority and stamina passed")
 
 
@@ -933,6 +945,118 @@ def roll_followup(g, actor, set_action):
             expected = (16, 0x8006) if frame == execute else (1, 6)
             assert (g.half(actor + 9478), g.half(actor + 9482)) == expected, (clip, frame)
     print("GU DB rolls: stock attack cannot consume the buffered X follow-up")
+
+
+def stock_evade_tables():
+    g = boot((PLUGINS.parent / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    actor, equipment, _ = hunters(g)
+    if g.originals[CHANGE_ACTION] in g.traps:
+        g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
+    g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: group << 16 | slot)
+    g.put(actor + 5068, 1)
+    for weapon, vt in ((11, 0x174F2B4), (9, 0x174E110)):
+        g.put(actor, vt)
+        g.cpu.mem_write(equipment + 1236, bytes([weapon]))
+        table = guild_evade_table(g, weapon)
+        g.run(0x2E9B7C, actor, 2000, 0)
+        assert g.get(actor + 9384) == table and g.get(table + 8) == 2
+        g.cpu.hook_del(g.traps.pop(0x285F68))
+    for group, slot in ((1, 159), (1, 276), (32, 3), (16, 3)):
+        assert g.run(CHANGE_ACTION, actor, group, slot, 0) == group << 16 | slot
+    print("GU SDK alone keeps unmodified Guild evade tables and stock action requests")
+
+
+def demon_step_chain(g, actor, begin, tick, set_action):
+    # Use the guild command itself. 1:64 dispatches through the w11 slide
+    # handler even when the saved style is Guild and the controller is armed.
+    g.cpu.hook_del(g.traps.pop(0x285F68))
+    stock = guild_evade_table(g, 11)
+    # GU 2AB670 calls 2E9B7C(9999, 0) on an accepted transition.
+    def change(_, group, slot, flags):
+        g.put(actor + 9384, 0)
+        g.cpu.mem_write(actor + 9392, bytes(48))
+        set_action(group, slot)
+    g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
+    g.stub(g.originals[CHANGE_ACTION], change)
+    g.cpu.hook_del(g.traps.pop(0x27DB78))
+    g.put(0x2126504, g.alloc(128))
+    g.put(actor + 9440, 0)
+    g.put(actor + 5328, 0)
+    g.cpu.mem_write(actor + 9477, b"\0")
+    g.cpu.mem_write(actor + 5092, struct.pack("<f", 1500.))
+    g.put(actor + 9384, 0)
+    g.cpu.mem_write(actor + 9392, bytes(48))
+    g.cpu.mem_write(actor + 5188, bytes(16))
+    g.put(actor + 9472, 0)
+    g.put(actor + 5136, 0)
+    g.put(actor + 5078, 100)
+    starts = []
+    def motion(owner, _, request, __):
+        starts.append(request & 0xffff)
+        g.cpu.mem_write(owner + 1204, struct.pack("<H", starts[-1]))
+        return 1
+    g.cpu.hook_del(g.traps.pop(0x53A06C))
+    g.stub(0x53A06C, motion)
+
+    def state():
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    # 2CBFCC routes these higher common slots to stock hop and style branches.
+    set_action(1, 0)
+    for slot in (159, 160, 171, 172, 173, 193, 194, 195, 198, 201, 202, 203, 204, 207, 261, 265,
+                 276, 277, 278, 279, 280, 281, 283, 284, 285, 289, 290, 292, 376, 382, 383, 384, 385):
+        g.run(CHANGE_ACTION, actor, 1, slot, 0)
+        assert state() == (1, 0), slot
+
+    stock_entries = g.get(stock + 20)
+    weapon_row, roll_row = g.get(stock_entries), g.get(stock_entries + 4)
+    slot_field = g.get(weapon_row + 8) + 102
+    for slot in (159, 198, 204, 276):
+        g.cpu.mem_write(slot_field, struct.pack("<H", slot))
+        g.run(0x2E9B7C, actor, 2000, 0)
+        bound = g.get(actor + 9384)
+        assert g.get(bound + 8) == 1 and g.get(g.get(bound + 20)) == roll_row, slot
+    g.cpu.mem_write(slot_field, struct.pack("<H", 64))
+
+    def press(frame, held):
+        g.cpu.mem_write(actor + 5108, struct.pack("<4H", held, 0 if held else 128, held, 0))
+        g.put(actor + 5124, held)
+        g.cpu.mem_write(actor + 5140, bytes(48))
+        g.cpu.mem_write(actor + 1276, struct.pack("<2f", frame + 1, frame))
+        g.cpu.mem_write(actor + 5332, struct.pack("<f", frame))
+        g.run(0x27CA28, actor)
+        g.run(0x11BAEF0, actor)
+        g.run(COMMAND_UPDATE, actor)
+        if state() == (1, 64):
+            return state()
+        tick(frame, native_input=True)
+        return state()
+
+    for activation, activation_frame, first, second, gate in (
+        (68, 48, 40, 36, 48), (69, 86, 84, 85, 28)
+    ):
+        begin(activation)
+        tick(activation_frame)
+        set_action(1, 0)
+        g.run(0x2E9B7C, actor, 2000, 0)
+        actual = press(0, 128)
+        assert actual == (16, 0x8000 + first), (activation, actual)
+        press(2, 0)
+        actual = press(gate, 128)
+        assert actual == (16, 0x8000 + second), (activation, actual)
+        press(2, 0)
+        starts.clear()
+        actual = press(gate, 128)
+        assert actual == (16, 0x8000 + second), (activation, actual)
+        # True Demon restarts 36. Extreme must finish 85 before starting 84 again.
+        assert starts == ([1426] if activation == 68 else []), (activation, starts)
+        press(2, 0)
+        g.cpu.mem_write(actor + 1206, b"\x04")
+        assert press(240, 0) == (1, 0)
+        g.cpu.mem_write(actor + 1206, b"\0")
+        g.run(0x2E9B7C, actor, 2000, 0)
+        assert press(0, 128) == (16, 0x8000 + first)
+    print("GU DB: both Frontier evade chains and a fresh B on recovery pass through the Guild ground table")
 
 
 def demon_effects(g, actor, inputs, vtable, begin, tick, set_action):
@@ -1220,5 +1344,6 @@ def native_anchors(pel, anchors):
 
 if __name__ == "__main__":
     source()
+    stock_evade_tables()
     replay(0, "great-sword-extreme", 3, 1404)
     replay(11, "dual-blades-extreme", 11, 1408)

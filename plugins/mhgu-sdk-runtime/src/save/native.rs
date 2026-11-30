@@ -246,29 +246,23 @@ unsafe fn create_character(manager: u32) -> u32 {
     out
 }
 
-#[forge::hook(offset = 0x3e0980)]
-unsafe fn save_slot(manager: u32, slot: u32) -> u32 {
-    if slot >= 3 {
-        return original!(manager, slot);
-    }
-    begin(slot as u8);
-    let result = original!(manager, slot);
-    if result != 1 {
-        PENDING.with(|pending| *pending = None);
-    }
-    result
-}
-
 #[forge::hook(offset = 0x3e1308)]
 unsafe fn save_progress(manager: u32) -> u32 {
     let before = unsafe { read::<u32>(manager, 60) };
     let out = original!(manager);
-    if before == 21 {
-        match unsafe { read::<u32>(manager, 60) } {
-            24 => finish(unsafe { read::<u8>(manager, 112) } != 0),
-            22 => finish(false),
-            _ => {}
+    match (before, unsafe { read::<u32>(manager, 60) }) {
+        (18 | 20, 21) => {
+            // Both submissions have a serialized system buffer here. The
+            // ordinary serializer stamps its slot at +7 before launching I/O.
+            let buffer = unsafe { read::<u32>(manager, 40) };
+            let slot = unsafe { read::<u8>(buffer, 7) };
+            if slot < 3 {
+                begin(slot);
+            }
         }
+        (21, 24) => finish(unsafe { read::<u8>(manager, 112) } != 0),
+        (21, 22) => finish(false),
+        _ => {}
     }
     out
 }
@@ -276,6 +270,5 @@ unsafe fn save_progress(manager: u32) -> u32 {
 pub(crate) fn install(base: u32) {
     forge::install_hook!(base, select_character);
     forge::install_hook!(base, create_character);
-    forge::install_hook!(base, save_slot);
     forge::install_hook!(base, save_progress);
 }

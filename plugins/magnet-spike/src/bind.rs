@@ -27,8 +27,8 @@ use network::{Hold, Network};
 
 pub(super) static METERS: Shared<Meters> = Shared::new(Meters::new());
 
-pub(super) fn hosts_peer_finisher(actor: u32, member: usize, area: u8) -> bool {
-    METERS.with(|meters| meters.network.hosts_caster(actor, member, area))
+pub(super) fn peer_finisher_target(actor: u32, member: usize, area: u8) -> Option<(MonsterSpawn, u16)> {
+    METERS.with(|meters| meters.network.caster_target(actor, member, area))
 }
 
 pub(super) unsafe extern "C" fn camera_yaw(actor: u32) -> i32 {
@@ -94,6 +94,7 @@ extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetCont
                 meters
                     .network
                     .caster_target(actor, i, unsafe { hunter::area(actor) })
+                    .map(|(target, _)| target)
                     == Some(*spawn)
             })
         }

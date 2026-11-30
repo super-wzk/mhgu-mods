@@ -245,7 +245,7 @@ struct StateTimers {
     charge: Charge,
     guard_stop: u8,
     sprint_frames: f32,
-    finisher_pending: bool,
+    finisher_frame: Option<f32>,
     finisher_media_until: f32,
 }
 
@@ -256,7 +256,7 @@ impl StateTimers {
             charge: Charge::NEW,
             guard_stop: 0,
             sprint_frames: 0.,
-            finisher_pending: false,
+            finisher_frame: None,
             finisher_media_until: 12.,
         }
     }
@@ -306,6 +306,7 @@ impl StateTimers {
 struct Battle {
     roll_pending: u32,
     flick: Option<Flick>,
+    resume: mhfz_sdk::sprint::Resume,
     timers: StateTimers,
     mode: program::Mode,
     cursor: Option<Cursor>,
@@ -373,6 +374,7 @@ impl Battle {
         unsafe {
             let mode = motion::local_pose(actor).unwrap_or_default().mode;
             let bonus = program::power_bonus(magnet::boosts(actor), mode.motion_mode(state));
+            let frame = cursor.time.frame;
             combat::events(actor, cursor, bonus, |event, value, late| match event {
                 // FZ 81225CCE / 81225CEA set the hurt immunity timer. Event 8
                 // adds the equipped Evasion bonus from the w13 parameters.
@@ -416,7 +418,7 @@ impl Battle {
                         }
                     }
                 }
-                43 if matches!(state, 105 | 157) => timers.finisher_pending = true,
+                43 if matches!(state, 105 | 157) => timers.finisher_frame = Some(frame),
                 6 => {
                     timers.poise = true;
                     let timer = (actor + 10288) as *mut f32;
@@ -439,18 +441,18 @@ impl Battle {
                     }
                 }
             });
-            if timers.finisher_pending
+            if let Some(since) = timers.finisher_frame
                 && cursor.time.step == 0
                 && cursor.time.blend <= 0.
                 && cursor.time.frame >= 184.
             {
-                let late = cursor.time.frame - 184.;
+                let late = (frame - since).max(0.);
                 if !combat::bind_finisher_in_window(late) {
-                    timers.finisher_pending = false;
+                    timers.finisher_frame = None;
                 } else if magnet::bind_finisher_target(actor).is_some()
                     && combat::bind_finisher(actor, bonus, late)
                 {
-                    timers.finisher_pending = false;
+                    timers.finisher_frame = None;
                     sound::PAD.play(actor, 2);
                 }
             }
@@ -494,6 +496,9 @@ impl Battle {
                 }
             }
             let cost = program::cost(id);
+            if matches!(id, 40 | 41 | 44 | 45) {
+                movement::bind_drawn_ground(actor);
+            }
             if cost != 0 && !magnet::spend(actor, cost) {
                 self.finish(actor);
                 return true;
@@ -869,8 +874,10 @@ impl Battle {
             .get_or_insert_with(Flick::default)
             .update(input, elapsed);
         let charging = action::custom_id(current.0, current.1) == Some(34);
+        let resumed = unsafe { self.resume.after_terrain(actor, current,
+            self.cursor.as_ref().is_some_and(|c| matches!(c.state, 40 | 41 | 44 | 45)), input.stick_strength) };
         let stroke = crate::controls::take(actor);
-        let commands = unsafe { commands(actor, input, sprint, charging, stroke) };
+        let commands = unsafe { commands(actor, input, sprint || resumed, charging, stroke) };
         if action::custom_id(current.0, current.1).is_none() {
             if let Some(clip) = unsafe { motion::public_source(actor) } {
                 let sample = unsafe { action::MotionFrame::sample(actor) };
@@ -911,6 +918,9 @@ impl Battle {
         self.roll_pending = 0;
         motion::ROLL.clear_for(actor);
         if let Some(state) = action::custom_id(current.0, current.1) {
+            if matches!(state, 40 | 41 | 44 | 45) && unsafe { movement::step_off_ledge(actor, 0) } {
+                return true;
+            }
             if matches!(state, 40..=42 | 44..=46)
                 && stroke.map_or(input.command(13), |s| {
                     s.pressed & PadButton::Y as u16 != 0
@@ -980,6 +990,7 @@ impl Battle {
 static LOCAL: Shared<Battle> = Shared::new(Battle {
     roll_pending: 0,
     flick: None,
+    resume: mhfz_sdk::sprint::Resume::EMPTY,
     timers: StateTimers::new(),
     mode: program::Mode::Slash,
     cursor: None,

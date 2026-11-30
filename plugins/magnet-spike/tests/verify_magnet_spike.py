@@ -14,11 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
 from verify_style import MANAGER, PROVIDER, SAVE, api_for, boot, character_save, select_character
-from verify_trade import A, B, DOWN, LEFT, Facility, setup_items, verify_save
+from verify_trade import A, B, DOWN, LEFT, UP, Facility, setup_items, verify_save
 
 PLUGIN = ROOT / "dist/magnet-spike/romfs/nativeNX/plugins/magnet_spike.nro"
 ICON = 255
-NAME = "试制磁斩锤"
+NAME = "试作型磁斩锤－α"
+PHANTOM = "幻影神威"
 POTION = 9
 FINAL_CURVE = 129
 
@@ -142,7 +143,7 @@ def verify_notes(g):
     assert g.run(0x5B132C,panel) and g.cpu.mem_read(state+1,1)==bytes([15])
 
 
-def verify(sdk_last):
+def verify(sdk_last, preview_only=False):
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
@@ -155,7 +156,7 @@ def verify(sdk_last):
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
     assert g.half(g.run(base, 0x1001) + 2) == 16
     progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
-                   (210, 1, 18, 9), (240, 2, 68, 9), (290, 2, 14, 10), (320, 3, FINAL_CURVE, 10)]
+                   (210, 1, 18, 9), (240, 2, 68, 9), (270, 2, 14, 10), (300, 3, FINAL_CURVE, 10)]
     sale = api_for(g, b"mhgu::EquipmentSale", b"SALE")
     native_price = g.get(sale + 4)
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
@@ -167,7 +168,12 @@ def verify(sdk_last):
             attack, 0, 0, 0, 0, slots, curve, sharpness)
     assert not g.run(level, 0x1001, len(progression))
     assert g.string(g.run(model, 0x1001, 1)) == r"arc\frontier\magnet_spike"
-    assert g.string(g.run(model, 0x1001, 0)) == r"weapon\frontier\magnet_spike\wk451"
+    assert g.string(g.run(model, 0x1001, 0)) == r"weapon\frontier\magnet_spike\wk400"
+    assert g.string(g.run(model, 0x1002, 0)) == r"weapon\frontier\magnet_spike\wk451"
+    for i, (attack, sharpness) in enumerate(((300, 9), (320, 10), (335, 10))):
+        assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(g.run(level, 0x1002, i), 12)) == (
+            attack, 0, 0, 0, 0, 3, 68, sharpness)
+    assert not g.run(level, 0x1002, 3)
     rarity_color = 0xffaabbcc
     g.put(0x18994B4, rarity_color)
     instance = g.get(api + 16)
@@ -239,8 +245,21 @@ def verify(sdk_last):
     smith.press()
     assert g.get(smith_viewer + 88) == 1
     assert set(preview_calls) == {0x6ED600, 0x6FC2C8}
-    assert smith.rows == {0: NAME} and g.get(smith.header+24)==0
+    assert smith.rows == {0: NAME, 1: PHANTOM} and g.get(smith.header+24)==0
     assert g.get(smith.header + 16) == rarity_color and g.half(smith.header + 20) == ICON
+    if preview_only:
+        from verify_trade import preview_meshes
+        with preview_meshes(g, preview_manager) as check_preview:
+            check_preview(r"weapon\frontier\magnet_spike\wk400")
+            smith.press(DOWN)
+            check_preview(r"weapon\frontier\magnet_spike\wk451")
+            smith.press(UP)
+            check_preview(r"weapon\frontier\magnet_spike\wk400")
+        return
+    for direction in (DOWN, UP):
+        g.put(smith_viewer + 44, 2)
+        smith.press(direction)
+        assert g.get(smith_viewer + 44) == 0
     smith.press(A)
     assert g.string(g.get(smith.owner+11828))=="回复药"
     assert g.half(smith.owner+11820)==1 and g.half(smith.owner+11822)==2
@@ -494,6 +513,46 @@ def verify_room_icons():
     assert native == [(6, 11, 4)]
     print("Room player info and posted quest rows: local/peer identity, replaced equipment, hidden and masked rows passed")
 
+    # The quest name row may already be visible before the remote profile.
+    actor, packet = g.alloc(14000), g.alloc(1472)
+    g.put(manager + 32, actor)
+    g.put(actor + 5060, peer)
+    g.put(actor, 0x174D838)
+    g.stub(g.get(0x174D838 + 416), lambda *_: 0)
+    g.stub(0x560F80, lambda *_: 0)
+    g.put(panel + 76, 1)
+    g.put(panel + 80, 0)
+    g.put(panel + 84, 1)
+    g.put(panel + 88, 6)
+    g.put(panel + 108, 2)
+    g.put(nodes + 4 * g.get(0x189FE2C + 32), sprite)
+    g.put(sprite + 260, 0)
+    g.stub(g.originals[0x634314], lambda *_: 0)
+    g.run(g.hooks[0x634124], panel)
+    assert g.get(sprite + 260) == 0
+    g.run(g.hooks[0x634314], panel)
+    assert g.get(sprite + 260) == 0
+
+    g.put(0x18843F0, g.alloc(0x16280))
+    g.put(packet + 8 + 28, 7)
+    g.cpu.mem_write(packet + 8 + 1236, b"\x07")
+    g.stub(0x22D8B4, lambda manager, slot, *_: slot == 1)
+    g.stub(0x26E600, lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1376))))
+    g.stub(0x13EFE3C, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    for address in (0x26E580, 0x26FDE8, 0x4D31E8, 0x4D399C, 0x26FC24, 0xE174C, 0x561F44, 0x2861C4):
+        g.stub(address, lambda *_: 0)
+    g.put(packet + 1400, 0x98000000 | (0x1001 << 1))
+    g.run(0x202894, 0, packet, 1)
+    g.run(g.hooks[0x634314], panel)
+    assert g.get(g.get(sprite + 260)) == 0xffffffff
+    # Replacing the tagged profile redraws the retail icon on the same row.
+    g.put(packet + 1400, 0)
+    g.run(0x202894, 0, packet, 1)
+    native.clear()
+    g.run(g.hooks[0x634314], panel)
+    assert native == [(6, g.get(0x189FE2C + 32), 4)]
+    print("Quest name row refreshed when the remote equipment arrived or was replaced")
+
 
 def verify_status_panels():
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
@@ -626,7 +685,7 @@ def verify_status_panels():
     g.put(preview_skills + 996, 1 << (83 % 32))
     g.run(0x57F468, detail, weapon, 0, preview, 0, 0x8000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
     assert visible[2, 9] and bonuses[-1] == 2 and widths[2, 18] == 180
     assert struct.unpack("<f", g.cpu.mem_read(sprites[9] + 128, 4))[0] == 198
 
@@ -639,7 +698,7 @@ def verify_status_panels():
     g.put(candidate + 832, 30)
     g.run(0x57F468, detail, candidate + 24, weapon, candidate, preview, 0xc000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
     assert not visible[2, 5] and not visible[2, 6]
     assert not visible[2, 9] and not visible[2, 10] and widths[2, 18] == 160
 
@@ -778,7 +837,7 @@ def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
     assert requested == [(0x2124DF0, r"arc\frontier\magnet_spike")] and not stock
     g.put(archive + 80, 1)
     g.run(0x288D10, hunter, 7, part)
-    assert requested[-1] == (0x21251C8, r"weapon\frontier\magnet_spike\wk451")
+    assert requested[-1] == (0x21251C8, r"weapon\frontier\magnet_spike\wk400")
     g.put(mesh + 80, 1)
     g.stub(0x887648, lambda *_: 0)
     g.run(0x288D10, hunter, 7, part)
@@ -791,16 +850,16 @@ def verify_equipment(g, api):
     # A second model of the same class, with different stats at Lv.1 and Lv.2.
     other, rows, name = g.alloc(12), g.alloc(24), g.alloc(16)
     g.cpu.mem_write(name, b"Second spike\0")
-    g.cpu.mem_write(other, struct.pack("<HH5BxH", 0x1002, 16, 4, 1, 6, 1, 0, 0))
+    g.cpu.mem_write(other, struct.pack("<HH5BxH", 0x10ff, 16, 4, 1, 6, 1, 0, 0))
     row = struct.Struct("<3hBb3Bx")
     g.cpu.mem_write(rows, row.pack(75, 12, 7, 5, -15, 1, 10, 0)
                     + row.pack(150, 20, 14, 8, 25, 2, 10, 2))
     assert g.run(register, other, rows, 2, name, name, name, 0) == 1
-    assert not g.run(base, 0x1002)
+    assert not g.run(base, 0x10ff)
     assert g.run(register, other, rows, 2, name, name, 0, 0) == 0
     assert g.run(register, other, rows, 2, name, name, 0, 0) == 2
-    assert not g.run(level, 0x1002, 2)
-    assert g.half(g.run(level, 0x1002, 1)) == 150 and g.half(g.run(level, 0x1001, 0)) == 100
+    assert not g.run(level, 0x10ff, 2)
+    assert g.half(g.run(level, 0x10ff, 1)) == 150 and g.half(g.run(level, 0x1001, 0)) == 100
 
     manager, actor, part = g.alloc(40032), g.alloc(14000), g.alloc(5152)
     eq = manager + 124
@@ -820,7 +879,7 @@ def verify_equipment(g, api):
         g.files[SAVE] = json.dumps(saved).encode()
         select_character(g, 0)
 
-    equip(0x1002, 1)
+    equip(0x10ff, 1)
     assert g.run(g.hooks[0xDE16C], eq + 24) == 1
     assert not g.run(g.hooks[0xDE1C0], eq + 24)
     assert g.run(g.hooks[0xDE16C], g.alloc(44)) == 0
@@ -846,7 +905,7 @@ def verify_equipment(g, api):
 
     equip(0x1001, 7)  # Load a saved Lv.8 trial instance through the equipment hook.
     g.run(0xDEE34, eq + 4)
-    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (320, 0, 10, 0, 0, 0, 0, 0)
+    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (300, 0, 10, 0, 0, 0, 0, 0)
     # Run GU's DDD48 skill tally on the transient weapon row with two installed
     # jewels. The native fallback has a different jewel and must keep it.
     equip(0x1001,7,[2638,2639,0])
@@ -900,7 +959,7 @@ def verify_equipment(g, api):
             g.put(words + 4 * (skill // 32), 1 << (skill % 32))
         g.run(0xE1EEC, eq + 4)
         assert g.run(0xE173C, eq + 4, 14) == expected
-    assert g.run(0xDB7E0, eq + 24) == 320
+    assert g.run(0xDB7E0, eq + 24) == 300
     assert g.run(0xDB028, eq + 24) == 8
     saved_slot = json.loads(g.files[SAVE])
     saved_slot["slot"] = 1
@@ -919,7 +978,7 @@ def verify_equipment(g, api):
     candidate_points = g.alloc(44)
     g.put(manager + 12508 + 64, candidate_points)
     # A real title slot read, its aggregate copy, and the native weapon getters.
-    for slot, level, power in ((1, 4, 170), (0, 8, 320), (2, 1, 0)):
+    for slot, level, power in ((1, 4, 170), (0, 8, 300), (2, 1, 0)):
         assert g.run(0x3E1208, select_manager, slot, preview_eq)
         g.run(0x274488, manager, preview_eq)
         target = manager + 12508
@@ -988,10 +1047,14 @@ def verify_equipment(g, api):
     for _ in range(2):
         g.run(g.hooks[0x307F18], part, args)
     assert requests == [(0x2124DF0, r"arc\frontier\magnet_spike"),
-                        (0x21251C8, r"weapon\frontier\magnet_spike\wk451")]
+                        (0x21251C8, r"weapon\frontier\magnet_spike\wk400")]
     assert binds == [(part, resources[requests[1]])] * 2 and g.get(args+16) == stock
     assert g.half(part + 5080) == 0
     equip(0x1002)
+    g.run(g.hooks[0x307F18], part, args)
+    assert requests[-1] == (0x21251C8, r"weapon\frontier\magnet_spike\wk451")
+    assert binds[-1] == (part, resources[requests[-1]])
+    equip(0x10ff)
     g.run(g.hooks[0x307F18], part, args)
     assert binds[-1] == (part, stock)
 
@@ -1344,6 +1407,7 @@ if __name__ == "__main__":
     verify_status_panels()
     verify_action_tables()
     verify_turn_table()
+    verify(sdk_last=False, preview_only=True)
     verify(sdk_last=False)
     verify(sdk_last=True)
     print("Magnet Spike NRO: icons, trade, stats, decoration comparison, manual and model binding passed")

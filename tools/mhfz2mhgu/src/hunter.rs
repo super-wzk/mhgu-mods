@@ -179,7 +179,14 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         );
         let stepping_slash = weapon == Weapon::LongSword && group == 4;
         let advancing_shield = weapon == Weapon::SwordShield && group == 4;
-        let extra = if advancing_shield { 4 } else { usize::from(stepping_slash) };
+        let wyvern_aim = weapon == Weapon::Gunlance && group == 2;
+        let extra = if wyvern_aim {
+            23
+        } else if advancing_shield {
+            4
+        } else {
+            usize::from(stepping_slash)
+        };
         ensure!(
             slots + extra <= FEMALE_SLOT,
             "hunter motion group exceeds 128 slots"
@@ -326,6 +333,9 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                 }
             }
         }
+        if wyvern_aim {
+            gunlance_aim(&mut w, &mot, &rigs, slots)?;
+        }
         assets.push(arc::Asset {
             name: format!("player\\mot\\{stem}\\{group}"),
             kind: arc::MOTION,
@@ -445,6 +455,106 @@ fn dual_blades_equipment(w: &mut Writer, slot: usize, motion: usize, frames: u32
     } else {
         w.equipment_timeline(slot, &[11, 12], &[(3, 0)])
     }
+}
+
+fn gunlance_aim(w: &mut Writer, mot: &MotionArchive, rigs: &[Rig; 2], slots: usize) -> Result<()> {
+    for (sex, rig) in rigs.iter().enumerate() {
+        let read_motion = |slot| -> Result<_> {
+            let lower = mot
+                .motion(4, slot)?
+                .context("missing lower Wyvern Fire motion")?;
+            let upper = mot
+                .motion(5, slot)?
+                .context("missing upper Wyvern Fire motion")?;
+            let (lo, a) = bake(&lower, rig, Some(0), Some(0))?;
+            let (hi, b) = bake(&upper, rig, Some(1), Some(0))?;
+            let frames = lo.max(hi);
+            Ok((frames, merge(rig, [a, b], frames as usize)?))
+        };
+        let start = sex * FEMALE_SLOT + slots;
+        // 824F05AC gives the center and aim target poses for each charge.
+        for (index, (center, target)) in [(18, 19), (18, 20), (44, 43), (43, 44)]
+            .into_iter()
+            .enumerate()
+        {
+            let (_, center) = read_motion(center)?;
+            let (_, target) = read_motion(target)?;
+            let tracks = blend_wyvern(rig, &center, &target, 84, |frame| {
+                (0, (frame / 4) as f32 / 20.)
+            });
+            w.clip(start + index, 84, &tracks)?;
+            gunlance_equipment(w, start + index, 1418)?;
+        }
+        // 824F05D0 blends the two directional discharge motions. Bake each
+        // interior weight so GU can play and replicate it as one action.
+        let (frames, positive) = read_motion(52)?;
+        let (negative_len, negative) = read_motion(51)?;
+        ensure!(frames == negative_len, "Wyvern Fire motion lengths differ");
+        for weight in 1..20 {
+            let slot = start + 3 + weight;
+            let tracks = blend_wyvern(rig, &positive, &negative, frames, |frame| {
+                (frame, weight as f32 / 20.)
+            });
+            w.clip(slot, frames, &tracks)?;
+            gunlance_equipment(w, slot, 1452)?;
+        }
+    }
+    Ok(())
+}
+
+fn blend_wyvern(
+    rig: &Rig,
+    center: &[Track],
+    target: &[Track],
+    frames: u32,
+    sample_at: impl Fn(usize) -> (usize, f32),
+) -> Vec<Track> {
+    center
+        .iter()
+        .chain(target.iter().filter(|track| {
+            !center
+                .iter()
+                .any(|base| base.bone == track.bone && base.usage == track.usage)
+        }))
+        .map(|track| {
+            let bone = track.bone;
+            let usage = track.usage;
+            let joint = BONES
+                .iter()
+                .position(|&id| id == bone)
+                .map(|node| &rig.joints[node + 2]);
+            let bind = match (usage, joint) {
+                (Usage::Rotation, Some(joint)) => {
+                    Vec4::from_array(mhf_resource::rig::rotation(joint.angles).to_array())
+                }
+                (Usage::Translation, Some(joint)) => joint.pos.extend(1.),
+                (Usage::Scale, _) => Vec4::ONE,
+                _ => Vec4::W,
+            };
+            let mut samples: Vec<Vec4> = (0..frames as usize)
+                .map(|i| {
+                    let (frame, weight) = sample_at(i);
+                    let a = sample(center, bone, usage, frame, bind);
+                    let b = sample(target, bone, usage, frame, bind);
+                    if usage == Usage::Rotation {
+                        let q = Quat::from_array(a.to_array())
+                            .slerp(Quat::from_array(b.to_array()), weight);
+                        Vec4::from_array(q.to_array())
+                    } else {
+                        a.lerp(b, weight)
+                    }
+                })
+                .collect();
+            if samples.iter().all(|point| *point == samples[0]) {
+                samples.truncate(1);
+            }
+            Track {
+                bone,
+                usage,
+                samples,
+            }
+        })
+        .collect()
 }
 
 fn gunlance_equipment(w: &mut Writer, slot: usize, motion: usize) -> Result<()> {

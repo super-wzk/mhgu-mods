@@ -58,6 +58,21 @@ impl<'a> Contact<'a> {
     pub fn enabled(self) -> bool {
         self.0.get(CONTACT_ENABLED) != 0
     }
+    /// GU 169D44 records the target category when a contact connects.
+    pub fn struck_monster(self) -> bool {
+        self.0.get::<u8>(Field::at(180)) == 1 && self.0.get::<u32>(Field::at(176)) != 0
+    }
+    /// Start another native hit with the same damage, shape and remaining lifetime.
+    ///
+    /// # Safety
+    /// The caller owns the contact and supplies the live collision-pass manager before enqueue.
+    pub unsafe fn renew_hit_serial(self, manager: u32) {
+        let next: unsafe extern "C" fn(u32) -> u16 = unsafe { core::mem::transmute(entry(0x16b920)) };
+        self.0.set(Field::at(52), unsafe { next(manager) });
+        self.0.set(Field::at(172), 0u32);
+        self.0.set(Field::at(176), 0u32);
+        self.0.set(Field::at(180), 0u16);
+    }
     pub fn disable(self) {
         self.0.set(CONTACT_ENABLED, 0u8);
     }
@@ -144,7 +159,8 @@ impl<'a> Contact<'a> {
         row[1] = u32::from(damage.physical.min(i16::MAX as u16));
         row[2] = 2 | (50 << 16);
         row[3] = 1;
-        row[5] = element_mask;
+        // GU 168960 copies HDP +24 to the contact's attribute mask at +72.
+        row[6] = element_mask;
         row[8] = 255 << 24;
         row[9] = 255 | (u32::from(damage.stagger) << 24);
         row[10] = 1f32.to_bits();

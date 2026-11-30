@@ -127,14 +127,14 @@ pub(super) unsafe fn preview(owner: u32) -> u32 {
     let viewer = unsafe { read::<u32>(owner + 12816) };
     if viewer != 0 {
         let (category, id) = native::preview_pose(item.equipment.get());
-        model::preview(item.equipment.get());
         unsafe {
+            let changed = model::select_trade_preview(viewer, item.equipment.get());
             put(viewer + 72, u32::from(category));
             put(viewer + 76, u32::from(id));
             put(viewer + 53, 0u8);
             put(viewer + 55, 0u8);
             put(viewer + 84, 0u32);
-            if read::<u8>(owner + 59) == 0 {
+            if changed || read::<u8>(owner + 59) == 0 {
                 put(owner + 59, 1u8);
                 put(viewer + 60, 1u32);
                 gu!(0x65cba0, owner, 24);

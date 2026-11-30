@@ -72,7 +72,7 @@ unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
     }
 }
 
-fn pending(actor: u32) -> bool {
+pub(super) fn pending(actor: u32) -> bool {
     actor != 0 && ACTOR.load(Acquire) == actor
 }
 
@@ -271,6 +271,14 @@ pub(super) unsafe fn after_change(actor: u32, group: u32, slot: u32) {
 }
 
 pub(super) unsafe extern "C" fn take(actor: u32) -> u32 {
+    unsafe { take_result(actor, true) }
+}
+
+unsafe extern "C" fn take_for_followup(actor: u32) -> u32 {
+    unsafe { take_result(actor, false) }
+}
+
+unsafe fn take_result(actor: u32, play_recoil: bool) -> u32 {
     unsafe {
         if !pending(actor) || recoil_slot(actor).is_none() {
             return 0;
@@ -278,14 +286,18 @@ pub(super) unsafe extern "C" fn take(actor: u32) -> u32 {
         clear(actor);
         let monster = guard::is_monster_contact(actor);
         // Finish native recoil setup before the style starts its follow-up.
-        let recoil: unsafe extern "C" fn(u32) -> u32 =
-            core::mem::transmute(forge::mem::text_addr() + 0x2c4eec);
-        recoil(actor);
+        if play_recoil {
+            let recoil: unsafe extern "C" fn(u32) -> u32 =
+                core::mem::transmute(forge::mem::text_addr() + 0x2c4eec);
+            recoil(actor);
+        }
         if monster { 2 } else { 1 }
     }
 }
 
 pub(super) fn install(base: u32) {
+    static FOLLOWUP: guard::FollowupService = guard::FollowupService(take_for_followup);
+    unsafe { guard::publish_followup(&FOLLOWUP) };
     unsafe { guard::publish_stance(&STANCE) };
     unsafe { guard::publish_sharpness(&SHARPNESS) };
     if unsafe { guard::publish_impact(&IMPACT) } {

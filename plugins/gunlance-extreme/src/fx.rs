@@ -25,6 +25,9 @@ const CHAMBER: usize = CASING + 2;
 const VAPOUR: usize = CASING + 3;
 const STEAM: usize = CASING + 4;
 const UPWARD_SHELL: usize = STEAM + 1;
+const WYVERN_BLAST: usize = UPWARD_SHELL + 3;
+const WYVERN_SMOKE: usize = WYVERN_BLAST + 1;
+const CHAMBER_BLAST: usize = WYVERN_SMOKE + 1;
 const CORE_LAYERS: usize = 2;
 const FLAME_LAYERS: usize = CORE_LAYERS + 7;
 const BARREL_ATTACHMENTS: u32 = 0x188ff10;
@@ -120,9 +123,67 @@ pub unsafe fn chamber(actor: u32, inserted: bool) {
     }
 }
 
-pub unsafe fn muzzle_flash(actor: u32, large: bool) {
-    if let Some(anchor) = unsafe { muzzle(actor) } {
-        unsafe { BANK.emit(UPWARD_SHELL + usize::from(large), anchor) };
+/// FZ type 38 takes a snapshot of hunter node 14, which maps to GU joint 8.
+pub(super) unsafe fn shell_pose(actor: u32) -> [f32; 16] {
+    unsafe {
+        if let Some(matrix) = particle::joint_matrix(actor, 8) {
+            return read(matrix, 0);
+        }
+        // A model change can temporarily leave joint 8 unmapped. Keep the
+        // same authored shot, using the held weapon's current basis then.
+        if let Some(barrel) = Barrel::equipped(actor)
+            && let Some(weapon_pose) = particle::weapon_joint_pose(actor, barrel.joint as u8)
+        {
+            return weapon_pose;
+        }
+        let ([x, y, z], yaw) = particle::world_offset(actor, [0.; 3]);
+        let (sin, cos) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
+        [
+            cos, 0., -sin, 0., 0., 1., 0., 0., sin, 0., cos, 0., x, y, z, 1.,
+        ]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Flash {
+    Shell,
+    LargeShell,
+    Wyvern,
+}
+
+impl Flash {
+    pub fn shell(large: bool) -> Self {
+        if large { Self::LargeShell } else { Self::Shell }
+    }
+}
+
+pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
+    unsafe {
+        let anchor = muzzle(actor).unwrap_or_else(|| {
+            let pose = shell_pose(actor);
+            Anchor::RotatedWorld(
+                particle::transform_offset(&pose, [0., 0., 150.]),
+                world_pose_angles(&pose),
+            )
+        });
+        BANK.emit(UPWARD_SHELL + flash as usize, anchor);
+    }
+}
+
+pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
+    unsafe {
+        let pose = shell_pose(actor);
+        let angles = world_pose_angles(&pose);
+        if chambered {
+            BANK.emit(CHAMBER_BLAST, Anchor::RotatedWorld(particle::transform_offset(&pose, [0.; 3]), angles));
+        } else {
+            muzzle_flash(actor, Flash::Wyvern);
+            BANK.emit(WYVERN_BLAST, Anchor::RotatedWorld(particle::transform_offset(&pose, [105., 15., 167.]), angles));
+        }
+        let anchor = muzzle(actor).unwrap_or_else(|| Anchor::RotatedWorld(
+            particle::transform_offset(&pose, [110., 16., 170.]), angles,
+        ));
+        BANK.emit(WYVERN_SMOKE, anchor);
     }
 }
 
@@ -218,6 +279,9 @@ impl Barrel {
             let joint: i16 = read(base, BARREL_ATTACHMENTS + 32 * variant);
             let logical = u8::try_from(joint).ok()?;
             let remap = read(weapon, 1176);
+            if remap == 0 {
+                return None;
+            }
             let bone = u32::from(read::<u8>(remap, u32::from(logical)));
             let inverse_binds: u32 = read(model, 112);
             if bone == 255 || bone >= read(model, 104) || inverse_binds == 0 {
