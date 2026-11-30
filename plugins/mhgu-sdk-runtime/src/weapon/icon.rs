@@ -4,6 +4,8 @@ use alloc::{boxed::Box, collections::BTreeMap};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
 
+mod overhead;
+
 const FIRST_PRIVATE: u8 = 128;
 const BLANK: u32 = 46;
 const PRIVATE_DESCRIPTOR: u32 = u32::MAX;
@@ -265,6 +267,7 @@ unsafe fn update_member_icon(panel: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
+    overhead::install(base);
     forge::install_hook!(base, player_info);
     forge::install_hook!(base, quest_board);
     forge::install_hook!(base, member_icon);

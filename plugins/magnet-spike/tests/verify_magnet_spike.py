@@ -8,7 +8,10 @@ import sys
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_SP
+from unicorn.arm_const import (
+    UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+    UC_ARM_REG_S0, UC_ARM_REG_SP,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -442,7 +445,9 @@ def verify_icon(g):
 
 def verify_room_icons():
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
-    g.inline_hooks |= {0x56E6A8}
+    overhead_hooks = {0x5C7638, 0x5C82B4, 0xA42430}
+    g.inline_hooks = g.inline_hooks | overhead_hooks | {0x56E6A8}
+    g.grid_hooks = g.grid_hooks | overhead_hooks
     for path, base in ((PROVIDER, 0x9000000), (PLUGIN, 0x9200000)):
         exports = g.load(path, base)
         for cb in ("forge_onLoad", "forge_onInit"):
@@ -552,6 +557,96 @@ def verify_room_icons():
     g.run(g.hooks[0x634314], panel)
     assert native == [(6, g.get(0x189FE2C + 32), 4)]
     print("Quest name row refreshed when the remote equipment arrived or was replaced")
+
+    g.run(0x56E6A8, panel, 6, 11, 0, ICON)
+    verify_overhead_icon(g, panel, packet, g.get(g.get(sprite + 260) + 40))
+
+
+def verify_overhead_icon(g, panel, packet, texture):
+    # Keep the native name formatter and ICON parser. Feed the rendered name
+    # and a stock font into the scene and text-widget boundaries.
+    gpu_page = g.alloc(16)
+    g.put(texture + 208, gpu_page)
+    manager, font, table, pages, stock_texture = (g.alloc(n) for n in (192, 216, 20, 4, 240))
+    code = 123
+    g.put(0x212668C, manager)
+    g.put(manager + 84, font)
+    g.put(font, 0x1794D10)  # rGUIFont, whose page lookup is B82C78.
+    g.put(font + 152, 1)
+    g.put(font + 156, 1)
+    g.put(font + 172, table)
+    g.put(font + 184, pages)
+    g.put(font + 192, 32 << 8)
+    g.put(pages, stock_texture)
+    g.put(stock_texture + 208, g.alloc(16))
+    g.cpu.mem_write(table, struct.pack("<5I", code, 128 << 8, 32 | 32 << 12, 34 | 32 << 12, 0))
+    g.stub(0xBA2024, lambda *_: 0)
+
+    position, label, parser, tail, saved, pool = (g.alloc(n) for n in (16, 80, 136, 48, 48, 192))
+    label_text = "<ICON GreatSword>赤座灯里"
+    g.cpu.mem_write(label, label_text.encode() + b"\0")
+    slot = 1
+    labels = []
+
+    def draw_name(cpu, *_):
+        owner = cpu.reg_read(UC_ARM_REG_R0)
+        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3),
+                              (owner, slot, label, 0)):
+            cpu.reg_write(reg, value)
+        g.cpu.mem_write(cpu.reg_read(UC_ARM_REG_SP), struct.pack("<3I", 0xff0000ff, position, 1))
+        cpu.reg_write(UC_ARM_REG_PC, 0x5C82B4)
+
+    def parse_name(cpu, *_):
+        labels.append(g.string(cpu.reg_read(UC_ARM_REG_R3)))
+        cpu.reg_write(UC_ARM_REG_R0, parser)
+        cpu.reg_write(UC_ARM_REG_R1, code)
+        cpu.reg_write(UC_ARM_REG_PC, 0xA43964)
+
+    original = g.originals[0x5C7638]
+    g.cpu.hook_add(UC_HOOK_CODE, draw_name, begin=original, end=original)
+    g.cpu.hook_del(g.traps.pop(0x56E808))
+    g.cpu.hook_add(UC_HOOK_CODE, parse_name, begin=0x56E808, end=0x56E808)
+    g.stub(0x54772C, lambda *_: 0)
+
+    def render():
+        g.cpu.mem_write(pool, bytes(192))
+        for i in range(3):
+            g.put(pool + 48 * i, pool + 48 * (i + 1))
+        g.put(parser + 4, tail)
+        g.put(parser + 8, 0)
+        g.put(parser + 84, pool)
+        g.put(parser + 100, saved)
+        g.put(saved, 0)
+        g.put(saved + 12, font)
+        g.run(0x5C7638, panel)
+        assert labels[-1] == label_text
+        run = g.get(tail)
+        glyph = g.get(run)
+        restored = g.get(glyph)
+        assert g.get(restored + 12) == font and g.get(0x212668C) == manager
+        assert g.get(parser + 100) == saved and g.get(manager + 84) == font
+        return g.get(run + 12), g.get(glyph + 12)
+
+    assert render() == (font, table)
+    g.put(packet + 1400, 0x98000000 | (0x1001 << 1))
+    g.run(0x202894, 0, packet, 1)
+    bound_font, glyph = render()
+    assert bound_font != font and g.run(0xB82C78, bound_font, 0) == gpu_page
+    assert g.run(0xB82684, bound_font, code) == glyph
+    assert g.get(glyph + 4) == 0 and g.get(glyph + 8) == 64 | 64 << 12
+    assert g.get(glyph + 12) == 68 | 64 << 12 and g.get(bound_font + 192) == 64 << 8
+    assert render() == (bound_font, glyph)
+    g.put(packet + 1400, 0)
+    g.run(0x202894, 0, packet, 1)
+    assert render() == (font, table)
+    room = g.get(0x1885B58)
+    actor = g.alloc(14000)
+    g.put(room + 36, actor)
+    g.put(actor, 0x174D838)
+    g.put(actor + 5060, room + 124)
+    slot = 2
+    assert render() == (bound_font, glyph)
+    print("Lobby overhead name: inline icon texture, native glyph sizing, UTF-8 name and stock fallback passed")
 
 
 def verify_status_panels():
