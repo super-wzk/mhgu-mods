@@ -349,6 +349,21 @@ unsafe extern "C" fn bind_preload(id: u32, prepare: preload::Prepare) -> bool {
     true
 }
 
+// Mount expanded weapons on GU's neutral Guild Great Sword (weapon = 0)
+// cPlayer base so carrier gunner/kinsect/phial/style vtable logic never runs.
+#[forge::hook(offset = 0x275a68)]
+unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, equipment: u32) -> u32 {
+    if equipment != 0 && unsafe { crate::weapon::records::display(equipment) }.is_some() {
+        let field = (equipment + 1236) as *mut u8;
+        let native = unsafe { field.read() };
+        unsafe { field.write(0) };
+        let actor = original!(manager, slot, kind, equipment);
+        unsafe { field.write(native) };
+        return actor;
+    }
+    original!(manager, slot, kind, equipment)
+}
+
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.
 #[forge::hook(offset = 0x29b7d4)]
 unsafe fn init_hunter(actor: u32) -> u32 {
@@ -789,6 +804,7 @@ pub(super) fn install(base: u32) -> bool {
     forge::install_hook!(base, weapon_dispatch);
     forge::install_hook!(base, change_action);
     if unsafe { preload::publish(&PRELOAD) } {
+        forge::install_hook!(base, create_hunter);
         forge::install_hook!(base, init_hunter);
     }
     multiplayer::install(base);
