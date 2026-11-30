@@ -37,6 +37,51 @@ impl AttackScene<'_> {
         }
         let [x, y, z] = center;
         let sphere = [x, y, z, radius];
+        self.any_active_strike(|hit| {
+            self.any_shape(hit, |index| self.overlaps_shape(index, &sphere))
+        })
+    }
+
+    /// Visit attacks overlapping GU's own evaluated hunter capsule, once per
+    /// contact regardless of how many attacking shapes touch it. The arguments
+    /// are GU's contact serial and the power copied from its HDP record.
+    pub fn visit_body_hits(&self, mut visit: impl FnMut(u16, u16)) {
+        let index = self.hunter.get::<usize>(Field::at(12896));
+        if index > 255 {
+            return;
+        }
+        let body = unsafe { self.manager.embedded(28 + 32 * index) };
+        if body.get::<u8>(Field::at(0)) != 2 {
+            return;
+        }
+        let capsule = volume(body);
+        self.any_active_strike(|hit| {
+            if self.any_shape(hit, |index| {
+                let shape = unsafe { self.manager.embedded(8240 + 32 * index) };
+                let kind = shape.get::<u8>(Field::at(0));
+                let offset = match kind {
+                    1 => 0x168198,
+                    2 => 0x167b5c,
+                    3 => 0x1683dc,
+                    _ => return false,
+                };
+                // 16BB38 dispatches sphere/capsule, capsule/capsule and cylinder/capsule.
+                let mut attack = volume(shape);
+                if kind == 1 {
+                    attack[3] = attack[8];
+                }
+                let mut point = [0.; 4];
+                let intersect: unsafe extern "C" fn(*const f32, *const f32, *mut f32) -> u32 =
+                    unsafe { core::mem::transmute(entry(offset)) };
+                unsafe { intersect(attack.as_ptr(), capsule.as_ptr(), point.as_mut_ptr()) != 0 }
+            }) {
+                visit(hit.get(Field::at(52)), hit.get(Field::at(56)));
+            }
+            false
+        });
+    }
+
+    fn any_active_strike(&self, mut test: impl FnMut(Object<'_>) -> bool) -> bool {
         let area = self.hunter.get::<u8>(Field::at(4180));
         let mut next = self.manager.get(Field::at(8224));
         while let Some(hit) = unsafe { Object::at(next) } {
@@ -52,7 +97,7 @@ impl AttackScene<'_> {
                 && (hit.get::<u8>(Field::at(50)) & 0x80 == 0
                     || hit.get::<u32>(Field::at(140)) == self.owner())
                 && !matches!(hit.get::<u8>(Field::at(58)), 8 | 9 | 0x34 | 0x45)
-                && self.overlaps_hit(hit, &sphere)
+                && test(hit)
             {
                 return true;
             }
@@ -60,7 +105,7 @@ impl AttackScene<'_> {
         false
     }
 
-    fn overlaps_hit(&self, hit: Object<'_>, sphere: &[f32; 4]) -> bool {
+    fn any_shape(&self, hit: Object<'_>, mut test: impl FnMut(usize) -> bool) -> bool {
         let Some(resource) = (unsafe { Object::at(hit.get(Field::at(132))) }) else {
             return false;
         };
@@ -79,9 +124,7 @@ impl AttackScene<'_> {
         let used = self.manager.get::<usize>(Field::at(10288)).min(64);
         let first = hit.get::<usize>(Field::at(28)).min(used);
         let count = group.get::<usize>(Field::at(4)).min(used - first);
-        (0..count).any(|index| {
-            rows.get::<u32>(Field::at(4 * index)) != 0 && self.overlaps_shape(first + index, sphere)
-        })
+        (0..count).any(|index| rows.get::<u32>(Field::at(4 * index)) != 0 && test(first + index))
     }
 
     fn overlaps_shape(&self, index: usize, sphere: &[f32; 4]) -> bool {
@@ -110,4 +153,10 @@ impl AttackScene<'_> {
             unsafe { core::mem::transmute(entry(offset)) };
         unsafe { test(sphere.as_ptr(), volume.as_ptr(), point.as_mut_ptr()) != 0 }
     }
+}
+
+fn volume(shape: Object<'_>) -> [f32; 9] {
+    let [x, y, z] = shape.get(Field::at(8));
+    let [ex, ey, ez] = shape.get(Field::at(20));
+    [x, y, z, 0., ex, ey, ez, 0., shape.get(Field::at(4))]
 }

@@ -246,7 +246,7 @@ def replay(repo, root):
 
     g.stub(g.originals[DISPATCH], lambda *_: 0)
 
-    def press(button, row_name, expected, *, stick=0):
+    def press(button, row_name, expected, *, stick=0, release_stick=False):
         row = rows[row_name.encode()]
         fields = [struct.unpack_from("<H", row, at)[0] for at in (504, 510, 516, 522)]
         params = [struct.unpack_from("<I", row, at)[0] for at in (528, 536, 544, 552)]
@@ -258,6 +258,8 @@ def replay(repo, root):
         g.cpu.mem_write(actor + 5136, struct.pack("<h", stick))
         g.put(actor + 5188, 0)
         for edge in (button, 0, 0):
+            if release_stick and not edge:
+                g.put(actor + 5136, 0)
             g.cpu.mem_write(actor + 5140, bytes(32))
             g.cpu.mem_write(actor + 5108, struct.pack("<HHH", button, 0, edge))
             g.run(0x27CA28, actor)
@@ -300,6 +302,8 @@ def replay(repo, root):
         ):
             form(sword)
             weapon(button, row, state, stick=stick)
+        form(sword)
+        weapon(0x20, "005a" if sword else "004a", moving_x, stick=64, release_stick=True)
     form(False)
     press(0x80, "plcmd_com_0x0001_006d", (1, 6))
 

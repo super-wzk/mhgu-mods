@@ -5,6 +5,7 @@ mod model;
 mod motion;
 mod package;
 mod sound;
+mod tonfa;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -91,6 +92,16 @@ enum Command {
         dat: PathBuf,
         #[arg(long)]
         gu_weapon: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Build the Extreme Tonfa equipment and private battle resources.
+    Tonfa {
+        dat: PathBuf,
+        #[arg(long)]
+        gu_weapon: PathBuf,
+        #[arg(long)]
+        material_template: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
     },
@@ -311,6 +322,7 @@ fn main() -> Result<()> {
                 mhgu_resource::arc::encode(&assets)?,
             )
         }
+        Command::Tonfa { dat, material_template, gu_weapon, output } => tonfa::build(&dat, &material_template, &gu_weapon, &output),
         Command::MagnetSpikeBattle {
             dat,
             material_template,
@@ -458,22 +470,7 @@ fn main() -> Result<()> {
             package::weapon(&archive, &member, &material_template, &name)?,
         ),
         Command::MagnetSpikeIcon { dat, output } => {
-            // MHF-Z's 64 px weapon icon sheet is PNG member 54 in mhf.bin.
-            let atlas = pac::member(&read(&dat.join("mhf.bin"))?, 54)?;
-            let image = mhf_resource::image::decode(&atlas)?;
-            anyhow::ensure!(
-                (image.width, image.height) == (512, 1024),
-                "unexpected Frontier weapon icon sheet"
-            );
-            let mut icon = Vec::with_capacity(64 * 64 * 4);
-            for y in 896..960 {
-                let start = (y * 512 + 192) * 4;
-                icon.extend_from_slice(&image.rgba[start..start + 64 * 4]);
-            }
-            save(
-                &output,
-                mhgu_resource::tex::rgba8_unmipped(64, 64, &icon)?,
-            )
+            save(&output, weapon_icon(&dat, 115)?)
         }
         Command::Package {
             source,
@@ -495,4 +492,17 @@ fn main() -> Result<()> {
             )?,
         ),
     }
+}
+
+
+fn weapon_icon(dat: &Path, tile: usize) -> Result<Vec<u8>> {
+    let atlas = pac::member(&read(&dat.join("mhf.bin"))?, 54)?;
+    let image = mhf_resource::image::decode(&atlas)?;
+    anyhow::ensure!((image.width, image.height) == (512, 1024), "unexpected weapon icon atlas");
+    let mut icon = Vec::with_capacity(64 * 64 * 4);
+    for row in 0..64 {
+        let start = ((64 * (tile / 8) + row) * 512 + 64 * (tile % 8)) * 4;
+        icon.extend_from_slice(&image.rgba[start..start + 64 * 4]);
+    }
+    mhgu_resource::tex::rgba8_unmipped(64, 64, &icon)
 }

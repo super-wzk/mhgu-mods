@@ -92,6 +92,7 @@ unsafe fn collision_pass(manager: u32) -> u32 {
         }
     }
     let result = original!(manager);
+    crate::weapon::style::attack::stun::tick();
     if !LOCAL_QUERIES.load(Ordering::Acquire) && HURT_OBSERVERS.is_empty() {
         return result;
     }

@@ -308,6 +308,17 @@ pub unsafe fn grant_evade_invulnerability(actor: u32, frames: f32) {
     unsafe { timer.write(timer.read().max(frames)) };
 }
 
+/// Advance GU's fireblight recovery for an accepted custom step (2DF834).
+/// Uses the native 30-point step entry, including the status and terrain checks.
+///
+/// # Safety
+/// Call once per accepted step for the live local quest hunter on the game thread.
+pub unsafe fn recover_fireblight_with_step(actor: u32) {
+    let step: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0x2df834)) };
+    unsafe { step(actor, 2) };
+}
+
 /// Defer natural stamina recovery through GU's countdown at 29DBDC.
 /// GU lets the timer expire on its own when the action stops refreshing it.
 ///

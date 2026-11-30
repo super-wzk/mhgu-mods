@@ -430,6 +430,18 @@ def verify_actions():
     def clear_shots():
         g.cpu.mem_write(a + 13100, b"\0" * 3)
 
+    g.cpu.hook_del(g.traps.pop(0x27E608))
+    for strength, expected in ((0, 0), (64, 6)):
+        set_action(1, 0)
+        g.put(a + 5188, 0)
+        g.put(a + 5136, strength)
+        pad(0x20, 0x20)
+        assert (g.half(a + 9478), g.half(a + 9482)) == (1, 0)
+        g.put(a + 5136, 0)
+        pad(0x20, 0)
+        pad(0x20, 0)
+        assert state() == expected, strength
+
     g.run(0x2AD4F4, a, 5)
     set_action(1, 0)
     press(0x100)  # Native A resolves after the X+A input window.

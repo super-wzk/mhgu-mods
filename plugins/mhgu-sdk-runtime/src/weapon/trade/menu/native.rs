@@ -27,7 +27,11 @@ fn with_catalogue<T>(catalogue: &Catalogue, invoke: impl FnOnce() -> T) -> T {
     result
 }
 
-pub(super) fn preview_pose() -> (u16, u16) {
+pub(super) fn preview_pose(id: u16) -> (u16, u16) {
+    if inventory::definition(id).is_some_and(|(_, item)| item.offhand.is_some()) {
+        // 4AD8CC sets both display transforms and render flags for GU Dual Blades.
+        return (18, 1);
+    }
     let equipment = unsafe { inventory::current_equipment() };
     if equipment == 0 {
         return (0, 0);
@@ -405,8 +409,12 @@ fn answer_equip(catalogue: &Catalogue, equip: bool) {
 // only the preview callback those inputs; the commerce rows retain no
 // valid retail equipment identity.
 unsafe fn with_preview_pose(catalogue: &Catalogue, invoke: impl FnOnce() -> u32) -> u32 {
-    let (category, row_id) = preview_pose();
-    let index = (catalogue.selected() % 8) as u32;
+    let selected = catalogue.selected();
+    let Some(offer) = catalogue.entries.get(selected) else {
+        return invoke();
+    };
+    let (category, row_id) = preview_pose(offer.equipment);
+    let index = (selected % 8) as u32;
     let (category_field, row_field) = match catalogue.place {
         Place::Shop => (catalogue.owner + 66, catalogue.owner + 1656 + index * 12),
         Place::Smith => (catalogue.owner + 92, catalogue.owner + 10454 + index * 48),

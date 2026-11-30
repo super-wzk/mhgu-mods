@@ -174,6 +174,11 @@ pub fn material_name(i: usize) -> String {
 }
 
 pub fn convert(source: &[u8], rig: &Rig, texture_v: TextureV) -> Result<Vec<u8>> {
+    convert_part(source, rig, texture_v, None)
+}
+
+/// Keep all skeleton IDs so both weapon parts can use the same LMT.
+pub(super) fn convert_part(source: &[u8], rig: &Rig, texture_v: TextureV, root: Option<usize>) -> Result<Vec<u8>> {
     let f = Fmod::parse(source)?;
     let names = f
         .materials()
@@ -187,6 +192,49 @@ pub fn convert(source: &[u8], rig: &Rig, texture_v: TextureV) -> Result<Vec<u8>>
             extract_mesh(o, Some(rig), texture_v).with_context(|| format!("FMOD object {i}"))
         })
         .collect::<Result<Vec<_>>>()?;
+    let objects = if let Some(root) = root {
+        let mut roots = Vec::with_capacity(rig.joints.len());
+        for (i, joint) in rig.joints.iter().enumerate() {
+            let mut ancestor = joint.parent;
+            let mut top = i;
+            while let Some(parent) = ancestor {
+                top = parent;
+                ancestor = rig.joints[parent].parent;
+            }
+            roots.push(top);
+        }
+        let mut filtered = Vec::new();
+        for group in objects {
+            let mut vertices = Vec::new();
+            let mut remap = Vec::new();
+            for v in group.vertices {
+                let owner = roots[usize::from(v.bones[0])];
+                ensure!(v.bones.iter().zip(v.weights).all(|(&b,w)| w == 0. || roots[usize::from(b)] == owner), "vertex spans weapon parts");
+                if owner == root {
+                    remap.push(vertices.len() as u16);
+                    vertices.push(v);
+                } else {
+                    remap.push(u16::MAX);
+                }
+            }
+            if vertices.is_empty() { continue; }
+            let mut strips = BTreeMap::new();
+            for (material, indices) in group.strips {
+                for strip in indices.split(|&i| i == u16::MAX).filter(|s| !s.is_empty()) {
+                    let keep = remap[usize::from(strip[0])] != u16::MAX;
+                    ensure!(strip.iter().all(|&i| (remap[usize::from(i)] != u16::MAX) == keep), "strip spans weapon parts");
+                    if keep {
+                        let out = strips.entry(material).or_insert_with(Vec::new);
+                        if !out.is_empty() { out.push(u16::MAX); }
+                        out.extend(strip.iter().map(|&i| remap[usize::from(i)]));
+                    }
+                }
+            }
+            if !strips.is_empty() { filtered.push(MeshGroup { vertices, strips }); }
+        }
+        ensure!(!filtered.is_empty(), "empty weapon part");
+        filtered
+    } else { objects };
     let bones = rig
         .joints
         .iter()

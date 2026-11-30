@@ -50,9 +50,9 @@ impl Identity {
         }
     }
 
-    pub(super) fn title_model(self) -> Option<mhgu_sdk::weapon::EquipmentModel> {
+    pub(super) fn title_equipment(self) -> Option<super::inventory::RegisteredEquipment> {
         match self {
-            Self::Title(..) => self.resolve()?.definition.model,
+            Self::Title(..) => Some(self.resolve()?.definition),
             Self::Display(_) => None,
         }
     }

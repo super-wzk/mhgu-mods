@@ -40,6 +40,7 @@ pub(super) struct Entry {
     next: Option<&'static Entry>,
     multiplayer: multiplayer::Bindings,
     input_filter: AtomicPtr<()>,
+    stance_angle: AtomicU32,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
     world_contact: AtomicPtr<()>,
     collision_pass: AtomicPtr<()>,
@@ -49,6 +50,7 @@ pub(super) struct Entry {
     blade_contact: AtomicPtr<()>,
     hitstop_rule: AtomicPtr<()>,
     strike_contact: AtomicPtr<()>,
+    part_impact: AtomicPtr<()>,
     strike_target: AtomicPtr<()>,
     monster_strikes: AtomicPtr<action::melee::MonsterStrikes>,
     world_strike_power: AtomicPtr<()>,
@@ -120,6 +122,7 @@ pub(super) unsafe fn register_entry(
             next: unsafe { head.as_ref() },
             multiplayer: multiplayer::Bindings::new(),
             input_filter: AtomicPtr::new(ptr::null_mut()),
+            stance_angle: AtomicU32::new(0),
             physical: AtomicPtr::new(ptr::null_mut()),
             world_contact: AtomicPtr::new(ptr::null_mut()),
             collision_pass: AtomicPtr::new(ptr::null_mut()),
@@ -129,6 +132,7 @@ pub(super) unsafe fn register_entry(
             blade_contact: AtomicPtr::new(ptr::null_mut()),
             hitstop_rule: AtomicPtr::new(ptr::null_mut()),
             strike_contact: AtomicPtr::new(ptr::null_mut()),
+            part_impact: AtomicPtr::new(ptr::null_mut()),
             strike_target: AtomicPtr::new(ptr::null_mut()),
             monster_strikes: AtomicPtr::new(ptr::null_mut()),
             world_strike_power: AtomicPtr::new(ptr::null_mut()),
@@ -338,6 +342,9 @@ unsafe fn init_hunter(actor: u32) -> u32 {
     let result = original!(actor);
     if actor != 0 && unsafe { local_hunter() == actor && hunter::is_quest(actor) } {
         attack::begin_hunt();
+        // A restored loadout can enter a quest without opening the equipment
+        // box first. Apply the same expanded-weapon art compatibility there.
+        validate_arts(actor, unsafe { inventory::actor_equipment(actor) });
     }
     if let Some(entry) = unsafe { local_entry(actor) } {
         let callback = entry.prepare.load(Ordering::Acquire);

@@ -83,3 +83,29 @@ mod impact {
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub use impact::{Impact, impact_position, publish_impact};
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod stance {
+    use crate::service;
+    const NAME: &core::ffi::CStr = c"mhgu::GuardStanceV1";
+    const MAGIC: u32 = u32::from_le_bytes(*b"GST1");
+    #[doc(hidden)]
+    #[repr(C)]
+    pub struct Stance(pub extern "C" fn(u32, u16) -> bool);
+
+    /// Set an extension weapon's ordinary guard cone in GU angle units.
+    /// Zero restores GU's weapon-type check. Recoil and costs remain native.
+    pub fn bind_stance(style: u32, half_angle: u16) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<Stance>(NAME, MAGIC) }
+                .is_some_and(|api| (api.0)(style, half_angle))
+    }
+    /// # Safety
+    /// Publish on the game thread during registry initialization.
+    #[doc(hidden)]
+    pub unsafe fn publish_stance(api: &'static Stance) -> bool {
+        unsafe { service::publish(NAME, MAGIC, api) }
+    }
+}
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use stance::{Stance, bind_stance, publish_stance};

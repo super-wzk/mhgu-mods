@@ -4,7 +4,7 @@ import struct
 import zlib
 
 from verify_battle import A, B, R, SPECIAL, X, Y, ZL, ZR, replay
-from verify_style import COMMAND_UPDATE, DISPATCH, quest_entries
+from verify_style import COMMAND_UPDATE, DISPATCH, ENCODE, quest_entries
 
 
 def native_ground_table(g, suffix=b"_006d"):
@@ -35,10 +35,11 @@ class NativePad:
             self.settings = g.alloc(17600)
             g.put(0x1897F78, self.settings)
 
-    def poll(self, held, *, elapsed=2., strength=0):
+    def poll(self, held, *, elapsed=2., strength=0, stick=0):
         g, actor = self.g, self.actor
         g.cpu.mem_write(actor + 28, struct.pack("<f", elapsed))
         g.cpu.mem_write(self.pad + 27548, struct.pack("<III", held, self.last & ~held, held & ~self.last))
+        g.cpu.mem_write(self.pad + 27564, struct.pack("<H", stick))
         g.put(self.pad + 27568, strength)
         self.last = held
         g.run(0x2A79CC, actor)
@@ -246,6 +247,47 @@ def verify_inputs(g, actor, equipment, scratch, set_action, changes):
         pad.poll(keys)
         pad.dispatch()
         return g.half(actor + 1204)
+
+    # The same physical stick selects opposite sides under GU's two settings
+    # when target yaw differs from the body. Release it before B resolves.
+    g.cpu.hook_del(g.traps.pop(0x27E608))
+    g.cpu.hook_del(g.traps.pop(0x27F5D0))
+    g.stub(0x27F5D0, lambda *_: (g.half(actor + 5132) - 0x4000) & 0xffff)
+    manager, table, load = (g.alloc(size) for size in (4, 52, 4))
+    bank, directory, motion = (g.alloc(size) for size in (104, 8 + 22 * 4, 64))
+    g.put(0x2126A64, manager)
+    g.put(manager, table)
+    g.put(table + 48, load)
+    g.put(bank + 80, 1)
+    g.put(bank + 100, directory)
+    g.cpu.mem_write(directory, struct.pack("<4sHH", b"LMT\0", 0, 22))
+    for slot in (10, 11, 21):
+        g.put(directory + 8 + 4 * slot, motion)
+    g.stub(load, lambda _, kind, name, flags: bank
+           if kind == 0x2125210 and g.string(name) == r"player\mot\frontier_ms\0" else 0)
+    g.stub(0x957400, lambda who, resource, index, *_: g.put(who + 3844 + 4 * index, resource))
+    settings = g.get(g.get(0x1838BB4))  # Direction option owner read by GU 2A79CC.
+    saved_direction = bytes(g.cpu.mem_read(settings + 107, 1))
+    for direction, clip in ((0, 1010), (1, 1011)):
+        attack((X,), 18, impact=True)
+        motion_sample(100., ended=True)
+        g.cpu.mem_write(settings + 107, bytes([direction]))
+        g.put(actor + 4076, 0)
+        g.put(actor + 5280, 0x8000)
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", 62.))
+        pad.poll(B, strength=120)
+        assert g.get(actor + 9536) == direction, (direction, hex(settings))
+        assert (g.half(actor + 5132), g.half(actor + 5136)) == (0, 120)
+        pad.dispatch()
+        assert state() == (16, 0x8012)
+        motion_sample(63.)
+        assert state() == (1, 6)
+        packed = g.run(ENCODE, actor, 28)
+        assert packed & 0xff == clip - 1000, (direction, clip, hex(packed))
+    g.cpu.mem_write(settings + 107, saved_direction)
+    g.cpu.hook_del(g.traps.pop(0x27F5D0))
+    for address in (0x27E608, 0x27F5D0):
+        g.stub(address, lambda *_: 0)
 
     # Reach the handoffs via physical attacks. Their visual samples run in
     # verify_swing_frames against both weapon and hunter tracks.

@@ -1811,6 +1811,21 @@ def verify_battle(g, p, remote, resources):
         assert g.get(p + 4076) == g.get(p + 5280) == expected
         tick(2)
         assert g.get(p + 4076) == expected
+    # The same stick points to opposite world headings under the two settings.
+    # Stay below the sprint-flick threshold to isolate the guard branch.
+    for button, target in ((0x20, 68), (0x100, 69)):
+        for direction_type, strength, expected in ((0, 75, 0xC000), (1, 75, 0x4000), (1, 0, 0x8000)):
+            h(5136, 0)
+            assert guard(8, 1, False) == 1
+            g.put(p + 9536, direction_type)
+            g.put(p + 4076, 0x8000)
+            g.put(p + 5280, 0x8000)
+            h(5132, 0)
+            h(5136, strength)
+            tick(20, held=button, pressed=button)
+            assert g.half(p + 9482) == 0x8000 + target, (button, g.half(p + 9482), clip())
+            assert g.get(p + 4076) == g.get(p + 5280) == expected, (button, direction_type, strength)
+    g.put(p + 9536, 0)
     h(5136, 0)
     g.put(p + 4076, 0)
     g.put(p + 5280, 0)

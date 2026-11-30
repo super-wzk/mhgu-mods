@@ -290,6 +290,7 @@ class Game:
         }
         if host:
             services.update(host)
+        imports = {}
         for tab, sz in [(17, 18), (23, 2)]:
             for off in range(tags[tab], tags[tab] + tags[sz], 8):
                 dest, info = struct.unpack_from("<II", b, off)
@@ -298,9 +299,10 @@ class Game:
                     self.put(base + dest, base + self.get(base + dest))
                 else:
                     assert kind in (21, 22)
-                    p = base + 0x80000 + 4 * (info >> 8)
                     name = names[info >> 8]
-                    if p not in self.traps:
+                    if name not in imports:
+                        # Import thunks must never overlap the NRO's text or BSS.
+                        p = imports[name] = self.alloc(4)
 
                         def unsupported(*_, name=name):
                             raise AssertionError(f"unexpected call: {name}")
@@ -315,5 +317,5 @@ class Game:
                                 name, (lambda *_: 0) if ignored else unsupported
                             ),
                         )
-                    self.put(base + dest, p)
+                    self.put(base + dest, imports[name])
         return ex

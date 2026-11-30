@@ -9,7 +9,7 @@ import zlib
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from package_weapon_styles import (
-    FRONTIER_RESOURCES, KINDS, MAGNET_SPIKE, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
+    FRONTIER_RESOURCES, KINDS, MAGNET_SPIKE, TONFA, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -51,16 +51,16 @@ def sound_refs(data):
     assert at == len(data)
 
 
-def verify_magnet_effects(resources, ordered):
-    key = (r"effect\frontier_ms\particles", KINDS[".pel"])
+def verify_weapon_effects(resources, ordered, namespace, expected):
+    key = (rf"effect\{namespace}\particles", KINDS[".pel"])
     pel = resources[key]
     assert pel[:8] == b"PEL\0\x0f\0\0\0"
     group, count = struct.unpack_from("<2I", pel, 8)
-    assert group == 0 and count == 1347
+    assert group == 0 and count == expected
     at = 16
     for i in range(count):
         name = pel[at + 1:at + 1 + pel[at]].decode()
-        assert name == rf"effect\frontier_ms\e{i}"
+        assert name == rf"effect\{namespace}\e{i}"
         at += 1 + pel[at]
         assert pel[at] == 0
         at += 1 + 160
@@ -77,21 +77,33 @@ def verify_magnet_effects(resources, ordered):
     assert pel[at:] == bytes(4)
 
 
-def verify_payloads(release, *, include_magnet_spike=False):
+def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False):
     path = "romfs/nativeNX/arc/frontier"
     folders = ["0-frontier-resources", "0-mhgu-sdk", "1-great-sword-extreme", "2-dual-blades-extreme",
                "3-long-sword-extreme", "4-switch-axe-extreme", "5-sword-shield-extreme",
                "6-gunlance-extreme"]
     if include_magnet_spike:
         folders.append("7-magnet-spike")
+    if include_tonfa:
+        folders.append("8-tonfa")
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / "0-mhgu-sdk"
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 3 * int(include_magnet_spike)
+    expected_files = 14 + 3 * (int(include_magnet_spike) + int(include_tonfa))
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
+    if include_tonfa:
+        destination = release / RELEASE_FOLDERS[TONFA] / "romfs/nativeNX"
+        source = PLUGINS / TONFA / "dist" / TONFA / "romfs/nativeNX"
+        for relative in ("plugins/tonfa.nro", "arc/frontier/tonfa.arc", "GUI/frontier_tonfa/icon.tex"):
+            assert (destination / relative).read_bytes() == (source / relative).read_bytes()
+        resources = assets(destination / "arc/frontier/tonfa.arc")
+        routes = (PLUGINS / TONFA / "target/assets/routes.bin").read_bytes()
+        # Each route is one contiguous range in the package's PEL.
+        last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
+        verify_weapon_effects(resources, list(resources), "frontier_tf", last_start + last_count)
     if include_magnet_spike:
         magnet = release / RELEASE_FOLDERS[MAGNET_SPIKE]
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
@@ -125,7 +137,7 @@ def verify_payloads(release, *, include_magnet_spike=False):
             assert required <= cues
         motion_keys = [key for key in resources if key[1] == KINDS[".lmt"]]
         assert ordered.index((model, KINDS[".mrl"])) < ordered.index((model, KINDS[".mod"]))
-        verify_magnet_effects(resources, ordered)
+        verify_weapon_effects(resources, ordered, "frontier_ms", 1347)
         anchors = [(0x4005, 0x4007), (0x4004,), (0x4005, 0x4007), (0x4004,)] + [(255,)] * 4
         for selector, joints in enumerate(anchors, 1):
             hts = resources[rf"player\hit\frontier_ms\melee_{selector}", KINDS[".hts"]]
@@ -266,7 +278,7 @@ def verify_hooks(release):
     print("GU registry NRO mounts common before the requested weapon, once per archive")
 
 
-def verify_native_directory(release, *, include_magnet_spike=False):
+def verify_native_directory(release, *, include_magnet_spike=False, include_tonfa=False):
     # Run GU's actual rArchive parser for both the common bundle and the
     # largest private bundle. The child-loading callback substitutes resource
     # creation and GPU/audio services, retaining the native directory order.
@@ -278,13 +290,27 @@ def verify_native_directory(release, *, include_magnet_spike=False):
         bundles.append((MAGNET_SPIKE, "magnet_spike"))
         # Register the actual equipment archive so the runtime selects sequential loading.
         load_weapon(g, release, MAGNET_SPIKE, 0x9300000)
+    if include_tonfa:
+        bundles.append((TONFA, TONFA))
+        load_weapon(g, release, TONFA, 0x9400000)
     heap, heap_vt = g.alloc(4), g.alloc(56)
     g.put(heap, heap_vt)
     g.put(0x18A6308, heap)
     g.stub(0x7AA47C, lambda *_: heap)
     g.stub(0x13EFD7C, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
-    for off, fn in ((28, lambda _, size, *__: g.alloc(size)),
-                    (32, lambda _, size, *__: g.alloc(size)),
+    # rArchive releases its child buffers after each archive. Model this heap
+    # separately from the fixture's permanent services and callbacks.
+    heap_start, heap_size = 0xB000000, 0x800000
+    g.cpu.mem_map(heap_start, heap_size)
+    cursor = heap_start
+    def allocate(_, size, *__):
+        nonlocal cursor
+        result = cursor
+        cursor += (size + 15) & ~15
+        assert cursor <= heap_start + heap_size
+        return result
+
+    for off, fn in ((28, allocate), (32, allocate),
                     (52, lambda *_: 0)):
         fnptr = g.alloc(4)
         g.put(heap_vt + off, fnptr)
@@ -309,6 +335,7 @@ def verify_native_directory(release, *, include_magnet_spike=False):
     g.stub(child_fn, child)
 
     for directory, tag in bundles:
+        cursor = heap_start
         path = release / RELEASE_FOLDERS[directory] / "romfs/nativeNX/arc/frontier" / f"{tag}.arc"
         blob = path.read_bytes()
         expected = list(assets(path))
@@ -338,7 +365,8 @@ def verify_native_directory(release, *, include_magnet_spike=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--include-magnet-spike", action="store_true")
+    parser.add_argument("--include-tonfa", action="store_true")
     args = parser.parse_args()
-    verify_payloads(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike)
+    verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)
-    verify_native_directory(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike)
+    verify_native_directory(RELEASE_DIR, **vars(args))

@@ -15,6 +15,7 @@ RELEASE_DIR = REPO / "dist/weapon-styles"
 SDK = "mhgu-sdk"
 FRONTIER_RESOURCES = "frontier-resources"
 MAGNET_SPIKE = "magnet-spike"
+TONFA = "tonfa"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -25,7 +26,7 @@ WEAPONS = {
 }
 RELEASE_FOLDERS = {
     name: f"{index}-{name}"
-    for index, name in enumerate((SDK, *(f"{weapon}-extreme" for weapon in WEAPONS), MAGNET_SPIKE))
+    for index, name in enumerate((SDK, *(f"{weapon}-extreme" for weapon in WEAPONS), MAGNET_SPIKE, TONFA))
 }
 RELEASE_FOLDERS[FRONTIER_RESOURCES] = "0-frontier-resources"
 # Native rArchive loads in directory order. Put dependencies before users.
@@ -152,16 +153,22 @@ def write_arc(path, resources):
     path.write_bytes(out)
 
 
-def package(*, include_magnet_spike=False):
+def package(*, include_magnet_spike=False, include_tonfa=False):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     runtime, other = read_overlay(SDK)
     if other:
         raise ValueError("Unexpected resources in the SDK development overlay")
-    magnet_root = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE / "romfs/nativeNX"
-    magnet_files = ("plugins/magnet_spike.nro", "arc/frontier/magnet_spike.arc",
-                    "GUI/frontier_magnet_spike/icon.tex")
-    if include_magnet_spike and not all((magnet_root / f).is_file() for f in magnet_files):
-        raise ValueError("Build the Magnet Spike NRO, model ARC and icon TEX before assembling the release")
+    equipment_files = []
+    for name, enabled in ((MAGNET_SPIKE, include_magnet_spike), (TONFA, include_tonfa)):
+        if enabled:
+            tag = name.replace("-", "_")
+            root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
+            for relative in (f"plugins/{tag}.nro", f"arc/frontier/{tag}.arc",
+                             f"GUI/frontier_{tag}/icon.tex"):
+                src = root / relative
+                if not src.is_file():
+                    raise ValueError(f"Build {name} before assembling the release (missing {relative})")
+                equipment_files.append((src, Path(RELEASE_FOLDERS[name]) / "romfs/nativeNX" / relative))
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():
@@ -185,11 +192,10 @@ def package(*, include_magnet_spike=False):
             (nx / "plugins").mkdir(parents=True)
             shutil.copy2(plugin, nx / "plugins")
             write_arc(nx / "arc/frontier" / f"{tag}.arc", resources)
-        if include_magnet_spike:
-            for relative in magnet_files:
-                dst = release / RELEASE_FOLDERS[MAGNET_SPIKE] / "romfs/nativeNX" / relative
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(magnet_root / relative, dst)
+        for source, relative in equipment_files:
+            dst = release / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dst)
         previous = Path(staging) / "previous"
         if destination.exists():
             destination.rename(previous)
@@ -206,5 +212,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--include-magnet-spike", action="store_true",
                         help="include the Magnet Spike transaction test plugin")
+    parser.add_argument("--include-tonfa", action="store_true")
     args = parser.parse_args()
-    print(package(include_magnet_spike=args.include_magnet_spike))
+    print(package(**vars(args)))

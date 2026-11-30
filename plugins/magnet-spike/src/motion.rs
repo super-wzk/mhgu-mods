@@ -84,12 +84,7 @@ pub static PARTS: Motions = Motions {
 
 pub(super) static ROLL: DrawnRoll = DrawnRoll::new(1006, 1007);
 
-pub(super) unsafe fn enter_roll(actor: u32, directional: bool) -> bool {
-    let yaw = if directional {
-        unsafe { mhgu_sdk::weapon::style::movement::command_stick_yaw(actor) }.unwrap_or(0)
-    } else {
-        0
-    };
+pub(super) unsafe fn enter_roll(actor: u32, yaw: u16) -> bool {
     // 8122570A converts the signed stick angle to whole degrees before
     // choosing common 49 or 50. Beyond 135 degrees the side reverses.
     let angle = i32::from(yaw as i16) * 360 / 65536;

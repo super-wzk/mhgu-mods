@@ -45,7 +45,10 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
     // The fourth charge cue is triggered by gameplay, not the motion table.
     // Contact and deflection are played by GU's own melee resolver.
     let mut cues = [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()];
-    if weapon == 4 {
+    if weapon == 11 {
+        cues[0].extend([15, 16]); // 816F96BA touch and 816B278E detonation.
+        cues[0].extend(19..=27);
+    } else if weapon == 4 {
         cues[0].insert(22);
     } else if weapon == 12 {
         cues[0].extend([1, 2, 12, 13, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
@@ -75,7 +78,7 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         7 => include_str!("ls_native.txt"),
         4 => include_str!("sns_native.txt"),
         9 => include_str!("gl_native.txt"),
-        12 | 13 => "",
+        11..=13 => "",
         _ => anyhow::bail!("unsupported weapon sound timeline {weapon}"),
     };
     for l in native.lines().filter(|l| !l.starts_with('#')) {
@@ -96,7 +99,7 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         }
     }
     let mut emit = |clip: usize, frame: u16, bank: u8, options: &[(u8, u8)]| -> Result<()> {
-        if weapon != 13 && bank == 2 && options.iter().all(|c| c.0 >= 32) {
+        if !matches!(weapon, 11 | 13) && bank == 2 && options.iter().all(|c| c.0 >= 32) {
             return Ok(());
         }
         ensure!(options.len() <= 4, "too many sound variants");
@@ -107,7 +110,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         for (i, &(cue, weight)) in options.iter().enumerate() {
             row[4 + 2 * i] = cue;
             row[5 + 2 * i] = weight;
-            if cue != 255 && let Some(set) = cues.get_mut(usize::from(bank)) {
+            let source_bank = if weapon == 11 && matches!(bank, 5 | 6) { 2 } else { bank };
+            if cue != 255 && let Some(set) = cues.get_mut(usize::from(source_bank)) {
                 set.insert(cue);
             }
         }
@@ -146,8 +150,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
             let r = word(&b, p + 4)? + 22 * j;
             let bank = match h(r + 2)? {
                 0 => 1,
-                1 if weapon == 13 => 3, // Hunter's current floor material.
-                5 if weapon == 13 => 4, // Armour attached to the source body slot.
+                1 if matches!(weapon, 11 | 13) => 3, // Hunter's current floor material.
+                5 if matches!(weapon, 11 | 13) => 4, // Armour attached to the source body slot.
                 3 | 4 => 2,
                 6 => 0,
                 _ => continue,
@@ -160,7 +164,13 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
                 // 8174AF9E accepts condition 1 only for weapon 11.
                 continue;
             }
-            ensure!(h(r + 4)? == 0, "unsupported w{weapon:02} cue condition");
+            let bank = match (weapon, bank, h(r + 4)?) {
+                (_, bank, 0) => bank,
+                // 8174AF9E selects by the displayed Tonfa form (0 or 2).
+                (11, 2, 1) => 5,
+                (11, 2, 2) => 6,
+                _ => anyhow::bail!("unsupported w{weapon:02} cue condition"),
+            };
             let mut choices = Vec::new();
             for k in 0..4 {
                 let w = h(r + 8 + 4 * k)?;

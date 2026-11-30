@@ -123,7 +123,7 @@ pub(super) unsafe fn preview(owner: u32) -> u32 {
     };
     let viewer = unsafe { read::<u32>(owner + 12816) };
     if viewer != 0 {
-        let (category, id) = native::preview_pose();
+        let (category, id) = native::preview_pose(item.equipment.get());
         model::preview(item.equipment.get());
         unsafe {
             put(viewer + 72, u32::from(category));

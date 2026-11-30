@@ -20,7 +20,9 @@ use mhfz_sdk::{
 use mhgu_sdk::weapon::style::{
     self, ActionRequest, Input, NATIVE_ACTION, PASS,
     action::{self, MotionFrame, command::CommandSet, melee},
-    hunter, movement,
+    hunter,
+    input::{DeferredAttack, PadButton},
+    movement,
     remote::{self, PeerStates, Roster},
 };
 
@@ -42,6 +44,7 @@ struct Battle {
     recoil: bool,
     evade_yaw: Option<u16>,
     roll_branch: Option<(u8, i16)>,
+    attack_direction: DeferredAttack<Option<u16>>,
     peer_round_force: bool,
 }
 static PEERS: PeerStates<Battle> = PeerStates::new();
@@ -505,10 +508,20 @@ impl Battle {
             let dt = read::<f32>(a, 28).max(0.);
             let yaw = movement::command_stick_yaw(a);
             let bits = self.inputs(input, dt, yaw);
+            let attack_yaw = self.attack_direction.sample(
+                a,
+                if bits & (1 << 2) != 0 {
+                    PadButton::X as u16
+                } else {
+                    0
+                },
+                yaw,
+            );
             if let Some(id) = action::custom_id(current.0, current.1) {
                 if self.cursor.as_ref().is_none_or(|c| c.state != id) || read::<u8>(a, 5) == 0 {
                     self.start(id);
                 } else if read::<u16>(a, 1204) == self.packed {
+                    let yaw = if id == BACKSTEP { attack_yaw } else { yaw };
                     self.advance(Some(input), bits, yaw, dt);
                 } else {
                     self.finish();

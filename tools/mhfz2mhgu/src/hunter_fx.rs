@@ -19,6 +19,8 @@ use std::{
 };
 
 const BANKS: &[(u16, &[u16])] = &[(4006, &[0, 1, 2, 3, 4, 5, 6]), (4022, &[5, 21])];
+const TONFA_HANDS: &[u16] = &[600, 601, 602, 603, 604, 605, 606, 607];
+const TONFA_FEET: &[u16] = &[608, 609, 610, 611, 612, 613, 614, 615];
 const SNS_STRIPS: &[u16] = &[501, 504, 505, 506, 507];
 const CHARGE_AURA_MESH: u16 = 66;
 
@@ -31,6 +33,7 @@ enum WeaponEffect {
     DualBlades,
     LongSword,
     MagnetSpike,
+    Tonfa,
 }
 
 fn half(data: &[u8], at: usize) -> Result<u16> {
@@ -123,6 +126,10 @@ fn convert(dat: &Path, out: &Path, gu_weapon: &Path, weapon_effect: WeaponEffect
     save(&out.join("geometry.arc"), arc::encode(&assets)?)
 }
 
+pub fn tonfa(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<Vec<Asset>> {
+    convert_assets(dat, out, gu_weapon, WeaponEffect::Tonfa)
+}
+
 pub fn magnet_spike(dat: &Path, out: &Path, gu_weapon: &Path) -> Result<Vec<Asset>> {
     convert_assets(dat, out, gu_weapon, WeaponEffect::MagnetSpike)
 }
@@ -173,6 +180,7 @@ fn convert_assets(
             ],
         ),
         WeaponEffect::DualBlades => ("frontier_db", &[(4021, &[1])]),
+        WeaponEffect::Tonfa => ("frontier_tf", &[]),
         WeaponEffect::MagnetSpike => (
             "frontier_ms",
             &[(4037, &[11, 14, 70, 71, 22]), (4035, &[2]), (4036, &[2])],
@@ -225,6 +233,46 @@ fn convert_assets(
     }
     let dual_blades = matches!(weapon_effect, WeaponEffect::DualBlades);
     let motion_weapon = match weapon_effect {
+        WeaponEffect::Tonfa => {
+            playback.footfalls(0.)?;
+            let dragon = [14, 15, 16, 18, 19, 20, 23, 27, 32, 33];
+            playback.bank(&load_bank(4010)?, 4010, &dragon)?;
+            for &mesh in TONFA_HANDS.iter().chain(TONFA_FEET) {
+                playback.blade_strip(mesh)?;
+            }
+            let fist = [9, 7, 2, 3, 4, 0];
+            playback.bank(&load_bank(4012)?, 4012, &fist)?;
+            let release = [57, 0, 49, 50, 51, 58, 59, 60];
+            playback.bank(&load_bank(4010)?, 4010, &release)?;
+            let blood = [0, 3, 6];
+            playback.bank(&load_bank(4011)?, 4011, &blood)?;
+            let extra = [31, 43];
+            playback.bank(&load_bank(4010)?, 4010, &extra)?;
+            let mut motion = motion_fx(&mhfdat, 11)?;
+            let mut routes = BTreeMap::new();
+            for row in motion.chunks_exact_mut(18) {
+                let kind = half(row, 4)?;
+                if matches!(kind, 2..=4 | 6) {
+                    let bank = half(row, 6)?;
+                    let selector = half(row, 8)?;
+                    let next = (3 + dragon.len() + TONFA_HANDS.len() + TONFA_FEET.len() + fist.len() + release.len() + blood.len() + extra.len() + routes.len()) as u16;
+                    let route = match routes.entry((bank, selector)) {
+                        Entry::Occupied(e) => *e.get(),
+                        Entry::Vacant(e) => {
+                            playback.bank(&load_bank(bank)?, bank, &[selector])
+                                .with_context(|| format!("w11 particle {bank}:{selector}"))?;
+                            *e.insert(next)
+                        }
+                    };
+                    row[8..10].copy_from_slice(&route.to_le_bytes());
+                }
+            }
+            playback.bank(&load_bank(4010)?, 4010, &[17, 21])?;
+            // 81ED18A4 adds these five charge stages outside the MOT timeline.
+            playback.bank(&load_bank(4010)?, 4010, &[52, 53, 54, 55, 56])?;
+            save(&out.join("motion_fx.bin"), motion)?;
+            None
+        }
         WeaponEffect::Gunlance => {
             playback.footfalls(0.03)?;
             playback.sword_flash(0)?;
@@ -395,17 +443,24 @@ fn convert_assets(
         .unpack()?;
     let mut bindings = String::from("mesh\tmaterial\ttexture_slot\tatlas\n");
     let main_strip: &[u16] = match weapon_effect {
+        WeaponEffect::Tonfa => TONFA_HANDS,
         WeaponEffect::SwordShield => SNS_STRIPS,
         WeaponEffect::DualBlades => &[501, 504, 505],
         WeaponEffect::LongSword => &[501, 504, 505, 506, 507, 508, 509, 510, 511, 512],
         _ => &[],
     };
     if !main_strip.is_empty() {
-        let span = blade_trails(&bundle, &mrl, &mut assets, namespace, dual_blades, main_strip)?;
-        if !dual_blades {
-            save(&out.join("trail_span.bin"), span.to_le_bytes().to_vec())?;
+        let extra: &[u16] = if dual_blades { &[502, 503] } else { &[] };
+        let feet = if matches!(weapon_effect, WeaponEffect::Tonfa) { TONFA_FEET } else { &[] };
+        let strips = [feet, main_strip, extra];
+        let spans = blade_trails(&bundle, &mrl, &mut assets, namespace, strips)?;
+        if !feet.is_empty() {
+            let bytes = [spans[1], spans[0]].into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
+            save(&out.join("trail_spans.bin"), bytes)?;
+        } else if !dual_blades {
+            save(&out.join("trail_span.bin"), spans[1].to_le_bytes().to_vec())?;
         }
-        for &id in main_strip.iter().chain(if dual_blades { &[502, 503][..] } else { &[] }) {
+        for &id in strips.into_iter().flatten() {
             playback.meshes.remove(&usize::from(id));
         }
     }
@@ -554,6 +609,7 @@ fn motion_fx(data: &[u8], weapon_id: usize) -> Result<Vec<u8>> {
                 (6, 1444..=1447, 0 | 3 | 5 | 7) | (6, 1448, 2 | 5) | (6, 1450, 0) => true,
                 (4 | 9, _, 1 | 3..=7) => true,
                 (12, _, 1 | 5..=7) => true,
+                (11, _, 0..=4 | 6) => true,
                 (13, _, 1 | 5..=7) => true,
                 (13, _, _) => anyhow::bail!("unsupported w13 motion FX row {clip}: {row:?}"),
                 (7, _, _) => match (kind, bank, selector, row[8], row[9]) {
@@ -590,17 +646,16 @@ fn blade_trails(
     mrl: &[u8],
     assets: &mut Vec<Asset>,
     namespace: &str,
-    dual_blades: bool,
-    main_strip: &[u16],
-) -> Result<f32> {
+    strips: [&[u16]; 3],
+) -> Result<[f32; 3]> {
     let pair = pac::member(bundle, 8)?;
     let bytes = pac::member(&pair, 0)?;
     let model = Fmod::parse(&bytes)?;
     let images = pac::member(bundle, 9)?;
     // The two demon trails bind separate runtime buffers backed by the same strip.
-    let mut span = 0.;
-    for (object, ids) in [(1, main_strip), (2, &[502, 503][..])] {
-        if object == 2 && !dual_blades {
+    let mut spans = [0.; 3];
+    for (object, ids) in strips.into_iter().enumerate() {
+        if ids.is_empty() {
             continue;
         }
         let obj = model
@@ -608,21 +663,15 @@ fn blade_trails(
             .nth(object)
             .context("missing FZ blade trail")?;
         let mut mesh = model::static_mesh(obj)?;
-        if object == 1 {
-            span = mesh
-                .vertices
-                .first()
-                .context("empty blade strip")?
-                .position
-                .z;
-            ensure!(span > 0., "invalid blade span");
-        }
+        let span = mesh.vertices.first().context("empty blade strip")?.position.z;
+        ensure!(span > 0., "invalid blade span");
+        spans[object] = span;
         let skin = &obj
             .weights()
             .context("missing blade history weights")?
             .vertices;
         ensure!(
-            mesh.vertices.len() == 48 && skin.len() == 48,
+            mesh.vertices.len() == if object == 0 { 50 } else { 48 } && skin.len() == mesh.vertices.len(),
             "unexpected blade strip size"
         );
         let uv = &obj.uvs().context("missing blade UVs")?.values;
@@ -630,8 +679,11 @@ fn blade_trails(
             let [weight] = skin[i].influences.as_slice() else {
                 anyhow::bail!("unexpected blade skin")
             };
+            // The foot strip has a UV seam at bone 18. The source emits bones
+            // 18..2 followed by 25..18, duplicating the seam's vertex pair.
+            let bone = if object == 0 { (16 + 24 - i / 2) % 24 + 2 } else { 25 - i / 2 };
             ensure!(
-                weight.weight == 100. && weight.bone_index as usize == 25 - i / 2,
+                weight.weight == 100. && weight.bone_index as usize == bone,
                 "unexpected blade pose order"
             );
             // Remove the bind-pose spacing between adjacent bones. The
@@ -639,7 +691,17 @@ fn blade_trails(
             vert.position.x = 0.;
             vert.uv = glam::Vec2::from_array(uv[i]);
         }
-        let (mat, strip) = mesh.strips.pop_first().context("missing blade strip")?;
+        let (mat, mut strip) = mesh.strips.pop_first().context("missing blade strip")?;
+        if object == 0 {
+            // The two seam pairs differ by one wrapped V coordinate. Fold
+            // the foot mesh into the same 24-pair order as the wrist strip.
+            for vertex in &mut mesh.vertices[..34] { vertex.uv.y -= 1.; }
+            mesh.vertices.truncate(48);
+            mesh.vertices.rotate_right(14);
+            for index in strip.iter_mut().filter(|i| **i != u16::MAX) {
+                *index = if *index < 34 { *index + 14 } else { *index - 34 };
+            }
+        }
         ensure!(mesh.strips.is_empty(), "unexpected blade materials");
         mesh.strips.insert(0, strip);
         let mat = model
@@ -667,10 +729,12 @@ fn blade_trails(
             });
         }
         let colors = obj.colors().map(|c| {
-            c.values
-                .iter()
-                .map(|v| v.map(|x| x / 255.))
-                .collect::<Vec<_>>()
+            let mut rgba: Vec<_> = c.values.iter().map(|v| v.map(|x| x / 255.)).collect();
+            if object == 0 {
+                rgba.truncate(48);
+                rgba.rotate_right(14);
+            }
+            rgba
         });
         let material = mhgu_resource::mrl::effect(mrl, "blade", &atlas, false)?;
         let strip =
@@ -689,5 +753,5 @@ fn blade_trails(
             });
         }
     }
-    Ok(span)
+    Ok(spans)
 }

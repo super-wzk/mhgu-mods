@@ -407,8 +407,8 @@ impl Network {
                     .sum::<f32>();
                 let radius = program::BIND_CONTACT.1;
                 if distance_squared <= radius * radius && monster.overlaps(request.center, radius) {
-                    if let Some(target) =
-                        monster.try_ground_hold(Contest::monster_cap(BIND_DURATION))
+                    if let Some(target) = monster
+                        .try_ground_hold_replacing_ailment(Contest::monster_cap(BIND_DURATION))
                     {
                         self.outgoing
                             .push(request.ticket.packet(MonsterCommand::Confirm, [0.; 3]));

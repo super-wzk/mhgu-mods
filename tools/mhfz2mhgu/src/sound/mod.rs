@@ -198,23 +198,34 @@ pub fn long_sword(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
     hunter_banks(dat, 7, "frontier_ls", "we000snd.abn", b"we000.snd\0")
 }
 
+pub fn tonfa(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
+    // 81845A28, mhfdat[0x724][6007] maps this model to its own sound bank.
+    model_voice_banks(dat, 11, "frontier_tf", "wk007.snd")
+}
+
 pub fn magnet_spike(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
-    let (timeline, [blade, common, model]) = gs::timeline(dat, 13)?;
-    // 81845A28 maps the trial mesh 6451 through mhfdat+724 to sound model 6416.
+    model_voice_banks(dat, 13, "frontier_ms", "wk416.snd")
+}
+
+fn model_voice_banks(dat: &Path, weapon: usize, namespace: &str, member: &str) -> Result<(Vec<Asset>, Vec<u8>)> {
+    let (timeline, [blade, common, model]) = gs::timeline(dat, weapon)?;
     let archive = std::fs::read(dat.join("extend/wk000snd.abn"))?;
-    let file = mhf_resource::pac::mha_member(&archive, "wk416.snd")?;
+    let file = mhf_resource::pac::mha_member(&archive, member)?;
     let effects = Bank::player_bytes(file, model.iter().copied().filter(|&cue| cue < 32))?;
     let voice = |name: &str| Bank::model_voice(&dat.join("sound").join(name), file,
         model.iter().copied().filter(|&cue| cue >= 32));
-    let mut assets = vec![pad_bank("frontier_ms")];
+    let mut assets = Vec::new();
+    if weapon == 13 {
+        assets.push(pad_bank(namespace));
+    }
     for (name, bank) in [
-        ("blade", Bank::player(&dat.join("sound/we13.snd"), blade)?),
+        ("blade", Bank::player(&dat.join(format!("sound/we{weapon:02}.snd")), blade)?),
         ("common", Bank::player(&dat.join("sound/common01.snd"), common)?),
         ("weapon", effects),
         ("voice_m", voice("vom00.snd")?),
         ("voice_f", voice("vof00.snd")?),
     ] {
-        let path = format!(r"sound\se\pl\frontier_ms\{name}");
+        let path = format!(r"sound\se\pl\{namespace}\{name}");
         assets.extend(bank_assets(
             &bank,
             bank.voices.keys().copied().collect(),

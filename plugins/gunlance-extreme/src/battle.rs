@@ -17,7 +17,7 @@ use mhgu_sdk::{
         ActionRequest, Input, NATIVE_ACTION, PASS,
         action::{self, Attack, MotionFrame, command::CommandSet, melee},
         hunter,
-        input::{attack_chord_pressed, attack_chord_with_shoulder},
+        input::{DeferredAttack, PadButton, attack_chord_pressed, attack_chord_with_shoulder},
         movement,
         remote::{self, PeerStates, Roster},
     },
@@ -59,6 +59,7 @@ struct Battle {
     quick_reload: f32,
     poise: f32,
     guard_pair: Option<(u16, u16)>,
+    attack_direction: DeferredAttack<bool>,
     windup: f32,
     aimed_yaw: i32,
     fired: bool,
@@ -823,7 +824,24 @@ impl Battle {
             let completing_guard_pair =
                 self.guard_pair == Some(current) && attack_chord_pressed(actor);
             self.guard_pair = (read::<u32>(actor, 5188) & 0x180 != 0).then_some(current);
-            let buttons = commands_pressed(actor, input, yaw, sprint, completing_guard_pair);
+            let x = input.weapon_command(0) || input.weapon_command(1);
+            let directed_x = self.attack_direction.sample(
+                actor,
+                if x { PadButton::X as u16 } else { 0 },
+                yaw.is_some(),
+            );
+            let buttons = commands_pressed(
+                actor,
+                input,
+                yaw,
+                if movement::ground_idle(current) {
+                    directed_x
+                } else {
+                    yaw.is_some()
+                },
+                sprint,
+                completing_guard_pair,
+            );
             let area = read(actor, 4180);
             let same_area = self.area == area;
             let state = action::custom_id(group, slot);
@@ -937,6 +955,7 @@ fn commands_pressed(
     actor: u32,
     input: &Input,
     yaw: Option<u16>,
+    directed_x: bool,
     sprint: bool,
     completing_guard_pair: bool,
 ) -> u32 {
@@ -962,7 +981,7 @@ fn commands_pressed(
         bits |= 1 << 6;
     } else if x {
         bits |= 1 << 3;
-        if yaw.is_some() {
+        if directed_x {
             bits |= 1 << 4;
         }
     }

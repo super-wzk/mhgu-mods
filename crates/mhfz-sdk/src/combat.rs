@@ -160,6 +160,21 @@ pub unsafe fn knockback_recovery(
     input: &mhgu_sdk::weapon::style::Input,
     states: [u8; 2],
 ) -> Option<u8> {
+    unsafe { knockback_recovery_with_air(actor, current, drawn, input, states, None) }
+}
+
+/// A weapon can also recover during the launch above FZ's floor + 150 boundary.
+/// # Safety
+/// The actor and input must be the local quest hunter's current dispatcher sample.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn knockback_recovery_with_air(
+    actor: u32,
+    current: (u16, u16),
+    drawn: bool,
+    input: &mhgu_sdk::weapon::style::Input,
+    states: [u8; 2],
+    air: Option<u8>,
+) -> Option<u8> {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use mhgu_sdk::weapon::style::movement;
 
@@ -180,14 +195,21 @@ pub unsafe fn knockback_recovery(
         let motion: unsafe extern "C" fn(u32) -> u32 = core::mem::transmute(address as usize);
         match phase {
             1 => {
+                let height = ((actor + 68) as *const f32).read() - ((actor + 4336) as *const f32).read();
+                if pressed && height >= 150. && let Some(id) = air
+                    && matches!(motion(actor), 1013 | 1014 | 1019 | 1020)
+                    && movement::has_evade_stamina(actor, 150.)
+                {
+                    PENDING.store(0, Relaxed);
+                    return Some(id);
+                }
                 // FZ 81213142 accepts recovery below floor + 150. GU 2BB164
                 // updates the floor while descending, then attaches at landing.
                 // Keep a near-ground press until that attachment has completed.
                 if pressed
                     && ((actor + 4116) as *const f32).read() <= 0.
                     && ((actor + 9512) as *const f32).read() <= 0.
-                    && ((actor + 68) as *const f32).read()
-                        < ((actor + 4336) as *const f32).read() + 150.
+                    && height < 150.
                     && matches!(motion(actor), 1013 | 1014 | 1019 | 1020)
                 {
                     PENDING.store(actor, Relaxed);

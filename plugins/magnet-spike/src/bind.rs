@@ -716,15 +716,15 @@ impl Meters {
                     && monster.overlaps(center, program::BIND_CONTACT.1)
                 {
                     if local {
-                        if let Some(target) =
-                            monster.try_ground_hold(Contest::monster_cap(BIND_DURATION))
+                        if let Some(target) = monster
+                            .try_ground_hold_replacing_ailment(Contest::monster_cap(BIND_DURATION))
                         {
                             self.landing = None;
                             self.binding =
                                 Some(Binding::new(target, scene, self.network.next_serial()));
                         }
                     } else if let Some(member) = monster.network_controller()
-                        && monster.can_ground_hold()
+                        && monster.can_ground_hold_replacing_ailment()
                     {
                         self.network.request(monster.spawn(), member, area, center);
                         self.landing = None;

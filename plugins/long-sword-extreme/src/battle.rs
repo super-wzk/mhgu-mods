@@ -29,7 +29,7 @@ use mhgu_sdk::weapon::style::{
         melee::{BLADE_CONTACT_OFFSETS, take_deflection},
     },
     guard,
-    input::attack_chord_with_shoulder,
+    input::{DeferredAttack, PadButton, attack_chord_with_shoulder},
     movement::{self, CLIMBS, stamina},
 };
 
@@ -111,6 +111,7 @@ pub(super) struct Battle {
     sprint_buffer: f32,
     resume_sprint: Resume,
     spirit_hold: Option<f32>,
+    attack_direction: DeferredAttack<(i16, bool)>,
     evade_yaw: Option<u16>,
     charge: f32,
     charge_limit: f32,
@@ -214,6 +215,20 @@ impl Battle {
             // GU w07 1199114 maps X+A but omits 27CA28's shoulder chord.
             let shoulder_chord = attack_chord_with_shoulder(actor);
             let chord = input.weapon_command(1) || shoulder_chord;
+            let resolved = if chord {
+                0
+            } else if input.weapon_command(0) {
+                PadButton::X as u16
+            } else if input.weapon_command(2) {
+                PadButton::A as u16
+            } else {
+                0
+            };
+            let (attack_yaw, directed) = self.attack_direction.sample(
+                actor,
+                resolved,
+                (yaw, input.stick_strength >= STICK_DEADZONE),
+            );
             let shoulder_held = input.command(27);
             if chord {
                 bits |= 1 << CMD_EVADE_SLASH;
@@ -226,18 +241,23 @@ impl Battle {
                 }
             } else if input.weapon_command(0) {
                 bits |= 1 << CMD_X;
-                if input.stick_strength >= STICK_DEADZONE {
+                if directed {
                     bits |= 1 << CMD_STEP_X;
                 }
             } else if input.weapon_command(2) {
                 bits |= 1 << CMD_A;
-                if input.stick_strength >= STICK_DEADZONE {
+                let (attack_yaw, directed) = if movement::ground_idle(action::current(actor)) {
+                    (attack_yaw, directed)
+                } else {
+                    (yaw, input.stick_strength >= STICK_DEADZONE)
+                };
+                if directed {
                     bits |= 1 << 11;
                 }
-                if (-0x6000..-0x2000).contains(&yaw) {
+                if (-0x6000..-0x2000).contains(&attack_yaw) {
                     bits |= 1 << 12;
                 }
-                if (0x2001..=0x6000).contains(&yaw) {
+                if (0x2001..=0x6000).contains(&attack_yaw) {
                     bits |= 1 << 13;
                 }
             }
@@ -330,12 +350,8 @@ impl Battle {
             }
             let discharge_yaw = if (54..=65).contains(&state) {
                 let facing = read::<u16>(actor, 4076);
-                let relative = facing.wrapping_sub(aim(actor));
-                match relative {
-                    0 | 0x8000 => facing,
-                    1..=0x7fff => facing.wrapping_sub(0x1000),
-                    _ => facing.wrapping_add(0x1000),
-                }
+                let direction = movement::attack_turn_yaw(actor).unwrap_or(0) as i16;
+                facing.wrapping_add_signed(-0x1000 * side(direction))
             } else {
                 0
             };
@@ -1230,7 +1246,7 @@ impl Battle {
             } else if bits & (1 << CMD_A) != 0 {
                 47
             } else if bits & (1 << CMD_X) != 0 {
-                if input.stick_strength >= STICK_DEADZONE {
+                if bits & (1 << CMD_STEP_X) != 0 {
                     12
                 } else {
                     0

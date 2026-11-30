@@ -90,3 +90,35 @@ pub fn bind(id: u32, motions: &'static Motions) -> bool {
         && unsafe { service::find::<Service>(NAME, MAGIC) }
             .is_some_and(|api| unsafe { (api.0)(id, motions) })
 }
+
+/// Additional native weapon part, sharing its primary part's archive.
+pub struct Offhand {
+    pub model: &'static CStr,
+    pub motions: &'static Motions,
+    /// Optional second animation layer for both parts, in native clip frames.
+    pub overlay: Option<extern "C" fn(Pose, bool) -> Layer>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Layer {
+    pub clip: Clip,
+    pub frame: f32,
+}
+
+const OFFHAND: &CStr = c"mhgu::WeaponOffhand";
+const OFFHAND_MAGIC: u32 = u32::from_le_bytes(*b"WOFF");
+#[doc(hidden)]
+#[repr(C)]
+pub struct OffhandService(pub extern "C" fn(u16, &'static Offhand) -> bool);
+
+#[doc(hidden)]
+pub unsafe fn publish_offhand(api: &'static OffhandService) -> bool {
+    unsafe { service::publish(OFFHAND, OFFHAND_MAGIC, api) }
+}
+
+pub fn bind_offhand(equipment: crate::weapon::EquipmentId, part: &'static Offhand) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<OffhandService>(OFFHAND, OFFHAND_MAGIC) }
+            .is_some_and(|api| (api.0)(equipment.get(), part))
+}

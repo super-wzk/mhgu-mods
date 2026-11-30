@@ -327,3 +327,46 @@ pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
         (api.0)(actor, hand as u32, callback);
     }
 }
+
+/// GU's active physical hitzones on the attacking hunter or monster simulation owner.
+#[repr(C)]
+pub struct PartContact {
+    pub monster: MonsterSpawn,
+    pub zone: u8,
+    pub part: u8,
+    /// Content-defined identifier captured when the strike was submitted.
+    pub tag: u16,
+    pub zones: [[u8; 3]; 8],
+    pub power: StrikePower,
+    pub affinity: f32,
+    pub joint: u16,
+    pub local: bool,
+    pub owned: bool,
+}
+pub type PartImpact = extern "C" fn(u32, &PartContact);
+const PART: &core::ffi::CStr = c"mhgu::StrikePart";
+const PART_MAGIC: u32 = u32::from_le_bytes(*b"SPRT");
+#[repr(C)]
+#[doc(hidden)]
+pub struct PartService {
+    pub bind: extern "C" fn(u32, PartImpact) -> bool,
+    pub submit: unsafe extern "C" fn(u32, *const Strike, u32, u8, u16) -> u32,
+}
+impl Strike {
+    /// Select a group in a compound HTS and preserve a content tag through settlement.
+    pub fn submit_group(&self, actor: u32, shape: &HitShape, group: u8, tag: u16) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<PartService>(PART, PART_MAGIC) }.is_some_and(|api| unsafe {
+                (api.submit)(actor, self, shape.as_raw(), group, tag) != 0
+            })
+    }
+}
+#[doc(hidden)]
+pub unsafe fn publish_part(api: &'static PartService) -> bool {
+    unsafe { service::publish(PART, PART_MAGIC, api) }
+}
+pub fn bind_part_impact(id: u32, callback: PartImpact) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<PartService>(PART, PART_MAGIC) }
+            .is_some_and(|api| (api.bind)(id, callback))
+}

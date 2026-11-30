@@ -9,6 +9,7 @@
 | [plugins/mhgu-sdk-runtime](../plugins/mhgu-sdk-runtime/README.md) | 构建共享 Forge 插件 `mhgu-sdk.nro`，提供武器风格注册和角色存档服务，管理 GU 共用钩子和持久化。 |
 | [极之型大剑](../plugins/great-sword-extreme/README.md)、[极之型双剑](../plugins/dual-blades-extreme/README.md)、[极之型太刀](../plugins/long-sword-extreme/README.md)、[极之型斩斧F](../plugins/switch-axe-extreme/README.md)、[极之型单手剑](../plugins/sword-shield-extreme/README.md)、[极之型铳枪](../plugins/gunlance-extreme/README.md) | 各武器的动作编号、派生优先级、精准防御规则、槽、专属狩技及表现资源。 |
 | [极之型磁斩锤交易测试](../plugins/magnet-spike/README.md) | 用 MHF-Z 磁斩锤验证独立装备、模型、购买、制造与存档。 |
+| [极之型穿龙棍](../plugins/tonfa/README.md) | 双手分立模型、伸缩棍、地面和空中派生，以及独立装备回放。 |
 | [tools/mhfz2mhgu](../tools/mhfz2mhgu/README.md) | 宿主资源转换 CLI。`mhf-resource` 读 FZ 格式，`mhgu-resource` 读写 GU 格式，`src/hunter.rs` 等负责具体移植映射。 |
 | [tools/package_weapon_styles.py](../tools/package_weapon_styles.py) | 组装 SDK 和六个武器的安装产物，在仓库根目录生成极之型整合包。 |
 
@@ -85,6 +86,10 @@ python3 tools/package_weapon_styles.py
 
 完整极之型合包包含 SDK、边境共用资源和当前六个武器模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_weapon_styles.py --include-magnet-spike` 组装带 `7-magnet-spike/` 的整合包，其中包含磁斩锤 NRO、模型 ARC 和专用图标 TEX（17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
 
+穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`。它独占 `8-tonfa/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
+
+逐招核对穿龙棍时，运行 `python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"`，参数为解码后的 `mhfdat.bin` 文件。该回放在宿主机运行武器使用的 Rust 动作解释器，将片段结束、派生受理与执行、事件和长短棍条件逐项对照 Vita 原函数。成品动作入口和跨循环的实际位移分别看 `verify_port.py` 和 `verify_sockets.py`。
+
 重启游戏后，在原版装备箱按当前武器选风格。风格和装备组合随 GU 角色存档写入 [每个角色的 SDK JSON](../plugins/mhgu-sdk-runtime/README.md#角色存档)。升级后可在装备箱重新选择并保存游戏。查错误时依次确认 **安装包的 NRO 和资源、Forge 初始化和钩子日志、装备箱选择、任务内执行路径**。看到模组被列出或 NRO 被加载，只能确认到了加载阶段。
 
 ## 验证范围
@@ -94,7 +99,7 @@ python3 tools/package_weapon_styles.py
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |
 | 装备箱选择、快捷键与 GU 命令优先级 | [装备箱与保存](../plugins/great-sword-extreme/tests/verify_menu.py)、[聊天、目标切换与地图缩放](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py)、[大剑输入及动作生命周期](../plugins/great-sword-extreme/tests/verify_style.py)。 |
 | 个人和队友状态、装备组合风格名称、自定义武器 | [状态与装备资料回放](../plugins/great-sword-extreme/tests/verify_menu.py)覆盖 GU 状态页面、装备资料收发、队友槽位复用、扩展装备箱原版控制器的打开、翻页、排序和换位重载、GU 原版出售确认、等级售价与钱包、换装、原版装备数据完整性、组合应用、按孔装珠、替换与一键卸下、实例存档重载和缺少武器插件时的回退。[磁斩锤装备回放](../plugins/magnet-spike/tests/verify_magnet_spike.py)核对原版技能点、任务斩味与 HUD、选档冷启动的首次模型请求、延迟加载中切档及公会卡片的延迟模型绑定，还有猎人笔记里的独立武器分类。实机用同版本 SDK 的两台客户端在集会所和任务中互查状态，切回原版后再检查一次。 |
-| 扩展武器购买、制造和强化 | [交易与存档回放](../plugins/great-sword-extreme/tests/verify_trade.py)覆盖原版工房与商店入口、翻页、原版成功音效和立即装备分支、配方、余额、道具袋和道具箱扣除、实例强化、库存满、GU 保存失败和强化等级重载。存档部分在 GU 的 ARM32 文件系统入口注入打开、创建、写入、回读、替换和提交错误，检查旧档和重试。实机用已登记交易的内容插件检查原版工房与商店的列表布局、确认、取消和重进角色。 |
+| 扩展武器购买、制造和强化 | [交易与存档回放](../plugins/great-sword-extreme/tests/verify_trade.py)覆盖原版工房与商店入口、翻页、原版成功音效和立即装备分支、配方、余额、道具袋和道具箱扣除、实例强化、库存满、GU 保存失败和强化等级重载。存档部分在 GU 的 ARM32 文件系统入口注入打开、创建、写入、回读、替换和提交错误，检查旧档和重试。[穿龙棍工房回放](../plugins/tonfa/tests/verify_port.py)从已有的试制穿龙棍逐级强化至 Lv.8，检查七瓶回复药的扣除、钱包、轰龙穿龙棍的独立配方及两把武器的存档重载。实机用已登记交易的内容插件检查原版工房与商店的列表布局、确认、取消和重进角色。 |
 | 冲刺收刀和击飞受身 | [公共动作回放](../plugins/mhgu-sdk-runtime/tests/verify_ground_recovery.py)核对冲刺、刹停和普通收刀选片、GU 的收刀退出，六把武器冲刺和刹停时的三个狩技输入，以及双剑、斩斧和铳枪击飞后提前按 B 的前后受身。[收刀联机回放](../plugins/mhgu-sdk-runtime/tests/verify_sheathe_multiplayer.py)使用 `MHGU_ROMFS` 验证队友跳过冲刺或刹停时的选片。 |
 | 攻击、防御、狩技和武器专属派生 | [大剑精防、蓄力与派生](../plugins/great-sword-extreme/tests/verify_style.py)、[大剑与双剑弹刀、刃打、鬼人回避斩和冲刺派生](../plugins/mhgu-sdk-runtime/tests/verify_deflection.py)、[专属狩技](../plugins/mhgu-sdk-runtime/tests/verify_weapon_arts.py)、[太刀](../plugins/long-sword-extreme/tests/verify_port.py)、[斩斧](../plugins/switch-axe-extreme/tests/verify_port.py)、[单手剑](../plugins/sword-shield-extreme/tests/verify_port.py)及[铳枪](../plugins/gunlance-extreme/tests/verify_port.py)的动作回放。 |
 | 磁斩锤的本地动作、输入隔离、近战与磁力 | [磁斩锤战斗回放](../plugins/magnet-spike/tests/verify_battle.py)检查 Vita 自然回充曲线、R 组合键、跨区标记、私有动作派发、跨片段预输入、形态切换、公共翻滚、回退武器命令与专用 HUD 隔离、部件采样、近战扣血、两种形态弹刀、磁界弹、部位标记、磁力槽和标记亮点，以及磁界接近与脱离的门槛、位移、回避时间和派生。磁缚覆盖起手、着地、落空收招、阈值、耐性、单机延长输入、FZ 原版磁缚槽游标、计时与达标提示、终结窗口、终结判定与倒地、怪物出生校验及原版麻痹优先级。联机回放检查本地使用原版武器时合并两名队友的贡献，并排除非控制端和过期命中编号。由怪物控制端着地触发磁缚后，再经原版动作包核对接收端的计时、释放、原版麻痹和对旧控制端或出生序号的计时过滤。怪物资料及特效回放另检查同区原版武器观察者、积蓄和耐性乱序过滤及控制权交接，并经 GU 原生数据包回放队友着地申请、确认与受制动作乱序、申请途中交接、超时和中断。终结回放核对起播向后采样、164 帧控制端判定、中途交接、单次扣血及倒地动作同步，并覆盖异区回避确认序号。磁缚特效回放核对队友起手、动作混合、挂点、终结冲击帧与重复采样，也检查受缚粒子的周期、同时存在的粒子和解除清理。出招端回放同时检查确认闪光、音效、脉冲对怪物关节的实时朝向及观察者隔离。镜头回放使用原版 `255CC` 检查转向的动作门槛、手动横向输入、剧情镜头和控制权交接，经 `26E64` 核对半径和视野的进出时序、终结帧、暂停及 GU 接管地形遮挡。强化磁冲击还检查四段场景判定、音效、粒子、暂停和队友伤害归属。 |
@@ -102,6 +107,10 @@ python3 tools/package_weapon_styles.py
 | 动作、音效、特效与材质 | 对照输出槽位、事件帧、挂点或材质字段。参考[资源检查](../plugins/great-sword-extreme/tests/verify_assets.py)、[原生粒子](../plugins/great-sword-extreme/tests/verify_native_fx.py)、[磁斩锤粒子绘制](../plugins/magnet-spike/tests/verify_fx.py)和[材质绘制](../plugins/great-sword-extreme/tests/verify_native_material.py)。 |
 | 注册顺序、手册、预加载和角色交接 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py)覆盖六种武器、注册器最后启动、两个手册入口、任务预读和成品粒子路径。[斩斧集会所回放](../plugins/switch-axe-extreme/tests/verify_lobby.py)核对任务角色与集会所角色交接。 |
 | 联机动作与伤害归属 | [大剑与双剑](../plugins/mhgu-sdk-runtime/tests/verify_gs_db_multiplayer.py)、[太刀](../plugins/long-sword-extreme/tests/verify_multiplayer.py)、[片手与铳枪](../plugins/mhgu-sdk-runtime/tests/verify_sns_gl_multiplayer.py)、[斩斧](../plugins/switch-axe-extreme/tests/verify_port.py)和[磁斩锤](../plugins/magnet-spike/tests/verify_battle.py)覆盖 GU 原生动作包和队员命中。实机另查双方的动作、特效和结算。 |
+
+[穿龙棍成品回放](../plugins/tonfa/tests/verify_port.py)覆盖收刀奔跑拔刀、蓄力中补按 R、炮击后四向跳步、空中穿击触地分界，以及同一怪物部位从首次积蓄到引爆后的粒子。
+
+[穿龙棍挂点回放](../plugins/tonfa/tests/verify_sockets.py)还在 30 和 60 Hz 对照边境与 GU 的持刀冲刺、长短棍空中踢击循环时钟。成品战斗回放检查 GU 原生翻滚抢输入、最后一帧的组合键、普通防御的角度和耐力、卡肉与龙气音效。
 
 从仓库根目录使用可导入 `unicorn` 的 Python 运行离线脚本。准备相应的本地 ELF，并保留打包生成的 `target/assets` 和 `dist`。涉及 GU 原版武器 ARC 的脚本还需要导出 `MHGU_ROMFS`。共用武器验收需要已构建的注册器和所有武器风格的 `dist`。
 

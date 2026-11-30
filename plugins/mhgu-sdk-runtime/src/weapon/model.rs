@@ -60,7 +60,9 @@ unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
         let Some(weapon) = records::copied(source) else {
             return original!(kind, actor, source);
         };
-        let result = title::during_apply(actor, weapon.title_model(), || original!(kind, actor, source));
+        let result = title::during_apply(actor, weapon.title_equipment(), || {
+            original!(kind, actor, source)
+        });
         // An unavailable retail row is replaced from a temporary record by
         // 26E964. Keep the save slot's weapon identity through that rebuild.
         records::store(source + 24, Some(weapon));
@@ -77,12 +79,18 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
         if actor == 0
             || manager == 0
             || read(actor + 5060) != manager + 13884
-            || read(actor + 9120) != part
             || !mhgu_sdk::service::on_game_thread()
         {
             return original!(part);
         }
-        let Some(model) = equipment(manager, actor).and_then(|w| w.model) else {
+        let index = if read(actor + 9120) == part {
+            0
+        } else if read(actor + 9124) == part {
+            1
+        } else {
+            return original!(part);
+        };
+        let Some(model) = equipment(manager, actor).and_then(|w| w.part_model(index)) else {
             return original!(part);
         };
         // 289670 binds once. The archive and its rModel can finish loading
@@ -91,7 +99,7 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
             && read(part + 240) != ready
         {
             let args = [
-                0,
+                index as u32,
                 read(part + 5104),
                 read(part + 5108),
                 read(part + 5112),
@@ -108,6 +116,29 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
     }
 }
 
+// 288248 only constructs slot 8 for retail categories with a second
+// socket. Use that constructor for a registered second model as well. GU
+// owns the resulting part in its ordinary nine-slot hunter array.
+unsafe fn offhand(actor: u32) -> u32 {
+    unsafe {
+        let existing = read(actor + 9124);
+        if existing != 0 { return existing; }
+        let part = gu!(0x30765c, 5152, 16);
+        if part == 0 { return 0; }
+        gu!(0x307698, part);
+        set(actor, 9124, part);
+        let attach: unsafe extern "C" fn(u32, u32, i32) =
+            core::mem::transmute(read(read(part) + 72));
+        attach(part, actor, -1);
+        set(part, 4177, *((actor + 4177) as *const u8));
+        set(part, 4980, 8u32);
+        // GU normally registers all existing parts immediately after 288248.
+        // A late-created slot must join the same sUnit update and draw group.
+        gu!(0x27acd8, actor);
+        part
+    }
+}
+
 #[forge::hook(offset = 0x307f18)]
 unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
     unsafe {
@@ -119,37 +150,82 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
         let Some(definition) = equipment(manager, actor) else {
             return original!(part, args);
         };
-        let Some(model) = definition.model.and_then(mesh) else {
+        let Some(primary) = definition.model else {
             return original!(part, args);
         };
         // 289670 builds ten words for this call. 939DA4 (virtual +88)
-        // retains the mesh and rebinds the skeleton. The single model owns
-        // all its moving parts. Its tracks are chosen during the part update.
+        // retains the mesh and rebinds the skeleton. Each registered part
+        // selects its tracks during its own update.
         let mut binding = *args;
-        binding[4] = if binding[0] == 0 { model } else { 0 };
+        binding[4] = if let Some(model) = definition.part_model(binding[0] as usize) {
+            let Some(ready) = mesh(model) else {
+                return original!(part, args);
+            };
+            ready
+        } else {
+            if mesh(primary).is_none() {
+                return original!(part, args);
+            }
+            0
+        };
         binding[5..].fill(0);
         let result = original!(part, &binding);
-        if binding[0] == 0 && part_motion::registered(definition).is_some() {
+        if part_motion::registered(definition, binding[0] as usize).is_some() {
             // The registered track runs after 3078B8. Skip the fallback
             // weapon's track and visual effects in the rest of 3077F0.
-            set(part, 5080, 0u16);
+            enable_part_motion(part, definition);
+        }
+        if binding[0] == 0
+            && let Some(model) = definition.part_model(1)
+            && let Some(ready) = mesh(model)
+        {
+            let other = offhand(actor);
+            if other != 0 && read(other + 240) != ready {
+                binding[0] = 1;
+                binding[4] = ready;
+                original!(other, &binding);
+                enable_part_motion(other, definition);
+                gu!(0x306e98, other, 7);
+            }
         }
         result
     }
 }
 
+unsafe fn enable_part_motion(part: u32, definition: inventory::RegisteredEquipment) {
+    unsafe {
+        // 307F18 sizes the native layer buffers for the retail model kind.
+        // Retail kind 25 has zero layers even when this part owns a registered mesh.
+        let layers = if definition.offhand.is_some_and(|hand| hand.overlay.is_some()) { 2 } else { 1 };
+        if read(part + 1188) < layers {
+            gu!(0x957480, part, layers);
+        }
+        set(part, 5080, 0u16);
+    }
+}
+
 #[forge::hook(offset = 0x53aad8)]
 unsafe fn hit_joint(actor: u32, joint: i32) -> u32 {
-    if !(0x4000..0x40ff).contains(&joint) {
+    if !matches!(joint, 0x4000..=0x40fe | 0x4100..=0x41fe) {
         return original!(actor, joint);
     }
     unsafe {
         // HTS primary weapon joints are in a separate namespace from the
         // hunter skeleton. Only the geometry lookup changes owners.
-        if actor == 0 || !hunter::is_quest(actor) {
+        if actor == 0 {
             return 0;
         }
-        let part = read(actor + 9120);
+        let secondary = joint >= 0x4100;
+        if !hunter::is_quest(actor) {
+            return if secondary { original!(actor, joint) } else { 0 };
+        }
+        if secondary {
+            let manager = read(forge::mem::text_addr() + 0x1885b58);
+            if manager == 0 || equipment(manager, actor).and_then(|e| e.offhand).is_none() {
+                return original!(actor, joint);
+            }
+        }
+        let part = read(actor + 9120 + 4 * u32::from(secondary));
         if part == 0 || read(part + 48) != actor || read(part + 240) == 0 {
             return 0;
         }

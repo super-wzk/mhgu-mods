@@ -212,6 +212,7 @@ struct Battle {
     buffered_slash: u32,
     branch_aim: Option<(u16, u16)>,
     x_press_aim: Option<u16>,
+    ground_x_direction: pad::DeferredAttack<bool>,
     roll_followup: Option<u8>,
     landing_followup: Option<landing::Pending>,
     packed: u16,
@@ -244,6 +245,7 @@ impl Battle {
             buffered_slash: 0,
             branch_aim: None,
             x_press_aim: None,
+            ground_x_direction: pad::DeferredAttack::default(),
             roll_followup: None,
             landing_followup: None,
             packed: 0,
@@ -1086,6 +1088,11 @@ impl Battle {
             let x = !chord && input.weapon_command(WEAPON_X);
             let a = !chord && input.weapon_command(WEAPON_A);
             let move_stick = direction.is_some();
+            let directed_x = self.ground_x_direction.sample(
+                actor,
+                if x { pad::PadButton::X as u16 } else { 0 },
+                move_stick,
+            );
             let stance = input.command(STANCE);
             let charge = !chord && input.command(CHARGE);
             let dash = self.flick.update(input, dt);
@@ -1298,7 +1305,7 @@ impl Battle {
                 // FZ 81212AA8 starts discharge from light-sword idle in any direction.
                 if sword { 70 } else { 2 }
             } else if x {
-                landing::ground_x(sword, move_stick)
+                landing::ground_x(sword, directed_x)
             } else if a {
                 if sword { 78 } else { 1 }
             } else {

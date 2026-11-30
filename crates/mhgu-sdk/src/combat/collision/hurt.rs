@@ -18,6 +18,25 @@ const SET_ID: Field<u16> = Field::at(438);
 const REVISION: Field<u8> = Field::at(23744);
 const OWNED: Field<u8> = Field::at(29728);
 
+core::arch::global_asm!(
+    ".syntax unified",
+    ".arm",
+    ".fpu vfpv3",
+    ".text",
+    ".align 2",
+    ".global mhgu_monster_part_scale",
+    ".hidden mhgu_monster_part_scale",
+    ".type mhgu_monster_part_scale,%function",
+    "mhgu_monster_part_scale:",
+    "push {{r4,lr}}",
+    "blx r2",
+    "vmov r0,s0",
+    "pop {{r4,pc}}",
+);
+unsafe extern "C" {
+    fn mhgu_monster_part_scale(actor: u32, part: u32, method: usize) -> u32;
+}
+
 /// Identity of a GU monster spawn during a hunt, independent of hit part.
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(C)]
@@ -88,6 +107,90 @@ impl Monster<'_> {
         self.actor.get(OWNED) != 0
     }
 
+    /// Maximum HP in the active GU quest status record.
+    pub fn max_health(&self) -> u32 {
+        self.status.get::<i32>(Field::at(884)).max(0) as u32
+    }
+
+    /// Ask GU to place this monster's ordinary shiny in the current area.
+    /// AC0EC uses the quest's rHagi row, monster quota, floor and native pickup pool.
+    pub fn drop_material(&self, position: [f32; 3]) -> bool {
+        let drop: unsafe extern "C" fn(u32, &[f32; 3], u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xac0ec)) };
+        unsafe { drop(self.actor.addr(), &position, 100, 0) != 0 }
+    }
+
+    /// Initial stagger threshold for this part at the current quest scaling,
+    /// using the same DTT row and monster multipliers as GU 99DB8.
+    pub fn stagger_limit(&self, part: u8) -> u16 {
+        if part >= 8 {
+            return 0;
+        }
+        unsafe {
+            let tune = self.actor.get::<u32>(Field::at(30188));
+            let rows = *((tune + 104) as *const *const u16);
+            let base = *rows.add(5 * usize::from(part));
+            if base == 0 {
+                return 0;
+            }
+            let actor = self.actor.addr();
+            let quest: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(entry(0xbaaac));
+            let quest_scale = *((quest(actor, 2) + 12) as *const f32);
+            let table = *(actor as *const *const usize);
+            let scale = |offset: usize| {
+                f32::from_bits(mhgu_monster_part_scale(
+                    actor,
+                    u32::from(part),
+                    *table.add(offset / 4),
+                ))
+            };
+            let limit = quest_scale * scale(844) * f32::from(base);
+            if self.actor.get::<u8>(Field::at(46880)) != 0 {
+                (limit * scale(380)) as u16
+            } else {
+                (limit as u16).max(1)
+            }
+        }
+    }
+
+    /// Add native cutting buildup to the part's break counter (GU 176AD0).
+    pub fn queue_cut_buildup(&self, part: u8, amount: u16) {
+        if part < 8 && amount != 0 && self.locally_owned() {
+            unsafe {
+                let actor = self.actor.addr();
+                let table = *(actor as *const *const usize);
+                let add: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) =
+                    core::mem::transmute(*table.add(1036 / 4));
+                add(
+                    actor,
+                    u32::from(part),
+                    1,
+                    u32::from(amount.min(i16::MAX as u16)),
+                    0,
+                    0,
+                );
+            }
+        }
+    }
+
+    /// Queue ordinary damage on an active GU stagger part. GU 97DDC settles
+    /// accumulated damage and evaluates its native break and recoil reactions.
+    pub fn queue_part_damage(&self, part: u8, amount: u16) {
+        if amount == 0 || part >= 8 || !self.locally_owned() {
+            return;
+        }
+        unsafe {
+            let queue: unsafe extern "C" fn(u32, u32, u32, u32) -> i32 =
+                core::mem::transmute(entry(0x9d6f8));
+            queue(
+                self.actor.addr(),
+                u32::from(part),
+                u32::from(amount.min(i16::MAX as u16)),
+                0,
+            );
+        }
+    }
+
     /// GU room member currently controlling a replicated monster.
     pub fn network_controller(&self) -> Option<u8> {
         (self.status.get::<u8>(Field::at(424)) & 8 != 0 && self.spawn.set_id != u16::MAX)
@@ -99,11 +202,17 @@ impl Monster<'_> {
         self.slot
     }
 
+    /// Stagger part and joint of each enabled GU body volume, in native row order.
+    pub fn hurt_part_joints(&self) -> impl Iterator<Item = (u8, u16)> + '_ {
+        active_rows(self.actor).filter_map(|(_, row, _)| {
+            let joint = row.get::<u16>(Field::at(0));
+            (joint < 1000).then(|| (row.get(Field::at(8)), joint))
+        })
+    }
+
     /// Joints used by current, enabled body hurt volumes in native row order.
     pub fn hurt_joints(&self) -> impl Iterator<Item = u16> + '_ {
-        active_rows(self.actor)
-            .map(|(_, row, _)| row.get::<u16>(Field::at(0)))
-            .filter(|&joint| joint < 1000)
+        self.hurt_part_joints().map(|(_, joint)| joint)
     }
 
     /// Test a sphere against enabled body volumes without submitting damage.
@@ -324,6 +433,12 @@ impl<'a> HurtScene<'a> {
             4 => Some(QuestRank::G),
             _ => None,
         }
+    }
+
+    /// Resolve an occupant from a previously observed local roster slot.
+    pub fn monster_at(&self, slot: u8) -> Option<Monster<'_>> {
+        if slot >= ROSTER_SLOTS { return None; }
+        monster_in_area(unsafe { singleton(ROSTER) }?, slot, self.area())
     }
 
     /// Same-area living monsters in GU's roster order.
@@ -746,4 +861,48 @@ fn intersect(
         unsafe { core::mem::transmute(entry(offset)) };
     let mut point = [0.; 4];
     (unsafe { test(sweep, native, point.as_mut_ptr()) } != 0).then(|| xyz(point))
+}
+
+/// A temporary, target-specific KO contribution for hunter hits whose GU
+/// stun buildup is zero. Applied only by the monster simulation owner.
+#[doc(hidden)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HitStun {
+    pub target: u32,
+    pub spawn: MonsterSpawn,
+    pub style: u32,
+    pub amount: u8,
+    pub frames: f32,
+}
+
+const HIT_STUN: &core::ffi::CStr = c"mhgu::MonsterHitStun";
+const HIT_STUN_MAGIC: u32 = u32::from_le_bytes(*b"MHS1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct HitStunService(pub extern "C" fn(&HitStun));
+
+/// # Safety
+/// Called by the registry at initialization.
+#[doc(hidden)]
+pub unsafe fn publish_hit_stun(service: &'static HitStunService) -> bool {
+    unsafe { crate::service::publish(HIT_STUN, HIT_STUN_MAGIC, service) }
+}
+
+impl Monster<'_> {
+    /// Apply or refresh the style's temporary stun effect on this live target.
+    pub fn grant_hit_stun(&self, style: u32, amount: u8, frames: f32) {
+        if let Some(service) =
+            unsafe { crate::service::find::<HitStunService>(HIT_STUN, HIT_STUN_MAGIC) }
+        {
+            (service.0)(&HitStun {
+                target: self.actor.addr(),
+                spawn: self.spawn,
+                style,
+                amount,
+                frames,
+            });
+        }
+    }
 }

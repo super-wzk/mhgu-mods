@@ -2204,6 +2204,24 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     g.put(status + 24076, 0)
     controls()
 
+    for revision, slot, ailment in ((10, 29, 1), (11, 31, 4), (12, 32, 16)):
+        spawn(1, 128, revision, 1)
+        hit = fresh_strike()
+        contacts(42)
+        point(100.)
+        controls(10, slot, ailment | 2)
+        g.cpu.mem_write(status + 24076, struct.pack("<f", 200.))
+        g.cpu.mem_write(status + 23726, struct.pack("<H", 133))
+        landing()
+        collide(2.)
+        assert (g.half(monster + 29664), timer(), g.half(status + 24072)) == (0x1F0A, 960., 2), ailment
+        assert g.half(status + 23726) == 133
+        set_action(1, 0)
+        collide(2.)
+        assert timer() == 0. and g.half(status + 24072) == 2
+        controls()
+    g.run(g.hooks[INIT_HUNTER], actor)
+
     def network_landing():
         nonlocal hit
         hit = fresh_strike()
@@ -2313,7 +2331,8 @@ def verify_ground_hold_replication(g, monster, status, landing, effects):
         assert g.run(0x1F4554, process, packet, 1, sample[9]) == 1
 
     g.cpu.mem_write(monster + 29728, b"\0")
-    g.put(status + 24076, 0)
+    g.cpu.mem_write(status + 24072, b"\x04\0")  # A replica was already paralyzed.
+    g.cpu.mem_write(status + 24076, struct.pack("<f", 200.))
     g.cpu.mem_write(status + 23913, b"\x02")
     receive(sent[0])
     assert g.half(monster + 29664) == 0x1F0A and g.get(status + 24076) == duration

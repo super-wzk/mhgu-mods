@@ -12,7 +12,7 @@ use std::path::Path;
 
 // Source FSKL id -> GU logical bone ID, not the index in an armor part MOD.
 // The first two FSKL nodes are the unanimated container and the motion carrier.
-const BONES: [u8; 19] = [
+pub(crate) const BONES: [u8; 19] = [
     0, 14, 15, 16, 17, 18, 19, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 3, 4,
 ];
 
@@ -90,6 +90,7 @@ pub enum Weapon {
     DualBlades = 6,
     LongSword = 7,
     Gunlance = 9,
+    Tonfa = 11,
     SwitchAxe = 12,
     MagnetSpike = 13,
 }
@@ -131,6 +132,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         Weapon::DualBlades => ("w06", "frontier_db", [100, 15, 60]),
         Weapon::LongSword => ("w07", "frontier_ls", [100, 15, 60]),
         Weapon::Gunlance => ("w09", "frontier_gl", [100, 15, 85]),
+        Weapon::Tonfa => ("w11goku", "frontier_tf", [70, 25, 100]),
         Weapon::SwitchAxe => ("w12", "frontier_sa", [70, 25, 100]),
         Weapon::MagnetSpike => ("w13", "frontier_ms", [85, 25, 100]),
     };
@@ -205,7 +207,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                     .with_context(|| format!("{source} upper {}:{slot}", group + 1))?;
                 // FZ node 10 is the parent of both wrists. Its bind translation
                 // differs from GU joint 2 when w13 leaves this channel implicit.
-                if weapon == Weapon::MagnetSpike
+                if matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike)
                     && !a.iter().chain(&b).any(|t| t.bone == 10 && t.usage == Usage::Translation)
                 {
                     b.push(Track {
@@ -237,13 +239,16 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
             // 8173208A presents the inclusive last pose for one FZ tick.
             // GU 951A80 wraps on reaching the end; its boundary is exclusive.
             let hold_last = (weapon == Weapon::GreatSword && group == 4 && slot == 65)
-                || (weapon == Weapon::MagnetSpike && loop_frame.is_some());
+                || (matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike) && loop_frame.is_some());
             let frames = frames + 2 * u32::from(hold_last);
             let male = merge(&rigs[0], male, frames as usize)?;
             let female = merge(&rigs[1], female, frames as usize)?;
             let variant = (!same_tracks(&male, &female)).then_some((FEMALE_SLOT, female));
             for (model_offset, mut tracks) in std::iter::once((0, male)).chain(variant) {
                 let gu_slot = model_offset + slot;
+                if weapon == Weapon::Tonfa && let Some(restart) = loop_frame {
+                    super::tonfa::finish_loop(&mut tracks, restart, frames)?;
+                }
                 if weapon == Weapon::LongSword && group == 4 && slot == 51 {
                     // FZ 811F9916 scales the horizontal root delta on 30 Hz ticks
                     // ending in [28,46). Apply it to both GU samples of each tick.
@@ -302,7 +307,8 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                         Weapon::GreatSword => equipment(&mut w, gu_slot, motion)?,
                         Weapon::SwitchAxe => switch_axe_equipment(&mut w, gu_slot, motion)?,
                         Weapon::LongSword => long_sword_equipment(&mut w, gu_slot, motion)?,
-                        Weapon::MagnetSpike if group == 0 && slot == 18 => {
+                        kind if (kind, group, slot) == (Weapon::MagnetSpike, 0, 18)
+                            || (kind, group, slot) == (Weapon::Tonfa, 2, 10) => {
                             // GU w07 slot 255. Keep all native equipment events and
                             // the same playhead for the normal and shortened strokes.
                             ensure!(
@@ -315,7 +321,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                                 &[(1, 20), (14, 304), (1, 38)],
                             )?;
                         }
-                        Weapon::MagnetSpike => {}
+                        Weapon::Tonfa | Weapon::MagnetSpike => {}
                     }
                 }
             }
@@ -570,6 +576,7 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
         Weapon::DualBlades => (89, b"FDBA"),
         Weapon::LongSword => (85, b"FLSA"),
         Weapon::Gunlance => (82, b"FGLA"),
+        Weapon::Tonfa => (153, b"FTFA"),
         Weapon::SwitchAxe => (178, b"FSAA"),
         Weapon::MagnetSpike => (165, b"FMSA"),
     };
@@ -587,6 +594,7 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     // The first SDT bank is the hunter melee bank (selector 0). FZ copies one
     // 40-byte row when spawning a contact; callbacks can compute the ID at run time.
     let (bank, family) = match kind {
+        Weapon::Tonfa => (5, 100),
         Weapon::SwitchAxe => (6, 106),
         // w13 event 3 (81225C60) creates a family 120 contact in 81164B64.
         Weapon::MagnetSpike => (9, 120),
@@ -641,6 +649,26 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
                 }
             }
         }
+    }
+    if kind == Weapon::Tonfa {
+        // 81ECB76C reads the w11 fields in the shared hunter parameter block.
+        let params = word(data, 0x660)?;
+        // PC table 0x964 holds the Extreme gain pairs used by Vita 81EC9936,
+        // followed here by the six attack tiers for the ordinary GU loadout.
+        // 81ED0530 and 81ED0424. PC directories precede their Vita
+        // counterparts by one word. Preserve the per-target finisher table
+        // and the motion/element/status values for successive punches.
+        for (directory, count, stride) in [(0x958, 51, 2), (0x95c, 25, 3)] {
+            let start = word(data, directory)?;
+            out.extend(data.get(start..start + count * stride).context("short w11 punch table")?);
+        }
+        let gains = word(data,0x964)?;
+        out.extend(data.get(gains..gains+6*4).context("short w11 EX gains")?);
+        let levels = word(data,0x974)?;
+        out.extend(data.get(levels..levels+6*4).context("short w11 attack tiers")?);
+        out.extend(b"TFPR");
+        out.extend(data.get(params + 1400..params + 1552).context("short w11 parameters")?);
+        return Ok(out);
     }
     if kind == Weapon::MagnetSpike {
         // w13 event 4 (81225C8A) and the finisher (81226438) use family 121.

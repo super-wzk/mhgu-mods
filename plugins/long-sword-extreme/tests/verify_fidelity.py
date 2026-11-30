@@ -80,13 +80,37 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         stub(addr, lambda *_: 0)
     shoulder_layout = g.get(0x1897F78) + 17518
     old_layout = bytes(g.cpu.mem_read(shoulder_layout, 1))
-    def mapped(frame, held, previous):
+    def mapped(frame, held, previous, *, strength=0):
         g.cpu.mem_write(actor + 5108, struct.pack("<3H", held, previous & ~held, held & ~previous))
         g.cpu.mem_write(actor + 5140, bytes(32))
         g.run(0x27CA28, actor)
         g.run(0x1199114, actor)
         common = int.from_bytes(g.cpu.mem_read(actor + 5140, 16), "little")
-        return tick(frame, weapon=g.get(actor + 5156), held=held, common=common, strength=0)
+        return tick(frame, weapon=g.get(actor + 5156), held=held, common=common, strength=strength)
+
+    # GU confirms X and A after the original direction has returned to neutral.
+    for key, neutral, directed in ((0x20, 0, 12), (0x100, 47, 4)):
+        for strength, expected in ((64, directed), (0, neutral)):
+            begin(0)
+            set_action(1, 0)
+            g.cpu.mem_write(actor + 5188, bytes(8))
+            assert mapped(0, key, 0, strength=strength) < 0
+            assert mapped(2, key, key) < 0
+            assert mapped(4, key, key) == expected
+    begin(32)
+    assert mapped(42, 0x20, 0, strength=64) == 32
+    assert mapped(44, 0x20, 0x20) == 32
+    assert mapped(46, 0x20, 0x20) == 32
+    assert mapped(62, 0, 0x20) == 12
+
+    # A direction saved for the previous action must not steer the new one.
+    begin(0)
+    set_action(1, 0)
+    g.cpu.mem_write(actor + 5188, bytes(8))
+    assert mapped(0, 0x20, 0, strength=64) < 0
+    set_action(1, 46)
+    assert mapped(2, 0x20, 0x20) < 0
+    assert mapped(4, 0x20, 0x20) == 0
 
     for layout, shoulder in ((0, 0x40), (1, 0x800)):
         g.cpu.mem_write(shoulder_layout, bytes([layout]))
@@ -179,6 +203,24 @@ def replay(g, actor, descriptor, set_action, allow_transition):
             assert tick(frame, common=common) == source
         actual = tick(execute, common=1 << 27)
         assert actual == expected, (source, actual, expected)
+    # Buffer the discharge facing +Z, then turn the hunter before it executes.
+    # The same stick bends the attack to opposite sides under GU's two types.
+    for direction_type, yaw, strength, expected in (
+        (0, 0x4000, 120, 0x9000), (1, 0x4000, 120, 0x7000),
+        (1, 0, 120, 0x8000), (1, 0x8000, 120, 0x8000), (1, 0x4000, 0, 0x8000),
+    ):
+        begin(0)
+        g.put(actor + 9536, direction_type)
+        for frame in range(24, 80, 2):
+            common = (1 << 27) | (1 << 70 if frame == 24 else 0)
+            assert tick(frame, common=common, strength=0) == 0
+        g.put(actor + 4076, 0x8000)
+        g.put(actor + 5280, 0x8000)
+        assert tick(80, yaw, common=1 << 27, strength=strength) == 56
+        put_float(actor + 1284, 240.)
+        assert tick(41, strength=0) == 56 and motions[-1][0] == 1437, motions[-4:]
+        assert g.get(actor + 4076) == g.get(actor + 5280) == expected, (direction_type, yaw, strength)
+    g.put(actor + 9536, 0)
     begin(80)
     assert tick(10, weapon=1) == 80
     allow_transition(False)

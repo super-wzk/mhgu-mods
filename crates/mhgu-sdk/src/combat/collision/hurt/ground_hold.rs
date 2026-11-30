@@ -14,6 +14,8 @@ const PENDING: Field<u8> = Field::at(24073);
 const TIMER: Field<f32> = Field::at(24076);
 const PARALYSIS: u8 = 4;
 const HARD_CONTROL: u8 = 0x1d;
+// A28BC, A2C04 and A2F0C use the same timer for stun, paralysis and sleep.
+const TIMED_AILMENTS: u8 = 0x15;
 
 #[doc(hidden)]
 #[repr(transparent)]
@@ -150,17 +152,34 @@ impl Monster<'_> {
 
     /// Check the current ground reaction and native status restrictions.
     pub fn can_ground_hold(&self) -> bool {
+        self.ground_hold_available(false)
+    }
+
+    /// Check whether a ground restraint can replace stun, paralysis or sleep.
+    pub fn can_ground_hold_replacing_ailment(&self) -> bool {
+        self.ground_hold_available(true)
+    }
+
+    fn ground_hold_available(&self, replace: bool) -> bool {
         let action = (self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT));
+        let active = self.status.get(AILMENTS);
+        let timer = self.status.get(TIMER);
+        let replacing = replace && action.0 == 10 && active & TIMED_AILMENTS != 0 && timer > 0.;
+        let blocked = if replacing {
+            HARD_CONTROL & !TIMED_AILMENTS
+        } else {
+            HARD_CONTROL
+        };
         // GU 9B5AC sends an ordinary ground flinch to 10/0. It still
         // uses the ground paralysis route and can transition into a hold.
-        if !(action.0 < 9 || action == (10, 0))
+        if !(action.0 < 9 || action == (10, 0) || replacing)
             || self.status.get::<u8>(Field::at(442)) != 0
             || self.status.get::<u8>(Field::at(1317)) != 0
             || [930, 931, 932]
                 .into_iter()
                 .any(|at| self.status.get::<u8>(Field::at(at)) != 0)
-            || (self.status.get(AILMENTS) | self.status.get(PENDING)) & HARD_CONTROL != 0
-            || self.status.get(TIMER) != 0.
+            || (active | self.status.get(PENDING)) & blocked != 0
+            || !replacing && timer != 0.
         {
             return false;
         }
@@ -185,7 +204,21 @@ impl Monster<'_> {
     /// Its native paralysis buildup and ailment flags are unaffected.
     #[must_use]
     pub fn try_ground_hold(&self, frames: f32) -> Option<GroundHold> {
-        if !frames.is_finite() || frames <= 0. || !self.locally_owned() || !self.can_ground_hold() {
+        self.start_ground_hold(frames, false)
+    }
+
+    /// Start the restraint, replacing an active timed ground ailment if needed.
+    #[must_use]
+    pub fn try_ground_hold_replacing_ailment(&self, frames: f32) -> Option<GroundHold> {
+        self.start_ground_hold(frames, true)
+    }
+
+    fn start_ground_hold(&self, frames: f32, replace: bool) -> Option<GroundHold> {
+        if !frames.is_finite()
+            || frames <= 0.
+            || !self.locally_owned()
+            || !self.ground_hold_available(replace)
+        {
             return None;
         }
         unsafe {
@@ -257,7 +290,10 @@ pub unsafe fn prepare_ground_topple(actor: u32) {
 pub unsafe fn initialize_ground_hold(actor: u32, frames: f32) -> Option<u32> {
     let actor = unsafe { Object::at(actor) }?;
     let status = unsafe { Object::at(actor.get(Field::at(5160))) }?;
-    ground_hold_action(actor, status).then(|| {
+    (actor.get(ACTION_GROUP) == 10 && actor.get(ACTION_SLOT) == 31).then(|| {
+        // Native 10/31 and the synthetic hold share this timer. Replace only
+        // the active control, leaving buildup, pending ailments and poison intact.
+        status.set(AILMENTS, status.get(AILMENTS) & !TIMED_AILMENTS);
         status.set(TIMER, frames);
         status.addr()
     })

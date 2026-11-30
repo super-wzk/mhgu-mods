@@ -1,6 +1,47 @@
 //! GU's live hunter manager and equipped weapon query.
 use crate::memory::entry;
 
+core::arch::global_asm!(
+    ".syntax unified",
+    ".arm",
+    ".fpu vfpv3",
+    ".text",
+    ".align 2",
+    ".global mhgu_timed_attack_bonus",
+    ".hidden mhgu_timed_attack_bonus",
+    ".type mhgu_timed_attack_bonus,%function",
+    "mhgu_timed_attack_bonus:",
+    "vmov s0,r2",
+    "mov r2,#0",
+    "bx r3",
+);
+unsafe extern "C" {
+    fn mhgu_timed_attack_bonus(actor: u32, amount: i32, frames: u32, setter: usize);
+}
+
+/// Apply a timed additive attack bonus in GU's Might Seed slot if it improves
+/// the current bonus. GU handles expiry, stat recalculation and the HUD.
+///
+/// # Safety
+/// The actor must be the live local quest hunter on the game thread.
+pub unsafe fn apply_attack_bonus(actor: u32, amount: i8, frames: f32) {
+    unsafe {
+        if ((actor + 10242) as *const i8).read() < amount {
+            mhgu_timed_attack_bonus(actor, i32::from(amount), frames.to_bits(), entry(0x301e90));
+        }
+    }
+}
+
+/// Restore sharpness up to the equipped weapon's current maximum.
+///
+/// # Safety
+/// The actor must be the live local quest hunter on the game thread.
+pub unsafe fn restore_sharpness(actor: u32, amount: u16) {
+    let restore: unsafe extern "C" fn(u32, i32, u32) =
+        unsafe { core::mem::transmute(entry(0x2ad288)) };
+    unsafe { restore(actor, i32::from(amount), 0) };
+}
+
 pub(super) unsafe fn manager() -> Option<u32> {
     let manager = unsafe { (entry(0x1885b58) as *const u32).read() };
     (manager != 0).then_some(manager)

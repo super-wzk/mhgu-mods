@@ -145,6 +145,7 @@ def attack_followups():
     def start(state):
         nonlocal previous
         previous = 0
+        g.put(a + 5280, 0)
         g.put(a + 5188, 0)
         g.put(a + 5192, 0)
         g.put(a + 5088, float_bits(900))
@@ -199,6 +200,22 @@ def attack_followups():
         assert tap_x(12) == [57] * 3
         assert tick(24) == 11 and g.half(a + 4076) == facing, yaw
         stick = False
+
+    # The X edge has a direction, but the native single attack arrives after
+    # the stick returns to neutral. The two GU settings choose opposite sides.
+    for setting, facing in ((0, 0xE000), (1, 0x2000)):
+        g.put(a + 4076, 0)
+        g.put(a + 9536, setting)
+        start(0)
+        assert tick(24, 0x80) == 57
+        assert tick(8) == 57
+        aim, stick = 0xC000, True
+        g.put(a + 5132, 0x8000)
+        assert tick(12, x) == 57 and not (g.get(a + 5156) & 1)
+        stick = False
+        assert tick(13) == 57 and g.get(a + 5156) & 1
+        assert tick(24) == 11 and g.half(a + 4076) == facing, setting
+    g.put(a + 9536, 0)
 
     # R+B uses the input selector's inclusive boundaries. Ordinary B uses
     # a separate directional dispatch table.

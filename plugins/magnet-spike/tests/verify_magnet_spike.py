@@ -20,6 +20,7 @@ PLUGIN = ROOT / "dist/magnet-spike/romfs/nativeNX/plugins/magnet_spike.nro"
 ICON = 255
 NAME = "试制磁斩锤"
 POTION = 9
+FINAL_CURVE = 129
 
 
 def attach_details(g, facility):
@@ -153,8 +154,8 @@ def verify(sdk_last):
     api = api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7")
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
     assert g.half(g.run(base, 0x1001) + 2) == 16
-    progression = [(100, 0, 10, 0), (110, 0, 17, 4), (140, 1, 13, 6), (170, 1, 16, 8),
-                   (210, 1, 18, 8), (240, 2, 68, 8), (290, 2, 15, 10), (320, 3, 14, 10)]
+    progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
+                   (210, 1, 18, 9), (240, 2, 68, 9), (290, 2, 14, 10), (320, 3, FINAL_CURVE, 10)]
     sale = api_for(g, b"mhgu::EquipmentSale", b"SALE")
     native_price = g.get(sale + 4)
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
@@ -555,12 +556,12 @@ def verify_status_panels():
     # and labels so the test observes the marker's real X coordinate.
     g.files[SAVE] = json.dumps(saved).encode()
     select_character(g, 0)
-    tables, curves, entries = g.alloc(256), g.alloc(112), g.alloc(20 * 15)
+    tables, curves, entries = g.alloc(256), g.alloc(112), g.alloc(20 * (FINAL_CURVE + 1))
     g.put(0x1856B18, tables)
     g.put(tables + 252, curves)
-    g.put(curves + 100, 15)
+    g.put(curves + 100, FINAL_CURVE + 1)
     g.put(curves + 108, entries)
-    g.cpu.mem_write(entries + 20 * 14 + 4, struct.pack("<7H", 60, 100, 146, 306, 356, 410, 450))
+    g.cpu.mem_write(entries + 20 * FINAL_CURVE + 4, struct.pack("<7H", 60, 100, 146, 306, 356, 410, 450))
     layout, groups, group, parts = (g.alloc(n) for n in (668, 12, 220, 84))
     g.put(detail + 36, layout)
     g.put(layout + 248, groups)
@@ -649,11 +650,11 @@ def verify_status_panels():
 def verify_combat_sharpness(g, actor, eq, curves):
     # Use the Lv.8 curve with GU's quest initialization, wear and HUD widget.
     table = (Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table/kireajiData.kad").read_bytes()
-    entries = g.alloc(20 * 15)
+    entries = g.alloc(20 * (FINAL_CURVE + 1))
     saved_curves = g.get(curves + 100), g.get(curves + 108)
-    g.put(curves + 100, 15)
+    g.put(curves + 100, FINAL_CURVE + 1)
     g.put(curves + 108, entries)
-    g.cpu.mem_write(entries + 14 * 20 + 4, table[8 + 14 * 14:8 + 15 * 14])
+    g.cpu.mem_write(entries + FINAL_CURVE * 20 + 4, table[8 + FINAL_CURVE * 14:8 + (FINAL_CURVE + 1) * 14])
     vtable, noop, panel = g.alloc(2224), g.alloc(4), g.alloc(84)
     g.cpu.mem_write(vtable, bytes(g.cpu.mem_read(0x174D838, 2224)))
     g.put(actor, vtable)
@@ -678,9 +679,9 @@ def verify_combat_sharpness(g, actor, eq, curves):
             g.run(0x29B7D4, actor)
             assert (g.get(actor + 10100), g.get(actor + 10104)) == (400, 400), fallback
             g.run(0x62BB0C, panel)
-            assert g.get(panel + 80) == 1000022, (fallback, g.get(panel + 80))  # White.
-            assert g.run(g.get(vtable + 508), actor) == 5
-            for cost, remaining, grade in ((-40, 360, 4), (-50, 310, 3), (450, 400, 5)):
+            assert g.get(panel + 80) == 1000023, (fallback, g.get(panel + 80))  # Purple.
+            assert g.run(g.get(vtable + 508), actor) == 6
+            for cost, remaining, grade in ((-19, 381, 6), (-1, 380, 5), (-50, 330, 4), (-40, 290, 3), (450, 400, 6)):
                 g.run(0x2AD288, actor, cost & 0xffffffff, 1)
                 assert g.get(actor + 10100) == remaining
                 assert g.run(g.get(vtable + 508), actor) == grade

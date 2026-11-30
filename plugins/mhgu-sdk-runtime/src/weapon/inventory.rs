@@ -55,6 +55,7 @@ pub(super) struct RegisteredEquipment {
     pub name: &'static CStr,
     pub details: &'static CStr,
     pub model: Option<mhgu_sdk::weapon::EquipmentModel>,
+    pub offhand: Option<&'static mhgu_sdk::weapon::style::part_motion::Offhand>,
 }
 
 static EQUIPMENT: Shared<BTreeMap<u16, RegisteredEquipment>> = Shared::new(BTreeMap::new());
@@ -122,12 +123,25 @@ unsafe extern "C" fn register_equipment(
                 kind,
                 levels,
                 model,
+                offhand: None,
                 name: unsafe { CStr::from_ptr(name) },
                 details: unsafe { CStr::from_ptr(details) },
             });
             0
         }
         _ => 2,
+    })
+}
+
+pub(super) extern "C" fn bind_offhand(id: u16, part: &'static mhgu_sdk::weapon::style::part_motion::Offhand) -> bool {
+    EQUIPMENT.with(|rows| {
+        let Some(row) = rows.get_mut(&id) else { return false };
+        if row.model.is_none() || !(1..64).contains(&part.model.to_bytes().len())
+            || !(1..=8).contains(&part.motions.banks.len()) {
+            return false;
+        }
+        row.offhand = Some(part);
+        true
     })
 }
 
@@ -138,6 +152,15 @@ pub(crate) fn is_model_archive(path: &CStr) -> bool {
     })
 }
 impl RegisteredEquipment {
+    pub fn part_model(self, index: usize) -> Option<mhgu_sdk::weapon::EquipmentModel> {
+        let primary = self.model?;
+        match index {
+            0 => Some(primary),
+            1 => Some(mhgu_sdk::weapon::EquipmentModel { model: self.offhand?.model, ..primary }),
+            _ => None,
+        }
+    }
+
     pub fn max_upgrade(self) -> u16 {
         self.levels.len() as u16 - 1
     }

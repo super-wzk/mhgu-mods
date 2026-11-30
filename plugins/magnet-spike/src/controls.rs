@@ -51,6 +51,7 @@ pub(super) struct Stroke {
     pub pressed: u16,
     pub time: Option<Time>,
     pub strength: i16,
+    pub roll_yaw: u16,
 }
 
 struct Pending {
@@ -78,6 +79,7 @@ static CONTROLS: Shared<Controls> = Shared::new(Controls {
         pressed: 0,
         time: None,
         strength: 0,
+        roll_yaw: 0,
     },
     passthrough: 0,
 });
@@ -88,8 +90,7 @@ impl Controls {
         buttons: &mut Buttons,
         drawn: bool,
         special: u16,
-        time: Option<Time>,
-        strength: i16,
+        sample: Stroke,
         elapsed: f32,
     ) {
         let held = buttons.held;
@@ -103,8 +104,8 @@ impl Controls {
         self.ready = Stroke {
             held,
             pressed: buttons.pressed & ZR,
-            time: None,
-            strength,
+            strength: sample.strength,
+            ..Stroke::default()
         };
 
         let mut pass = self.passthrough & !face;
@@ -116,25 +117,27 @@ impl Controls {
                 stroke: Stroke {
                     held,
                     pressed: 0,
-                    time,
-                    strength,
+                    ..sample
                 },
                 remaining: GRACE,
             });
             p.stroke.pressed |= face;
+            if face & B != 0 {
+                p.stroke.roll_yaw = sample.roll_yaw;
+            }
             if face & special != 0 {
                 p.stroke.pressed |= SPECIAL;
             }
             p.stroke.held |= held & (face_mask | R | ZL);
             // A completed chord belongs to the pose where its last key arrived.
-            p.stroke.time = time;
-            p.stroke.strength = strength;
+            p.stroke.time = sample.time;
+            p.stroke.strength = sample.strength;
         } else if let Some(p) = &mut self.pending {
             let newly_modified = changed & !p.stroke.held;
             if newly_modified != 0 {
                 p.stroke.held |= newly_modified;
-                p.stroke.time = time;
-                p.stroke.strength = strength;
+                p.stroke.time = sample.time;
+                p.stroke.strength = sample.strength;
             }
         }
         // GU may see several dispatches for one poll. Publish one press and
@@ -213,6 +216,18 @@ pub(super) unsafe extern "C" fn poll(actor: u32, buttons: &mut Buttons) {
     let strength = unsafe { ((actor + 5136) as *const i16).read() };
     let elapsed = unsafe { ((actor + 28) as *const f32).read() }.clamp(0., GRACE);
     let special = unsafe { input::special_attack_mask() };
+    let roll_yaw = if !forced && matches!(scope, Some(Scope::Weapon(_))) && buttons.pressed & B != 0
+    {
+        unsafe { movement::command_stick_yaw(actor) }.unwrap_or(0)
+    } else {
+        0
+    };
+    let sample = Stroke {
+        time,
+        strength,
+        roll_yaw,
+        ..Stroke::default()
+    };
     CONTROLS.with(|state| {
         if forced || state.owner != actor || state.scope != scope {
             *state = Controls {
@@ -224,7 +239,7 @@ pub(super) unsafe extern "C" fn poll(actor: u32, buttons: &mut Buttons) {
         if forced || scope.is_none() {
             return;
         }
-        state.poll(buttons, drawn, special, time, strength, elapsed);
+        state.poll(buttons, drawn, special, sample, elapsed);
         if sheathing && state.ready.pressed & X != 0 {
             // 2CDB38 clears the drawn flag on entry. Keep the resolved draw
             // until GU completes the sheath and returns to idle or walking.

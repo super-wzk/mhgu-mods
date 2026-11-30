@@ -60,17 +60,16 @@ const fn trial_level(
     }
 }
 
-// Preserve existing instances at Lv.1. Subsequent rows follow GU w07's
-// raw weapon line 1, levels 5 through 11, including its sharpness and slots.
+// From Lv.2, attack and slots follow GU w07 series 1, levels 5 through 11.
 static TRIAL_LEVELS: [EquipmentLevel; 8] = [
-    trial_level(100, 10, 0, 0),
-    trial_level(110, 17, 4, 0),
-    trial_level(140, 13, 6, 1),
-    trial_level(170, 16, 8, 1),
-    trial_level(210, 18, 8, 1),
-    trial_level(240, 68, 8, 2),
-    trial_level(290, 15, 10, 2),
-    trial_level(320, 14, 10, 3),
+    trial_level(100, 12, 0, 0),
+    trial_level(110, 17, 5, 0),
+    trial_level(140, 13, 7, 1),
+    trial_level(170, 16, 9, 1),
+    trial_level(210, 18, 9, 1),
+    trial_level(240, 68, 9, 2),
+    trial_level(290, 14, 10, 2),
+    trial_level(320, 129, 10, 3),
 ];
 
 const POTION_RECIPE: Recipe = Recipe {

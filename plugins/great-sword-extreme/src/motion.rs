@@ -1,18 +1,11 @@
 use mhfz_sdk::motion::{DrawnRoll, MotionBanks, sprint_sheathe};
-use mhgu_sdk::weapon::style::{PASS, movement::command_stick_yaw};
+use mhgu_sdk::weapon::style::{PASS, movement};
 
 fn base() -> u32 {
     forge::mem::text_addr()
 }
 unsafe fn at<T: Copy>(p: u32, offset: u32) -> T {
     unsafe { ((p + offset) as *const T).read_unaligned() }
-}
-macro_rules! call {
-    ($addr:expr, $($x:expr),* $(,)?) => {{
-        let f:unsafe extern "C" fn($(call!(@arg $x)),*)->u32=core::mem::transmute(($addr) as usize);
-        f($($x),*)
-    }};
-    (@arg $x:expr)=>{u32};
 }
 
 // FZ common action 202, weapon row in 825901F4.
@@ -38,24 +31,25 @@ pub(super) unsafe extern "C" fn preload(_actor: u32) {
 pub(super) static ROLL: DrawnRoll = DrawnRoll::new(1012, 1013);
 
 /// FZ 811D5188 applies aim when a buffered release/counter branch executes.
-/// GU resolves the stick dead zone and camera-relative world direction.
 pub(super) unsafe fn aim(p: u32, branch: u16) {
     unsafe {
-        if !matches!(branch, 85..=89) || call!(base() + 0x27e608, p, 0) == 0 {
+        let direction = match branch {
+            87 | 88 => movement::attack_turn_yaw(p),
+            85 | 86 | 89 => movement::command_stick_yaw(p),
+            _ => None,
+        };
+        let Some(direction) = direction else {
             return;
-        }
-        let facing = at::<u16>(p, 4076);
-        let target = call!(base() + 0x27f5d0, p) as u16;
-        let delta = command_stick_yaw(p).unwrap_or(0).wrapping_neg() as i16;
-        let yaw = match branch {
-            87 | 88 => target,
+        };
+        let delta = direction.wrapping_neg() as i16;
+        let turn = match branch {
+            87 | 88 => delta,
             // The uppercut uses the left/right sectors (8172C3D4).
             86 if !(0x2000..=0x6000).contains(&delta.unsigned_abs()) => return,
             _ if delta == 0 || delta == i16::MIN => return,
-            _ => facing.wrapping_add(if delta > 0 { 0x1000 } else { 0xf000 }),
+            _ => delta.signum() * 0x1000,
         };
-        ((p + 4076) as *mut u32).write(u32::from(yaw));
-        ((p + 5280) as *mut u32).write(u32::from(yaw));
+        movement::turn(p, turn as u16);
     }
 }
 
@@ -85,7 +79,7 @@ pub(super) unsafe extern "C" fn encode(player: u32, request: u32) -> u32 {
             return ROLL
                 .clip(player, || {
                     (at::<u8>(player, 10057) & 1 != 0)
-                        .then(|| command_stick_yaw(player))
+                        .then(|| movement::command_stick_yaw(player))
                         .flatten()
                 })
                 .and_then(|clip| physical(player, clip))

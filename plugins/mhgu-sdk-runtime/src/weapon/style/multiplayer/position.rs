@@ -83,7 +83,7 @@ extern "C" fn bind_event(id: u32, receive: remote::ReceivePositionEvent) -> bool
 extern "C" fn event_peer(style: u32, actor: u32) -> bool {
     on_game_thread()
         && unsafe { peer_entry(actor) }
-            .is_some_and(|entry| entry.style.id == style && event_receiver(entry).is_some())
+            .is_some_and(|entry| entry.style.id == style)
 }
 
 extern "C" fn send_event(style: u32, actor: u32, payload: u32) -> bool {

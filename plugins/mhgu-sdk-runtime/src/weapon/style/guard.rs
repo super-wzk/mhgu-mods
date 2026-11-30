@@ -27,6 +27,18 @@ struct IncomingHit {
 static INCOMING: AtomicPtr<IncomingHit> = AtomicPtr::new(core::ptr::null_mut());
 static IMPACT: guard::Impact = guard::Impact(impact_position);
 
+static STANCE: guard::Stance = guard::Stance(bind_stance);
+extern "C" fn bind_stance(style: u32, angle: u16) -> bool {
+    let Some(entry) = super::registered_entry(style).filter(|e| e.kind.is_some()) else {
+        return false;
+    };
+    if angle > 0x8000 {
+        return false;
+    }
+    entry.stance_angle.store(u32::from(angle), Relaxed);
+    true
+}
+
 #[forge::hook(offset = 0x16bb38)]
 unsafe fn hunter_collision(manager: u32, hit: u32, actor: u32) -> u32 {
     let mut context = IncomingHit { actor, hit };
@@ -116,6 +128,14 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
         let Some(entry) = local_entry(actor) else {
             return accepted;
         };
+        let stance = entry.stance_angle.load(Relaxed) as u16;
+        if stance != 0 && matches!((group, slot), (GROUP, 0 | 1 | 9)) {
+            return u32::from(
+                *((actor + 9488) as *const u32) & GUARD_ACTIVE != 0
+                    && *((actor + 5088) as *const f32) >= MIN_GUARD_STAMINA
+                    && guardable(actor, angle as u16, stance),
+            );
+        }
         let Some(policy) = entry.style.guard else {
             return accepted;
         };
@@ -246,6 +266,7 @@ pub(super) unsafe extern "C" fn take(actor: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
+    unsafe { guard::publish_stance(&STANCE) };
     if unsafe { guard::publish_impact(&IMPACT) } {
         forge::install_hook!(base, hunter_collision);
     }

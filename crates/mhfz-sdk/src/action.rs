@@ -186,6 +186,26 @@ impl Cursor {
         eligible: impl Fn(u16) -> bool,
         press_time: impl Fn(u16) -> Option<Time>,
     ) -> Option<u16> {
+        self.branch_with_timing(commands, eligible, press_time, false)
+    }
+
+    /// A deferred edge is received only in the window where it was pressed.
+    pub fn branch_at_press_time(
+        &mut self,
+        commands: u32,
+        eligible: impl Fn(u16) -> bool,
+        press_time: impl Fn(u16) -> Option<Time>,
+    ) -> Option<u16> {
+        self.branch_with_timing(commands, eligible, press_time, true)
+    }
+
+    fn branch_with_timing(
+        &mut self,
+        commands: u32,
+        eligible: impl Fn(u16) -> bool,
+        press_time: impl Fn(u16) -> Option<Time>,
+        require_press_window: bool,
+    ) -> Option<u16> {
         let table = self.branches;
         self.pending = self
             .pending
@@ -198,8 +218,8 @@ impl Cursor {
             if commands & (1 << command) == 0 {
                 continue;
             }
-            let pressed_in_time =
-                |row: &[u8]| press_time(command).is_some_and(|time| time.accepts_and_live(row));
+            let press = press_time(command);
+            let pressed_in_time = |row: &[u8]| press.is_some_and(|time| time.accepts_and_live(row));
             let candidate = table
                 .chunks_exact(40)
                 .enumerate()
@@ -218,7 +238,8 @@ impl Cursor {
                                     ))
                         })
                         && eligible(half(row, 2))
-                        && (self.time.accepts(row) || pressed_in_time(row))
+                        && (pressed_in_time(row)
+                            || (!require_press_window || press.is_none()) && self.time.accepts(row))
                 })
                 .max_by_key(|(_, row)| half(row, 0));
             if let Some((i, row)) = candidate {
@@ -250,6 +271,13 @@ impl Cursor {
         self.pending = self
             .pending
             .filter(|&at| half(self.branches, at + 4) != command);
+    }
+
+    /// Test a held modifier against its authored input and expiry windows.
+    pub fn accepts_command(&self, command: u16, eligible: impl Fn(u16) -> bool) -> bool {
+        self.branches.chunks_exact(40).any(|row| {
+            half(row, 4) == command && self.time.accepts_and_live(row) && eligible(half(row, 2))
+        })
     }
 
     pub fn art_window(&self, eligible: impl Fn(u16) -> bool) -> bool {
@@ -329,8 +357,7 @@ mod tests {
             row
         };
         static EVENTS: [u8; 24] = [
-            0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0,
-            0, 0, 0, 0, 30, 0, 0, 0, 3, 0, 2, 0,
+            0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 30, 0, 0, 0, 3, 0, 2, 0,
         ];
         let mut cursor = Cursor::new(1, &ROW, &EVENTS, &RULES);
         cursor.time.observe(30., 2.);

@@ -14,8 +14,8 @@ struct LoopSample {
     weapon_frame: f32,
 }
 
-static LOOPS: mhgu_sdk::sync::Shared<[Option<LoopSample>; 4]> =
-    mhgu_sdk::sync::Shared::new([None; 4]);
+static LOOPS: mhgu_sdk::sync::Shared<[Option<LoopSample>; 8]> =
+    mhgu_sdk::sync::Shared::new([None; 8]);
 
 static SERVICE: part_motion::Service = part_motion::Service(bind, begin_motion);
 
@@ -27,8 +27,8 @@ struct Transition {
     clip: u16,
     blend: f32,
     release_at: f32,
-    pending: bool,
-    independent: bool,
+    pending: u8,
+    independent: u8,
     sampled: f32,
     advanced: f32,
 }
@@ -45,7 +45,7 @@ unsafe extern "C" fn begin_motion(actor: u32, clip: u16, blend: f32, release_at:
                     clip,
                     blend,
                     release_at,
-                    pending: true,
+                    pending: 3,
                     ..Transition::default()
                 })
             });
@@ -115,8 +115,14 @@ unsafe extern "C" fn bind(id: u32, motions: *const Motions) -> bool {
     true
 }
 
-pub(super) fn registered(equipment: inventory::RegisteredEquipment) -> Option<&'static Motions> {
-    let (entry, _) = inventory::weapon_type(equipment.kind.id.get())?;
+pub(super) fn registered(
+    equipment: inventory::RegisteredEquipment,
+    index: usize,
+) -> Option<&'static Motions> {
+    if index != 0 {
+        return equipment.offhand.map(|part| part.motions);
+    }
+    let entry = equipment.entry;
     unsafe { entry.part_motion.load(Acquire).as_ref() }
 }
 
@@ -189,13 +195,25 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
         if manager == 0
             || actor == 0
             || read(part + 48) != actor
-            || read(actor + 9120) != part
             || read(part + 240) == 0
             || !mhgu_sdk::service::on_game_thread()
         {
             return None;
         }
-        let motions = registered(equipment(manager, actor)?)?;
+        let index = if read(actor + 9120) == part {
+            0
+        } else if read(actor + 9124) == part {
+            1
+        } else {
+            return None;
+        };
+        let equipment = equipment(manager, actor)?;
+        let motions = registered(equipment, index)?;
+        // The standalone shop and smithy viewer uses the display transforms
+        // at part +5132. Like GU 3078B8, leave wrist and back sockets to hunters.
+        if equipment.offhand.is_some() && read(actor + 5064) == 3 {
+            return None;
+        }
         let motion = gu!(0x53a058, actor);
         // 2D6634 plays 5255 with the hunter sheathed. The retail LMT sets
         // equipment event 30 while the primary weapon is in the sharpening hand.
@@ -240,12 +258,22 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
             else {
                 return (false, 0.);
             };
-            let restart = core::mem::take(&mut state.pending);
+            let restart = state.pending & (1 << index) != 0;
+            state.pending &= !(1 << index);
             if restart {
-                state.independent = !inherit;
+                if !inherit {
+                    state.independent |= 1 << index;
+                }
                 blend = if inherit { state.blend } else { 0. };
             }
-            (restart, if state.independent { state.sampled } else { 0. })
+            (
+                restart,
+                if state.independent & (1 << index) != 0 {
+                    state.sampled
+                } else {
+                    0.
+                },
+            )
         });
         let changed = restart || u32::from(current.read()) != packed;
         let frame = body_frame + offset;
@@ -258,7 +286,7 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
         {
             // Track unequal loop ranges on the same elapsed clock.
             LOOPS.with(|loops| {
-                let Some(last) = loops.get_mut(member) else {
+                let Some(last) = loops.get_mut(2 * member + index) else {
                     return frame.min(end);
                 };
                 let mut weapon_frame = frame;
@@ -308,7 +336,19 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
         if changed {
             mhgu_part_track(part, 0, packed, blend.to_bits(), frame.to_bits(), play);
         }
-        if (current.add(160)).read() != u16::MAX {
+        if let Some(select) = equipment.offhand.and_then(|part| part.overlay) {
+            let layer = select(pose, index == 1);
+            if let Some((bank, row)) = part_bank(part, motions, layer.clip) {
+                let packed = (bank << 8) | u32::from(layer.clip.slot);
+                let last = read(row + 8).saturating_sub(1) as f32;
+                let frame = layer.frame.clamp(0., last);
+                if u32::from(current.add(160).read()) != packed {
+                    mhgu_part_track(part, 1, packed, 0, frame.to_bits(), play);
+                }
+                set(part, 1596, frame);
+                set(part, 1532, read(part + 1532) | 0x10);
+            }
+        } else if (current.add(160)).read() != u16::MAX {
             mhgu_part_track(part, 1, 0xffff, 0, 0, play);
         }
         set(part, 1276, frame);
@@ -325,6 +365,9 @@ unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
+    static OFFHAND: part_motion::OffhandService =
+        part_motion::OffhandService(inventory::bind_offhand);
+    unsafe { part_motion::publish_offhand(&OFFHAND) };
     if unsafe { part_motion::publish(&SERVICE) } {
         forge::install_hook!(base, update);
         forge::install_hook!(base, advance_layer);

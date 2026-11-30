@@ -517,10 +517,16 @@ impl Battle {
     }
 
     unsafe fn branch(&mut self, actor: u32, target: u16) -> bool {
-        unsafe { self.transition(actor, target, false) }
+        unsafe { self.transition(actor, target, false, None) }
     }
 
-    unsafe fn transition(&mut self, actor: u32, target: u16, combo: bool) -> bool {
+    unsafe fn transition(
+        &mut self,
+        actor: u32,
+        target: u16,
+        combo: bool,
+        roll_yaw: Option<u16>,
+    ) -> bool {
         // The miss can reach 100 either in the controller or via opcode 2
         // at the end of 1442. Resolve both, and the finisher, at the same exit.
         let target = if self.cursor.as_ref().is_some_and(|c| c.state == 99)
@@ -542,7 +548,14 @@ impl Battle {
             target
         };
         if matches!(target, 202 | 203) {
-            if unsafe { motion::enter_roll(actor, target == 202) } {
+            let yaw = if target == 202 {
+                // GU's chord grace delays a plain B edge after the stick was sampled.
+                roll_yaw
+                    .unwrap_or_else(|| unsafe { movement::command_stick_yaw(actor) }.unwrap_or(0))
+            } else {
+                0
+            };
+            if unsafe { motion::enter_roll(actor, yaw) } {
                 self.roll_pending = 0;
                 self.cursor = None;
                 return true;
@@ -588,15 +601,16 @@ impl Battle {
         state: u8,
         commands: u32,
         input: &Input,
-        press_time: Option<mhfz_sdk::action::Time>,
+        stroke: Option<crate::controls::Stroke>,
     ) -> bool {
+        let press_time = stroke.and_then(|s| s.time);
         let sample = unsafe { action::MotionFrame::sample(actor) };
         let Some(cursor) = self.cursor.as_mut().filter(|cursor| cursor.state == state) else {
             let aim = mark_range(state).and_then(|range| unsafe { range.aim(actor) });
             return unsafe { self.start(actor, state, aim) };
         };
         if let Some(target) = unsafe { self.timers.update(actor, state, sample) } {
-            return unsafe { self.transition(actor, target, target == 208) };
+            return unsafe { self.transition(actor, target, target == 208, None) };
         }
         let Some(step) = program::step(state, cursor.time.step) else {
             unsafe { self.finish(actor) };
@@ -800,7 +814,10 @@ impl Battle {
             } else {
                 next
             };
-            unsafe { self.transition(actor, next, true) };
+            let roll_yaw = stroke
+                .filter(|_| commands & (1 << EVADE) != 0)
+                .map(|stroke| stroke.roll_yaw);
+            unsafe { self.transition(actor, next, true, roll_yaw) };
         } else if finish_after_input {
             unsafe { self.finish(actor) };
         }
@@ -817,7 +834,6 @@ impl Battle {
         let charging = action::custom_id(current.0, current.1) == Some(34);
         let stroke = crate::controls::take(actor);
         let commands = unsafe { commands(actor, input, sprint, charging, stroke) };
-        let press_time = stroke.and_then(|s| s.time);
         if action::custom_id(current.0, current.1).is_none() {
             if let Some(clip) = unsafe { motion::public_source(actor) } {
                 let sample = unsafe { action::MotionFrame::sample(actor) };
@@ -869,7 +885,7 @@ impl Battle {
                 self.cursor = None;
                 return true;
             }
-            return unsafe { self.advance(actor, state, commands, input, press_time) };
+            return unsafe { self.advance(actor, state, commands, input, stroke) };
         }
         self.cursor = None;
         self.flight = None;

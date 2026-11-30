@@ -33,6 +33,11 @@ impl Curve {
                     value_bits,
                     frame_bits,
                     parameter_bits: [a, b],
+                } | Keyframe::F32Five {
+                    unknown_00: 0x0002_0000,
+                    value_bits,
+                    frame_bits,
+                    parameter_bits: [a, b],
                 } => (
                     f32::from_bits(value_bits),
                     f32::from_bits(frame_bits),

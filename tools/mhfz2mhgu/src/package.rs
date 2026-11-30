@@ -77,6 +77,16 @@ fn appearance(
     template_path: &Path,
     texture_v: TextureV,
 ) -> Result<Vec<Asset>> {
+    let mut assets = material_assets(source, images, model_path, template_path)?;
+    assets.push(Asset {
+        name: model_path.to_owned(),
+        kind: arc::MODEL,
+        data: model::convert(source, rig, texture_v)?,
+    });
+    Ok(assets)
+}
+
+pub(crate) fn material_assets(source: &[u8], images: &[u8], model_path: &str, template_path: &Path) -> Result<Vec<Asset>> {
     let f = Fmod::parse(source)?;
     let textures: Vec<_> = f.textures().collect();
     let mut assets = vec![];
@@ -133,11 +143,6 @@ fn appearance(
         name: model_path.to_owned(),
         kind: arc::MATERIAL,
         data: mrl::encode(&template(template_path)?, &paths, &materials, specular)?,
-    });
-    assets.push(Asset {
-        name: model_path.to_owned(),
-        kind: arc::MODEL,
-        data: model::convert(source, rig, texture_v)?,
     });
     Ok(assets)
 }

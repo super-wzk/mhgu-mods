@@ -504,6 +504,21 @@ def polish_followups(g, actor, begin, tick, transition, skills, set_action, subm
         g.cpu.mem_write(actor + 5188, bytes(16))
         begin(state)
 
+    # A delayed A preserves its sector in both the idle and combo paths.
+    for idle, neutral, directional in ((True, 4, 12), (False, 13, 14)):
+        for strength, expected in ((0, neutral), (64, directional)):
+            enter(0)
+            g.put(actor + 4076, 0)
+            g.put(actor + 5280, 0)
+            aim = 0x4000
+            if idle:
+                set_action(1, 0)
+            assert pad(30, a, stick=strength) == (-0x8000 if idle else 0)
+            second = pad(31)
+            assert second == (expected if idle else 0)
+            assert pad(32) == expected
+    aim = 0
+
     for activation, frame, state, strike_frame in ((68, 48, 40, 12), (69, 86, 84, 10)):
         enter(activation)
         tick(frame)

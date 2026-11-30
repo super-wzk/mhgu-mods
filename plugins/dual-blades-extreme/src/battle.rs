@@ -30,7 +30,7 @@ use mhgu_sdk::weapon::style::{
         melee::{self, BLADE_CONTACT_OFFSETS},
     },
     input::{
-        attack_buttons_pressed, attack_chord_pressed, attack_chord_with_shoulder,
+        DeferredAttack, attack_buttons_pressed, attack_chord_pressed, attack_chord_with_shoulder,
         attack_combo_pending,
     },
     movement::{self, CLIMBS, stamina},
@@ -186,6 +186,7 @@ struct Battle {
     shoulder_used_by_chord: bool,
     chord_pending: bool,
     attack_press: Option<AttackPress>,
+    free_attack_direction: DeferredAttack<u16>,
     activation_phase: u8,
     finish_window: f32,
     finish_requested: bool,
@@ -288,10 +289,15 @@ impl Battle {
             } else {
                 None
             };
-            bits |= single_attack_commands(
-                resolved,
-                press.as_ref().map_or(relative_yaw, |press| press.yaw),
-            );
+            let free_yaw = self
+                .free_attack_direction
+                .sample(actor, resolved, relative_yaw);
+            let attack_yaw = if movement::ground_idle(action::current(actor)) {
+                free_yaw
+            } else {
+                press.as_ref().map_or(relative_yaw, |press| press.yaw)
+            };
+            bits |= single_attack_commands(resolved, attack_yaw);
             if input.command(13) {
                 bits |= 1 << 10;
             }

@@ -1,3 +1,4 @@
+use crate::weapon::read;
 use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
@@ -19,6 +20,7 @@ use mhgu_sdk::{
 };
 
 mod reaction;
+pub(super) mod stun;
 pub(super) mod stop;
 
 struct HitData {
@@ -37,6 +39,7 @@ struct RegisteredStrike {
     power: StrikePower,
     reaction: MonsterReaction,
     targeted: bool,
+    tag: u16,
 }
 
 struct MeleeRow {
@@ -45,6 +48,7 @@ struct MeleeRow {
     reaction: MonsterReaction,
     hitstop: u8,
     targeted: bool,
+    tag: u16,
 }
 
 static LOCAL_STRIKES: Shared<[Option<RegisteredStrike>; 2]> = Shared::new([None; 2]);
@@ -52,6 +56,7 @@ static PEER_STRIKES: PeerStates<[Option<RegisteredStrike>; 2]> = PeerStates::new
 
 pub(super) fn begin_hunt() {
     stop::reset();
+    stun::reset();
     LOCAL_STRIKES.with(|strikes| *strikes = [None; 2]);
     for index in 0..PLAYER_COUNT {
         PEER_STRIKES.update(index, 0, |_, _| {});
@@ -192,7 +197,7 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
     }
 }
 
-unsafe fn notify_contact(actor: u32, hit: u32, target: u32, affinity: *const f32) {
+unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity: *const f32) {
     if target == 0 {
         return;
     }
@@ -213,7 +218,7 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, affinity: *const f32
         ptr::null_mut()
     };
     let observer = unsafe { entry.monster_strikes.load(Ordering::Acquire).as_ref() };
-    let (power, reaction) = if let Some(hand) = BLADE_CONTACT_OFFSETS
+    let (power, reaction, tag) = if let Some(hand) = BLADE_CONTACT_OFFSETS
         .iter()
         .position(|&offset| offset == hit.wrapping_sub(actor))
     {
@@ -222,7 +227,7 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, affinity: *const f32
         else {
             return;
         };
-        (strike.power, strike.reaction)
+        (strike.power, strike.reaction, strike.tag)
     } else {
         let lookup = entry.world_strike_power.load(Ordering::Acquire);
         if (callback.is_null() && observer.is_none()) || lookup.is_null() {
@@ -236,7 +241,7 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, affinity: *const f32
         if !lookup(actor, hit, &mut power) {
             return;
         }
-        (power, MonsterReaction::Native)
+        (power, MonsterReaction::Native, 0)
     };
     if (observer.is_some() || reaction != MonsterReaction::Native)
         && service::on_game_thread()
@@ -247,6 +252,43 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, affinity: *const f32
         }
         if reaction == MonsterReaction::Topple {
             reaction::queue(actor, entry.style.id, target, spawn);
+        }
+    }
+    let part_impact = entry.part_impact.load(Ordering::Acquire);
+    if !part_impact.is_null() && part != 0
+        && let Some(monster) = unsafe { MonsterSpawn::from_damage_target(actor, target) } {
+        let owned = unsafe { read::<u8>(target, 29728) } != 0;
+        if !local && !owned {
+            return;
+        }
+        let zone = unsafe { read::<u8>(part, 6) };
+        if zone < 8 {
+            // BAB60: pointers into the live 10-byte zone rows (BAB88/BABB8).
+            let status = unsafe { read::<u32>(target, 5160) };
+            let zones = core::array::from_fn(|i| {
+                let row = unsafe { read::<u32>(status, 1048 + 4 * i as u32) };
+                if row == 0 {
+                    [0; 3]
+                } else {
+                    unsafe { read::<[u8; 3]>(row, 0) }
+                }
+            });
+            let notify: melee::PartImpact = unsafe { core::mem::transmute(part_impact) };
+            notify(
+                actor,
+                &melee::PartContact {
+                    monster,
+                    zone,
+                    local,
+                    owned,
+                    joint: unsafe { read(part, 0) },
+                    part: unsafe { read(part, 8) },
+                    tag,
+                    zones,
+                    power,
+                    affinity: unsafe { affinity.read() },
+                },
+            );
         }
     }
     if !callback.is_null() {
@@ -267,7 +309,8 @@ unsafe fn resolve_affinity(
     affinity: *mut f32,
 ) -> u32 {
     let result = original!(manager, hit, target, part, actor, affinity);
-    unsafe { notify_contact(actor, hit, target, affinity) };
+    unsafe { stun::contact(actor, hit, target, part) };
+    unsafe { notify_contact(actor, hit, target, part, affinity) };
     result
 }
 
@@ -294,6 +337,25 @@ unsafe extern "C" fn submit_melee(
     strike: *const Strike,
     shape: u32,
     targeted: bool,
+) -> u32 {
+    unsafe { submit_group(actor, strike, shape, targeted, 0, 0) }
+}
+unsafe extern "C" fn submit_tagged(
+    actor: u32,
+    strike: *const Strike,
+    shape: u32,
+    group: u8,
+    tag: u16,
+) -> u32 {
+    unsafe { submit_group(actor, strike, shape, false, group, tag) }
+}
+unsafe fn submit_group(
+    actor: u32,
+    strike: *const Strike,
+    shape: u32,
+    targeted: bool,
+    group: u8,
+    tag: u16,
 ) -> u32 {
     let Some(strike) = (unsafe { strike.as_ref() }) else {
         return 0;
@@ -323,8 +385,12 @@ unsafe extern "C" fn submit_melee(
         no_sharpness_cost: 0,
     };
     let stun = (strike.stun != 0).then_some(strike.stun);
+    let mut row = strike.hdp();
+    // GU 2B72D4 passes HDP byte 32 to 168960 as the shape group.
+    row[8] |= u32::from(group);
     let melee = MeleeRow {
-        row: strike.hdp(),
+        row,
+        tag,
         power: strike.power,
         reaction: strike.reaction,
         hitstop: strike.hitstop,
@@ -476,6 +542,7 @@ unsafe fn submit_row(
             power: melee.power,
             reaction: melee.reaction,
             targeted: melee.targeted,
+            tag: melee.tag,
         });
         // Recoil decisions belong to the sender. Peer receipts are only for
         // the console currently simulating the hit monster.
@@ -494,6 +561,7 @@ unsafe fn submit_row(
 }
 
 pub(super) fn install(base: u32) {
+    self::stun::install();
     reaction::install(base);
     forge::install_hook!(base, intersect_monster);
     use mhgu_sdk::weapon::style::action::stun;
@@ -505,6 +573,20 @@ pub(super) fn install(base: u32) {
         bind_monster,
         bind_target,
     };
+    extern "C" fn bind_part(id: u32, callback: melee::PartImpact) -> bool {
+        let Some(entry) = super::registered_entry(id).filter(|e| e.style.independent) else {
+            return false;
+        };
+        entry
+            .part_impact
+            .store(callback as *mut (), Ordering::Release);
+        true
+    }
+    static PART: melee::PartService = melee::PartService {
+        bind: bind_part,
+        submit: submit_tagged,
+    };
+    unsafe { melee::publish_part(&PART) };
     unsafe { stun::publish(&SERVICE) };
     unsafe { melee::publish_strike(&MELEE) };
     forge::install_hook!(base, weapon_row);
