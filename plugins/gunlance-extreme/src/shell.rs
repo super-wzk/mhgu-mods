@@ -1,38 +1,10 @@
-//! Use GU's equipped shell receiver, effects and delayed native hit requests.
+//! Use GU's ammunition storage and Wyvern Fire timer.
 use crate::{native, program, read, write};
 use mhgu_sdk::weapon::style::{action, hunter};
 
 const AMMO: u32 = 11138;
 const MAX_AMMO: u32 = 11140;
 const COOLDOWN: u32 = 13096;
-const SHOT_QUEUE: u32 = 13100;
-
-core::arch::global_asm!(
-    ".syntax unified",
-    ".arm",
-    ".fpu vfpv3",
-    ".text",
-    ".align 2",
-    ".global extreme_gunlance_fire",
-    ".hidden extreme_gunlance_fire",
-    "extreme_gunlance_fire:",
-    "ldr ip,[sp]",
-    "vmov s0,ip",
-    "ldr ip,[sp,#4]",
-    "bx ip",
-);
-
-unsafe extern "C" {
-    fn extreme_gunlance_fire(
-        actor: u32,
-        kind: u32,
-        variant: u32,
-        delay: u32,
-        gain: u32,
-        address: u32,
-    ) -> u32;
-}
-
 pub unsafe fn ammo(actor: u32) -> u8 {
     unsafe { read(actor, AMMO) }
 }
@@ -70,7 +42,7 @@ pub unsafe fn artillery_expert(actor: u32) -> bool {
         .any(|id| unsafe { hunter::has_skill(actor, id) })
 }
 
-unsafe fn set_wyvern_cooldown(actor: u32, duration: f32) {
+pub(super) unsafe fn set_wyvern_cooldown(actor: u32, duration: f32) {
     unsafe {
         let artillery = if artillery_expert(actor) {
             program::WYVERN_COOLDOWN_STRONG_REDUCTION
@@ -100,22 +72,7 @@ unsafe fn aa_flare(actor: u32) -> u32 {
     result
 }
 
-// 11B098C normally emits camera 19. The Frontier action owns its timing
-// and preset (including the separate overchamber event).
-static CUSTOM_WYVERN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-#[forge::hook(offset = 0x2a063c)]
-unsafe fn weapon_shake(actor: u32, kind: u32, flags: u32) -> u32 {
-    if actor != 0
-        && kind == 19
-        && CUSTOM_WYVERN.load(core::sync::atomic::Ordering::Relaxed) == actor
-    {
-        return 0;
-    }
-    original!(actor, kind, flags)
-}
-
 pub fn install() {
-    forge::install_hook!(forge::mem::text_addr(), weapon_shake);
     forge::install_hook!(forge::mem::text_addr(), aa_flare);
 }
 
@@ -130,57 +87,5 @@ pub unsafe fn consume(actor: u32, limit: u8) -> u8 {
             native!(0x2ad4f4, actor, (-i32::from(count)) as u32);
         }
         count
-    }
-}
-
-pub unsafe fn available(actor: u32) -> bool {
-    unsafe { (0..3).any(|index| read::<u8>(actor, SHOT_QUEUE + index) == 0) }
-}
-
-pub unsafe fn queue(actor: u32, kind: u32, variant: u32, gain: f32) -> bool {
-    unsafe {
-        let base = forge::mem::text_addr();
-        if !available(actor) {
-            return false;
-        }
-        extreme_gunlance_fire(actor, kind, variant, 0, gain.to_bits(), base + 0x11b0544);
-        true
-    }
-}
-
-pub unsafe fn feedback(actor: u32, kind: u32) {
-    unsafe {
-        native!(0x11b0c38, actor, kind.min(3));
-    }
-}
-
-pub unsafe fn fire(actor: u32, kind: u32, variant: u32, gain: f32) -> bool {
-    unsafe {
-        if !queue(actor, kind, variant, gain) {
-            return false;
-        }
-        feedback(actor, kind);
-        true
-    }
-}
-pub unsafe fn wyvern_fire(actor: u32, kind: u32, gain: f32, duration: Option<f32>) -> bool {
-    unsafe {
-        if !available(actor) {
-            return false;
-        }
-        CUSTOM_WYVERN.store(actor, core::sync::atomic::Ordering::Relaxed);
-        extreme_gunlance_fire(
-            actor,
-            kind,
-            0,
-            0,
-            gain.to_bits(),
-            forge::mem::text_addr() + 0x11b086c,
-        );
-        CUSTOM_WYVERN.store(0, core::sync::atomic::Ordering::Relaxed);
-        if let Some(duration) = duration {
-            set_wyvern_cooldown(actor, duration);
-        }
-        true
     }
 }

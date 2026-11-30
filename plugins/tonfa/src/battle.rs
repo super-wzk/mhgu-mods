@@ -34,6 +34,7 @@ struct Battle {
     peer_tier: u8,
     peer_evade_bonus: bool,
     punch_count: u8,
+    dance_lights: crate::fx::DanceLights,
     punch: mhfz_sdk::effects::MotionClock,
     audio: MotionClock,
     particles: crate::fx::Timeline,
@@ -84,7 +85,11 @@ unsafe extern "C" fn decode_position(actor: u32, sample: remote::PositionSample)
         let b = slot.get_or_insert_with(|| Battle::new(actor));
         if sample.weapon <= 3 {
             b.form = sample.weapon & 2;
-            b.peer_evade_bonus = sample.weapon & 1 != 0;
+            let bonus = sample.weapon & 1 != 0;
+            if bonus && !b.peer_evade_bonus {
+                crate::fx::evade_bonus(actor);
+            }
+            b.peer_evade_bonus = bonus;
         }
         if sample.action <= 5 {
             b.peer_tier = sample.action;
@@ -553,6 +558,7 @@ impl Battle {
         let dance_start = matches!(id, 57 | 137 | 138);
         if dance_start {
             self.punch_count = 0;
+            self.dance_lights.reset();
             crate::dragon::start_dance(actor);
         }
         if local {
@@ -685,6 +691,13 @@ impl Battle {
                 self.form,
             );
             crate::fx::sample(&mut self.particles, actor, step.clip, sample, from);
+        }
+        if matches!(id, 57 | 118..=126 | 137 | 138) || id == 58 && !complete {
+            self.dance_lights.tick(
+                actor,
+                self.punch_count,
+                mhgu_sdk::combat::collision::scene_frames(),
+            );
         }
         if local {
             if let Some(clip) = program::hop_clip(id) {
@@ -907,7 +920,10 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             state,
             clip,
             state.is_some() && b.airborne,
-            current == (1, 6) || state.is_some_and(|id| program::hop_clip(id).is_some()),
+            // GU 2F4B20 selects guard recoil 32:3/4/5. The equivalent
+            // FZ guard reactions 2:10/11/60 use the quarter-speed clock.
+            matches!(current, (1, 6) | (32, 3..=5))
+                || state.is_some_and(|id| program::hop_clip(id).is_some()),
             dance.then(|| crate::dragon::dance_hits(actor)),
         );
         let dash = b.flick.update(input, elapsed);

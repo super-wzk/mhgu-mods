@@ -90,7 +90,9 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
                 continue;
             }
         }
-        if event.kind == 6 && event.mode == 3 {
+        // FZ 817BD590 uses hunter yaw in mode 3 and adds a quarter turn
+        // only in mode 4. Both snapshot the joint's position with the offset.
+        if event.kind == 6 && event.mode == 4 {
             angles[1] = yaw.wrapping_add(0x4000);
         }
         let mut route = usize::from(event.selector);
@@ -209,17 +211,77 @@ pub const FULL_HALO: usize = ROUTES.len() / 4 - 7;
 pub const ARMED_HALO: usize = FULL_HALO + 1;
 const PISTON_ROUTE: usize = FULL_HALO - 5;
 const FIST_PROGRESS: usize = PISTON_ROUTE - 4;
+const PAIR_ROUTE: usize = TAIL_BLEED - 4;
+
+fn wrist_pair(actor: u32, route: usize) {
+    if let Some(parent) = unsafe { particle::parent(actor) } {
+        // 81DE2726 takes hunter joints 14/18 for the unrotated pair.
+        for source in [14, 18] {
+            let joint = i16::from(JOINTS[source - 2]);
+            unsafe {
+                FX.emit(
+                    route,
+                    Anchor::JointYaw {
+                        parent,
+                        joint,
+                        offset: None,
+                        yaw: 0,
+                    },
+                )
+            };
+        }
+    }
+}
+
+pub fn evade_bonus(actor: u32) {
+    wrist_pair(actor, PAIR_ROUTE + 3);
+}
+
+/// 81ED0690 counts 30 Hz updates during the dance and its finisher.
+#[derive(Default)]
+pub struct DanceLights(f32);
+
+impl DanceLights {
+    pub fn reset(&mut self) {
+        self.0 = 0.;
+    }
+
+    pub fn tick(&mut self, actor: u32, count: u8, elapsed: f32) {
+        self.0 += elapsed;
+        let tier = fist_tier(count);
+        if tier == 0 {
+            return;
+        }
+        let period = if tier == 3 { 6. } else { 8. };
+        if self.0 >= period {
+            // Reset the source tick count, retaining a half-tick sample.
+            self.0 %= 2.;
+            wrist_pair(actor, PAIR_ROUTE + tier - 1);
+        }
+    }
+}
+
+pub fn finishing_yaw() -> u16 {
+    // 819374CA uses atan2(-view.z, view.x), in unsigned turn units.
+    unsafe { mhgu_sdk::weapon::style::movement::camera_direction() }.map_or(0, |[x, _, z]| {
+        (libm::atan2f(-z, x) * 65536. / core::f32::consts::TAU + 0.5) as i32 as u16
+    })
+}
 const CHARGE_ROUTE: usize = ROUTES.len() / 4 - 5;
 const CHARGE_SLOTS: usize = 32;
 static AURAS: particle::TrackedUnits<{ 4 * CHARGE_SLOTS }> = particle::TrackedUnits::new();
 
+fn fist_tier(count: u8) -> usize {
+    [1476, 1478, 1480]
+        .into_iter()
+        .filter(|&at| u16::from(count) > crate::program::param(at))
+        .count()
+}
+
 pub fn fist_progress(actor: u32, count: u8) {
     // 81DE1BC8 increments on strike creation, even if the punch misses.
     // 81ED04A6 chooses the selector; 81ED04DC alternates FZ nodes 18 and 14.
-    let tier = [1476, 1478, 1480]
-        .into_iter()
-        .filter(|&at| u16::from(count) > crate::program::param(at))
-        .count();
+    let tier = fist_tier(count);
     let source = if count & 1 == 0 { 14 } else { 18 };
     let joint = JOINTS[source - 2];
     if let Some(point) = unsafe { particle::joint_position(actor, u32::from(joint)) } {

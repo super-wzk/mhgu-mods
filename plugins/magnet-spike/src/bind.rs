@@ -373,8 +373,12 @@ impl Contest {
                 self.stick_sector = sector;
                 BindInput::Wait
             }
-            Phase::FinishWindow if pad.pressed(PadButton::Zr) => BindInput::Finish,
-            _ => BindInput::Wait,
+            Phase::FinishWindow => {
+                // Keep an accepted edge if GU defers the action transition.
+                self.pending |= pad.pressed(PadButton::Zr);
+                if self.pending { BindInput::Finish } else { BindInput::Wait }
+            }
+            Phase::Finishing => BindInput::Wait,
         }
     }
 

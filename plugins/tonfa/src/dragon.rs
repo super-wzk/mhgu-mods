@@ -538,7 +538,7 @@ impl Target {
                     }
                 });
                 if let Some(point) = burst.point {
-                    unsafe { fx::FX.emit(29 + tier, Anchor::World(point, 0)) };
+                    unsafe { fx::FX.emit(29 + tier, Anchor::World(point, fx::finishing_yaw())) };
                 }
                 if let Some(caster) = caster {
                     unsafe { crate::media::finishing_burst(caster, tier, burst.point) };

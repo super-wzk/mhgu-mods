@@ -56,7 +56,7 @@ python3 plugins/gunlance-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 tools/package_weapon_styles.py
 ```
 
-武器打包脚本先把源数据转换到插件的 `target/assets/`，再构建 NRO 并组装 `dist/<插件名>/romfs/nativeNX`。动作程序和部分事件表由 `include_bytes!` 编入 NRO，LMT、命中、粒子、音效和贴图先以开发散文件生成，供单武器回放读取。每种武器的男女模型共用 `0.lmt`、`2.lmt`、`4.lmt` 三个动作库。
+铳枪打包还从本地 `mhfz/eboot.bin.elf` 读取边境炮击的判定形状与持续帧。武器打包脚本先把源数据转换到插件的 `target/assets/`，再构建 NRO 并组装 `dist/<插件名>/romfs/nativeNX`。动作程序和部分事件表由 `include_bytes!` 编入 NRO，LMT、命中、粒子、音效和贴图先以开发散文件生成，供单武器回放读取。每种武器的男女模型共用 `0.lmt`、`2.lmt`、`4.lmt` 三个动作库。
 
 `tools/package_weapon_styles.py` 从这七个开发目录组装发布版 `dist/weapon-styles/`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`，`0-frontier-resources/` 提供 `arc/frontier/common.arc`。六把武器依次编号 1～6，各自包含独立 NRO 和一个 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。整合包共 14 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
 

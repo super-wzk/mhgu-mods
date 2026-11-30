@@ -292,6 +292,19 @@ def verify_ignition_hud():
     g.put(a + 13096, real(60))
     draw(False, native_heat=True)  # Ready for ignition while Wyvern Fire cools.
     g.put(a + 13096, 0)
+    def apply_sharpness(actor, delta, *_):
+        delta, = struct.unpack("<i", struct.pack("<I", delta))
+        g.put(actor + 10100, max(0, min(g.get(actor + 10104), g.get(actor + 10100) + delta)))
+        return 1
+
+    g.stub(g.originals[0x2AD288], apply_sharpness)
+    g.stub(0x29CDFC, lambda _, points, *__: 4 if points == 350 else 2)
+    for actor in (a, peer):
+        g.put(actor + 10100, 250)
+        g.put(actor + 10104, 350)
+    sharpness_hook = g.hooks[0x2AD288]
+    assert g.run(sharpness_hook, a, -10 & 0xFFFFFFFF, 1) == 1
+    assert g.get(a + 10100) == 240
     g.run(0x2AD4F4, a, 5)
     draw(False, loaded=5)
     g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
@@ -305,6 +318,12 @@ def verify_ignition_hud():
     tick()
     draw(False)
     ignite()
+    assert (g.get(a + 10100), g.get(a + 5104)) == (350, 4)
+    for fixed in (0, 1):
+        assert g.run(sharpness_hook, a, -70 & 0xFFFFFFFF, fixed) == 0
+        assert g.get(a + 10100) == 350
+    assert g.run(sharpness_hook, peer, -70 & 0xFFFFFFFF, 1) == 1
+    assert g.get(peer + 10100) == 180
     draw(True)
     g.put(a + 13096, real(60))
     draw(True, native_heat=True)  # Wyvern Fire's cooldown is independent of ignition.
@@ -316,6 +335,7 @@ def verify_ignition_hud():
     draw(True, progress=0.5)
     tick()
     draw(False, progress=0.)
+    assert (g.get(a + 10100), g.get(a + 5104)) == (140, 2)
     barrel(peer, False)
     g.put(a + 28, real(0))
     assert try_ignite() == 80
@@ -354,10 +374,18 @@ def verify_ignition_hud():
     g.run(tick_style, 0, 0)  # Quest exit or controller deselection.
     tick()
     draw(False)
+    g.put(a + 10100, 140)  # The fixture equipped a new weapon during the previous buff.
     for skill, rate in ((176, 1.), (175, 1.5), (287, 1.5)):
         skills.clear()
         skills.add(skill)
         ignite(rate)
+    set_action(1, 0)
+    g.put(a + 28, real(7200))
+    tick()
+    g.put(a + 28, real(600))
+    tick()
+    draw(False, progress=0.5)
+    assert g.get(a + 10100) == 40
     print("Gunlance HUD and model: native ammo, ignition rates and progress, red barrel, and native restore passed")
 
 
@@ -377,10 +405,13 @@ def verify_actions():
     g.stub(g.get(VTABLE + 508), lambda *_: 4)
     aa_lift_flashes = []
     g.stub(0x11B0E94, lambda actor, *_: aa_lift_flashes.append(actor) or 1)
-    for addr in (0x2A063C, 0x11B0C38, 0x2AD288, 0x282850, 0x282870):
+    for addr in (0x2A063C, 0x11B0C38, 0x282850, 0x282870):
         g.stub(addr, lambda *_: 0)
     g.cpu.mem_write(equipment + 800 + 2 * 28, struct.pack("<h", 3))
 
+    shell_costs = []
+    g.stub(g.originals[0x2AD288], lambda _, amount, fixed, *__:
+           shell_costs.append((-struct.unpack("<i", struct.pack("<I", amount))[0], fixed)) or 0)
     attacks = []
     api = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
     g.stub(g.get(api + 8), lambda _, hit, *__: attacks.append(
@@ -436,11 +467,32 @@ def verify_actions():
     def ammo():
         return g.cpu.mem_read(a + 11138, 1)[0]
 
+    shell_hits = []
+    shape, manager, vtable, load = (g.alloc(n) for n in (112, 16, 64, 4))
+    g.put(shape + 80, 1)
+    g.put(0x2126A64, manager)
+    g.put(manager, vtable)
+    g.put(vtable + 48, load)
+    g.stub(load, lambda _, kind, *__: shape if kind == 0x1857810 else 0)
+    for pc in (0x7AF3A0, 0x7AF37C):
+        g.stub(pc, lambda size, *_: g.alloc(size))
+    g.stub(0x16B920, lambda *_: len(shell_hits) + 1)
+    g.stub(0x13EFDC4, lambda p, n, *_: g.cpu.mem_write(p, bytes(n)))
+    g.stub(0x887648, lambda *_: 0)
+    g.stub(0x887660, lambda *_: 0)
+    g.stub(0x168960, lambda hit, _, actor, row: shell_hits.append(
+        (actor, g.half(row + 4), g.get(row + 20))) or 0)
+    matrix = g.alloc(64)
+    floats(g, matrix, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+    g.put(a + 1172, matrix)
+    g.put(a + 1176, matrix)
+    g.stub(0xC1628, lambda *_: matrix)
+
     def shots():
-        return list(g.cpu.mem_read(a + 13100, 3))
+        return len(shell_hits)
 
     def clear_shots():
-        g.cpu.mem_write(a + 13100, b"\0" * 3)
+        shell_hits.clear()
 
     g.cpu.hook_del(g.traps.pop(0x27E608))
     for strength, expected in ((0, 0), (64, 6)):
@@ -454,13 +506,44 @@ def verify_actions():
         pad(0x20, 0)
         assert state() == expected, strength
 
+    # GU confirms X/A two polls after the physical edge. State 0's authored
+    # window is [36, 80); crossing either edge must use the press frame.
+    for mask, followup in ((0x20, 9), (0x100, 14)):
+        for press_frame, valid in ((34, False), (76, True), (78, True), (80, False)):
+            start(0)
+            g.put(a + 5188, 0)
+            for poll in range(3):
+                frame = press_frame + 2 * poll
+                g.put(a + 1280, real(frame))
+                g.put(a + 1276, real(frame))
+                g.cpu.mem_write(a + 1206, bytes([4 if press_frame == 78 and poll == 0 else 0]))
+                pad(mask, mask if poll == 0 else 0)
+            assert state() == (followup if valid else 0), (mask, press_frame, state())
+
     g.run(0x2AD4F4, a, 5)
     set_action(1, 0)
     press(0x100)  # Native A resolves after the X+A input window.
-    assert state() == 1 and ammo() == 4 and shots() == [1, 0, 0], (state(), ammo(), shots())
-    assert g.get(a + 13116) == 3 and memory_float(g, a + 13140) == 1
+    assert state() == 1 and ammo() == 4 and shots() == 1, (state(), ammo(), shots())
+    assert shell_costs[-1] == (3, 1)
     tick(1)
     assert ammo() == 4
+    clear_shots()
+    # Filling GU's stock queue cannot delay or consume the independent shot.
+    for shell_state, fire_frame, hits in ((1, 0, 1), (35, 50, 2)):
+        start(5)
+        g.cpu.mem_write(a + 13100, b"\1\1\1")
+        start(shell_state)
+        tick(fire_frame)
+        assert ammo() == 4 and shots() == hits and state() == shell_state
+        tick(fire_frame)
+        assert shots() == hits and g.cpu.mem_read(a + 13100, 3) == b"\1\1\1"
+        clear_shots()
+    start(5)
+    start(1)
+    tick(60, command=1 << 2)
+    assert state() == 24 and ammo() == 3 and shots() == 1
+    tick()
+    assert shots() == 2
     clear_shots()
     set_action(32, 0)
     press(0x140)  # GU emits weapon command 3 for R+A with no motion.
@@ -483,9 +566,27 @@ def verify_actions():
     assert ammo() == 2
     start(30)
     tick(49)
-    assert ammo() == 2 and shots() == [0, 0, 0]
+    assert ammo() == 2 and shots() == 0
     tick(50)
-    assert ammo() == 0 and shots() == [1, 1, 0]
+    assert ammo() == 0 and shots() == 2
+    clear_shots()
+    for burst_state, frames in ((42, (44, 46, 48, 50)), (43, (32, 34, 36, 38, 40)),
+                                (44, (44, 46, 48, 50)), (45, (32, 34, 36, 38, 40))):
+        start(5)
+        g.run(0x2AD4F4, a, (len(frames) - 5) & 0xFFFFFFFF)
+        start(burst_state)
+        for index, frame in enumerate(frames, 1):
+            tick(frame - .5)
+            assert shots() == 0, (burst_state, frame)
+            tick(frame)
+            assert ammo() == len(frames) - index and shots() == (2 if burst_state >= 44 else 1)
+            clear_shots()
+            tick(frame)
+            assert shots() == 0, (burst_state, frame)
+    start(5)
+    start(43)
+    tick(40)
+    assert ammo() == 0 and shots() == 5
     clear_shots()
     start(3)
     tick(40, end=True)
@@ -493,12 +594,14 @@ def verify_actions():
         tick(24)
         assert state() == 3
     tick(24)
-    assert state() == 59 and shots() == [0, 0, 0]
+    assert state() == 59 and shots() == 0
+    g.cpu.mem_write(a + 13100, b"\1\1\1")
     tick(2)
-    assert shots() == [1, 0, 0] and memory_float(g, a + 13096) == 2400
+    assert shots() == 1 and memory_float(g, a + 13096) == 2400
+    assert shell_costs[-1] == (14, 1)
     clear_shots()
     tick(4)
-    assert shots() == [0, 0, 0]
+    assert shots() == 0
     set_action(1, 0)
     press(0x160)  # GU emits the shoulder-chord flag for R+X+A.
     assert state() == 19
@@ -537,7 +640,7 @@ def verify_actions():
     g.cpu.mem_write(settings + 17518, b"\0")
     g.put(a + 13096, 0)
     tick(45, end=True)
-    assert shots() == [0, 0, 0]
+    assert shots() == 0
     set_action(1, 0)
     press(0x120)
     assert state() == 4
@@ -558,9 +661,10 @@ def verify_actions():
     assert state() == 73
     tick(58, end=True)
     tick(29)
-    assert shots() == [0, 0, 0]
+    assert shots() == 0
     tick(30)
-    assert shots() == [1, 0, 0] and abs(memory_float(g, a + 13096) - 3240) < .001
+    assert shots() == 1 and abs(memory_float(g, a + 13096) - 3240) < .001
+    assert shell_costs[-1] == (20, 1)
     clear_shots()
     g.put(a + 13096, 0)
 
@@ -577,7 +681,7 @@ def verify_actions():
     start(0)
     tick(36)
     pad(0x1000, 0x1000)
-    assert state() == 28 and shots() == [0, 0, 0]
+    assert state() == 28 and shots() == 0
     pad(0, 0)
     # Capture the PEL selectors and live joint proofs submitted by the NRO.
     parent, pel, handle, manager, vt, load = (g.alloc(128) for _ in range(6))
@@ -608,6 +712,8 @@ def verify_actions():
         if kind == 0x2125D8C:
             from weapon_feedback import load_pad_bank
             return load_pad_bank(g, path)
+        if kind == 0x1857810:
+            return shape
         if kind == 0x1889FDC:
             return pel
         if kind == 0x2125BEC:
@@ -673,7 +779,7 @@ def verify_actions():
     tick(20)
     assert sounds.count((weapon_bank, 2)) == 3
     visuals.clear()
-    assert shots() == [0, 0, 0] and g.get(a + 13096) == 0
+    assert shots() == 0 and g.get(a + 13096) == 0
     start(0)
     assert attacks[-1][0:2] == (1, 33) and attacks[-1][-1] == 1, (state(), attacks)
     assert [(s, j, p) for s, j, p, _ in visuals] == [
@@ -719,21 +825,20 @@ def verify_actions():
         tick(0)
     print("Special key, ignition audio, both flame cycles and buffed thrust playback passed")
     start(34)
-    assert shots() == [0, 0, 0]  # dry charged shell
+    assert shots() == 0  # dry charged shell
     start(5)
     start(34)
     tick(49)
-    assert shots() == [0, 0, 0]
+    assert shots() == 0
     tick(50)
-    assert shots() == [1, 0, 0] and ammo() == 4
+    assert shots() == 2 and ammo() == 4, (shell_hits, ammo(), state())
     clear_shots()
     start(5)
     start(30)
     tick(50)
-    assert shots() == [1, 1, 1] and ammo() == 2
-    clear_shots()
+    assert shots() == 5 and ammo() == 0
     tick(52)
-    assert shots() == [1, 1, 0] and ammo() == 0
+    assert shots() == 5
     clear_shots()
 
     # The run opener and the drafted forward thrust are distinct motions.
@@ -750,8 +855,8 @@ def verify_actions():
     assert state() == 76
     start(82)
     tick(32, command=1 << 2)
-    assert state() == 78 and shots() == [0, 0, 0]
-    print("Native shell queue, chamber counts, burst and Wyvern Fire timing passed")
+    assert state() == 78 and shots() == 0
+    print("Frontier contacts, chamber counts, burst and Wyvern Fire timing passed")
 
     sounds.clear()
     start(0)
@@ -772,7 +877,7 @@ def verify_actions():
         sounds.clear()
         start(slot)
         tick(firing)
-        assert shots() == [1, 0, 0], (slot, shots())
+        assert shots() == (2 if slot >= 33 else 1), (slot, shots())
         tick(cue - 1)
         assert shot_sound not in sounds, (slot, sounds)
         tick(cue)
@@ -783,24 +888,13 @@ def verify_actions():
     sounds.clear()
     start(14)
     tick(12)
-    assert shots() == [0, 0, 0] and sounds == [(weapon_bank, 8)]
+    assert shots() == 0 and sounds == [(weapon_bank, 8)]
     print("Packaged thrust, reload, dry fire and all shell angles play at their authored frames")
     sounds.clear()
     visuals.clear()
-    muzzle, projectiles = [], []
-    for address in (0x11B0C38, 0x2A063C):
-        g.cpu.hook_del(g.traps.pop(address))
-    g.stub(0x11B0C38, lambda _, kind, *__: muzzle.append(kind) or 0)
+    g.cpu.hook_del(g.traps.pop(0x2A063C))
     from weapon_feedback import Feedback
     feedback = Feedback(g, a)
-    g.stub(0x29C368, lambda *_: 0)
-    g.stub(0x475850, lambda size, *_: g.alloc(size))
-
-    def spawn_shell(_, task, *__):
-        projectiles.append(struct.unpack("<5I", g.cpu.mem_read(task + 4, 20)))
-        return g.alloc(5104)
-
-    g.stub(0x48C4F0, spawn_shell)
 
     def selector_ids(index):
         first, count = routes[index]
@@ -813,7 +907,7 @@ def verify_actions():
     g.put(a + 28, real(7200))  # Let the earlier ignition expire before testing the plain A routes.
     tick()
     g.put(a + 28, real(2))
-    for slot, firing, route in ((12, 0, 55), (13, 0, 55), (35, 50, 55), (36, 50, 55)):
+    for slot, firing, route in ((12, 0, 55), (13, 0, 55), (35, 50, 56), (36, 50, 56)):
         clear_shots()
         start(5)
         visuals.clear()
@@ -828,25 +922,22 @@ def verify_actions():
             assert not emitted(route)
         tick(firing)
         tick(firing + 1)
-        assert [entry[0] for entry in emitted(route)] == selector_ids(route)
+        assert [entry[0] for entry in emitted(route)] == selector_ids(route), (slot, visuals)
         assert all(joint == 1 and owner == weapon_parent and
                    math.dist(offset, tuple(x-y for x, y in zip((7, -5, 72), pivot))) < .001
                    for _, joint, owner, offset in emitted(route))
-        assert not muzzle, (slot, muzzle)
-        assert shots() == [1, 0, 0] and ammo() == 4
+        assert shots() == (2 if slot >= 34 else 1) and ammo() == 4
     clear_shots()
     visuals.clear()
     g.run(0x2AD4F4, a, -5 & 0xFFFFFFFF)
     start(36)
     tick(50)
-    assert not emitted(56) and shots() == [0, 0, 0]
+    assert not emitted(56) and shots() == 0
     print("Inclined and vertical shells use one muzzle flash at the shot, including charged and dry cases")
     sounds.clear()
-    muzzle.clear()
     feedback.waves.clear()
     feedback.requests.clear()
 
-    log = lambda: (len(muzzle), len(feedback.waves), len(projectiles))
     g.run(0x2AD4F4, a, -5 & 0xFFFFFFFF)
     start(5)
     tick(43)
@@ -867,30 +958,43 @@ def verify_actions():
     tick(58)
     assert ammo() == 5 and len(emitted(50)) == 1
 
+    clear_shots()
     start(30)
     tick(50)
-    g.run(0x11A9A54, a)
-    assert log() == (1, 1, 3) and shots() == [0, 0, 0]
+    assert shots() == 5 and len(feedback.waves) == 1
     assert sounds.count(shot_sound) == 1
     tick(52)
-    g.run(0x11A9A54, a)
-    assert log() == (1, 1, 5) and all(p[0] == 48 and p[2] == a for p in projectiles)
-    assert sounds.count(shot_sound) == 1
-    # The sequential burst requires an active heat blade at the firing event.
+    assert shots() == 5 and sounds.count(shot_sound) == 1
+
+    # Five ignited shells form four pairs at the same animation sample.
     start(28)
     for _ in range(2):
         tick(147, end=True)
         tick(0)
-    assert feedback.waves == [(67, .375), (67, .25)]
+    assert feedback.waves[-2:] == [(67, .375), (67, .25)]
+    clear_shots()
     start(5)
     start(31)
     tick(50)
-    g.run(0x11A9A54, a)
-    tick(52)
-    g.run(0x11A9A54, a)
-    assert log() == (3, 4, 7)
-    assert sounds.count(shot_sound) == 3
-    assert not feedback.requests and feedback.waves == [(67, .375), (67, .25)] + [(67, .375)] * 2
+    assert ammo() == 0 and shots() == 8
+    tick(50)
+    assert shots() == 8 and sounds.count(shot_sound) == 2
+
+    clear_shots()
+    feedback.waves.clear()
+    sounds.clear()
+    # Two long shells follow Vita's 48/50 schedule, with one cue each.
+    start(5)
+    g.run(0x2AD4F4, a, -3 & 0xFFFFFFFF)
+    start(44)
+    tick(47)
+    assert shots() == 0
+    tick(48)
+    assert shots() == 2
+    tick(50)
+    assert shots() == 4 and len(feedback.waves) == 2
+    assert sounds.count(shot_sound) == 2
+    assert not feedback.requests and feedback.waves == [(67, .375)] * 2
 
     # The base model bank has no zones for these Wyvern Fire cues.
     sounds.clear()
@@ -913,7 +1017,6 @@ def verify_actions():
     feedback.check_pad_lifetime(100, 30)
     assert feedback.duration() == (60., 60.)
     assert [s for s, *_ in emitted(56)] == selector_ids(56)
-    g.run(0x11A9A54, a)
     tick(6)
     assert sounds.count((weapon_bank, 14)) == 1
     tick(43)
@@ -980,7 +1083,7 @@ def verify_actions():
             assert feedback.duration() == (120., 120.)
             feedback.check_camera_peak(120, 46)
     assert not aa_lift_flashes, aa_lift_flashes
-    print("Reload casings, native shell consumer, burst feedback, Wyvern Fire effects and audio, and steam cleanup passed")
+    print("Reload casings, Frontier contacts, burst feedback, Wyvern Fire effects and audio, and steam cleanup passed")
 
     water = -100001.
     g.put(0x21270e0, g.alloc(128))

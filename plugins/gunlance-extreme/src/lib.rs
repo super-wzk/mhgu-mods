@@ -2,6 +2,10 @@
 #![cfg_attr(target_arch = "arm", no_std)]
 
 #[cfg(target_arch = "arm")]
+extern crate alloc;
+#[cfg(target_arch = "arm")]
+mod ballistics;
+#[cfg(target_arch = "arm")]
 mod battle;
 #[cfg(target_arch = "arm")]
 mod fx;
@@ -107,6 +111,9 @@ mod entry {
         rules::bind(STYLE_ID, &RULES);
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
+        }
+        if !ballistics::bind() {
+            forge::log::prelude::warn!("Style {}: shell contacts unavailable", STYLE_ID);
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gl", c"arc\\frontier\\gl");
         mhfz_sdk::effects::model::install();

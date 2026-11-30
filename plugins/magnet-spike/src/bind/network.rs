@@ -11,6 +11,7 @@ use mhgu_sdk::{
 // FZ 8116648E can wait for a nonlocal monster association after the
 // landing contact. Bound both sides of the GU handshake on the scene clock.
 const WAIT: f32 = 120.;
+const RETRY: f32 = 15.;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Ticket {
@@ -72,12 +73,14 @@ struct Pending {
     center: [f32; 3],
     remaining: f32,
     confirmed: bool,
+    retry: f32,
 }
 
 struct Request {
     ticket: Ticket,
     center: [f32; 3],
     remaining: f32,
+    saw_bind: bool,
 }
 
 struct Hosted {
@@ -154,6 +157,7 @@ impl Network {
             center,
             remaining: WAIT,
             confirmed: false,
+            retry: RETRY,
         });
         self.outgoing
             .push(ticket.packet(MonsterCommand::Request, center));
@@ -248,6 +252,7 @@ impl Network {
                 ticket,
                 center: exchange.center,
                 remaining: WAIT,
+                saw_bind: false,
             });
         }
     }
@@ -277,10 +282,18 @@ impl Network {
             // confirmation. Preserve the original landing and its timeout.
             pending.ticket.member = member;
             pending.confirmed = false;
-            self.outgoing
-                .push(pending.ticket.packet(MonsterCommand::Request, pending.center));
+            pending.retry = 0.;
         }
         if !pending.confirmed {
+            pending.retry -= frames;
+            if pending.retry <= 0. {
+                self.outgoing.push(
+                    pending
+                        .ticket
+                        .packet(MonsterCommand::Request, pending.center),
+                );
+                pending.retry = RETRY;
+            }
             return None;
         }
         let target = monster.observe_ground_hold()?;
@@ -344,11 +357,14 @@ impl Network {
             if peer.held.is_none() && peer.request.is_none() {
                 continue;
             }
-            let state = roster
+            let caster = roster
                 .as_ref()
                 .and_then(|r| r.peer(member))
-                .filter(|&actor| actor == peer.actor)
-                .and_then(|actor| peer_action(actor, scene.area()));
+                .filter(|&actor| actor == peer.actor && valid_caster(actor, scene.area()));
+            let state = caster.and_then(|actor| {
+                let (group, slot) = unsafe { action::current(actor) };
+                action::custom_id(group, slot)
+            });
             if let Some(held) = &mut peer.held {
                 if !held.target.locally_owned() {
                     peer.held = None;
@@ -376,8 +392,9 @@ impl Network {
             request.remaining -= frames;
             if request.remaining <= 0.
                 || request.ticket.area != scene.area()
-                || state.is_none()
+                || caster.is_none()
                 || peer.held.is_some()
+                || !in_quest
             {
                 continue;
             }
@@ -387,18 +404,18 @@ impl Network {
             else {
                 continue;
             };
+            // The request can precede the accepted weapon action in GU's
+            // receive order. Once the bind was observed, leaving it cancels.
+            let bind_action = matches!(state, Some(94 | 97 | 98 | 99));
+            if !bind_action && request.saw_bind {
+                continue;
+            }
+            request.saw_bind |= bind_action;
             if matches!(state, Some(98 | 99)) {
-                if !in_quest {
-                    continue;
-                }
-                if !meters
+                let ready = meters
                     .iter()
-                    .any(|meter| meter.spawn == request.ticket.spawn && meter.ready())
-                {
-                    continue;
-                }
-                // A delayed position sample may lag the landing packet. Allow
-                // it to catch up within one authored contact radius.
+                    .any(|meter| meter.spawn == request.ticket.spawn && meter.ready());
+                // The position packet can follow the landing action as well.
                 let origin = unsafe { movement::position(peer.actor) };
                 let distance_squared = origin
                     .into_iter()
@@ -406,25 +423,24 @@ impl Network {
                     .map(|(a, b)| (a - b) * (a - b))
                     .sum::<f32>();
                 let radius = program::BIND_CONTACT.1;
-                if distance_squared <= radius * radius && monster.overlaps(request.center, radius) {
-                    if let Some(target) = monster
+                if ready
+                    && distance_squared <= radius * radius
+                    && monster.overlaps(request.center, radius)
+                    && let Some(target) = monster
                         .try_ground_hold_replacing_ailment(Contest::monster_cap(BIND_DURATION))
-                    {
-                        self.outgoing
-                            .push(request.ticket.packet(MonsterCommand::Confirm, [0.; 3]));
-                        peer.held = Some(Hosted {
-                            ticket: request.ticket,
-                            target,
-                            elapsed: 0.,
-                            ended: false,
-                        });
-                    }
+                {
+                    self.outgoing
+                        .push(request.ticket.packet(MonsterCommand::Confirm, [0.; 3]));
+                    peer.held = Some(Hosted {
+                        ticket: request.ticket,
+                        target,
+                        elapsed: 0.,
+                        ended: false,
+                    });
                     continue;
                 }
             }
-            if matches!(state, Some(94 | 97 | 98 | 99)) {
-                peer.request = Some(request);
-            }
+            peer.request = Some(request);
         }
     }
 
@@ -461,12 +477,7 @@ impl Network {
     }
 }
 
-fn peer_action(actor: u32, area: u8) -> Option<u8> {
-    if !remote::is_position_event_peer(crate::STYLE.id, actor)
-        || !unsafe { hunter::area(actor) == area && hunter::is_alive(actor) }
-    {
-        return None;
-    }
-    let (group, slot) = unsafe { action::current(actor) };
-    action::custom_id(group, slot)
+fn valid_caster(actor: u32, area: u8) -> bool {
+    remote::is_position_event_peer(crate::STYLE.id, actor)
+        && unsafe { hunter::area(actor) == area && hunter::is_alive(actor) }
 }

@@ -1,11 +1,11 @@
 //! Drive the w09 table through GU input, playback and native contacts.
-use crate::{fx, motion, native, program, read, shell, sound, write};
+use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicBool, Ordering},
 };
 use mhfz_sdk::{
-    action::Cursor,
+    action::{Cursor, Time},
     combat::{HitWindow, evade_bonus_frames, knockback_recovery},
     effects::MotionClock,
     sound::Clock,
@@ -17,7 +17,10 @@ use mhgu_sdk::{
         ActionRequest, Input, NATIVE_ACTION, PASS,
         action::{self, Attack, MotionFrame, command::CommandSet, melee},
         hunter,
-        input::{DeferredAttack, PadButton, attack_chord_pressed, attack_chord_with_shoulder},
+        input::{
+            DeferredAttack, PadButton, attack_buttons_pressed, attack_chord_pressed,
+            attack_chord_with_shoulder, attack_combo_pending,
+        },
         movement,
         remote::{self, PeerStates, Roster},
     },
@@ -27,6 +30,23 @@ const SHEATHE: u8 = 13;
 // Ignition keeps the loaded shells. Its packet can use the spare ammo value.
 const FAST_IGNITION: u8 = 7;
 const TERRAIN: CommandSet = CommandSet::new(&[]).retaining_native(1, movement::CLIMBS);
+
+#[derive(Clone, Copy)]
+struct AttackPress {
+    button: u16,
+    time: Time,
+    yaw: Option<u16>,
+}
+
+impl AttackPress {
+    fn commands(self) -> u32 {
+        if self.button == PadButton::A as u16 {
+            1 << 6
+        } else {
+            (1 << 3) | (u32::from(self.yaw.is_some()) << 4)
+        }
+    }
+}
 
 #[derive(Default)]
 struct Battle {
@@ -52,14 +72,18 @@ struct Battle {
     rounds: u8,
     chambered: u8,
     burst: u8,
-    burst_started: bool,
+    burst_total: u8,
+    burst_due: u8,
+    burst_groups: u8,
     overchambered: bool,
     heat_blade: f32,
     ignition_cooldown: f32,
+    ignition_cooldown_total: f32,
     quick_reload: f32,
     poise: f32,
     guard_pair: Option<(u16, u16)>,
     attack_direction: DeferredAttack<bool>,
+    attack_press: Option<AttackPress>,
     windup: f32,
     aimed_yaw: i32,
     fired: bool,
@@ -71,12 +95,14 @@ static LOCAL: Local = Local(UnsafeCell::new(None));
 static BUSY: AtomicBool = AtomicBool::new(false);
 static IGNITION_HUD: Shared<Option<IgnitionHud>> = Shared::new(None);
 static PEERS: PeerStates<Battle> = PeerStates::new();
+static DISCHARGE: Shared<Option<(u32, u8, u8)>> = Shared::new(None);
 
 #[derive(Clone, Copy)]
 struct IgnitionHud {
     owner: (u32, u32),
     active: f32,
     cooldown: f32,
+    cooldown_total: f32,
 }
 
 pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
@@ -88,7 +114,7 @@ pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
         let remaining = state.active / program::timer(program::IGNITION);
         (true, remaining.clamp(0., 1.))
     } else {
-        let remaining = state.cooldown / program::timer(program::IGNITION_COOLDOWN);
+        let remaining = state.cooldown / state.cooldown_total.max(1.);
         (false, (1. - remaining).clamp(0., 1.))
     }
 }
@@ -104,20 +130,22 @@ pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const CommandSet {
 }
 
 impl Battle {
-    // A peer may have ignited before it came into view. An explicitly
-    // powered action carries that information until we observe its expiry.
-    fn powered_shell(&self) -> bool {
-        self.heat_blade > 0. || (!self.local && self.ignition_cooldown == 0.)
-    }
-
     fn replay_shells(&self) -> bool {
         self.local || self.synced_ammo
     }
 
     fn begin(&mut self, state: u8) -> bool {
-        if !program::ACTIONS.contains(state)
-            || !unsafe { action::accept_custom_start(self.actor, state) }
-        {
+        if !program::ACTIONS.contains(state) {
+            return false;
+        }
+        let discharge = matches!(state, 48 | 50 | 73 | 74);
+        if discharge {
+            DISCHARGE.with(|slot| *slot = Some((self.actor, state, self.chambered)));
+        }
+        if !unsafe { action::accept_custom_start(self.actor, state) } {
+            if discharge {
+                DISCHARGE.with(|slot| *slot = None);
+            }
             return false;
         }
         self.start(state);
@@ -127,11 +155,14 @@ impl Battle {
     fn start(&mut self, state: u8) {
         self.cursor = Some(program::cursor(state));
         self.guard_pair = None;
+        self.attack_press = None;
         let resumed = state == program::SPRINT && self.resume.pending();
         self.resume.set(false);
         self.rounds = 0;
         self.burst = 0;
-        self.burst_started = false;
+        self.burst_total = 0;
+        self.burst_due = 0;
+        self.burst_groups = 0;
         self.overchambered = false;
         self.reload_rounds = 0;
         self.next_vapour = 0.;
@@ -160,8 +191,12 @@ impl Battle {
                     received == Some((state, FAST_IGNITION))
                 };
             self.synced_ammo = received.is_some() && !fast_ignition;
-            if let Some((_, count)) = received.filter(|_| !fast_ignition) {
-                shell::sync_ammo(a, count);
+            if let Some((_, value)) = received.filter(|_| !fast_ignition) {
+                if matches!(state, 48 | 50 | 73 | 74) {
+                    self.chambered = value + 1;
+                } else {
+                    shell::sync_ammo(a, value);
+                }
             }
             write(a, 5, 1u8);
             native!(0x282fd8, a, 0, u32::from(state != program::SPRINT), 0);
@@ -177,7 +212,13 @@ impl Battle {
                 self.chambered = shell::consume(a, 1);
             }
             if self.replay_shells() && matches!(state, 30 | 31 | 42..=45) {
-                self.burst = shell::ammo(a).min(program::burst_limit(shell::shell_type(a)));
+                let shell_type = match state {
+                    42 | 44 => 1,
+                    43 | 45 => 2,
+                    _ => 0,
+                };
+                self.burst_total = shell::ammo(a).min(program::burst_limit(shell_type));
+                self.burst = self.burst_total;
             }
             if self.local && state == program::SPRINT {
                 native!(0x283238, a, 0, 0x1180, 0);
@@ -186,6 +227,9 @@ impl Battle {
             }
         }
         self.play_step_at(resumed.then_some(56));
+        if matches!(state, 48 | 50) {
+            self.wyvern_fire(state);
+        }
     }
 
     fn finish(&mut self) {
@@ -295,29 +339,32 @@ impl Battle {
         if self.fired {
             return;
         }
+        let over = matches!(state, 73 | 74);
         unsafe {
             if self.replay_shells() {
-                let kind = match state {
+                let angle = match state {
                     50 | 60 | 61 => 1,
-                    73 | 74 => 3,
                     _ => 0,
                 };
-                let cooldown = self.local.then(|| {
-                    program::fire_cooldown(shell::shell_type(self.actor), self.chambered, kind == 3)
-                });
-                if !shell::wyvern_fire(self.actor, kind, 1., cooldown) {
-                    return;
-                }
+                ballistics::fire(self.actor, Shot {
+                    kind: if over { Kind::Overload } else { Kind::Wyvern },
+                    angle,
+                    chambers: self.chambered,
+                    rounds: 1,
+                    primed: false,
+                }, self.local);
+                let duration = program::fire_cooldown(shell::shell_type(self.actor), self.chambered, over);
+                shell::set_wyvern_cooldown(self.actor, duration);
             }
-            if self.local && !matches!(state, 73 | 74) {
+            if self.local && !over {
                 crate::sound::PAD.play(self.actor, 2);
                 mhfz_sdk::feedback::camera(self.actor, 2);
             }
             fx::muzzle_flash(self.actor, true);
-            self.fired = true;
-            self.chambered = 0;
-            self.quick_reload = 0.;
         }
+        self.fired = true;
+        self.chambered = 0;
+        self.quick_reload = 0.;
     }
 
     fn native_step(&mut self, state: u8, bits: u32, yaw: Option<u16>, dt: f32) -> bool {
@@ -381,42 +428,56 @@ impl Battle {
         false
     }
 
-    fn fire_burst(&mut self, state: u8) {
+    fn fire_burst(&mut self, state: u8, sample: MotionFrame) {
         let actor = self.actor;
-        unsafe {
-            self.burst_started = true;
-            let spread = matches!(state, 43 | 45);
-            let sequential = matches!(state, 31 | 44 | 45) && self.powered_shell();
-            let (kind, variant) = if spread { (3, 0) } else { (2, 0) };
-            // Wide simultaneous bursts divide their shells among four
-            // contacts. GU accepts at most three requests per update.
-            let groups = if sequential { 1 } else { 4 };
-            for remaining in (1..=groups).rev() {
-                if self.burst == 0 || !shell::available(actor) {
-                    break;
+        let simultaneous = matches!(state, 30 | 31);
+        if sample.blend <= 0. {
+            let reached = program::burst_frames(state, self.burst_total)
+                .iter()
+                .take_while(|&&frame| sample.frame >= f32::from(frame))
+                .count() as u8;
+            let due = if simultaneous && reached != 0 {
+                if self.burst_due == 0 && state == 31 {
+                    self.burst_groups = self.burst.min(4);
                 }
-                let rounds = if spread && !sequential {
-                    self.burst.div_ceil(remaining)
+                self.burst_total
+            } else {
+                reached
+            };
+            self.burst_due = self.burst_due.max(due);
+        }
+        unsafe {
+            let ignited = matches!(state, 31 | 44 | 45);
+            while self.burst_due > self.burst_total - self.burst {
+                let rounds = if self.burst_groups != 0 {
+                    self.burst.div_ceil(self.burst_groups)
                 } else {
                     1
                 };
-                if shell::consume(actor, rounds) == 0 {
+                let rounds = shell::consume(actor, rounds);
+                if rounds == 0 {
                     self.burst = 0;
                     break;
                 }
-                if shell::queue(actor, kind, variant, f32::from(rounds))
-                    && (sequential || !self.fired)
-                {
+                ballistics::fire(actor, Shot {
+                    kind: if ignited { Kind::IgnitedBurst } else { Kind::Burst },
+                    angle: if ignited { 2 } else { 0 },
+                    chambers: 0,
+                    rounds,
+                    primed: false,
+                }, self.local);
+                if !simultaneous || !self.fired {
                     if self.local {
                         crate::sound::PAD.play(actor, 1);
                     }
-                    shell::feedback(actor, kind);
+                    fx::muzzle_flash(actor, ignited || shell::shell_type(actor) != 0);
                     sound::full_burst(actor);
                     self.fired = true;
                 }
                 self.burst -= rounds;
+                self.burst_groups = self.burst_groups.saturating_sub(1);
+                self.quick_reload = 0.;
             }
-            self.quick_reload = 0.;
         }
     }
 
@@ -515,45 +576,32 @@ impl Battle {
                         fx::ignition(actor);
                         sound::ignition(actor);
                         if self.local {
+                            heat::lock(actor);
                             sound::PAD.play(actor, 0);
                         }
                     }
                     17 | 18 => {
-                        let angle = match state {
-                            12 | 25 | 35 | 54 | 57 => 1,
-                            13 | 26 | 36 | 55 | 58 => 2,
-                            _ => 0,
-                        };
-                        // These heat-blade shell actions can outlive the buff that
-                        // selected them. Resolve the shell at its firing event.
-                        let charged = kind == 18 && self.powered_shell();
+                        let charged = kind == 18;
                         if replay_shells {
                             if self.rounds == 0 {
                                 continue;
                             }
-                            let variant = match (charged, angle) {
-                                (true, 2) => 2,
-                                (true, _) => 1,
-                                (false, 0) if self.quick_reload > 0. => 3,
-                                _ => 0,
-                            };
-                            let fired = shell::queue(actor, angle, variant, 1.);
+                            ballistics::fire(actor, Shot {
+                                kind: if charged { Kind::Charged } else { Kind::Normal },
+                                angle: if charged { 2 } else { 0 },
+                                chambers: 0,
+                                rounds: 1,
+                                primed: self.quick_reload > 0.,
+                            }, self.local);
                             self.rounds = 0;
                             self.quick_reload = 0.;
-                            if !fired {
-                                continue;
-                            }
-                            if angle == 0 {
-                                shell::feedback(actor, angle);
-                            }
                         }
-                        if angle != 0 {
-                            fx::muzzle_flash(actor, charged || shell::shell_type(actor) != 0);
-                        }
+                        fx::muzzle_flash(actor, charged || shell::shell_type(actor) != 0);
                     }
-                    19 if replay_shells => {
-                        shell::fire(actor, 2, 0, 1.);
+                    19 => {
+                        fx::muzzle_flash(actor, shell::shell_type(actor) != 0);
                     }
+                    20 => self.wyvern_fire(state),
                     21 if self.local => mhfz_sdk::feedback::camera(actor, value),
                     22 if self.local => crate::sound::PAD.play(actor, value),
                     23 if self.heat_blade > 0. => self.flame.start(actor, self.fx_owner),
@@ -565,7 +613,7 @@ impl Battle {
         }
     }
 
-    fn advance(&mut self, input: Option<&Input>, bits: u32, yaw: Option<u16>, dt: f32) {
+    fn advance(&mut self, input: Option<&Input>, mut bits: u32, yaw: Option<u16>, dt: f32) {
         let actor = self.actor;
         let Some(cursor) = self.cursor.as_mut() else {
             return;
@@ -611,6 +659,32 @@ impl Battle {
         let previous = cursor.time.frame;
         let wrapped = cursor.time.observe(sample.frame, sample.blend * 0.5);
         let phase = cursor.time.step;
+        let mut press = None;
+        if input.is_some() {
+            const SINGLE_ATTACKS: u32 = (1 << 3) | (1 << 4) | (1 << 6);
+            if bits & SINGLE_ATTACKS != 0 {
+                press = self
+                    .attack_press
+                    .take()
+                    .filter(|press| press.commands() & bits != 0);
+                if let Some(press) = press {
+                    bits = (bits & !SINGLE_ATTACKS) | press.commands();
+                }
+            } else if bits & ((1 << 5) | (1 << 7) | (1 << 8)) == 0
+                && unsafe { attack_combo_pending(actor) }
+            {
+                let button = unsafe { attack_buttons_pressed(actor) };
+                if button.count_ones() == 1 {
+                    self.attack_press = Some(AttackPress {
+                        button,
+                        time: cursor.time,
+                        yaw,
+                    });
+                }
+            } else {
+                self.attack_press = None;
+            }
+        }
         unsafe {
             // 81207560 starts the blade at frame 100 on both cycles of 1427.
             if step.clip == 1427 && previous < 100. && sample.frame >= 100. {
@@ -649,17 +723,12 @@ impl Battle {
             sound::update(&mut self.sound, actor, Some(step.clip), sample.frame, None);
             fx::update(&mut self.motion_fx, actor, step.clip, sample);
         }
+        if matches!(state, 59..=61) && sample.blend <= 0. && sample.frame >= 2. {
+            self.wyvern_fire(state);
+        }
         self.events();
-        match state {
-            30 | 31 | 42..=45
-                if self.replay_shells() && (sample.frame >= 50. || self.burst_started) =>
-            {
-                self.fire_burst(state);
-            }
-            48 | 50 => self.wyvern_fire(state),
-            59..=61 if sample.frame >= 2. => self.wyvern_fire(state),
-            73 | 74 if phase == 1 && sample.frame >= 30. => self.wyvern_fire(state),
-            _ => {}
+        if self.burst != 0 {
+            self.fire_burst(state, sample);
         }
         if let Some(input) = input {
             if self.native_step(state, bits, yaw, dt) {
@@ -679,7 +748,13 @@ impl Battle {
                 return;
             }
             let cursor = self.cursor.as_mut().unwrap();
-            if let Some(dest) = cursor.branch(bits, eligible)
+            let branch = cursor
+                .branch_at_press_time(bits, eligible, |command| {
+                    press.filter(|press| press.commands() & (1 << command) != 0)
+                        .map(|press| press.time)
+                })
+                .map(|dest| (dest, press.map_or(yaw, |press| press.yaw)));
+            if let Some((dest, yaw)) = branch
                 && self.transition(dest, yaw)
             {
                 return;
@@ -742,7 +817,15 @@ impl Battle {
         if self.local && self.poise > 0. {
             unsafe { write(actor, 10288, read::<f32>(actor, 10288).max(4.)) };
         }
-        if step.complete(cursor.time, sample, wrapped) && self.burst == 0 {
+        let awaiting_attack = self.attack_press.is_some_and(|press| {
+            cursor.press_window(press.commands(), press.time, |condition| {
+                program::eligible(condition, self.heat_blade > 0.)
+            })
+        });
+        if step.complete(cursor.time, sample, wrapped)
+            && self.burst == 0
+            && !awaiting_attack
+        {
             cursor.time.step += 1;
             self.play_step();
         }
@@ -804,6 +887,15 @@ impl Battle {
         let cooling_time = (dt - self.heat_blade).max(0.);
         if self.heat_blade > 0. && dt >= self.heat_blade {
             self.ignition_cooldown = program::timer(program::IGNITION_COOLDOWN);
+            if self.local {
+                unsafe {
+                    heat::unlock(self.actor, true);
+                    if shell::artillery_expert(self.actor) {
+                        self.ignition_cooldown *= 0.5;
+                    }
+                }
+            }
+            self.ignition_cooldown_total = self.ignition_cooldown;
             self.flame.stop();
         }
         self.heat_blade = (self.heat_blade - dt).max(0.);
@@ -1010,6 +1102,9 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 .as_ref()
                 .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
             {
+                if let Some(old) = saved.as_ref() {
+                    heat::unlock(if old.actor == actor { actor } else { 0 }, false);
+                }
                 *saved = Some(Battle {
                     actor,
                     equipment,
@@ -1019,6 +1114,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             }
             handled = saved.as_mut().unwrap().tick(input);
         } else if let Some(old) = saved.take() {
+            heat::unlock(actor, false);
             if old.actor == actor && actor != 0 {
                 let (group, slot) = action::current(actor);
                 if action::custom_id(group, slot).is_some() {
@@ -1030,6 +1126,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             owner: (battle.actor, battle.equipment),
             active: battle.heat_blade,
             cooldown: battle.ignition_cooldown,
+            cooldown_total: battle.ignition_cooldown_total,
         });
         IGNITION_HUD.with(|current| *current = hud);
     }
@@ -1071,6 +1168,10 @@ unsafe extern "C" fn encode_state(actor: u32) -> u8 {
     let (group, slot) = unsafe { action::current(actor) };
     match action::custom_id(group, slot) {
         Some(program::HEAT_BLADE) if unsafe { shell::artillery_expert(actor) } => FAST_IGNITION,
+        Some(state @ (48 | 50 | 73 | 74)) => DISCHARGE.with(|slot| {
+            slot.filter(|&(owner, action, _)| owner == actor && action == state)
+                .map_or(u8::MAX, |(_, _, count)| count.saturating_sub(1))
+        }),
         Some(_) => unsafe { shell::ammo(actor) },
         None => u8::MAX,
     }

@@ -276,6 +276,9 @@ fn convert_assets(
                     row[8..10].copy_from_slice(&flash.to_le_bytes());
                 }
             }
+            // 81ED0690 applies the three stages to both wrists; 81ECD974
+            // uses the same paired effect callbacks for the evade bonus.
+            playback.bank(&load_bank(4012)?, 4012, &[17, 18, 19, 30])?;
             // 816B30E2 uses family 4011 for the periodic blood pulse.
             playback.bank(&load_bank(4011)?, 4011, &[1])?;
             playback.bank(&load_bank(4012)?, 4012, &[13, 14, 15, 16])?;
@@ -438,7 +441,15 @@ fn convert_assets(
         }
     };
     if let Some(weapon_id) = motion_weapon {
-        save(&out.join("motion_fx.bin"), motion_fx(&mhfdat, weapon_id)?)?;
+        let mut motion = motion_fx(&mhfdat, weapon_id)?;
+        if weapon_id == 13 {
+            // Keep the source w13 particle-bank ordering. The converted clip
+            // 1018 uses plcom 413, whose only FX event is a type-8 no-op.
+            motion = motion.chunks_exact(18)
+                .filter(|row| row[..2] != 1018u16.to_le_bytes())
+                .flatten().copied().collect();
+        }
+        save(&out.join("motion_fx.bin"), motion)?;
     }
     let pair = pac::member(&bundle, 0)?;
     let bytes = pac::member(&pair, 0)?;

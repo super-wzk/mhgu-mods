@@ -259,18 +259,11 @@ impl Replay {
             return;
         }
         let sample = unsafe { action::MotionFrame::sample(actor) };
-        let mut media = sample;
-        if step.clip == 1488 && sample.blend <= 0. {
-            // A forward correction can skip the impact. Replay that edge once,
-            // without spawning expired windup particles together on a late peer.
-            let first = if self.finisher_media_until <= 184. {
-                sample.frame.min(184.)
-            } else {
-                sample.frame
-            };
-            media.frame = first.max(self.finisher_media_until);
-            self.finisher_media_until = self.finisher_media_until.max(sample.next);
-        }
+        let media = if step.clip == 1488 {
+            motion::finisher_media(sample, &mut self.finisher_media_until)
+        } else {
+            sample
+        };
         unsafe { sound::sample(&mut self.audio, actor, step.clip, media) };
         unsafe {
             fx::motion(
@@ -298,7 +291,7 @@ impl Replay {
             self.charge
                 .update(actor, ((actor + 28) as *const f32).read().max(0.), false)
         };
-        let wrapped = unsafe { motion::observe_step(actor, &mut cursor.time, sample) };
+        let wrapped = unsafe { motion::observe_step(actor, step.clip, &mut cursor.time, sample) };
         unsafe {
             events(actor, index, cursor, &mut self.finisher, &mut self.charge)
         };
@@ -334,12 +327,14 @@ unsafe fn events(
         // FZ 812264B4 uses event 44 (164) for the monster controller.
         // Keep it armed across packet order and ownership changes. A late
         // controller can use only the remaining window from event 43 (184).
+        let late = (cursor.time.frame - 184.).max(0.);
         if finishing
             && *finisher == Finisher::Armed
             && cursor.time.blend <= 0.
             && cursor.time.frame >= 164.
+            && combat::bind_finisher_in_window(late)
             && bind::hosts_peer_finisher(actor, index, hunter::area(actor))
-            && combat::bind_finisher(actor, bonus, (cursor.time.frame - 184.).max(0.))
+            && combat::bind_finisher(actor, bonus, late)
         {
             *finisher = Finisher::Submitted;
         }

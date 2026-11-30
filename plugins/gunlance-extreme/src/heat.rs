@@ -1,5 +1,5 @@
 //! Disable stock heat mechanics and reuse GU's gunlance presentation for ignition.
-use crate::{battle, native, read, write};
+use crate::{battle, native, program, read, write};
 use mhgu_sdk::{weapon::style::hunter, sync::Shared};
 
 const HEAT: u32 = 13152;
@@ -8,6 +8,48 @@ const HEAT_OVERRIDE: u32 = 13168;
 const COLOR_BLUE: u32 = 0x00f3_a84c;
 const COLOR_ORANGE: u32 = 0x000a_6ef5;
 static HUD: Shared<Option<Overlay>> = Shared::new(None);
+static IGNITION_EDGE: Shared<Option<(u32, u32, i32)>> = Shared::new(None);
+
+pub(super) unsafe fn lock(actor: u32) {
+    unsafe {
+        let current = read::<i32>(actor, 10100);
+        let max = read::<i32>(actor, 10104);
+        let equipment = read(actor, 5060);
+        IGNITION_EDGE.with(|saved| {
+            if !saved.is_some_and(|(owner, gear, _)| (owner, gear) == (actor, equipment)) {
+                *saved = Some((actor, equipment, current));
+            }
+        });
+        if max > current {
+            hunter::set_sharpness_points(actor, max);
+        }
+    }
+}
+
+pub(super) unsafe fn unlock(actor: u32, expired: bool) {
+    let saved = IGNITION_EDGE.with(Option::take);
+    if let Some((owner, equipment, sharpness)) = saved
+        && owner == actor
+        && actor != 0
+        && unsafe { hunter::equipped_weapon(actor) == Some(crate::WEAPON) && equipment == read(actor, 5060) }
+    {
+        let target = if expired { (sharpness - program::IGNITION_SHARPNESS_COST).max(0) } else { sharpness };
+        unsafe {
+            let current = read::<i32>(actor, 10100);
+            if target != current {
+                hunter::set_sharpness_points(actor, target);
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn sharpness_locked(actor: u32) -> bool {
+    IGNITION_EDGE.with(|saved| {
+        saved.is_some_and(|(owner, equipment, _)| {
+            owner == actor && equipment == unsafe { read(actor, 5060) }
+        })
+    })
+}
 
 #[forge::hook(offset = 0x11aa480)]
 unsafe fn add_heat(actor: u32, amount: i32, shell: u32) -> u32 {
@@ -172,4 +214,7 @@ pub(super) fn install() {
     forge::install_hook!(base, add_heat);
     forge::install_hook!(base, update_heat);
     forge::install_hook!(base, heat_hud);
+    if !mhgu_sdk::weapon::style::guard::bind_sharpness(crate::STYLE_ID, sharpness_locked) {
+        forge::log::prelude::warn!("Style {}: sharpness lock unavailable", crate::STYLE_ID);
+    }
 }

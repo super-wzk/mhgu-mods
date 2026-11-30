@@ -330,12 +330,36 @@ pub unsafe fn play_step(
     Some(packed)
 }
 
-pub(super) unsafe fn observe_step(actor: u32, time: &mut Time, sample: action::MotionFrame) -> bool {
+pub(super) fn finisher_media(
+    mut sample: action::MotionFrame,
+    played_until: &mut f32,
+) -> action::MotionFrame {
+    if sample.blend <= 0. {
+        // Preserve the impact on a forward correction and keep it once-only
+        // when the engine corrects the same non-looping motion backward.
+        let first = if *played_until <= 184. {
+            sample.frame.min(184.)
+        } else {
+            sample.frame
+        };
+        sample.frame = first.max(*played_until);
+        *played_until = (*played_until).max(sample.next);
+    }
+    sample
+}
+
+pub(super) unsafe fn observe_step(
+    actor: u32,
+    clip: u16,
+    time: &mut Time,
+    sample: action::MotionFrame,
+) -> bool {
     // GU 954640 sets bit 2 for clips with a negative LMT loop frame. A
     // backward sample while blending or on a one-shot clip is not a loop.
+    // The finisher remains a one-shot when a layer correction clears the bit.
     let blend = sample.blend * 0.5;
     if sample.frame < time.frame
-        && (blend > 0. || unsafe { ((actor + 1212) as *const u32).read() } & 4 != 0)
+        && (blend > 0. || clip == 1488 || unsafe { ((actor + 1212) as *const u32).read() } & 4 != 0)
     {
         time.frame = sample.frame;
         time.blend = blend;

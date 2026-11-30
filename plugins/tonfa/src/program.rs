@@ -3,6 +3,7 @@ use mhgu_sdk::weapon::style::action::Actions;
 
 const DATA: &[u8] = include_bytes!("../target/assets/tonfa.ftfa");
 const PARAMS: usize = DATA.len() - 152;
+const CONTACTS: usize = 117;
 const fn word(at: usize) -> usize {
     u32::from_le_bytes([DATA[at], DATA[at + 1], DATA[at + 2], DATA[at + 3]]) as usize
 }
@@ -16,8 +17,9 @@ pub const fn real_param(offset: usize) -> f32 {
 }
 pub const ACTIONS: Actions = {
     assert!(word(0) == u32::from_le_bytes(*b"FTFA") as usize);
-    assert!(word(4) == (153 << 16 | 2) && word(8) == 117);
+    assert!(word(4) == (153 << 16 | 2) && word(8) == CONTACTS);
     assert!(word(PARAMS - 4) == u32::from_le_bytes(*b"TFPR") as usize);
+    assert!(word(MARTIAL_KING - 4) == u32::from_le_bytes(*b"TFMK") as usize);
     let mut set = Actions::new(0);
     let mut id = 0u8;
     while id < 153 {
@@ -119,6 +121,11 @@ pub const fn bonus(tier: u16) -> u8 {
 }
 
 const PUNCHES: usize = PARAMS - 52 - 25 * 3;
+const MARTIAL_KING: usize = PUNCHES - 51 * 2 - CONTACTS;
+
+pub fn martial_king_power(id: u16) -> u16 {
+    u16::from(DATA[MARTIAL_KING + usize::from(id)])
+}
 pub fn punch_power(sequence: u8) -> u16 {
     u16::from(DATA[PUNCHES + usize::from(sequence.min(24)) * 3])
 }

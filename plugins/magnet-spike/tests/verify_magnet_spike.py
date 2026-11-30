@@ -1304,7 +1304,7 @@ def verify_action_tables():
     assert conditions == {0, 1, 6, 8, 10, 11, 12}
     assert digest.hexdigest() == "fbd22c2071a3891d8b7a0f107210ae3ccea694b8f387e18acf811d7fc2b4a3c5"
     rows = (assets / "frontier_ms_motion_fx.bin").read_bytes()
-    assert hashlib.sha256(rows).hexdigest() == "4f588b8bc6b926d2fe8ed3286dca86675bff98ac9e8aa30e353bd50e9e455a44"
+    assert hashlib.sha256(rows).hexdigest() == "e3477e99dbed88d71ea83841066e04e8938352e8e942b253091510d14d98ef66"
     routes = list(struct.iter_unpack("<HH", (assets / "frontier_ms_routes.bin").read_bytes()))
     keys = {(bank, selector): route for bank, selector, route in
             struct.iter_unpack("<HHH", (assets / "frontier_ms_selectors.bin").read_bytes())}
@@ -1317,7 +1317,8 @@ def verify_action_tables():
             assert routes[keys[bank, selector]][1]
             if kind == 5:
                 assert routes[keys[bank + 1, selector]][1]
-    assert len(rows) == 962 * 18 and len(seen) == 167
+    assert 1018 not in seen  # Common sharpening has no particle event.
+    assert len(rows) == 947 * 18 and len(seen) == 166
     plugin = PLUGIN.read_bytes()
     assert rows in plugin and blob in plugin
 

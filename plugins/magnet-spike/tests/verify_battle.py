@@ -88,7 +88,7 @@ def replay(*, inputs_only=False):
     g.stub(0x65FA04, lambda *_: 0x800)
     set_action = setup_controller(g, actor)
     verify_weapon_hud(g, actor, equipment, scratch)
-    meter = setup_magnet_hud(g, samplers[0], actor)
+    meter, verify_meter_visibility = setup_magnet_hud(g, samplers[0], actor)
     assert meter() == ([16.] * 5, 0)
     assert meter(flashes=True) == []
     g.put(actor + 5060, scratch)
@@ -449,8 +449,9 @@ def replay(*, inputs_only=False):
     g.cpu.mem_write(equipment + 1240, saved_sex)
     verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources)
     loop_frames(g, actor, part, ENCODE, update_part)
-    verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds)
-    verify_effect_tracks(g, sounds)
+    verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds,
+                 verify_meter_visibility)
+    verify_effect_tracks(g, sounds, actor, set_action, tick)
 
 
 def motion_events(lmt, slot, group_index=0):
@@ -1150,7 +1151,8 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     return events
 
 
-def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds):
+def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds,
+                 verify_meter_visibility):
     def byte(address):
         return g.cpu.mem_read(address, 1)[0]
 
@@ -1294,7 +1296,8 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     guard_packets, effects = verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision)
     verify_peer(g, actor, vtable, part, monster, status, collision, credit, set_action, tick, meter,
                 flight_packets, boost_packets, guard_packets, shot_data, sounds, effects, evade_events)
-    verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action, tick, shapes, meter, sounds)
+    verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action, tick, shapes, meter, sounds,
+                          verify_meter_visibility)
     verify_strike_spawn(g, actor, monster, status, hurt, set_action, tick)
     verify_bind_drop(g, actor, set_action, tick, meter)
 
@@ -1462,7 +1465,8 @@ def verify_bind_drop(g, actor, set_action, tick, meter):
     assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 6)
 
 
-def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action, tick, shapes, meter, sounds):
+def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action, tick, shapes, meter, sounds,
+                          verify_meter_visibility):
     quests, quest, factor, pose, roster = (g.alloc(n) for n in (168, 64, 4, 64, 9530))
     g.put(0x188AD90, quests)
     g.put(quests + 164, quest)
@@ -1905,6 +1909,8 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     ], bound_effects
     assert ground_probes[-1:] == [(actor, (864., 230., 40.))]
     panel(struggle)
+    verify_meter_visibility()
+    panel(struggle)
     collide(0.)
     assert len(bound_effects) == 7
     panel(struggle)
@@ -2064,7 +2070,12 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     native_tick()
     panel(finish, 122, ready=True)
     degrees = lens(400., approach(50., 70., 10), elapsed=20.)
-    pose_state(105, frame=154., buttons=ZR)
+    command_dispatch = 0x2E9D54
+    g.stub(command_dispatch, lambda *_: 0)
+    pose_state(99, frame=154., buttons=ZR)
+    g.cpu.hook_del(g.traps.pop(command_dispatch))
+    panel(finish, 122, ready=True)
+    pose_state(105, frame=154.)  # GU accepts the saved edge on the next update.
     panel(None)
     orbit(0xC000, toward=(200., 30., -40.))
     assert g.half(actor + 1204) == 1488
@@ -2121,7 +2132,21 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert not feedback.waves
     assert len(motion_effects) == before_fx
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
+    from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3
+    submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+    rejected = []
+
+    def reject_once(cpu, *_):
+        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and cpu.reg_read(UC_ARM_REG_R3):
+            rejected.append(True)
+            cpu.reg_write(UC_ARM_REG_R0, 0)
+            cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    retry_hook = g.cpu.hook_add(UC_HOOK_CODE, reject_once, begin=submit, end=submit)
     pose_state(105, frame=184., next_frame=186.)
+    assert rejected and not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
+    pose_state(105, frame=186., next_frame=188.)
+    g.cpu.hook_del(retry_hook)
     x, y, z = struct.unpack("<3f", g.cpu.mem_read(actor + 64, 12))
     impact = motion_effects[before_fx:]
     assert [layer for layer, _, _, _ in impact] == list(range(381, 436)) * 2, len(impact)
@@ -2132,13 +2157,16 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert [cue for _, bank, cue, _ in sounds[cue_start:] if bank == "blade" and cue in (26, 27)] == [26,27]
     strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == 600)
     assert g.get(strike + 132) == shapes[r"player\hit\frontier_ms\bind_finisher"]
-    verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30)
+    verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
     g.put(collision + 10288, 0)
     assert g.run(0x1696FC, strike) == 1
     kind, radius = struct.unpack("<B3xf", g.cpu.mem_read(collision + 8240, 8))
     assert (kind, radius) == (1, 700.)
     serial = g.half(strike + 52)
+    layer_flags = g.get(actor + 1212)
+    g.put(actor + 1212, layer_flags & ~4)
     pose_state(105, frame=184., next_frame=186.)
+    g.put(actor + 1212, layer_flags)
     assert feedback.waves == [(100, .375)]
     feedback.close()
     assert g.half(strike + 52) == serial
@@ -2591,6 +2619,8 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
 
     stage_caster()
     request, = commands
+    collide(15.)
+    assert commands == [request, request]  # Retry the same landing if the ACK is lost.
     assert request[9] == 0 and request[33:35] == b"\1\1"
     assert struct.unpack_from("<3f", request, 36) == (0., 30., 40.)
     redirected_request = bytearray(request)
@@ -2621,7 +2651,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     receive(bytes(far))
     collide(2.)
     assert not monster_actions
-    set_action(WEAPON, 0x8000 + 97)
+    set_action(1, 0)  # The native action packet has not arrived yet.
     wrong_recipient = bytearray(request)
     wrong_recipient[34] = 0
     receive(bytes(wrong_recipient))
@@ -2630,6 +2660,11 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     collide(2.)
     assert not monster_actions
     set_action(WEAPON, 0x8000 + 99)
+    saved_caster_position = bytes(g.cpu.mem_read(actor + 64, 12))
+    g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 30., 2000.))
+    collide(2.)
+    assert not monster_actions
+    g.cpu.mem_write(actor + 64, saved_caster_position)
     collide(2.)
     start, = monster_actions
     assert struct.unpack_from("<I", start, 64)[0] >> 20 == 960
@@ -2800,7 +2835,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
 
     blades = [actor + offset for offset in (12320, 12504)]
     layer_flags = g.get(actor + 1212)
-    g.put(actor + 1212, layer_flags | 4)  # GU 954640 marks the 1488 LMT as non-looping.
+    g.put(actor + 1212, layer_flags & ~4)  # A layer correction can leave the GU bit clear.
     for state, handoff_frame in ((105, 0.), (157, 190.)):
         g.run(g.hooks[INIT_HUNTER], successor)
         g.run(0xB161C, monster, 1)
@@ -4247,7 +4282,10 @@ def setup_magnet_hud(g, sampler, actor):
     snapshot = g.alloc(512)
     layout, widget_list, vital = (g.alloc(n) for n in (688, 4, 76))
     stock, dynamic, sharpness, root = (g.alloc(n) for n in (80, 64, 228, 228))
+    native_status = 0x64571C
+    assert g.get(0x1777D58 + 76) == native_status
     g.put(vital, 0x1777D58)
+    g.put(vital + 36, layout)
     g.put(widget_list, vital)
     g.put(layout + 608, 1)
     g.put(layout + 620, widget_list)
@@ -4318,9 +4356,19 @@ def setup_magnet_hud(g, sampler, actor):
     g.stub(0xA4146C, lambda *_: 0)  # No native font geometry pool in the fixture.
     g.stub(0xA418C4, prepare_text)
 
+    native_visible = True
+
+    def update_stock_status(widget, *_):
+        assert widget == vital
+        g.put(root + 84, 3 if native_visible else 0)
+        return 31
+
+    g.stub(g.originals[native_status], update_stock_status)
+    g.stub(0x666380, lambda *_: 1)
+
     def sample(*, boost_tracks=False, flashes=False, panel=False, artwork=False):
-        assert g.run(0x544CC8, layout) == 17
-        assert g.get(root + 84) == 3
+        assert g.run(g.hooks[native_status], vital) == 31
+        assert g.get(root + 84) == (3 if native_visible else 0)
         images = []
         caption, panel_tracks = None, []
         for node, bars in groups:
@@ -4366,7 +4414,40 @@ def setup_magnet_hud(g, sampler, actor):
                      g.get(snapshot+12+8*i)) for i in range(2)]
         return [16.*max(0,min(per, units-i*per))/per for i in range(segments)], signal
 
-    return sample
+    def verify_visibility():
+        nonlocal native_visible
+        # Execute GU's context gate with its original result/context flags.
+        # The native cUIOVitalGauge can still have an active HUD0 group here.
+        gui_slot = g.get(0x1838BD8)
+        old_gui = g.get(gui_slot)
+        gui, result = g.alloc(424), g.alloc(1696)
+        g.put(gui_slot, gui)
+        g.put(gui + 340, result)
+        g.cpu.hook_del(g.traps.pop(0x666380))
+        dependencies = (0x5584C4, 0x3F8A40)
+        for address in dependencies:
+            assert address not in g.traps
+            g.stub(address, lambda *_: 0)
+        try:
+            assert sample(artwork=True)
+            count = len(groups)
+            g.put(result + 880, 1)
+            assert not sample(artwork=True)
+            assert sample(panel=True) == (None, [])
+            assert g.run(0x544DB8, layout, 0) == 23
+            g.put(result + 880, 0)
+            assert sample(artwork=True) and len(groups) == count
+            native_visible = False
+            assert not sample(artwork=True)
+            native_visible = True
+            assert sample(artwork=True) and len(groups) == count
+        finally:
+            g.put(gui_slot, old_gui)
+            for address in dependencies:
+                g.cpu.hook_del(g.traps.pop(address))
+            g.stub(0x666380, lambda *_: 1)
+
+    return sample, verify_visibility
 
 
 def frontier_guard_stop():

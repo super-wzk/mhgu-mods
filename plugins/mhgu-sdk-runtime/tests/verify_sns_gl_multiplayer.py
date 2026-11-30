@@ -2,10 +2,8 @@
 import struct
 import zlib
 
-from unicorn import arm_const as arm
-
 from verify_gs_db_multiplayer import network_scene
-from verify_style import quest_arc, quest_entries
+from verify_style import quest_entries
 
 
 def half(g, address, value):
@@ -203,228 +201,189 @@ def sword_shield():
     print("SnS: native oil packets, independent expiration, forward and Round Force HP, 50% element/status passed")
 
 
-def shell_factory(g):
-    path = quest_arc("w09.arc").parents[2] / "shell/pl/w09.arc"
-    stem = b"shell\\pl\\pl_w09_000\\pl_w09_000"
-    assets = {(name[len(stem):].lower(), kind): zlib.decompress(raw)
-              for name, kind, raw in quest_entries(path) if name.startswith(stem)}
-    hds = assets[b"_hitdata", 0x4EB68CEE]
-    rows, table, hds_vtable = (g.alloc(n) for n in (len(hds), 112, 72))
-    g.cpu.mem_write(rows, hds)
-    g.put(table, hds_vtable)
-    g.put(table + 100, rows)
-    g.put(table + 104, rows + 16)
-    g.put(hds_vtable + 64, 0x270D8C)
-    g.put(hds_vtable + 68, 0x270D98)
-
-    raw = assets[b"_hitsize", 0x5653C1B0]
-    hts, data, hts_vtable = (g.alloc(n) for n in (112, len(raw), 72))
-    g.cpu.mem_write(data, raw)
-    g.put(hts, hts_vtable)
-    g.put(hts + 100, data)
-    assert g.run(0x16A1D8, hts) == 1
-    getter = g.alloc(4)
-    g.stub(getter, lambda obj, i, *_: g.get(g.get(obj + 104) + 4 * i))
-    g.put(hts_vtable + 68, getter)
-
-    params = struct.unpack_from("<13f", assets[b"", 0x496F8F22], 20)
-    hit_params = {i: struct.unpack_from("<8i", assets[f"_hit{i:03}".encode(), 0x496F8F22], 20)
-                  for i in range(42)}
-
-    def parameter(_, index, *__):
-        number_reg(g, params[index])
-
-    def hit_parameter(shell, index, *_):
-        kind = g.get(g.get(shell + 4972) + 8)
-        return hit_params[kind][index]
-
-    # Populate the native shell manager with retail HDS/HTS and FUP data.
-    manager, resource, cls, cls_vt, allocator = (g.alloc(n) for n in (29000, 256, 36, 16, 4))
-    g.put(0x1892550, manager)
-    g.put(manager + 28 + 4 * 48, resource)
-    g.put(resource + 188, table)
-    g.put(resource + 192, hts)
-    class_row = 0x1763448 + 12 * 48
-    g.put(class_row, cls)
-    g.put(cls, cls_vt)
-    g.put(cls_vt + 8, allocator)
-    task_type = g.run(g.get(0x176128C + 20))
-    g.put(class_row + 4, task_type)
-
-    projectiles = []
-    vtable = 0x1761114
-    dti = g.run(g.get(vtable + 20))
-    g.put(0x1898674, g.get(dti + 4))
-
-    def allocate(*_):
-        projectile = g.alloc(5712)
-        g.put(projectile, vtable)
-        g.put(projectile + 12, 1)
-        g.cpu.mem_write(projectile + 5038, b"\xff")
-        number(g, projectile + 28, 2)
-        projectiles.append(projectile)
-        return projectile
-
-    g.stub(allocator, allocate)
-    g.stub(0x475850, g.alloc)
-    g.stub(0x4A3060, hit_parameter)
-    g.stub(0x4A2ED0, parameter)
-    zeroes = (0x29C368, 0x4A1D34, 0x4A2F5C, 0xC067EC, 0x4A8F94, 0x476014,
-              g.get(vtable + 148), g.get(vtable + 164), g.get(vtable + 304))
-    for pc in zeroes:
-        g.stub(pc, lambda *_: 0)
-    resource_vt, no_geometry = g.alloc(68), g.alloc(168)
-    g.put(resource, resource_vt)
-    g.put(resource_vt + 64, g.alloc(4))
-    g.stub(g.get(resource_vt + 64), lambda *_: no_geometry)
-    g.put(no_geometry + 16, g.alloc(42 * 4))
-    assert g.get(vtable + 316) == 0x4758C0 and g.get(vtable + 320) == 0x4A2790
-    return projectiles
-
-
 def gunlance():
     vtable = 0x174E110
     g, _, _, manager, _, packet, local, peer, other, sender, target = network_scene(
         9, "gunlance-extreme", vtable
     )
     configure_target(g, target)
+    collision = target[2]
+    matrix = g.alloc(64)
+    g.cpu.mem_write(matrix, struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0,
+                                       0, 0, 1, 0, 0, 0, 0, 1))
+    g.stub(0xC1628, lambda *_: matrix)
     g.stub(0x53A058, lambda *_: 5001)
     g.stub(g.get(vtable + 440), lambda *_: 0)
-    g.stub(g.get(vtable + 2072), lambda *_: 0)
-    g.stub(g.get(vtable + 2076), lambda *_: 0x16AEF5C)
-    g.stub(0x282870, lambda *_: number_reg(g, 0.))
-    g.stub(0x282850, lambda *_: 0)
-    for pc in (0x2A063C, 0x2AD288, 0x11AA480, 0x11B0C38, 0x11B0E94):
-        g.stub(pc, lambda *_: 0)
-    g.cpu.hook_del(g.traps.pop(g.get(vtable + 348)))
-    g.stub(g.get(vtable + 348), lambda actor, idx, *_: g.half(g.get(actor + 5060) + 800 + 2 * idx))
+    g.cpu.hook_del(g.traps.pop(g.get(vtable + 508)))
+    g.cpu.hook_del(g.traps.pop(0x27C708))
+    grade = 4
+    skilled = False
+    g.stub(g.get(vtable + 508), lambda *_: grade)
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    g.stub(0x2864C4, lambda _, skill, *__: int(skilled and skill == 175))
     for actor in (sender, peer, other):
-        half(g, g.get(actor + 5060) + 800 + 2 * 28, 3)
-        g.cpu.mem_write(actor + 11140, b"\x05")
+        half(g, g.get(actor + 5060) + 800 + 2 * 28, 1)
+        g.cpu.mem_write(actor + 11140, b"\x06")
         g.put(actor + 12, 1)
+        g.put(actor + 1172, matrix)
+        g.put(actor + 1176, matrix)
+        g.put(actor + 11120, 100)
+        g.cpu.mem_write(actor + 13100, b"\x01\x01\x01")
 
-    shells = shell_factory(g)
+    def reject_stock(*_):
+        raise AssertionError("Frontier shell entered the GU projectile path")
 
-    def send(actor, slot, ammo, marked=True, state_value=None):
+    for pc in (0x11B0544, 0x11B086C, 0x11A9A54, 0x11B0C38):
+        g.stub(pc, reject_stock)
+    clock = g.alloc(108)
+    g.put(0x2126764, clock)
+    number(g, clock + 104, 2)
+    g.stub(g.originals[0x16ABAC], lambda *_: 0)
+
+    def send(actor, slot, ammo, chambers=None, marked=True):
         action(g, sender, 0x8000 + slot)
         g.cpu.mem_write(sender + 11138, bytes([ammo]))
         g.put(manager + 28, sender)
         g.run(g.hooks[0x1FED90], packet, sender, 0)
         flags = g.get(packet + 16)
-        assert flags >> 16 & 15 == 8 + (ammo if state_value is None else state_value)
-        if not marked:
-            g.put(packet + 16, flags & ~(15 << 16))
+        if chambers is not None:
+            flags = (flags & ~(15 << 16)) | ((7 + chambers) << 16)
+        elif not marked:
+            flags &= ~(15 << 16)
+        else:
+            assert flags >> 16 & 15 == 8 + ammo
+        g.put(packet + 16, flags)
         g.put(manager + 28, local)
         g.run(g.hooks[0x1FF308], packet, actor)
         assert g.half(actor + 9482) == 0x8000 + slot
+        g.cpu.mem_write(actor + 13100, b"\x01\x01\x01")
         replay_frame(g, actor, 0)
 
     def ammo(actor):
         return g.cpu.mem_read(actor + 11138, 1)[0]
 
-    def consume_shots(actor, frame):
-        start = len(shells)
-        replay_frame(g, actor, frame)
-        g.run(0x11A9A54, actor)
-        batch = shells[start:]
-        for shell in batch:
-            task = g.get(shell + 4972)
-            assert g.get(task + 12) == actor and g.get(shell + 5144) == actor
-        return batch
+    def contacts():
+        g.put(collision + 8224, 0)
+        g.run(g.hooks[0x16ABAC], collision)
+        hits, hit = [], g.get(collision + 8224)
+        while hit:
+            hits.append(hit)
+            hit = g.get(hit + 44)
+        return hits
 
-    def apply(shell, player):
-        hit = shell + 5032
-        g.run(0x16919C, hit)
-        g.run(0x16919C, hit)
-        return settle(g, target, hit, player)
+    def clear():
+        for _ in range(15):
+            contacts()
+        assert not contacts()
 
-    send(peer, 5, 2)
-    assert ammo(peer) == 5
-    assert not consume_shots(peer, 44) and ammo(peer) == 5
+    def damage(hit):
+        return g.half(hit + 56), g.half(hit + 80)
+
+    def shape(hit):
+        g.put(collision + 10288, 0)
+        assert g.run(g.hooks[0x1696FC], hit) == 1
+        return struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
+
     send(peer, 1, 1, marked=False)
-    assert not consume_shots(peer, 0) and ammo(peer) == 5
+    assert not contacts()
     send(peer, 1, 1)
-    normal, = consume_shots(peer, 0)
-    normal_damage = apply(normal, 1)
-    assert not consume_shots(peer, 0) and ammo(peer) == 0
-    send(peer, 1, 0)
-    assert not consume_shots(peer, 8) and ammo(peer) == 0
+    normal, = contacts()
+    assert g.get(normal + 12) == peer and ammo(peer) == 0
+    assert g.cpu.mem_read(peer + 13100, 3) == b"\x01\x01\x01"
+    assert damage(normal) == (27, 5), damage(normal)
+    assert shape(normal) == (1, 120, 0, 0, 150, 0, 0, 0)
+    assert settle(g, target, normal, 1) >= 27
+    for _ in range(3):
+        assert contacts() == [normal]
+        assert shape(normal) == (1, 120, 0, 0, 150, 0, 0, 0)
+    assert contacts() == [normal]
+    assert shape(normal) == (2, 45, 0, 0, 150, 0, 0, 400)
+    for _ in range(3):
+        assert contacts() == [normal]
+    assert not contacts()
+
+    grade = 1
+    skilled = True
+    send(peer, 1, 1)
+    low_grade, = contacts()
+    assert damage(low_grade) == (26, 3)
+    clear()
+    grade = 4
+    skilled = False
 
     send(peer, 34, 2)
-    assert not consume_shots(peer, 49)
-    charged, = consume_shots(peer, 50)
-    assert ammo(peer) == 1 and not consume_shots(peer, 50)
-    charged_damage = apply(charged, 1)
+    replay_frame(g, peer, 49)
+    assert not contacts()
+    replay_frame(g, peer, 50)
+    charged = contacts()
+    assert len(charged) == 2 and ammo(peer) == 1
+    assert sorted(map(damage, charged)) == [(14, 0), (21, 0)]
+    assert all(g.get(hit + 12) == peer for hit in charged)
+    clear()
 
-    # Normal shells with Load Up span two native queue updates.
-    g.cpu.mem_write(other + 11140, b"\x06")
+    send(peer, 34, 2)
+    equipment = g.get(peer + 5060)
+    half(g, equipment + 800 + 2 * 17, 1)
+    half(g, equipment + 800 + 2 * 2, 20)
+    values = g.run(0x27C708, peer, 17), g.run(0x27C708, peer, 2)
+    assert values == (1, 20), values
+    replay_frame(g, peer, 50)
+    charged = contacts()
+    assert sorted(map(damage, charged)) == [(1, 60), (21, 0)], list(map(damage, charged))
+    clear()
+    half(g, equipment + 800 + 2 * 17, 0)
+
     send(other, 30, 6)
-    assert not consume_shots(other, 49)
-    first, second = consume_shots(other, 50), consume_shots(other, 52)
-    assert len(first) == len(second) == 3
-    assert ammo(other) == 0 and not consume_shots(other, 54)
-    burst_damage = [apply(shell, 2) for shell in first + second]
-    assert ammo(peer) == 1
+    replay_frame(g, other, 49)
+    assert not contacts()
+    replay_frame(g, other, 50)
+    burst = contacts()
+    assert len(burst) == 6 and ammo(other) == 0
+    assert all(g.get(hit + 12) == other and damage(hit) == (24, 4) for hit in burst)
+    g.put(burst[0] + 44, 0)
+    assert settle(g, target, burst[0], 2) >= 24
+    clear()
 
-    # The sequential full burst sends one native shell each update.
-    send(other, 31, 2)
-    sequential = consume_shots(other, 50) + consume_shots(other, 52)
-    assert len(sequential) == 2 and ammo(other) == 0 and not consume_shots(other, 54)
-    assert [apply(shell, 2) for shell in sequential] == burst_damage[:2]
-
-    # The first clip loads one round and the second opens the follow-up.
     send(peer, 39, 1)
     assert ammo(peer) == 2
     g.cpu.mem_write(peer + 1206, b"\x04")
     replay_frame(g, peer, 30)
     g.cpu.mem_write(peer + 1206, b"\0")
-    assert not consume_shots(peer, 14) and ammo(peer) == 2
+    replay_frame(g, peer, 14)
     send(peer, 1, 2)
-    quick, = consume_shots(peer, 0)
-    assert g.get(g.get(quick + 4972) + 8) == 18
-    assert ammo(peer) == 1 and apply(quick, 1) > 0
+    quick, = contacts()
+    assert ammo(peer) == 1 and damage(quick) == (40, 7)
+    clear()
 
-    # The extra chamber consumes the first round at the action start. The
-    # next action carries the current count after any additional inputs.
-    send(peer, 47, 3)
-    assert ammo(peer) == 2
-    send(peer, 48, 1)
-    short_wyvern, = consume_shots(peer, 2)
-    assert ammo(peer) == 1 and apply(short_wyvern, 1) > 0
+    send(peer, 48, 0, chambers=2)
+    short, = contacts()
+    assert damage(short) == (190, 40), damage(short)
+    assert shape(short) == (2, 150, 0, 0, 0, 0, 0, 750)
+    assert settle(g, target, short, 1) >= 190
+    clear()
+
+    send(peer, 73, 0, chambers=2)
+    g.cpu.mem_write(peer + 1206, b"\x04")
+    replay_frame(g, peer, 58)
+    g.cpu.mem_write(peer + 1206, b"\0")
+    replay_frame(g, peer, 29)
+    assert not contacts()
+    replay_frame(g, peer, 30)
+    overcharged, = contacts()
+    assert damage(overcharged) == (244, 52)
+    assert shape(overcharged) == (2, 300, 0, 0, 0, 0, 0, 1400)
+    assert settle(g, target, overcharged, 1) >= 244
+    clear()
 
     send(other, 59, 3)
-    assert not consume_shots(other, 1)
-    wyvern, = consume_shots(other, 2)
-    assert ammo(other) == 3 and not consume_shots(other, 2)
-    pulses = []
-    for _ in range(4):
-        g.run(0x476564, wyvern)
-        pulses.append(apply(wyvern, 2))
-    last = g.half(wyvern + 5084)
-    g.run(0x476564, wyvern)
-    assert g.half(wyvern + 5084) == last  # one initial contact and three native pulses
-
-    assert (normal_damage, charged_damage) == (15, 15)
-    assert burst_damage == [18] * 6 and pulses == [40] * 4
-    half(g, g.get(peer + 5060) + 800 + 2 * 27, 2)
-    g.cpu.mem_write(peer + 11140, b"\x03")
-    send(peer, 43, 3)
-    wide = consume_shots(peer, 50)
-    assert len(wide) == 3 and ammo(peer) == 0 and not consume_shots(peer, 52)
-    assert len({apply(shell, 1) for shell in wide}) == 1
-    if 0x2864C4 in g.traps:
-        g.cpu.hook_del(g.traps.pop(0x2864C4))
-    g.stub(0x2864C4, lambda actor, skill, *_: int(actor == sender and skill == 175))
-    send(peer, 28, 2, state_value=7)
-    assert ammo(peer) == 0
-    assert struct.unpack("<f", g.cpu.mem_read(peer + 5296, 4)) == (1.5,)
-    send(other, 28, 2, marked=False, state_value=7)
-    assert struct.unpack("<f", g.cpu.mem_read(other + 5296, 4)) == (1.,)
-    print("GL: mixed-weapon room, per-peer ammo, reload, normal/charged shells, full burst and Wyvern HP passed")
-
-
-def number_reg(g, value):
-    g.cpu.reg_write(arm.UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", value))[0])
+    replay_frame(g, other, 1)
+    assert not contacts()
+    replay_frame(g, other, 2)
+    wyvern, = contacts()
+    assert ammo(other) == 3 and damage(wyvern) == (56, 12)
+    assert settle(g, target, wyvern, 2) >= 56
+    clear()
+    print("GL: Frontier contacts bypassed the native queue, used source damage, and credited each hunter")
 
 
 if __name__ == "__main__":

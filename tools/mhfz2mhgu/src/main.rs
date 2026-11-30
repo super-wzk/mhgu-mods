@@ -286,6 +286,7 @@ fn main() -> Result<()> {
             let kind = hunter::Weapon::Gunlance;
             save(&output.join("motions.arc"), hunter::motions(&dat, kind)?)?;
             save(&output.join("gunlance.fgla"), hunter::actions(&dat, kind)?)?;
+            save(&output.join("shell_parameters.bin"), hunter::gunlance_shell_parameters(&dat)?)?;
             let (assets, timeline) = sound::gunlance(&dat)?;
             save(&output.join("frontier_gl_sound.flse"), timeline)?;
             save(&output.join("sound.arc"), mhgu_resource::arc::encode(&assets)?)?;

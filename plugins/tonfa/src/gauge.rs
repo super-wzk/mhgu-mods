@@ -13,7 +13,7 @@ const SEGMENTS: u16 = param(1422);
 const CAP: u16 = UNIT * SEGMENTS;
 const DANCE_FLASH_PERIOD: u16 = 109;
 pub static ART: GaugePlate =
-    GaugePlate::new(0x465a5446, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(14, [96, 32]);
+    GaugePlate::new(0x465a5446, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(32, [144, 72]);
 #[derive(Clone, Copy)]
 struct EvadedStrike {
     serial: u16,
@@ -126,7 +126,7 @@ pub fn tick(
     id: Option<u8>,
     clip: u16,
     airborne: bool,
-    roll: bool,
+    public_slow: bool,
     dance_hits: Option<u8>,
 ) {
     LOCAL.with(|g| {
@@ -140,10 +140,10 @@ pub fn tick(
                 0.
             };
         }
-        let slow = roll
+        let slow = public_slow
             || matches!(
                 id,
-                Some(6 | 7 | 35 | 39 | 46 | 59 | 63 | 67 | 75..=81 | 84 | 85 | 100..=113 | 136)
+                Some(6 | 7 | 35 | 39 | 46 | 59 | 63 | 67 | 75..=81 | 84 | 85 | 100..=113 | 136 | program::SPRINT)
             );
         let air_rate = if !airborne {
             1.
@@ -191,10 +191,11 @@ pub fn tick(
 pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::AttackScene<'_>) {
     let actor = scene.owner();
     let invulnerable = unsafe { movement::evade_invulnerability_remaining(actor) } > 0.;
-    LOCAL.with(|g| {
+    let show_bonus = LOCAL.with(|g| {
         if g.actor != actor {
-            return;
+            return false;
         }
+        let mut show_bonus = false;
         // FZ 81F04B82 consumes the two pending results independently.
         for i in 0..g.evaded.len() {
             let Some(mut strike) = g.evaded[i] else {
@@ -206,12 +207,13 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
             }
             if !invulnerable && strike.bonus {
                 g.evade_bonus = 2. * f32::from(param(1446));
+                show_bonus = true;
                 strike.bonus = false;
             }
             g.evaded[i] = (live || strike.bonus).then_some(strike);
         }
         if !invulnerable {
-            return;
+            return show_bonus;
         }
         let (group, slot) = unsafe { mhgu_sdk::weapon::style::action::current(actor) };
         // mhfdat +2240, weapon 11, row flag +14 bit 0 (81ED083E).
@@ -236,7 +238,11 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
                 });
             }
         });
+        false
     });
+    if show_bonus && unsafe { mhgu_sdk::weapon::style::action::weapon_drawn(actor) } {
+        crate::fx::evade_bonus(actor);
+    }
 }
 pub fn sample() -> mhgu_sdk::weapon::style::remote::PositionSample {
     LOCAL.with(|g| mhgu_sdk::weapon::style::remote::PositionSample {
@@ -319,14 +325,14 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
 }
 
 // 81ED4194 uses 28-pixel EX cells and 24-pixel combo cells.
-// The static frame is split across two cells in the 32-pixel-high GU atlas.
+// The static frame is split across two cells in the GU atlas.
 fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
     let sprite = |frame, x: f32, y: f32| MeterSprite {
         atlas: Some(&ART),
         frame,
         centered: false,
         offset: [114. + x * (2. / 3.), 2. + y * (2. / 3.)],
-        scale: [1.; 2],
+        scale: [2. / 3.; 2],
     };
     let mut sprites = [MeterSprite::default(); METER_SPRITES];
     let timer = (64. * g.decay / g.decay_max.max(1.) + 0.5).min(64.) as u16;
@@ -367,9 +373,7 @@ fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
             .filter(|&offset| u16::from(hits) >= param(offset))
             .count() as u16;
         sprites[11] = if tier == 3 {
-            let mut flash = sprite(338 + g.dance_flash, 69., -12.);
-            flash.scale[1] = 1.5;
-            flash
+            sprite(338 + g.dance_flash, 69., -12.)
         } else {
             sprite(334 + tier, 97., 15.)
         };

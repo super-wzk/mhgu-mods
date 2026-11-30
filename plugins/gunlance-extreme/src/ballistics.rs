@@ -1,0 +1,396 @@
+//! Frontier type 38 contacts and damage parameters.
+use crate::{WEAPON, native, program, read, shell};
+use alloc::vec::Vec;
+use mhgu_sdk::{
+    combat::collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
+    sync::Shared,
+    weapon::{
+        Element,
+        style::{hunter, particle, remote::Roster, world_contact},
+    },
+};
+
+const PARAMETERS: &[u8] = include_bytes!("../target/assets/shell_parameters.bin");
+const GEOMETRY: &[u8] = include_bytes!("../target/assets/shell_geometry.bin");
+static SHAPE: CachedHitShape = CachedHitShape::new(c"player\\hit\\frontier_gl\\shell");
+static CONTACTS: Shared<Vec<ShotContact>> = Shared::new(Vec::new());
+
+const RED: usize = 27 * 16;
+const NORMAL: usize = RED + 2;
+const COST: usize = NORMAL + 42;
+const CHAMBER_POWER: usize = COST + 42;
+const CHAMBER_COST: usize = CHAMBER_POWER + 96;
+const OVERLOAD_POWER: usize = CHAMBER_COST + 48;
+const OVERLOAD_COST: usize = OVERLOAD_POWER + 96;
+const ATTACK_SCALE: usize = OVERLOAD_COST + 48;
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Normal,
+    Charged,
+    Burst,
+    IgnitedBurst,
+    Wyvern,
+    Overload,
+}
+
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub kind: Kind,
+    pub angle: u8,
+    pub chambers: u8,
+    pub rounds: u8,
+    pub primed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Profile {
+    shape: usize,
+    physical: u16,
+    element: u16,
+    attribute: Element,
+    stagger: u8,
+    duration: f32,
+}
+
+struct ShotContact {
+    owner: u32,
+    area: u8,
+    peer: Option<usize>,
+    pose: [f32; 16],
+    shape: usize,
+    expands: bool,
+    age: f32,
+    duration: f32,
+    contact: ContactPool,
+}
+
+fn word(data: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
+}
+
+fn number(data: &[u8], at: usize) -> f32 {
+    f32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+fn profile(
+    shot: Shot,
+    direction: u8,
+    model: usize,
+    attack: f32,
+    grade: u32,
+    artillery: u32,
+    element: (Element, u16),
+) -> Profile {
+    let kind = shot.kind as usize;
+    let family = model % 3;
+    let row = &PARAMETERS[16 * model..][..16];
+    let attack_scale = number(PARAMETERS, ATTACK_SCALE + family * 4);
+    let (attack_row, mut raw, mut elemental, attribute, mut stagger) = match shot.kind {
+        Kind::Wyvern | Kind::Overload => {
+            let gain = attack * attack_scale * number(PARAMETERS, ATTACK_SCALE + 12);
+            let row_id = if shot.kind == Kind::Overload {
+                7
+            } else if shot.chambers > 0 {
+                5
+            } else {
+                4
+            };
+            (
+                row_id,
+                (f32::from(row[12]) + gain) as u32,
+                u32::from(row[13]),
+                Element::FIRE,
+                0,
+            )
+        }
+        _ if direction == 2 => (
+            family + 1,
+            (f32::from(row[2]) + attack * attack_scale) as u32,
+            u32::from(row[3]),
+            Element::FIRE,
+            0,
+        ),
+        _ if direction == 3 => {
+            if element.0 != Element::NONE && element.1 != 0 {
+                let at = 16 * model + 8;
+                let rate = u32::from_le_bytes(PARAMETERS[at..at + 4].try_into().unwrap());
+                (
+                    family + 1,
+                    0,
+                    u32::from(element.1) * rate / 100,
+                    element.0,
+                    0,
+                )
+            } else {
+                (family + 1, u32::from(row[4]), 0, Element::NONE, row[5])
+            }
+        }
+        _ => {
+            let gain = if matches!(shot.kind, Kind::Normal | Kind::Burst) {
+                attack * attack_scale
+            } else {
+                0.
+            };
+            (
+                family + 1,
+                (f32::from(row[0]) + gain) as u32,
+                u32::from(row[1]),
+                Element::FIRE,
+                0,
+            )
+        }
+    };
+    if shot.kind == Kind::IgnitedBurst && direction >= 2 {
+        raw *= u32::from(shot.rounds);
+        elemental *= u32::from(shot.rounds);
+        stagger = stagger.saturating_mul(shot.rounds);
+    }
+    let power = u32::from(word(PARAMETERS, NORMAL + family * 14 + kind * 2));
+    let low_grade = if grade <= 1 {
+        u32::from(word(PARAMETERS, RED))
+    } else {
+        1000
+    };
+    let chamber_multiplier = if shot.chambers == 0 {
+        if shot.primed {
+            program::QUICK_RELOAD_POWER
+        } else {
+            1.
+        }
+    } else {
+        let base = if shot.kind == Kind::Overload {
+            OVERLOAD_POWER
+        } else {
+            CHAMBER_POWER
+        };
+        number(
+            PARAMETERS,
+            base + family * 32 + usize::from(shot.chambers - 1) * 4,
+        )
+    };
+    let artillery = if artillery == 0 {
+        100
+    } else if matches!(shot.kind, Kind::Wyvern | Kind::Overload) {
+        110 + 10 * artillery
+    } else {
+        100 + 10 * artillery
+    };
+    let physical =
+        ((u64::from(raw) * u64::from(power) * u64::from(low_grade) * u64::from(artillery)
+            / 100_000_000)
+            .max(1) as f32
+            * chamber_multiplier) as u16;
+    let element = ((u64::from(elemental) * u64::from(power) * u64::from(low_grade) / 1_000_000)
+        as f32
+        * chamber_multiplier) as u16;
+    let at = attack_row * 40;
+    let shape = match (direction, GEOMETRY[at + 16]) {
+        (2 | 3, _) => 1,
+        (1, 3) => 9,
+        (1, 7) => 10,
+        (1, 11) => 12,
+        (_, index) => usize::from(index),
+    };
+    let duration = f32::from(word(GEOMETRY, at + 2));
+    Profile {
+        shape,
+        physical,
+        element,
+        attribute,
+        stagger,
+        duration,
+    }
+}
+
+fn cost(shot: Shot, family: usize) -> u32 {
+    let base = u32::from(word(
+        PARAMETERS,
+        COST + family * 14 + shot.kind as usize * 2,
+    ));
+    if shot.chambers == 0 {
+        return base;
+    }
+    let table = if shot.kind == Kind::Overload {
+        OVERLOAD_COST
+    } else {
+        CHAMBER_COST
+    };
+    base + u32::from(word(
+        PARAMETERS,
+        table + family * 16 + 2 * usize::from(shot.chambers - 1),
+    ))
+}
+
+pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
+    unsafe {
+        let family = shell::shell_type(actor) as usize;
+        if local {
+            let cost = cost(shot, family) as i32;
+            if cost != 0 {
+                native!(0x2ad288, actor, (-cost) as u32, 1);
+            }
+        }
+        let Some(shape) = SHAPE.load() else {
+            return;
+        };
+        let Some(matrix) = particle::joint_matrix(actor, 8) else {
+            return;
+        };
+        let pose = read(matrix, 0);
+        let level = native!(0x27c708, actor, 28).clamp(1, 9) as usize;
+        let index = (level - 1) * 3 + family;
+        let attack = f32::from(read::<u16>(actor, 11120));
+        let grade = hunter::sharpness_grade(actor);
+        // GU exposes two tiers. Map its upper tier to Frontier's upper tier.
+        let artillery = if shell::artillery_expert(actor) {
+            3
+        } else {
+            u32::from(hunter::has_skill(actor, 176))
+        };
+        let attribute = match native!(0x27c708, actor, 17) {
+            1 => Element::FIRE,
+            2 => Element::WATER,
+            3 => Element::THUNDER,
+            4 => Element::DRAGON,
+            5 => Element::ICE,
+            _ => Element::NONE,
+        };
+        let element = (
+            attribute,
+            (native!(0x27c708, actor, 2) as i32).max(0) as u16,
+        );
+        let directions: &[u8] = match shot.angle {
+            2 => &[2, 3],
+            1 => &[1],
+            _ => &[0],
+        };
+        let area = hunter::area(actor);
+        let peer = if local {
+            None
+        } else {
+            Roster::current().and_then(|roster| roster.peer_index(actor))
+        };
+        CONTACTS.with(|contacts| {
+            for &direction in directions {
+                let p = profile(shot, direction, index, attack, grade, artillery, element);
+                let index = contacts
+                    .iter()
+                    .position(|hit| hit.owner == 0)
+                    .unwrap_or_else(|| {
+                        contacts.push(ShotContact {
+                            owner: 0,
+                            area,
+                            peer,
+                            pose,
+                            shape: 0,
+                            expands: false,
+                            age: 0.,
+                            duration: 0.,
+                            contact: ContactPool::new(1),
+                        });
+                        contacts.len() - 1
+                    });
+                let hit = &mut contacts[index];
+                hit.owner = actor;
+                hit.area = area;
+                hit.peer = peer;
+                hit.pose = pose;
+                hit.shape = p.shape;
+                hit.expands = p.shape <= 4 && (shot.kind as u8) <= Kind::IgnitedBurst as u8;
+                hit.age = 0.;
+                hit.duration = p.duration;
+                hit.contact.iter().next().unwrap().prepare_fixed_damage(
+                    actor,
+                    FixedDamage {
+                        physical: p.physical,
+                        element: p.element,
+                        attribute: p.attribute,
+                        stagger: p.stagger,
+                        duration: p.duration,
+                    },
+                    &shape,
+                );
+            }
+        });
+    }
+}
+
+unsafe extern "C" fn pass(manager: u32) {
+    let frames = scene_frames();
+    if frames == 0. {
+        return;
+    }
+    let local = unsafe { hunter::local() };
+    let area = local.map(|actor| unsafe { hunter::area(actor) });
+    let roster = unsafe { Roster::current() };
+    CONTACTS.with(|contacts| {
+        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
+            let contact = hit.contact.iter().next().unwrap();
+            let live = if let Some(peer) = hit.peer {
+                roster
+                    .as_ref()
+                    .and_then(|roster| roster.peer_index(hit.owner))
+                    == Some(peer)
+            } else {
+                local == Some(hit.owner) && unsafe { crate::active(hit.owner) }
+            };
+            if !live
+                || area != Some(hit.area)
+                || unsafe {
+                    hunter::area(hit.owner) != hit.area
+                        || hunter::equipped_weapon(hit.owner) != Some(WEAPON)
+                }
+                || hit.age >= hit.duration
+                || !contact.enabled()
+            {
+                contact.disable();
+                hit.owner = 0;
+                continue;
+            }
+            if hit.expands && hit.age >= 8. {
+                hit.shape += 4;
+                hit.expands = false;
+            }
+            unsafe { contact.enqueue(manager) };
+            hit.age += frames;
+        }
+    });
+}
+
+unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
+    CONTACTS.with(|contacts| {
+        let Some(hit) = contacts.iter().find(|hit| {
+            hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
+        }) else {
+            return 0;
+        };
+        let start = 8 * 40 + hit.shape * 28;
+        let radius = number(GEOMETRY, start);
+        let ends = core::array::from_fn(|end| {
+            let point =
+                core::array::from_fn(|axis| number(GEOMETRY, start + 4 + end * 12 + axis * 4));
+            particle::transform_offset(&hit.pose, point)
+        });
+        let contact = hit.contact.iter().next().unwrap();
+        u32::from(unsafe {
+            if ends[0] == ends[1] {
+                contact.submit_world_sphere(ends[0], radius)
+            } else {
+                contact.submit_world_capsule(ends, radius)
+            }
+        })
+    })
+}
+
+pub(super) unsafe fn preload() {
+    unsafe { SHAPE.preload() };
+}
+
+pub(super) fn bind() -> bool {
+    unsafe {
+        world_contact::bind(crate::STYLE_ID, expand)
+            && world_contact::bind_pass(crate::STYLE_ID, pass)
+    }
+}

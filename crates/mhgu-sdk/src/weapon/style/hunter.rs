@@ -42,6 +42,20 @@ pub unsafe fn restore_sharpness(actor: u32, amount: u16) {
     unsafe { restore(actor, i32::from(amount), 0) };
 }
 
+/// Set the current points and refresh GU's cached grade without a sharpening event.
+/// # Safety
+/// The actor must be the live local quest hunter with an initialized melee weapon.
+pub unsafe fn set_sharpness_points(actor: u32, points: i32) {
+    unsafe {
+        let maximum = ((actor + 10104) as *const i32).read();
+        let points = points.clamp(0, maximum.max(0));
+        let grade: unsafe extern "C" fn(u32, i32) -> u32 =
+            core::mem::transmute(entry(0x29cdfc));
+        ((actor + 10100) as *mut i32).write(points);
+        ((actor + 5104) as *mut u32).write(grade(actor, points));
+    }
+}
+
 pub(super) unsafe fn manager() -> Option<u32> {
     let manager = unsafe { (entry(0x1885b58) as *const u32).read() };
     (manager != 0).then_some(manager)

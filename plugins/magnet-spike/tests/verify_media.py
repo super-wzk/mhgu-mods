@@ -107,7 +107,7 @@ def verify_gauge(texture, reticle):
     assert 531 not in phases and phases
 
 
-def verify_effect_tracks(g, sounds):
+def verify_effect_tracks(g, sounds, hunter, set_action, tick):
     symbols = subprocess.check_output(["nm", str(ROOT / "target/armv7a-none-eabi/release/libmagnet_spike.so")], text=True)
     address, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
                 if line.split()[-1].endswith("2fx6motion")]
@@ -126,6 +126,7 @@ def verify_effect_tracks(g, sounds):
     rows = defaultdict(lambda: defaultdict(list))
     for clip, frame, *event in struct.iter_unpack("<5H2B3h", (ASSETS / "frontier_ms_motion_fx.bin").read_bytes()):
         rows[clip][frame].append(event)
+    wet = False
     def ground(*_):
         sp = g.cpu.reg_read(UC_ARM_REG_SP)
         g.cpu.mem_write(g.get(sp + 4), struct.pack("<f", 0.))
@@ -142,6 +143,25 @@ def verify_effect_tracks(g, sounds):
             g.cpu.hook_del(g.traps.pop(addr))
         g.stub(addr, fn)
     g.cpu.mem_write(joint, struct.pack("<16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1))
+    # The converted public whetstone clip occupies w13 slot 1018, but its
+    # effects must come from FZ common 413, not from w13's 1018 table.
+    from verify_style import ENCODE
+    set_action(1, 0)
+    g.put(hunter + 1204, g.run(ENCODE, hunter, 5255))
+    saved_joints = [g.get(hunter + offset) for offset in (1172, 1176)]
+    for offset in (1172, 1176):
+        g.put(hunter + offset, joint)
+    first_sound = len(sounds)
+    for frame in (0, 2, 6, 10, 18, 24, 30, 36, 42, 100, 146, 192, 240, 274, 346):
+        tick(frame=frame, next_frame=frame + 1)
+    assert not layers, ("w13 attack particles during sharpening", layers)
+    sharpening_sounds = [sound[1:3] for sound in sounds[first_sound:]]
+    assert sharpening_sounds.count(("common", 54)) == 1, sharpening_sounds
+    assert ("blade", 13) not in sharpening_sounds, sharpening_sounds
+    for offset, saved in zip((1172, 1176), saved_joints):
+        g.put(hunter + offset, saved)
+    print("Magnet Spike whetstone: no attack particles or their sound cue, one sharpening finish cue")
+
     for wet in (False, True):
         for clip, frames in rows.items():
             g.cpu.mem_write(clock, bytes(16))
@@ -211,4 +231,4 @@ def verify_effect_tracks(g, sounds):
             assert math.dist(point, (15+forward,35+height,25)) < .001, (selector, point)
             assert angles == (0.,90.,0.), (selector, angles)
     print("Second swing flashes on 1051/1045 follow the evaluated root at three headings")
-    print("962 motion FX rows in 167 clips matched on dry ground and water, including once-per-action wrist sounds", flush=True)
+    print(f"{sum(len(events) for frames in rows.values() for events in frames.values())} motion FX rows in {len(rows)} clips matched on dry ground and water, including once-per-action wrist sounds", flush=True)

@@ -440,15 +440,14 @@ unsafe fn update_artwork(
     }
 }
 
-unsafe fn update_meter(layout: u32, sample: Option<Meter>) {
+unsafe fn update_meter(layout: u32, root: u32, sample: Option<Meter>) {
     unsafe {
-        let root = group(layout, HUD_ROOT);
         let sharpness = group(layout, SHARPNESS);
-        if root == 0 || sharpness == 0 {
+        if sharpness == 0 {
             return;
         }
         let origin = read::<[f32; 2]>(sharpness, 144);
-        if !origin.iter().all(|v| v.is_finite()) {
+        if sample.is_some() && !origin.iter().all(|v| v.is_finite()) {
             return;
         }
         METER.with(|state| {
@@ -580,22 +579,43 @@ extern "C" fn bind_meter(id: u32, sample: SampleMeter) -> bool {
     true
 }
 
+// cUIOVitalGauge's native update sets HUD0 visibility before the layout
+// advances its animation tree. Update our child groups in that same pass.
+#[forge::hook(offset = 0x64571c)]
+unsafe fn update_status(widget: u32) -> u32 {
+    let out = original!(widget);
+    unsafe {
+        let layout = read::<u32>(widget, 36);
+        if layout == 0 {
+            return out;
+        }
+        let root = group(layout, HUD_ROOT);
+        if root == 0 {
+            return out;
+        }
+        let sample = if read::<u32>(root, 84) & 3 == 3 {
+            let actor = local_hunter();
+            style::local_entry(actor).and_then(|entry| {
+                let callback = entry.meter.load(Ordering::Acquire);
+                // The same context gate GU uses for its quest status widgets.
+                if callback.is_null() || gu!(0x666380, 0) == 0 {
+                    return None;
+                }
+                let sample: SampleMeter = core::mem::transmute(callback);
+                Some(sample(actor))
+            })
+        } else {
+            None
+        };
+        update_meter(layout, root, sample);
+    }
+    out
+}
+
 #[forge::hook(offset = 0x544cc8)]
 unsafe fn update(layout: u32) -> u32 {
-    let role = unsafe { layout_role(layout) };
-    if role == LayoutRole::Status {
-        let actor = unsafe { local_hunter() };
-        let sample = unsafe { style::local_entry(actor) }.and_then(|entry| {
-            let callback = entry.meter.load(Ordering::Acquire);
-            (!callback.is_null()).then(|| {
-                let sample: SampleMeter = unsafe { core::mem::transmute(callback) };
-                sample(actor)
-            })
-        });
-        unsafe { update_meter(layout, sample) };
-    }
     let out = original!(layout);
-    if role == LayoutRole::Weapon {
+    if unsafe { layout_role(layout) } == LayoutRole::Weapon {
         // The render callback only needs the selection, never a hunter pointer.
         let extended =
             unsafe { style::local_entry(local_hunter()) }.is_some_and(|entry| entry.kind.is_some());
@@ -617,6 +637,7 @@ unsafe fn draw(layout: u32, context: u32) -> u32 {
 pub(super) fn install(base: u32) {
     static SERVICE: MeterService = MeterService(bind_meter);
     unsafe { hud::publish_meter(&SERVICE) };
+    forge::install_hook!(base, update_status);
     forge::install_hook!(base, update);
     forge::install_hook!(base, draw);
 }

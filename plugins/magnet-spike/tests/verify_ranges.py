@@ -1,4 +1,5 @@
 """Compare GU's packaged Magnet Spike shapes with the Vita collision evaluator."""
+from itertools import islice
 import math
 import struct
 
@@ -19,7 +20,7 @@ def vita_contact_clock(elf, delay, duration):
         yield fz.c.mem_read(native + 15, 1)[0] == 2
 
 
-def verify_contact_clock(g, hit, elf, delay, duration):
+def verify_contact_clock(g, hit, elf, delay, duration, *, elapsed_ticks=0):
     """Advance a copy of the live NRO strike alongside Vita 817006A6."""
     probe = g.alloc(184)
     g.cpu.mem_write(probe, bytes(g.cpu.mem_read(hit, 184)))
@@ -27,7 +28,7 @@ def verify_contact_clock(g, hit, elf, delay, duration):
     saved = bytes(g.cpu.mem_read(clock, 4))
     g.cpu.mem_write(clock, struct.pack("<f", 2.))
     try:
-        for tick, active in enumerate(vita_contact_clock(elf, delay, duration)):
+        for tick, active in enumerate(islice(vita_contact_clock(elf, delay, duration), elapsed_ticks, None), elapsed_ticks):
             g.run(0x16919C, probe)
             assert bool(g.run(0x169328, probe)) == active, (delay, duration, tick)
     finally:

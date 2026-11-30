@@ -48,7 +48,7 @@ SDK 加载后，按下右摇杆（R3）使用 GU 原生目标选择，循环切�
 
 [武器注册器](../../crates/mhgu-sdk/src/weapon/registry.rs)提供武器定义、发放、强化和查询接口。角色最多持有 128 个扩展武器实例，允许同时持有同一武器的多个实例。当前整合包包含六个原生武器极之型，扩展装备页显示通过内容插件发放、商店购买或工房制造取得的实例。强化等级由 SDK 持久化，内容插件负责登记配方和实现各级效果。
 
-任务中装备扩展武器时，SDK 会跳过只包含回退武器专用槽的 HUD 布局绘制。生命值、斩味和狩技等共用界面继续由 GU 绘制。扩展武器可通过 `weapon::style::hud::bind_meter` 在斩味旁显示自己的资源槽，SDK 在 `hud0.gui` 的主组下创建 GU 多边形及可选的闪光贴图，图元随任务布局回收。武器也可提供整套 FZ 图集帧，由原生贴图对象绘制槽框、图标、准星和游标。临时提示从同一个回调读取，用 `hud0.gui` 原生文字和条形图元在屏幕中央显示。斗技大会等使用原版固定装备时，GU 会照常显示该装备的武器槽。
+任务中装备扩展武器时，SDK 会跳过只包含回退武器专用槽的 HUD 布局绘制。生命值、斩味和狩技等共用界面继续由 GU 绘制。扩展武器可通过 `weapon::style::hud::bind_meter` 在斩味旁显示自己的资源槽，SDK 在 `hud0.gui` 的主组下创建 GU 多边形及可选的闪光贴图，图元随任务布局回收。SDK 在原生状态控件更新后检查 HUD0 主组和 GU 的任务状态显示条件，任一关闭时隐藏所有自定义图元。武器也可提供整套 FZ 图集帧，由原生贴图对象绘制槽框、图标、准星和游标。临时提示从同一个回调读取，用 `hud0.gui` 原生文字和条形图元在屏幕中央显示。斗技大会等使用原版固定装备时，GU 会照常显示该装备的武器槽。
 
 装备身份统一由 [records.rs](src/weapon/records.rs) 解析。整套配装用 `records::display`，单件武器记录用 `records::for_record`。插件临时创建的展示记录用 `records::with_record` 限定关联的生命周期。整套装备经 GU 复制后继承来源的武器、等级和珠子。
 
@@ -131,9 +131,13 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 按[开发指引](../../docs/development.md#验证范围)打包全部武器后，运行 `python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py`。该入口覆盖 SDK 最后启动、猎人笔记与暂停菜单中的手册显示和返回，以及各武器的任务预读与粒子资源。手册文字随武器 NRO 更新。
 
+在选中并已注册控制器的风格中，同次采样的实体面键优先于触屏特殊攻击。SDK 在 GU `27EBBC` 清除冲突的队列项 79，GU `27CA28` 继续解析实体特殊攻击键和单独的触屏输入。普通风格沿用 GU 的输入优先级。[穿龙棍输入回放](../tonfa/tests/verify_port.py)
+
 刀身判定可使用 [first_impact](../../crates/mhgu-sdk/src/weapon/style/action/melee.rs) 登记一次本地怪物接触回调，取得 GU 结算的有效肉质。运行时按猎人、左右刀身、当前动作和本次判定序号匹配，重交判定或退出动作时释放该次监听。
 
 内容插件可通过 [StyleRulesV2](../../crates/mhgu-sdk/src/weapon/style/rules.rs) 登记格挡半角、公共动作结束条件、弹刀与镜头回调。普通任务镜头在 GU `255CC` 的手动镜头输入前读取风格的水平视角，在 `26E64` 的原生碰撞前读取构图和视野角。视野角供当前镜头投影与绘制使用，下一次 `21A90` 更新原版镜头前恢复基准。垂直震动在 `898AC0` 的视图更新中计算。注册器在 GU 近战解算后按猎人、动作槽和刀身的打击序号匹配 `Attack::DEFLECTABLE` 或 `Strike::deflectable` 标记的命中，并用 GU 的斩味修正、心眼与相关豁免完成判定。动作控制器通过 `mhgu::BladeDeflectionV1` 取得结果。
+
+本地任务猎人的负向斩味变化可以由选中风格通过 `guard::bind_sharpness` 拦截。没有已注册且匹配的拦截回调时，继续走 GU 原生斩味和精准防御处理。
 
 `melee::bind_strike_contact` 在 GU `17885C` 结算会心后通知本地独立武器，提供原始动作值、生成时的加成和实际会心倍率。场景接触由 `bind_world_strike_power` 从风格的接触池取得已登记的动作值。`MonsterReaction::Topple` 在命中后请求 GU `9A828` 的地面倒地反应 33，并保留死亡和异常状态优先级。GU `9D67C` 清空伤害时会同时清除待处理的倒地。定向球形判定由内容通过 `bind_strike_target` 登记并用 `submit_targeted` 显式提交，内容负责选择目标及受击行，GU 负责碰撞和伤害结算。[战斗回放](../magnet-spike/tests/verify_battle.py)
 

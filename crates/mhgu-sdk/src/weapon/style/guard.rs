@@ -33,6 +33,35 @@ pub enum Decision {
 /// damage settlement. Use `GuardResult::on_block` to record a confirmed hit.
 pub type Policy = unsafe extern "C" fn(u32, *mut GuardResult) -> Decision;
 
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod sharpness {
+    use crate::service;
+    const NAME: &core::ffi::CStr = c"mhgu::SharpnessPolicyV1";
+    const MAGIC: u32 = u32::from_le_bytes(*b"SHP1");
+
+    /// Return true to waive this GU sharpness loss for the selected style.
+    pub type SharpnessPolicy = unsafe extern "C" fn(u32) -> bool;
+
+    #[doc(hidden)]
+    #[repr(transparent)]
+    pub struct SharpnessService(pub extern "C" fn(u32, SharpnessPolicy) -> bool);
+
+    /// # Safety
+    /// Publish during registry initialization on the game thread.
+    pub unsafe fn publish_sharpness(api: &'static SharpnessService) -> bool {
+        unsafe { service::publish(NAME, MAGIC, api) }
+    }
+
+    pub fn bind_sharpness(style: u32, policy: SharpnessPolicy) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<SharpnessService>(NAME, MAGIC) }
+                .is_some_and(|api| (api.0)(style, policy))
+    }
+}
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use sharpness::{SharpnessPolicy, SharpnessService, bind_sharpness, publish_sharpness};
+
 pub enum Contact {
     Other,
     Monster,

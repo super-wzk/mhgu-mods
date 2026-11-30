@@ -89,6 +89,11 @@ impl Flight {
         }
         true
     }
+    fn bounce(&mut self, base: usize, martial_king: usize) {
+        self.gravity = GRAVITY;
+        self.vertical = -GRAVITY * f32::from(param(base) + param(martial_king));
+    }
+
     pub unsafe fn update(
         &mut self,
         actor: u32,
@@ -106,16 +111,14 @@ impl Flight {
                 return None;
             }
             self.rebound = false;
-            self.gravity = GRAVITY;
-            self.vertical = -GRAVITY * f32::from(param(1528));
+            self.bounce(1528, 1534); // 81ED229C, short kick rebound.
         }
-        if hit && matches!(state,52..=54|149..=152) {
-            self.gravity = GRAVITY;
-            let strength = match state {
-                149..=152 => 1530,
-                _ => 1526,
-            };
-            self.vertical = -GRAVITY * f32::from(param(strength));
+        if hit {
+            match state {
+                52..=54 => self.bounce(1526, 1532), // 81ED30B0.
+                149..=152 => self.bounce(1530, 1536), // 81ED2AD8.
+                _ => {}
+            }
         }
         // 81ED0FCC starts the steep descent at the loop entry, not at the
         // end of the first cycle. All four dodge clips restart at frame 42.

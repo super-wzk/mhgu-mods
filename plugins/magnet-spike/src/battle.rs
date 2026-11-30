@@ -245,6 +245,8 @@ struct StateTimers {
     charge: Charge,
     guard_stop: u8,
     sprint_frames: f32,
+    finisher_pending: bool,
+    finisher_media_until: f32,
 }
 
 impl StateTimers {
@@ -254,6 +256,8 @@ impl StateTimers {
             charge: Charge::NEW,
             guard_stop: 0,
             sprint_frames: 0.,
+            finisher_pending: false,
+            finisher_media_until: 12.,
         }
     }
 
@@ -412,13 +416,7 @@ impl Battle {
                         }
                     }
                 }
-                43 if matches!(state, 105 | 157) => {
-                    if magnet::bind_finisher_target(actor).is_some()
-                        && combat::bind_finisher(actor, bonus, 0.)
-                    {
-                        sound::PAD.play(actor, 2);
-                    }
-                }
+                43 if matches!(state, 105 | 157) => timers.finisher_pending = true,
                 6 => {
                     timers.poise = true;
                     let timer = (actor + 10288) as *mut f32;
@@ -441,6 +439,21 @@ impl Battle {
                     }
                 }
             });
+            if timers.finisher_pending
+                && cursor.time.step == 0
+                && cursor.time.blend <= 0.
+                && cursor.time.frame >= 184.
+            {
+                let late = cursor.time.frame - 184.;
+                if !combat::bind_finisher_in_window(late) {
+                    timers.finisher_pending = false;
+                } else if magnet::bind_finisher_target(actor).is_some()
+                    && combat::bind_finisher(actor, bonus, late)
+                {
+                    timers.finisher_pending = false;
+                    sound::PAD.play(actor, 2);
+                }
+            }
         }
     }
 
@@ -663,14 +676,19 @@ impl Battle {
         } else {
             step.clip
         };
-        unsafe { sound::sample(&mut self.audio, actor, clip, sample) };
+        let media = if clip == 1488 {
+            motion::finisher_media(sample, &mut self.timers.finisher_media_until)
+        } else {
+            sample
+        };
+        unsafe { sound::sample(&mut self.audio, actor, clip, media) };
         unsafe {
             fx::motion(
                 &mut self.particles,
                 &mut self.motion_accent,
                 actor,
                 clip,
-                sample,
+                media,
             )
         };
         if !in_coast_pose {
@@ -694,7 +712,7 @@ impl Battle {
             cursor.time.frame += elapsed.max(0.);
             false
         } else {
-            unsafe { motion::observe_step(actor, &mut cursor.time, sample) }
+            unsafe { motion::observe_step(actor, step.clip, &mut cursor.time, sample) }
         };
         unsafe {
             Self::events(

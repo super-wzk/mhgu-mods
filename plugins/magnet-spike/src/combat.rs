@@ -75,6 +75,17 @@ unsafe fn strike(actor: u32, id: u16, bonus: u8) {
     }
 }
 
+pub fn bind_finisher_in_window(late: f32) -> bool {
+    let (delay, duration) = contact_window(program::bind_finisher_row());
+    late < delay + duration
+}
+
+fn contact_window(row: &[u8; 40]) -> (f32, f32) {
+    let delay = u16::from_le_bytes([row[0], row[1]]);
+    let duration = u16::from_le_bytes([row[2], row[3]]);
+    mhfz_sdk::combat::contact_window(delay, duration)
+}
+
 pub unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
     // Events 43/44 spawn a family-121 effect. Its delay is relative to the
     // effect's birth, and it does not arm the family-120 deflection window.
@@ -106,7 +117,7 @@ unsafe fn build_strike(
         2 => DamageKind::Slash,
         _ => return None,
     };
-    let (delay, duration) = mhfz_sdk::combat::contact_window(half(0), half(2));
+    let (delay, duration) = contact_window(row);
     let duration = duration - (late - delay).max(0.);
     if duration <= 0. {
         return None;

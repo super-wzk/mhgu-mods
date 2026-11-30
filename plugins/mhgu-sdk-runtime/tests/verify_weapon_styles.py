@@ -280,7 +280,7 @@ CASES = (
      ("blade_6", "blade_7", "blade_23", "blade_28", "blade_29", "round_force"), None),
     ("long-sword", 7, 12, 0x174CF64, 1415, "ls", ("weapon", "common", "blade"),
      ("blade_0", "blade_32", "blade_33", "discharge", "instant", "release"), "gauge"),
-    ("gunlance", 9, 15, 0x174E110, 1405, "gl", ("blade", "common", "weapon"), (), None),
+    ("gunlance", 9, 15, 0x174E110, 1405, "gl", ("blade", "common", "weapon"), ("shell",), None),
     ("switch-axe", 8, 13, 0x174D838, 1412, "sa", ("weapon", "blade", "common"),
      tuple(f"hit_{family}_{group}" for family, count in ((106, 7), (107, 4)) for group in range(count)), "gauge"),
 )
@@ -315,6 +315,28 @@ def replay_load_order(repo, elf):
         found = [name for name, weapon, style, *_ in CASES if g.run(selected, weapon) == style]
         assert len(found) == len(CASES), found
     print("All six weapon styles registered in filename order and with the registry last.")
+
+
+def verify_native_status_without_meter(elf):
+    g = boot(elf, character_save({}), ("registry",))
+    hunters(g)
+    widget, layout, table, sharpness, root = [g.alloc(n) for n in (244, 688, 80, 228, 228)]
+    g.put(widget + 36, layout)
+    g.put(layout + 248, table)
+    g.put(layout + 664, 20)
+    g.put(table + 5 * 4, sharpness)
+    g.put(table + 10 * 4, root)
+    status = 0x64571C
+    g.stub(g.originals[status], lambda *_: g.put(root + 84, 3) or 31)
+
+    def unexpected(*_):
+        raise AssertionError("native-only HUD attempted to create an extended meter")
+
+    for address in (0x54501C, 0x666380):
+        g.stub(address, unexpected)
+    assert g.run(g.hooks[status], widget) == 31
+    assert g.get(root + 84) == 3
+    assert g.get(layout + 648) == 0
 
 
 def verify_callback_dispatch(elf):
@@ -403,6 +425,7 @@ def replay(repo=REPO):
     check_case_coverage(repo)
     elf = (repo / "mhgu/main.elf").read_bytes()
     replay_load_order(repo, elf)
+    verify_native_status_without_meter(elf)
     verify_callback_dispatch(elf)
     from verify_manual import replay as verify_manual
     verify_manual(repo, elf, CASES)

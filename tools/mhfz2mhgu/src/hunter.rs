@@ -653,6 +653,31 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     if kind == Weapon::Tonfa {
         // 81ECB76C reads the w11 fields in the shared hunter parameter block.
         let params = word(data, 0x660)?;
+        // Vita 81DE23BE selects the first 13 entries of 82716088 for skill 0x167.
+        // The SDT parameter rows use operation 2, a flat addition to motion value.
+        let skill_params = word(&sdt, bank * 28 + 20)?;
+        let mut martial_king = vec![0u8; attacks as usize];
+        for (row, ids) in [
+            (111, &[47, 48, 53, 54][..]),
+            (112, &[68, 69, 70]),
+            (120, &[32, 33, 34, 35]),
+            (121, &[64, 65]),
+        ] {
+            let source = skill_params + row * 32;
+            for (field, &id) in ids.iter().enumerate() {
+                let at = source + field * 4;
+                let bonus = f32::from_bits(word(&sdt, at)? as u32);
+                ensure!(
+                    word(&sdt, at + 16)? == 2
+                        && (0. ..=255.).contains(&bonus)
+                        && bonus.fract() == 0.,
+                    "unexpected w11 Martial King damage parameter"
+                );
+                martial_king[id] = bonus as u8;
+            }
+        }
+        out.extend(b"TFMK");
+        out.extend(martial_king);
         // PC table 0x964 holds the Extreme gain pairs used by Vita 81EC9936,
         // followed here by the six attack tiers for the ordinary GU loadout.
         // 81ED0530 and 81ED0424. PC directories precede their Vita
@@ -852,6 +877,22 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     out.extend(b"FX08");
     out.extend(record);
     out.extend(capsule);
+    Ok(out)
+}
+
+pub fn gunlance_shell_parameters(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(read(&dat.join("mhfdat.bin"))?)?;
+    let mut out = Vec::new();
+    // 81E482A0, 81202A96, and 81E468DA, respectively.
+    for (directory, len) in [
+        (1656, 27 * 16), (1660, 2), (1664, 42), (1672, 42),
+        (1676, 96), (1684, 48), (1688, 96), (1696, 48),
+    ] {
+        let at = word(&data, directory)?;
+        out.extend(data.get(at..at + len).context("short w09 shell table")?);
+    }
+    let at = word(&data, 1836)? + 32 * 0x85;
+    out.extend(data.get(at..at + 16).context("short w09 attack scaling")?);
     Ok(out)
 }
 

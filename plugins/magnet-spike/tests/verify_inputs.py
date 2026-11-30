@@ -79,8 +79,11 @@ def verify_inputs(g, actor, equipment, scratch, set_action, changes):
     # Same retail action table with an ordinary weapon and with w13 selected.
     g.put(actor + 5060, scratch)
     ground()
+    g.run(0x285EA0, actor, 79)
     native = pad.poll(B | ZL)
-    assert native & (1 << 3), hex(native)
+    assert native & (1 << 3) and native & (1 << 8), hex(native)
+    assert g.run(0x285EE8, actor, 79) == 1
+    g.run(0x285EC4, actor, 79)
     g.run(COMMAND_UPDATE, actor)
     assert state() == (1, 6), (state(), hex(native))
     ground()
@@ -89,7 +92,10 @@ def verify_inputs(g, actor, equipment, scratch, set_action, changes):
     for seq in ((ZL | B,), (B, ZL | B), (ZL, ZL | B)):
         ground()
         for keys in seq:
-            assert pad.poll(keys) & (1 << 3) == 0
+            if keys & B:
+                g.run(0x285EA0, actor, 79)
+            assert pad.poll(keys) & ((1 << 3) | (1 << 8)) == 0
+            assert g.run(0x285EE8, actor, 79) == 0
             g.run(COMMAND_UPDATE, actor)
             pad.dispatch()
             assert state() == (1, 0), (seq, state())

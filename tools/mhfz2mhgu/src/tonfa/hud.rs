@@ -4,11 +4,10 @@ use anyhow::{Context, Result, ensure};
 use mhf_resource::{image, pac};
 use std::path::Path;
 
-const CELL: usize = 96;
-const COLUMNS: usize = 14;
-const WIDTH: usize = CELL * COLUMNS;
 const CANVAS: usize = 144;
 const HEIGHT: usize = 72;
+const COLUMNS: usize = 32;
+const WIDTH: usize = CANVAS * COLUMNS;
 const ATLAS_HEIGHT: usize = 1024;
 
 struct Tile<'a> {
@@ -314,13 +313,13 @@ pub(super) fn texture(dat: &Path, color: [u8; 4]) -> Result<Vec<u8>> {
             }
             _ => unreachable!(),
         }
-        for y in 0..32 {
-            for x in 0..CELL {
-                let row = if frame < 338 { y * 3 / 2 } else { y * 9 / 4 };
-                let src = 4 * (row * CANVAS + x * 3 / 2);
-                let dst = 4 * ((frame / COLUMNS * 32 + y) * WIDTH + frame % COLUMNS * CELL + x);
-                atlas[dst..dst + 4].copy_from_slice(&tile.pixels[src..src + 4]);
-            }
+        // Normal sprites occupy 48 source rows at the original HUD scale.
+        // The dance flash uses the full cell to retain its taller footprint.
+        let rows = if frame < 338 { 48 } else { HEIGHT };
+        for y in 0..rows {
+            let src = 4 * y * CANVAS;
+            let dst = 4 * ((frame / COLUMNS * HEIGHT + y) * WIDTH + frame % COLUMNS * CANVAS);
+            atlas[dst..dst + 4 * CANVAS].copy_from_slice(&tile.pixels[src..src + 4 * CANVAS]);
         }
     }
     mhgu_resource::tex::rgba8_unmipped(WIDTH as u32, ATLAS_HEIGHT as u32, &atlas)

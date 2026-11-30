@@ -357,20 +357,20 @@ def replay():
     archive = assets(NX / "arc/frontier/tonfa.arc")
     texture = archive[r"GUI\frontier_tf\gauge", 0x241F5DEB]
     size, = struct.unpack_from("<I", texture, 8)
-    width = 96 * 14
+    width = 144 * 32
     assert (size >> 6 & 0x1FFF, size >> 19) == (width, 1024)
 
     def alpha(frame, x, y):
-        x = 4 * (x + 96 * (frame % 14))
-        y += 32 * (frame // 14)
+        x = 4 * (x + 144 * (frame % 32))
+        y += 72 * (frame // 32)
         gob = (y // 128 * (width // 16) + x // 64) * 16 + y // 8 % 16
         at = (512 * gob + x % 64 // 32 * 256 + y % 8 // 2 * 64
               + x % 32 // 16 * 32 + y % 2 * 16 + x % 16)
         return texture[24 + at + 3]
 
     def outside_icon(frame):
-        return bytes(alpha(frame, x, y) for y in range(32) for x in range(49)
-                     if not (18 <= x <= 29 and 11 <= y <= 19))
+        return bytes(alpha(frame, x, y) for y in range(72) for x in range(74)
+                     if not (28 <= x < 43 and 27 <= y < 42))
 
     first, peak, last = (outside_icon(frame) for frame in (338, 354, 446))
     assert any(first) and sum(peak) > sum(first) > sum(last)
@@ -765,6 +765,21 @@ def replay():
 
     emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade)
     verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds)
+    # Drain any previous resonance and start every measurement from the same
+    # low C tier. The HUD timer reports a rounded 64-cell fraction.
+    for group, slot, expected in ((1, 0, 56), (16, 0x8000 | 200, 62),
+                                  (16, 0x8000 | 201, 56), (32, 1, 56),
+                                  (32, 3, 62), (32, 4, 62), (32, 5, 62)):
+        set_action(1, 0)
+        pad.poll(0)
+        dispatch_time(3000)
+        dispatch_time(2)
+        local_hit(36)
+        set_action(group, slot)
+        pad.poll(0)
+        assert dispatch_time(72) < 20
+        assert sprite(0) % 65 == expected, (group, slot, sprite(0))
+    print("Tonfa C timer: sprint and guard recoil quarter rate, idle, guard and braking full rate")
     print(
         "Tonfa ARC, registration, guide, smithy, both hands, GU inputs, movement, guard, gauges, multiplayer bursts, status effects and shiny pickup passed"
     )
@@ -1084,7 +1099,14 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     baseline = draw_power()
     assert baseline and all(power == 28 for power, _ in baseline), baseline
     private(6, 0)
+    emits.clear()
     evade()
+    bonus_layers = layers(-18)
+    bonus_units = [unit for selector, unit in emits if selector in bonus_layers]
+    assert bonus_layers and len(bonus_units) == 2 * len(bonus_layers), emits
+    assert {(g.get(unit + 320), g.half(unit + 194)) for unit in bonus_units} == {
+        (actor + 600, 8), (actor + 600, 12)
+    }
     boosted = draw_power()
     assert boosted and all(power == 29 and bonus <= 15 for power, bonus in boosted), boosted
 
@@ -1109,8 +1131,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     assert sorted((row, shape, data[2]) for row, _, shape, data in strikes) == [(12, 2, 0), (14, 1, 0)]
     stub(0xC1628, lambda *_: joint)
 
-    # The aerial EX dodge samples its root ring from the animated model,
-    # with a quarter turn for mode 3. Check all directions and both pulses.
+    # The aerial EX dodge samples its root ring from the animated model.
+    # FZ 817BD6FC emits mode 3 at the hunter yaw, including nonzero facing.
     stub(0x539F4C, lambda *_: 0)
     stub(0x2A84D8, lambda *_: 0)
     stub(0x18192C, lambda *_: 0)
@@ -1122,8 +1144,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     g.cpu.mem_write(joint, struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13, 231, 29, 1))
     for state_id, clip in zip(range(145, 149), range(1028, 1032)):
         g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 500., 0.))
-        g.put(actor + 4076, 0)
         private(state_id, 0)
+        g.put(actor + 4076, 0x2000)
         assert motions[-1] == 0x10000 | clip
         for frame in (6, 12):
             route, mode, dx, dy, dz = rings[clip, frame]
@@ -1135,7 +1157,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
                 position = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
                 yaw = struct.unpack("<f", g.cpu.mem_read(unit + 164, 4))[0]
                 assert position == (13 + dx, 231 + dy, 29 + dz), (clip, frame, position)
-                assert yaw == (90. if mode == 3 else 0.), (clip, frame, yaw)
+                assert yaw == (45. if mode == 3 else 0.), (clip, frame, yaw)
 
     # Enter drawn idle from the retracted pose and sample both piston lamps.
     hands = [g.get(actor + offset) for offset in (9120, 9124)]
@@ -1232,6 +1254,58 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
             buttons(command, at)
             buttons(0, at + 2)
             assert state() == (16, 0x8000 | dest), (source, yaw, state(), dest)
+    # GU can promote queued command 79 to common special attack 8 on this
+    # poll. A physical B belongs to the aerial evade route even before its
+    # edge is confirmed.
+    private(11, 0)
+    g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 10000., 0.))
+    pos(14)
+    g.run(0x285EA0, actor, 79)
+    pad.poll(b)
+    assert g.run(0x285EE8, actor, 79) == 0
+    assert g.get(actor + 5140) & (1 << 8) == 0
+    pad.dispatch()
+    buttons(0, 16)
+    buttons(0, 28)
+    assert state() == (16, 0x8000 | 11), state()
+    yaw = 0
+    buttons(b, 48)
+    buttons(0, 50)
+    assert state() == (16, 0x8000 | 40), state()
+
+    # The same queued command cannot steal ground B from the private hop.
+    set_action(1, 0)
+    buttons(0, 0)
+    g.run(0x285EA0, actor, 79)
+    buttons(b, 0)
+    buttons(0, 2)
+    assert state() == (16, 0x8000 | 202), state()
+
+    # The GU touch shortcut works when there is no competing face input.
+    private(11, 0)
+    g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 10000., 0.))
+    g.run(0x285EA0, actor, 79)
+    pos(14)
+    assert pad.poll(0) & (1 << 8)
+    pad.dispatch()
+    g.run(0x285EC4, actor, 79)
+    buttons(0, 28)
+    assert state() == (16, 0x8000 | 9), state()
+
+    # Physical Special Attack and X+A still take the pierce route.
+    layout_setting = pad.settings + 17517
+    saved_layout = bytes(g.cpu.mem_read(layout_setting, 1))
+    for layout, key in ((0, 0x4000), (1, 0x2000), (0, 0x1000), (0, x | 0x100)):
+        g.cpu.mem_write(layout_setting, bytes([layout]))
+        private(11, 0)
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 10000., 0.))
+        buttons(key, 14)
+        buttons(0, 16)
+        buttons(0, 28)
+        assert state() == (16, 0x8000 | 9), (layout, key, state())
+        assert motions[-1] == 0x10000 | 1463
+    g.cpu.mem_write(layout_setting, saved_layout)
+
     # Move the stick back into GU's dead zone while the B edge is pending.
     # FZ reads the direction in the same update in these two action rows.
     stub(0x27E608, lambda *_: int(g.half(actor + 5136) >= 50))
@@ -1402,6 +1476,43 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     private(37, 0)
     assert g.run(0x2A680C, actor) == 0
     assert struct.unpack("<f", g.cpu.mem_read(actor + 10288, 4))[0] == 20.
+    # Default Martial King uses the per-contact additions in FZ 81DE23BE.
+    # A normal air slash still uses its original value.
+    stub(0x2A84D8, lambda *_: 0)
+    for action, samples, expected in (
+        (1, (24, 32), [(69, 11), (70, 11)]),
+        (11, (14, 16), [(32, 7), (33, 7)]),
+        (12, (12, 14), [(34, 7), (35, 7)]),
+        (19, (22, 46), [(47, 15), (48, 15)]),
+        (22, (22,), [(53, 27), (54, 27)]),
+        (52, (12,), [(61, 15)]),
+        (54, (18, 28), [(64, 23), (65, 24)]),
+        (56, (18,), [(68, 19)]),
+    ):
+        private(action, 0)
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 200., 0.))
+        strikes.clear()
+        for frame in samples:
+            buttons(0, frame)
+        rows = dict(expected)
+        submitted = sorted((row, fields[2]) for row, _, _, fields in strikes if row in rows)
+        assert submitted == expected, (action, strikes)
+    # Skill 0x167 adds four native ticks to the slash and short-kick
+    # rebound strengths, and two to the aerial evade attack strength.
+    for action, tag, frame, rebound_ticks in (
+        (52, 61, 20, 8), (53, 62, 20, 8), (54, 64, 20, 8),
+        (149, 115, 20, 10), (150, 115, 20, 10), (151, 115, 20, 10), (152, 115, 20, 10),
+        (34, None, 20, 12),
+    ):
+        private(action, 0)
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 200., 0.))
+        if tag is not None:
+            hit(tag)
+        buttons(0, frame)
+        height, = struct.unpack("<f", g.cpu.mem_read(actor + 68, 4))
+        assert abs(height - 200. - (rebound_ticks - 1) * 12 / 11) < .001, (action, height)
+    stub(0x2A84D8, lambda *_: 1)
+
     for kick, rise, forward in ((55, 30., 7.), (56, 17.5, 15.)):
         for delta in (2., 1.):
             private(kick, 0)
@@ -1562,6 +1673,18 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     set_action(16, 0x8000 | 125)
     buttons(0, 46)
     progress = [layers(route) for route in range(-16, -12)]
+    colors = [set(layers(route)) for route in range(-21, -18)]
+
+    def check_color(tier):
+        layers_seen = [(selector, unit) for selector, unit in emits if selector in set.union(*colors)]
+        if tier < 0:
+            assert not layers_seen
+        else:
+            assert {selector for selector, _ in layers_seen} == colors[tier], (tier, layers_seen)
+            assert len(layers_seen) == 2 * len(colors[tier])
+            assert {(g.get(unit + 320), g.half(unit + 194)) for _, unit in layers_seen} == {
+                (actor + 600, 8), (actor + 600, 12)
+            }
 
     def fist_frame(frame):
         pos(frame, 400.)
@@ -1580,6 +1703,24 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         emits.clear()
         fist_frame(frame)
         assert not any(selector in p for selector, _ in emits for p in progress)
+        if count < 5:
+            check_color(-1)
+        if count in (5, 9):
+            tier = (count - 5) // 4
+            for _ in range(4):
+                emits.clear()
+                fist_frame(frame)
+                if any(selector in colors[tier] for selector, _ in emits):
+                    break
+            check_color(tier)
+
+    private(126, 0)
+    for _ in range(3):
+        emits.clear()
+        fist_frame(70)
+        if any(selector in colors[2] for selector, _ in emits):
+            break
+    check_color(2)
 
     # Drive both finishing contacts through the real SDK submit_group and
     # the GU constructor so the form survives into the live collision row.
@@ -1598,8 +1739,16 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         private(change, 0)
         buttons(0, 2)
         private(58, 0)
+        g.put(actor + 4076, 0x2000)
         buttons(0, 36)
+        emits.clear()
         buttons(0, 38)
+        finish_fx = next(row[4] for row in struct.iter_unpack(
+            "<5H2B3h", (ROOT / "target/assets/motion_fx.bin").read_bytes()
+        ) if row[:4] == (1429, 38, 6, 4012))
+        units = [unit for selector, unit in emits if selector in layers(finish_fx)]
+        assert units and all(struct.unpack("<f", g.cpu.mem_read(unit + 164, 4)) == (45.,)
+                             for unit in units)
         assert [g.get(blade + 136) for blade in hands] == [group, group]
         assert [shapes[g.get(blade + 132)] for blade in hands] == [4, 11]
     stub(submit, capture)
@@ -1697,6 +1846,23 @@ def verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds):
     emits.clear()
     elapsed(100)
     assert selectors(10) <= emitted() and emitted().isdisjoint(selectors(43) | selectors(-17))
+    # FZ 819374CA uses the camera heading for the delayed burst, even
+    # though frame 38 of the finishing swing follows the hunter.
+    saved_camera = g.get(0x2126504)
+    manager, camera = g.alloc(88), g.alloc(108)
+    g.put(0x2126504, manager)
+    g.put(manager + 84, camera)
+    g.cpu.mem_write(camera + 96, struct.pack("<3f", 0., 0., -100.))
+    g.cpu.mem_write(status + 23744, b"\x0b")
+    g.cpu.mem_write(contact + 4, b"\x0b")
+    hit(79)
+    hit(91)
+    emits.clear()
+    elapsed(72)
+    burst = [unit for selector, unit in emits if selector in selectors(29)]
+    assert burst and all(struct.unpack("<f", g.cpu.mem_read(unit + 164, 4)) == (90.,)
+                         for unit in burst), emits
+    g.put(0x2126504, saved_camera)
     print("Tail bleed cadence, large-blood cutoff, expiry and completed cut stage passed")
     print("Dragon-energy hits below/above half, full halo, armed pulses, pierce impact and post-burst cleanup passed")
 

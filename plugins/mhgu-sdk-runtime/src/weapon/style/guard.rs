@@ -1,7 +1,7 @@
 //! Carry one accepted style block through GU collision, cost and recoil.
 use super::local_entry;
 use core::sync::atomic::{
-    AtomicPtr, AtomicU32,
+    AtomicBool, AtomicPtr, AtomicU32,
     Ordering::{Acquire, Relaxed, Release},
 };
 use mhgu_sdk::weapon::style::{
@@ -17,6 +17,17 @@ static ACTOR: AtomicU32 = AtomicU32::new(0);
 static INVULNERABILITY: AtomicU32 = AtomicU32::new(0);
 static RECOIL_TIER: AtomicU32 = AtomicU32::new(0);
 static SHARPNESS_POWER: AtomicU32 = AtomicU32::new(0);
+static SHARPNESS_ENABLED: AtomicBool = AtomicBool::new(false);
+static SHARPNESS: guard::SharpnessService = guard::SharpnessService(bind_sharpness);
+
+extern "C" fn bind_sharpness(style: u32, policy: guard::SharpnessPolicy) -> bool {
+    let Some(entry) = super::registered_entry(style) else {
+        return false;
+    };
+    entry.sharpness_policy.store(policy as *mut (), Release);
+    SHARPNESS_ENABLED.store(true, Release);
+    true
+}
 
 // GU writes the solved intersection to hit+32 in both branches of 16BB38
 // before invoking the style's block policy. Keep the borrow scoped to that pass.
@@ -215,6 +226,15 @@ unsafe fn reaction(actor: u32, recoil: u32, impact: u32, damage: *mut i32) -> u3
 #[forge::hook(offset = 0x2ad288)]
 unsafe fn sharpness(actor: u32, amount: i32, fixed: u32) -> u32 {
     unsafe {
+        if amount < 0
+            && SHARPNESS_ENABLED.load(Acquire)
+            && let Some(entry) = local_entry(actor)
+        {
+            let policy = entry.sharpness_policy.load(Acquire);
+            if !policy.is_null() && core::mem::transmute::<_, guard::SharpnessPolicy>(policy)(actor) {
+                return 0;
+            }
+        }
         if amount < 0 && fixed == 0 && pending(actor) {
             let threshold = SHARPNESS_POWER.load(Relaxed);
             if threshold == GuardResult::NO_SHARPNESS_COST {
@@ -267,6 +287,7 @@ pub(super) unsafe extern "C" fn take(actor: u32) -> u32 {
 
 pub(super) fn install(base: u32) {
     unsafe { guard::publish_stance(&STANCE) };
+    unsafe { guard::publish_sharpness(&SHARPNESS) };
     if unsafe { guard::publish_impact(&IMPACT) } {
         forge::install_hook!(base, hunter_collision);
     }

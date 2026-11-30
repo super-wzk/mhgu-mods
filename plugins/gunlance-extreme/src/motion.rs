@@ -18,6 +18,7 @@ const GROUND: &[(u32, u16)] = &[(5001, 1001), (5002, 1002), (5003, 1003), (5004,
 pub unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
         BANKS.preload_for_hunt(1405);
+        crate::ballistics::preload();
         crate::sound::preload();
         crate::fx::preload();
     }

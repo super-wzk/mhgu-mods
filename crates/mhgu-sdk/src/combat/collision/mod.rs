@@ -32,6 +32,16 @@ pub fn scene_frames() -> f32 {
 
 #[derive(Clone, Copy)]
 pub struct Contact<'a>(pub(crate) Object<'a>);
+
+/// Damage already calculated by the caller, before the target's GU defense and hitzones.
+pub struct FixedDamage {
+    pub physical: u16,
+    pub element: u16,
+    pub attribute: crate::weapon::Element,
+    pub stagger: u8,
+    pub duration: f32,
+}
+
 impl<'a> Contact<'a> {
     /// # Safety
     /// The callback must supply a live GU contact on its owning thread for the duration of 'a.
@@ -114,6 +124,36 @@ impl<'a> Contact<'a> {
         // The raw 168960 constructor interprets factor 1 as a stock default.
         self.set_attacker_hitstop(strike.hitstop);
         self.set_window(strike.delay, strike.duration);
+    }
+
+    /// Initialize a fixed-damage contact attributed directly to a quest hunter.
+    /// The caller supplies its world shape during expansion.
+    ///
+    /// # Safety
+    /// Run on the game thread with a live hunter and retained HTS.
+    pub unsafe fn prepare_fixed_damage(self, actor: u32, damage: FixedDamage, shape: &HitShape) {
+        let element_mask = match damage.attribute.id() {
+            1 => 0x10,
+            2 => 0x20,
+            3 => 0x40,
+            4 => 0x80,
+            5 => 0x200,
+            _ => 0,
+        };
+        let mut row = [0; 14];
+        row[1] = u32::from(damage.physical.min(i16::MAX as u16));
+        row[2] = 2 | (50 << 16);
+        row[3] = 1;
+        row[5] = element_mask;
+        row[8] = 255 << 24;
+        row[9] = 255 | (u32::from(damage.stagger) << 24);
+        row[10] = 1f32.to_bits();
+        row[11] = 1f32.to_bits();
+        unsafe { self.init_world_attack(actor, &row, shape.as_raw(), 0x0200_0000, 0) };
+        // The HDP constructor only supplies a byte for this field.
+        self.0.set(Field::at(80), damage.element);
+        self.set_attacker_hitstop(0);
+        self.set_window(0., damage.duration);
     }
 
     /// Supply native or imported hitstop after GU initializes the contact.

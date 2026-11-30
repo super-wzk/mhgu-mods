@@ -97,7 +97,7 @@ pub unsafe fn strike(
     let mut motion = if (79..=90).contains(&id) {
         crate::program::punch_power(sequence)
     } else {
-        half(4)
+        half(4) + crate::program::martial_king_power(id)
     };
     // 81DE1D32 writes 81ECF80A's truncated result to the motion value
     // before the remaining weapon multipliers and critical calculation.

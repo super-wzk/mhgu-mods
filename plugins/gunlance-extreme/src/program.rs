@@ -14,11 +14,13 @@ pub const RECOIL: u8 = 7;
 const PARAMS: usize = DATA.len() - 220;
 
 pub const QUICK_RELOAD: usize = 0;
+pub const QUICK_RELOAD_POWER: f32 = half(PARAMS + 6) as f32 / 1000.;
 pub const WYVERN_WINDUP: usize = 2;
 pub const WYVERN_COOLDOWN: usize = 3;
 pub const FIRST_CHAMBER: usize = 4;
 pub const NEXT_CHAMBER: usize = 5;
 pub const IGNITION: usize = 6;
+pub const IGNITION_SHARPNESS_COST: i32 = half(PARAMS + 18) as i32;
 // FZ 8181EE9E reads the same base value for the separate ignition timer.
 pub const IGNITION_COOLDOWN: usize = WYVERN_COOLDOWN;
 // FZ w09 parameters +284 and +288. The port maps these two reductions
@@ -33,6 +35,24 @@ pub fn timer(index: usize) -> f32 {
 
 pub fn burst_limit(shell_type: u32) -> u8 {
     [8, 4, 5][shell_type as usize] // FZ 824F0594.
+}
+
+pub fn burst_frames(state: u8, rounds: u8) -> &'static [u8] {
+    // Vita 81207374 indexes 824F0594 by shell type, then by the
+    // starting round count and the index of the next shot.
+    match (state, rounds) {
+        (30 | 31, 1..) => &[50],
+        (42 | 44, 1) => &[50],
+        (42 | 44, 2) => &[48, 50],
+        (42 | 44, 3) => &[46, 48, 50],
+        (42 | 44, 4) => &[44, 46, 48, 50],
+        (43 | 45, 1) => &[36],
+        (43 | 45, 2) => &[36, 38],
+        (43 | 45, 3) => &[34, 36, 38],
+        (43 | 45, 4) => &[32, 34, 36, 38],
+        (43 | 45, 5) => &[32, 34, 36, 38, 40],
+        _ => &[],
+    }
 }
 
 pub fn fire_cooldown(shell_type: u32, charge: u8, barrage: bool) -> f32 {

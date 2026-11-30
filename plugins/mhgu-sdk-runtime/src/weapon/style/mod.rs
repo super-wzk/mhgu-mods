@@ -41,6 +41,7 @@ pub(super) struct Entry {
     multiplayer: multiplayer::Bindings,
     input_filter: AtomicPtr<()>,
     stance_angle: AtomicU32,
+    sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
     world_contact: AtomicPtr<()>,
     cut_priority: AtomicPtr<()>,
@@ -125,6 +126,7 @@ pub(super) unsafe fn register_entry(
             multiplayer: multiplayer::Bindings::new(),
             input_filter: AtomicPtr::new(ptr::null_mut()),
             stance_angle: AtomicU32::new(0),
+            sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
             world_contact: AtomicPtr::new(ptr::null_mut()),
             cut_priority: AtomicPtr::new(ptr::null_mut()),
@@ -301,11 +303,16 @@ unsafe fn filter_pad(actor: u32) -> u32 {
     unsafe {
         ground_input::clear(actor);
         if let Some(entry) = local_entry(actor) {
+            let pad = &mut *((actor + 5108) as *mut input::Buttons);
+            let before = pad.held | pad.pressed | pad.released;
+            if entry.style.controller.is_some() && before & 0x1b0 != 0 {
+                // GU 27CA28 promotes queued touch command 79 to Special Attack.
+                // Give this sample to the physical face buttons instead.
+                *((actor + 5180) as *mut u32) &= !(1 << (79 - 64));
+            }
             let filter = entry.input_filter.load(Ordering::Acquire);
             if !filter.is_null() {
                 let filter: input::Filter = core::mem::transmute(filter);
-                let pad = &mut *((actor + 5108) as *mut input::Buttons);
-                let before = pad.held | pad.pressed | pad.released;
                 filter(actor, pad);
                 ground_input::claim(actor, before, pad);
             }
