@@ -4,20 +4,35 @@ use mhgu_sdk::{
     weapon::style::{
         action::melee::PartContact,
         hud::{GaugePlate, METER_SPRITES, Meter, MeterSprite, MeterTrack, Signal},
+        movement,
     },
 };
 
 const UNIT: u16 = param(1420);
 const SEGMENTS: u16 = param(1422);
 const CAP: u16 = UNIT * SEGMENTS;
+const DANCE_FLASH_PERIOD: u16 = 109;
 pub static ART: GaugePlate =
-    GaugePlate::new(0x465a5446, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(5, [96, 32]);
+    GaugePlate::new(0x465a5446, cr"GUI\frontier_tf\gauge", [0.; 4]).with_cells(14, [96, 32]);
+#[derive(Clone, Copy)]
+struct EvadedStrike {
+    serial: u16,
+    power: Option<u16>,
+    bonus: bool,
+}
+
 #[derive(Default)]
 struct Gauges {
     actor: u32,
     form: u8,
     combo: u16,
     ex: u16,
+    shown_combo: u16,
+    shown_ex: u16,
+    frame_remainder: f32,
+    ex_flash: u16,
+    dance_hits: Option<u8>,
+    dance_flash: u16,
     decay: f32,
     decay_max: f32,
     evade_bonus: f32,
@@ -25,14 +40,19 @@ struct Gauges {
     resonance: f32,
     resonance_peak: f32,
     ex_enabled: bool,
-    evaded: [Option<u16>; 32],
-    next_evade: usize,
+    evaded: [Option<EvadedStrike>; 32],
 }
 const EMPTY: Gauges = Gauges {
     actor: 0,
     form: program::INITIAL_FORM,
     combo: 0,
     ex: 0,
+    shown_combo: 0,
+    shown_ex: 0,
+    frame_remainder: 0.,
+    ex_flash: 0,
+    dance_hits: None,
+    dance_flash: 0,
     decay: 0.,
     decay_max: 0.,
     evade_bonus: 0.,
@@ -41,7 +61,6 @@ const EMPTY: Gauges = Gauges {
     resonance_peak: 0.,
     ex_enabled: true,
     evaded: [None; 32],
-    next_evade: 0,
 };
 static LOCAL: Shared<Gauges> = Shared::new(EMPTY);
 
@@ -70,6 +89,22 @@ impl Gauges {
             .saturating_add((base * u32::from(program::gain(self.tier(), evade)) / 1000) as u16)
             .min(CAP);
     }
+
+    // 81ECA62C eases the displayed halfwords by a rounded-up eighth of
+    // the remaining distance each tick and switches to exact values in resonance.
+    fn update_display(&mut self, resonating: bool) {
+        let approach = |from: u16, to: u16| {
+            if resonating {
+                to
+            } else if from <= to {
+                from + (to - from).div_ceil(8)
+            } else {
+                from - (from - to).div_ceil(8)
+            }
+        };
+        self.shown_combo = approach(self.shown_combo, self.combo);
+        self.shown_ex = approach(self.shown_ex, self.ex);
+    }
 }
 
 pub fn reset(actor: u32) {
@@ -78,10 +113,24 @@ pub fn reset(actor: u32) {
 pub fn form(form: u8) {
     LOCAL.with(|g| g.form = form);
 }
+pub fn start_dance() {
+    LOCAL.with(|g| {
+        g.dance_hits = Some(0);
+        g.dance_flash = 0;
+    });
+}
 // 81ECA402 gives form changes and dodges a quarter-speed clock. While
 // airborne, the launch clips have a further quarter rate and attacks a half rate.
-pub fn tick(elapsed: f32, id: Option<u8>, clip: u16, airborne: bool, roll: bool) {
+pub fn tick(
+    elapsed: f32,
+    id: Option<u8>,
+    clip: u16,
+    airborne: bool,
+    roll: bool,
+    dance_hits: Option<u8>,
+) {
     LOCAL.with(|g| {
+        g.dance_hits = dance_hits;
         // 81ED20A8, 81ED2022 and 81ED1F1C disable EX gain throughout the fist dance.
         g.ex_enabled = !matches!(id, Some(57 | 58 | 118..=126 | 137 | 138));
         if g.evade_bonus > 0. {
@@ -91,8 +140,6 @@ pub fn tick(elapsed: f32, id: Option<u8>, clip: u16, airborne: bool, roll: bool)
                 0.
             };
         }
-        let active = elapsed.min(g.resonance);
-        g.resonance -= active;
         let slow = roll
             || matches!(
                 id,
@@ -113,21 +160,57 @@ pub fn tick(elapsed: f32, id: Option<u8>, clip: u16, airborne: bool, roll: bool)
         } else {
             0.5
         };
-        g.decay -= (elapsed - active) * air_rate * if slow { 0.25 } else { 1. };
-        if g.decay <= 0. {
-            g.decay = 0.;
-            g.combo = 0;
+        g.frame_remainder += elapsed;
+        while g.frame_remainder >= 2. {
+            g.frame_remainder -= 2.;
+            let resonating = g.resonance > 0.;
+            if resonating {
+                g.build(u32::from(CAP), false);
+            }
+            g.update_display(resonating);
+            g.ex_flash = (g.ex_flash + 1) % 60;
+            // 81ECA62C advances bank 4, selector 33 by two source frames.
+            g.dance_flash = if dance_hits.is_some_and(|hits| u16::from(hits) >= param(1474)) {
+                (g.dance_flash + 2) % DANCE_FLASH_PERIOD
+            } else {
+                0
+            };
+            // 81ECA62C samples the display target before clearing expired C.
+            if g.decay > 0. {
+                if !resonating {
+                    g.decay = (g.decay - 2. * air_rate * if slow { 0.25 } else { 1. }).max(0.);
+                }
+            } else {
+                g.combo = 0;
+            }
+            g.resonance = (g.resonance - 2.).max(0.);
         }
     });
 }
 
 pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::AttackScene<'_>) {
     let actor = scene.owner();
-    if unsafe { ((actor + 11072) as *const f32).read() } <= 0. {
-        return;
-    }
+    let invulnerable = unsafe { movement::evade_invulnerability_remaining(actor) } > 0.;
     LOCAL.with(|g| {
         if g.actor != actor {
+            return;
+        }
+        // FZ 81F04B82 consumes the two pending results independently.
+        for i in 0..g.evaded.len() {
+            let Some(mut strike) = g.evaded[i] else {
+                continue;
+            };
+            let live = scene.strike_is_live(strike.serial);
+            if !live && let Some(power) = strike.power.take() {
+                g.build(u32::from(power) * 15 / 2, true);
+            }
+            if !invulnerable && strike.bonus {
+                g.evade_bonus = 2. * f32::from(param(1446));
+                strike.bonus = false;
+            }
+            g.evaded[i] = (live || strike.bonus).then_some(strike);
+        }
+        if !invulnerable {
             return;
         }
         let (group, slot) = unsafe { mhgu_sdk::weapon::style::action::current(actor) };
@@ -137,14 +220,20 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
             Some(6 | 7 | 77 | 80 | 84 | 85 | 100..=111 | 136 | 149..=152)
         );
         scene.visit_body_hits(|serial, power| {
-            if power == 0 || g.evaded.contains(&Some(serial)) {
+            if power == 0
+                || g.evaded
+                    .iter()
+                    .flatten()
+                    .any(|strike| strike.serial == serial)
+            {
                 return;
             }
-            g.evaded[g.next_evade] = Some(serial);
-            g.next_evade = (g.next_evade + 1) % g.evaded.len();
-            g.build(u32::from(power) * 15 / 2, true);
-            if buff {
-                g.evade_bonus = 2. * f32::from(param(1446));
+            if let Some(slot) = g.evaded.iter_mut().find(|slot| slot.is_none()) {
+                *slot = Some(EvadedStrike {
+                    serial,
+                    power: Some(power),
+                    bonus: buff,
+                });
             }
         });
     });
@@ -176,10 +265,6 @@ pub fn resonate(parts: u8) {
         }
         g.resonance = (g.resonance + 2. * f32::from(ticks)).min(2. * f32::from(u16::MAX));
         g.resonance_peak = g.resonance_peak.max(g.resonance);
-        g.combo = CAP;
-        g.ex = CAP;
-        g.decay = 2. * f32::from(param(1514));
-        g.decay_max = g.decay;
     });
 }
 pub fn take_hit() -> bool {
@@ -208,7 +293,7 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
                 | (Some(56), 68)
                 | (Some(149..=152), 115 | 116)
         ) {
-            g.landed_hit |= crate::dragon::can_rebound(hit.monster.kind);
+            g.landed_hit = true;
         }
         // FZ 816B2C26 normalizes the struck part against the monster's impact
         // hitzones. GU keeps its active rows in eight native slots (BAB60).
@@ -233,7 +318,7 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
     });
 }
 
-// 81ED4194 uses 28-pixel EX cells and 24-pixel combo and resonance cells.
+// 81ED4194 uses 28-pixel EX cells and 24-pixel combo cells.
 // The static frame is split across two cells in the 32-pixel-high GU atlas.
 fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
     let sprite = |frame, x: f32, y: f32| MeterSprite {
@@ -244,23 +329,50 @@ fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
         scale: [1.; 2],
     };
     let mut sprites = [MeterSprite::default(); METER_SPRITES];
-    let timer = (16. * g.decay / g.decay_max.max(1.)).clamp(0., 16.) as u16;
-    sprites[0] = sprite(timer + if g.form == 2 { 17 } else { 0 }, 0., 0.);
-    sprites[1] = sprite(34, 144., 0.);
-    let resonance = (f32::from(CAP) * g.resonance / g.resonance_peak.max(1.)) as u16;
-    for (slot, value, stride, full, partial, x, y) in [
-        (2, g.combo, 24, 34, 39, 112., 33.),
-        (4, g.ex, 28, 63, 68, 116., 5.),
-        (6, resonance, 24, 96, 101, 110., 32.),
+    let timer = (64. * g.decay / g.decay_max.max(1.) + 0.5).min(64.) as u16;
+    let long = u16::from(g.form == 2);
+    sprites[0] = sprite(65 * long + timer, 0., 0.);
+    sprites[1] = sprite(130, 144., 0.);
+    let resonance = g.resonance / g.resonance_peak.max(1.);
+    let pixels = |value, stride| (u32::from(value) * stride / u32::from(UNIT)) as u16;
+    let ex_pixels = pixels(g.shown_ex, 28);
+    let ex_resonance = if ex_pixels > 0 {
+        (140. * resonance) as u16
+    } else {
+        0
+    };
+    for (slot, width, stride, full, partial, x, y) in [
+        (2, pixels(g.shown_combo, 24), 24, 130, 135, 112., 33.),
+        (4, ex_pixels, 28, 159, 164, 116., 5.),
+        (6, (120. * resonance) as u16, 24, 192, 197, 110., 32.),
+        (8, ex_resonance, 28, 221, 226, 115., 5.),
     ] {
-        let cells = value / UNIT;
+        let cells = width / stride;
         if cells > 0 {
             sprites[slot] = sprite(full + cells, x, y);
         }
-        let width = (value % UNIT) * stride / UNIT;
+        let width = width % stride;
         if width > 0 {
             sprites[slot + 1] = sprite(partial + width, x + f32::from(cells * stride), y);
         }
+    }
+    let ex_cells = g.shown_ex / UNIT;
+    if g.ex_flash <= 15 && ex_cells > 0 {
+        sprites[10] = sprite(254 + g.ex_flash * SEGMENTS + ex_cells - 1, 116., 5.);
+    }
+    if let Some(hits) = g.dance_hits {
+        // 81ECA3CA shows the best hit count on an individual monster.
+        let tier = [1466, 1472, 1474]
+            .into_iter()
+            .filter(|&offset| u16::from(hits) >= param(offset))
+            .count() as u16;
+        sprites[11] = if tier == 3 {
+            let mut flash = sprite(338 + g.dance_flash, 69., -12.);
+            flash.scale[1] = 1.5;
+            flash
+        } else {
+            sprite(334 + tier, 97., 15.)
+        };
     }
     sprites
 }

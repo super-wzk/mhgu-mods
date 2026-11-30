@@ -36,6 +36,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             continue;
         }
         let (owner, joint) = match event.node {
+            0 if event.kind == 6 => (actor, i16::from(JOINTS[0])),
             0 | 1 => (actor, -1),
             2..=20 => (actor, i16::from(JOINTS[usize::from(event.node - 2)])),
             node => {
@@ -51,7 +52,13 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         if event.kind == 3 {
             if let Some(parent) = unsafe { particle::parent(owner) } {
                 let offset = Some(event.offset);
-                let anchor = if event.mode == 3 {
+                let anchor = if event.mode == 0 {
+                    Anchor::JointPose {
+                        parent,
+                        joint,
+                        offset,
+                    }
+                } else if event.mode == 3 {
                     let yaw = unsafe { *((actor + 4076) as *const u16) };
                     Anchor::JointYaw {
                         parent,
@@ -73,14 +80,18 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         let (mut point, yaw) = unsafe { particle::world_offset(actor, event.offset) };
         let mut angles = [0, yaw, 0];
         if joint >= 0 {
-            let Some(matrix) = (unsafe { particle::joint_matrix(owner, joint as u32) }) else {
+            if let Some(matrix) = unsafe { particle::joint_matrix(owner, joint as u32) } {
+                let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
+                point = particle::transform_offset(&pose, event.offset);
+                if matches!(event.mode, 0 | 2) {
+                    angles = effects::world_pose_angles(&pose);
+                }
+            } else if event.kind != 6 || event.node != 0 {
                 continue;
-            };
-            let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
-            point = particle::transform_offset(&pose, event.offset);
-            if matches!(event.mode, 0 | 2) {
-                angles = effects::world_pose_angles(&pose);
             }
+        }
+        if event.kind == 6 && event.mode == 3 {
+            angles[1] = yaw.wrapping_add(0x4000);
         }
         let mut route = usize::from(event.selector);
         let anchor = match event.kind {
@@ -193,11 +204,54 @@ pub unsafe fn charged_wrist(actor: u32) {
 
 // Last five routes are FZ 4010:52..56. The three sustained layers stop
 // on tier change or when the hunter leaves the charging motion.
+pub const TAIL_BLEED: usize = ROUTES.len() / 4 - 17;
 pub const FULL_HALO: usize = ROUTES.len() / 4 - 7;
 pub const ARMED_HALO: usize = FULL_HALO + 1;
+const PISTON_ROUTE: usize = FULL_HALO - 5;
+const FIST_PROGRESS: usize = PISTON_ROUTE - 4;
 const CHARGE_ROUTE: usize = ROUTES.len() / 4 - 5;
 const CHARGE_SLOTS: usize = 32;
 static AURAS: particle::TrackedUnits<{ 4 * CHARGE_SLOTS }> = particle::TrackedUnits::new();
+
+pub fn fist_progress(actor: u32, count: u8) {
+    // 81DE1BC8 increments on strike creation, even if the punch misses.
+    // 81ED04A6 chooses the selector; 81ED04DC alternates FZ nodes 18 and 14.
+    let tier = [1476, 1478, 1480]
+        .into_iter()
+        .filter(|&at| u16::from(count) > crate::program::param(at))
+        .count();
+    let source = if count & 1 == 0 { 14 } else { 18 };
+    let joint = JOINTS[source - 2];
+    if let Some(point) = unsafe { particle::joint_position(actor, u32::from(joint)) } {
+        let yaw = unsafe { ((actor + 4076) as *const u16).read() };
+        unsafe { FX.emit(FIST_PROGRESS + tier, Anchor::World(point, yaw)) };
+    }
+}
+
+pub fn piston_flash(actor: u32, side: usize, clip: u8) {
+    // 817BDD04 dispatches bank 4010 from each hand's secondary MOT.
+    let route = match clip {
+        7 => 0,
+        8 | 18 => 1,
+        9 | 10 | 19 | 28 => 2,
+        14 | 22 => 3,
+        15 | 16 | 23..=26 => 4,
+        _ => return,
+    };
+    let owner = unsafe { ((actor + 9120 + 4 * side as u32) as *const u32).read() };
+    if let Some(parent) = unsafe { particle::parent(owner) } {
+        unsafe {
+            FX.emit(
+                PISTON_ROUTE + route,
+                Anchor::JointPose {
+                    parent,
+                    joint: if side == 0 { 3 } else { 12 },
+                    offset: None,
+                },
+            );
+        }
+    }
+}
 
 pub fn bind_charge(style: u32) -> bool {
     extern "C" fn released(unit: u32) {

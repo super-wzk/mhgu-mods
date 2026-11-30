@@ -270,6 +270,23 @@ pub(super) unsafe fn land_with_tolerance(actor: u32, tolerance: f32) -> bool {
     unsafe { mhgu_style_land(actor, tolerance.to_bits(), crate::memory::entry(0x2a84d8)) == 1 }
 }
 
+/// Motion encoder result that declines playback without using GU's request fallback.
+pub const NO_MOTION: u32 = 0xffff;
+
+/// Leave a private weapon state whose motion failed to start.
+///
+/// # Safety
+/// The actor must be a live local quest hunter in a private weapon state.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn abort_weapon_motion(actor: u32) {
+    unsafe {
+        let airborne = ((actor + 10057) as *const u8).read() & 0x40 != 0;
+        if !airborne || !super::movement::roll_off_ledge(actor) {
+            finish_weapon_state(actor);
+        }
+    }
+}
+
 /// Play a motion request through GU's registered weapon motion encoder.
 ///
 /// # Safety

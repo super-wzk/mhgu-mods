@@ -1311,6 +1311,42 @@ impl Compiler {
         self.contact_dust(5, soft_particle)
     }
 
+    pub fn sharpen_flash(&mut self) -> Result<u16> {
+        // FZ family 21 in 81F994F8 / 81F9A86C. Six layers use the
+        // scale and alpha tables at 82C86650–82C86808.
+        let first = self.count;
+        let scales: [&[(u32, f32, f32)]; 6] = [
+            &[(0, 0.75, 0.75), (6, 2.4, 2.4), (14, 3.5, 3.5)],
+            &[(0, 2., 2.), (5, 10., 10.), (16, 12., 12.)],
+            &[(0, 3., 3.), (9, 3., 3.), (16, 0., 0.)],
+            &[(0, 7.5, 7.5), (4, 7.5, 7.5), (9, 4.5, 4.5), (16, 0., 0.)],
+            &[(0, 1., 2.), (4, 0.75, 20.), (13, 0.4, 18.)],
+            &[(0, 2., 1.), (4, 20., 0.75), (13, 18., 0.4)],
+        ];
+        let opacity = [(6, 14, 26), (5, 16, 26), (9, 16, 0), (9, 16, 0), (6, 13, 0), (6, 13, 0)];
+        for (i, (scale, (hold, end, alpha))) in scales.into_iter().zip(opacity).enumerate() {
+            let mut layer = Layer::legacy(if i == 0 { 65 } else { 64 }, end as u16);
+            let size = if i == 0 { 2. } else { 1. };
+            layer.scale = scale
+                .iter()
+                .map(|&(t, x, y)| (t, [x * size, y * size, size]))
+                .collect();
+            layer.color = vec![
+                (0, [191, 191, 255, 255]),
+                (hold, [191, 191, 255, 255]),
+                (end, [191, 191, 255, alpha]),
+            ];
+            layer.facing = Facing::Camera;
+            layer.camera_depth = vec![(0, [0., 0., 30.])];
+            layer.rotation_range[2] = core::f32::consts::PI;
+            layer.rotation.push((end, [0., 0., (end as f32).to_radians()]));
+            self.layer(layer, None)?;
+        }
+        let route = (self.routes.len() / 4) as u16;
+        self.route(first);
+        Ok(route)
+    }
+
     pub fn contact_dust(&mut self, count: u16, soft_particle: f32) -> Result<()> {
         let first = self.count;
         let mut dust = Layer::legacy(74, 16);
@@ -1702,14 +1738,22 @@ impl Compiler {
             self.route(first);
         }
 
-        // 81F8BF88 type 18 requests four simultaneous flashes at node 14.
+        // Type 18 uses the mesh 66 curves selected by 81F8CCCA.
+        // Each layer is anchored by the runtime to its alternating blade.
         let first = self.count;
-        let mut flash = Layer::legacy(CHARGE_AURA_MESH, 14);
-        flash.count = 4;
-        flash.blend = Blend::Alpha;
-        flash.facing = Facing::Camera;
-        flash.color = vec![(0, [255, 255, 255, 96]), (14, [255, 255, 255, 0])];
-        self.layer(flash, None)?;
+        for size in [0.5, 0.55, 0.6, 0.65] {
+            let mut flash = Layer::legacy(CHARGE_AURA_MESH, 15);
+            flash.facing = Facing::Camera;
+            flash.rotation_range[2] = core::f32::consts::PI;
+            flash.scale = vec![(0, [1.2 * size, 1.2 * size, size]), (14, [1.5 * size, 1.5 * size, size])];
+            flash.color = [
+                (0, 0x80ff3333),
+                (4, 0xffff8080),
+                (7, 0xffff3333),
+                (14, 0x00ff8080),
+            ].map(|(tick, argb)| (tick, argb_as_rgba(argb))).to_vec();
+            self.layer(flash, None)?;
+        }
         self.route(first);
 
         // 81F89FAC type 1: the timed white trail at the sharpening slash.

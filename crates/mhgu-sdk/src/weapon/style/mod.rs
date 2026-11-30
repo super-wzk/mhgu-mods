@@ -40,6 +40,8 @@ pub const NATIVE_ACTION: u32 = u32::MAX - 1;
 
 /// Receives the local hunter and either the decimal request (encode) or the
 /// packed bank/slot (decode). The actor is borrowed only for this call.
+/// An encoder can return [`action::NO_MOTION`] to reject an owned motion
+/// request. [`PASS`] lets GU resolve the request normally.
 pub type Motion = unsafe extern "C" fn(u32, u32) -> u32;
 
 /// GU's command banks, after bindings, combination buffering and weapon mapping.

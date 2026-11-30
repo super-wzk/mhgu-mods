@@ -68,35 +68,40 @@ def verify_audio(g, actor, sounds, contact):
             tested += len(events)
     g.cpu.mem_write(equipment + 1240, old_sex)
     g.cpu.hook_del(g.traps.pop(rng))
-    assert tested == 1313, tested
+    assert tested == 1325, tested
     print(f"{tested} sound rows in {clips} clips matched both actors, all weighted choices, blend and repeat", flush=True)
 
 
-def verify_gauge(texture):
-    width = (struct.unpack_from("<I", texture, 8)[0] >> 6) & 8191
-    def pixel(frame, x, y):
-        x = ((frame % (width // 192)) * 192 + x) * 4
-        y += frame // (width // 192) * 32
+def verify_gauge(texture, reticle):
+    def pixel(data, cell, frame, x, y):
+        width = (struct.unpack_from("<I", data, 8)[0] >> 6) & 8191
+        cell_width, cell_height = cell
+        x = ((frame % (width // cell_width)) * cell_width + x) * 4
+        y += frame // (width // cell_width) * cell_height
         gob = (y // 128 * (width // 16) + x // 64) * 16 + y // 8 % 16
         at = 24 + 512 * gob + x % 64 // 32 * 256 + y % 8 // 2 * 64 + x % 32 // 16 * 32 + y % 2 * 16 + x % 16
-        return tuple(texture[at:at+4])
-    # B6 near/far/default share all texels and alpha; only their retail tint changes.
-    for frame, tint in ((547, (11, 153, 255)), (548, (198, 41, 0))):
-        for y in range(32):
-            for x in range(32):
-                base = pixel(507, x, y)
-                ink = pixel(frame, x, y)
+        return tuple(data[at:at+4])
+
+    # Native 46x46 B6 in a 48x48 cell, with the original three retail tints.
+    sight = lambda frame, x, y: pixel(reticle, (48, 48), frame, x, y)
+    for frame, tint in ((2, (11, 153, 255)), (3, (198, 41, 0))):
+        for y in range(48):
+            for x in range(48):
+                base = sight(1, x, y)
+                ink = sight(frame, x, y)
                 assert ink[3] == base[3]
                 assert all(abs(v - s * t / 255) <= 1 for v, s, t in zip(ink, base, tint))
-        assert any(pixel(frame, x, y) == (*tint, 255) for y in range(32) for x in range(32))
+        assert any(sight(frame, x, y) == (*tint, 255) for y in range(48) for x in range(48))
+    assert any(sight(1, x, y)[3] for y in range(33, 47) for x in range(48))
+    gauge = lambda frame, x, y: pixel(texture, (192, 32), frame, x, y)
     phases = Counter()
     for frame in range(531, 547):
         for y in range(10):
             for x in range(17):
-                r, g, b, a = pixel(frame, x, y)
+                r, g, b, a = gauge(frame, x, y)
                 if a:
                     assert max(r, g, b) > 1
-                    base = pixel(100, x + 22, y + 11)
+                    base = gauge(100, x + 22, y + 11)
                     assert r >= base[0]
                     phases[frame] += 1
     assert 531 not in phases and phases

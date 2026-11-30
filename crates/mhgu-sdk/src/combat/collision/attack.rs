@@ -29,6 +29,20 @@ impl AttackScene<'_> {
         super::scene_frames()
     }
 
+    /// Whether the collision manager still has a live attack with this serial.
+    /// Movement, targeting changes and separation from the hunter do not
+    /// retire an attack. GU 16919C clears its active byte when it expires.
+    pub fn strike_is_live(&self, serial: u16) -> bool {
+        let mut next = self.manager.get(Field::at(8224));
+        while let Some(hit) = unsafe { Object::at(next) } {
+            if hit.get::<u16>(Field::at(52)) == serial && hit.get::<u8>(Field::at(5)) != 0 {
+                return true;
+            }
+            next = hit.get(Field::at(44));
+        }
+        false
+    }
+
     /// Test a world-space sphere against active monster strikes and projectiles
     /// targeting this hunter. This query leaves native hit settlement untouched.
     pub fn overlaps_monster_attack(&self, center: [f32; 3], radius: f32) -> bool {

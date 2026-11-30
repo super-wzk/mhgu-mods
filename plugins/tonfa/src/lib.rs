@@ -1,7 +1,6 @@
 //! MHF-Z Extreme Tonfa on GU's registered weapon and action services.
 #![no_std]
 
-mod anatomy;
 mod battle;
 mod controls;
 mod dragon;
@@ -13,6 +12,7 @@ mod media;
 mod motion;
 mod piston;
 mod program;
+mod recovery;
 mod trail;
 
 use mhgu_sdk::weapon::{
@@ -84,7 +84,7 @@ fn register() -> Result<(), RegisterError> {
         || !mhgu_sdk::weapon::style::input::bind_filter(STYLE.id, controls::poll)
         || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
-        || !mhgu_sdk::weapon::style::world_contact::observe_hurt(STYLE.id, dragon::update)
+        || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
         || !rules::bind(STYLE.id, &RULES)
         || !mhgu_sdk::weapon::style::guard::bind_stance(STYLE.id, RULES.guard_half_angle)
         || !unsafe { remote::bind_sheathe(STYLE.id, &motion::SHEATHE) }

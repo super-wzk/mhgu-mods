@@ -26,12 +26,16 @@ impl Default for Pistons {
     }
 }
 impl Pistons {
-    pub fn advance(&mut self, elapsed: f32) {
-        for frame in &mut self.frame {
+    pub fn advance(&mut self, actor: u32, elapsed: f32) {
+        for (side, frame) in self.frame.iter_mut().enumerate() {
+            let before = *frame;
             *frame += elapsed;
+            if before < 2. && *frame >= 2. {
+                crate::fx::piston_flash(actor, side, self.clip[side]);
+            }
         }
     }
-    pub fn change(&mut self, side: usize, next: u8, late: f32) {
+    pub fn change(&mut self, actor: u32, side: usize, next: u8, late: f32) {
         let old = self.state[side];
         if old == next {
             return;
@@ -45,6 +49,9 @@ impl Pistons {
         if clip >= 0 {
             self.clip[side] = clip as u8;
             self.frame[side] = late;
+            if late >= 2. {
+                crate::fx::piston_flash(actor, side, self.clip[side]);
+            }
         }
         self.state[side] = next;
     }

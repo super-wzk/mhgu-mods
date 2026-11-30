@@ -421,6 +421,18 @@ def verify_actions():
         set_action(16, slot + 0x8000)
         tick()
 
+    evades = []
+    g.stub(0x2DF834, lambda owner, kind, *_: evades.append(("fire", owner, kind)) or 0)
+    g.stub(0x2DF9D0, lambda owner, kind, *_: evades.append(("scale", owner, kind)) or 0)
+    for slot in (63, 64, 65, 66, 68, 69):
+        evades.clear()
+        g.put(a + 11072, 0)
+        start(slot)
+        tick(0)
+        expected = [("fire", a, 1), ("scale", a, 3)] if slot <= 66 else []
+        assert evades == expected, (slot, evades)
+        assert g.get(a + 11072) == real(14. if slot <= 66 else 100.), slot
+
     def ammo():
         return g.cpu.mem_read(a + 11138, 1)[0]
 

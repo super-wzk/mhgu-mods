@@ -12,7 +12,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::{DrawnEvade, bladescale_evade, evade_bonus_frames},
+    combat::evade_bonus_frames,
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -137,8 +137,8 @@ impl Battle {
         if id == BACKSTEP && self.index == 0 && self.cursor.is_some() {
             unsafe {
                 movement::stamina(a, -150., false);
-                bladescale_evade(a, DrawnEvade::Roll);
-                write(a, 11072, 14. + evade_bonus_frames(a));
+                movement::record_drawn_evade(a, movement::DrawnEvade::Roll);
+                movement::set_evade_invulnerability(a, 14. + evade_bonus_frames(a));
             }
         }
     }
@@ -223,12 +223,14 @@ impl Battle {
                         write(a, 10288, frames);
                     }
                     6 if local => self.poise = true,
-                    7 | 9 if local => write(a, 11072, frames),
-                    8 if local => write(a, 11072, frames + evade_bonus_frames(a)),
+                    7 | 9 if local => movement::set_evade_invulnerability(a, frames),
+                    8 if local => {
+                        movement::set_evade_invulnerability(a, frames + evade_bonus_frames(a))
+                    }
                     11 if local => {
                         movement::stamina(a, -150., false);
                         if matches!(c.state, 37..=39) {
-                            bladescale_evade(a, DrawnEvade::Roll);
+                            movement::record_drawn_evade(a, movement::DrawnEvade::Roll);
                         }
                     }
                     12 => {

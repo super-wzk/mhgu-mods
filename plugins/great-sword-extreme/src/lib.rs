@@ -103,6 +103,10 @@ mod entry {
         } {
             forge::log::prelude::warn!("Extreme GS: world contact service unavailable");
         }
+        mhgu_sdk::weapon::style::world_contact::bind_cut_priority(
+            EXTREME.id,
+            super::combat::prioritizes_cut,
+        );
         super::fx::install(EXTREME.id);
     }
 }

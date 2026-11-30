@@ -1,6 +1,6 @@
 //! GU 1.4 weapon stat readers used by equipment details and DEE34's
 //! transient hunter stat calculation. Never edit the 44-byte save record.
-use super::{inventory, profile, read};
+use super::{gu, inventory, profile, read};
 use crate::weapon::records;
 
 // DDD48 writes the points through record+40. It skips jewels on an empty
@@ -85,6 +85,83 @@ unsafe fn frenzy_affinity(record: u32) -> bool {
     }
     original!(record)
 }
+fn ranged_kind(kind: u32) -> bool {
+    matches!(kind, 4..=6 | 10)
+}
+
+unsafe fn extended_melee(equipment: u32) -> bool {
+    unsafe { records::display(equipment) }.is_some_and(|weapon| !weapon.definition.kind.ranged)
+}
+
+// DEE34 derives the calculated equipment category from the native record.
+// Project a melee category during this calculation so later native skill
+// passes never enter bow or bowgun processing for an extended melee weapon.
+#[forge::hook(offset = 0xdee34)]
+unsafe fn base_stats(stats: u32) -> u32 {
+    if stats == 0 {
+        return original!(stats);
+    }
+    unsafe {
+        let header = (stats + 24) as *mut u16;
+        let stored = header.read_unaligned();
+        if !extended_melee(stats - 4)
+            || !ranged_kind(gu!(0xdaea4, u32::from(stored & 31)))
+        {
+            return original!(stats);
+        }
+        header.write_unaligned((stored & !31) | 7);
+        let result = original!(stats);
+        header.write_unaligned(stored);
+        result
+    }
+}
+
+// The status skill list calculates applicability separately from the skill
+// bitset. GU 4D0788 indexes the table by the physical equipment category.
+#[forge::hook(offset = 0x4d0788)]
+unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32) -> u32 {
+    if equipment != 0 && unsafe { extended_melee(equipment) }
+        && ranged_kind(unsafe { profile::equipment_weapon(equipment) })
+    {
+        let mut view = unsafe { (equipment as *const [u32; 344]).read_unaligned() };
+        let copy = view.as_mut_ptr() as u32;
+        unsafe { ((copy + 1236) as *mut u8).write(0) };
+        return original!(manager, member, copy, skill);
+    }
+    original!(manager, member, equipment, skill)
+}
+
+// Both native sharpness skills select their melee/ranged behavior through
+// the physical category. Keep the original callbacks, including eligibility,
+// counters, randomness, and feedback, with the ordinary melee table row.
+unsafe fn with_melee_skill_kind(actor: u32, run: impl FnOnce() -> u32) -> u32 {
+    unsafe {
+        let equipment = inventory::actor_equipment(actor);
+        if equipment == 0 || !extended_melee(equipment) {
+            return run();
+        }
+        let field = (equipment + 1236) as *mut u8;
+        let kind = field.read();
+        if !ranged_kind(u32::from(kind)) {
+            return run();
+        }
+        field.write(0);
+        let out = run();
+        field.write(kind);
+        out
+    }
+}
+
+#[forge::hook(offset = 0x2ac990)]
+unsafe fn sheathe_sharpness(actor: u32) -> u32 {
+    unsafe { with_melee_skill_kind(actor, || original!(actor)) }
+}
+
+#[forge::hook(offset = 0x2df9d0)]
+unsafe fn bladescale(actor: u32, kind: u32) -> u32 {
+    unsafe { with_melee_skill_kind(actor, || original!(actor, kind)) }
+}
+
 /// F4724 reads the seven cumulative boundaries of the selected kireajiData row.
 pub(super) fn sharpness_curve(kind: u8) -> Option<[u16; 7]> {
     unsafe {
@@ -148,6 +225,10 @@ unsafe fn quest14_sharpness(actor: u32) -> u32 {
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, upgrade_level);
     forge::install_hook!(base, skill_points);
+    forge::install_hook!(base, base_stats);
+    forge::install_hook!(base, skill_applicable);
+    forge::install_hook!(base, sheathe_sharpness);
+    forge::install_hook!(base, bladescale);
     forge::install_hook!(base, special);
     forge::install_hook!(base, frenzy_affinity);
     forge::install_hook!(base, ranged_weapon);

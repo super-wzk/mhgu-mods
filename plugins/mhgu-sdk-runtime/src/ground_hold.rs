@@ -42,6 +42,42 @@ unsafe fn paralysis_entry(actor: u32) -> u32 {
     original!(actor)
 }
 
+/// Keep buildup below the threshold while the synthetic restraint owns the
+/// native action, after GU has applied its tuning and refreshed decay.
+unsafe fn defer_control(actor: u32, triggered: u32, threshold: u32, buildup: u32) -> u32 {
+    if triggered == 0 {
+        return 0;
+    }
+    unsafe {
+        if (read::<u8>(actor, 29664), read::<u8>(actor, 29665)) == (ACTION_GROUP, ACTION_SLOT) {
+            let status = read::<u32>(actor, 5160);
+            if read::<u8>(status, 24072) & 4 == 0 && read::<f32>(status, 24076) > 0. {
+                set(status, buildup, read::<i16>(status, threshold) - 1);
+                return 0;
+            }
+        }
+    }
+    triggered
+}
+
+#[forge::hook(offset = 0xa27c8)]
+unsafe fn stun_buildup(actor: u32, amount: i32) -> u32 {
+    let triggered = original!(actor, amount);
+    unsafe { defer_control(actor, triggered, 23702, 23704) }
+}
+
+#[forge::hook(offset = 0xa2b10)]
+unsafe fn paralysis_buildup(actor: u32, amount: i32) -> u32 {
+    let triggered = original!(actor, amount);
+    unsafe { defer_control(actor, triggered, 23724, 23726) }
+}
+
+#[forge::hook(offset = 0xa2e18)]
+unsafe fn sleep_buildup(actor: u32, amount: i32) -> u32 {
+    let triggered = original!(actor, amount);
+    unsafe { defer_control(actor, triggered, 23928, 23926) }
+}
+
 unsafe fn sync_status(actor: u32) -> Option<u32> {
     let status = unsafe { read::<u32>(actor, 5160) };
     (status != 0
@@ -142,6 +178,9 @@ pub(super) fn install(base: u32) {
     static SERVICE: GroundHoldService = GroundHoldService(start);
     if unsafe { publish_ground_hold(&SERVICE) } {
         forge::install_hook!(base, paralysis_entry);
+        forge::install_hook!(base, stun_buildup);
+        forge::install_hook!(base, paralysis_buildup);
+        forge::install_hook!(base, sleep_buildup);
         forge::install_hook!(base, pack_monster_action);
         forge::install_hook!(base, receive_monster_action);
     }

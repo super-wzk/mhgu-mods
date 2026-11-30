@@ -30,6 +30,7 @@ const BLADE_JOINTS: [u8; 2] = [8, 12];
 const SHARPEN_SPARK: usize = 1;
 const SHARPEN_FLASH: usize = 4;
 const SHARPEN_SLASH: usize = 5;
+const SHARPEN_FLASH_PERIOD: f32 = 30.;
 const DEMON_GLOW: usize = 6;
 const DEMON_TRAIL: usize = 9;
 const DEMON_PHASES: usize = 3;
@@ -69,7 +70,7 @@ pub(super) struct Effects {
     phase: u8,
     flame_full: bool,
     until_demon: f32,
-    spark: usize,
+    sharpen_flash_in: f32,
     history: trail::History,
     motion: MotionClock,
 }
@@ -262,26 +263,44 @@ impl Effects {
         }
     }
 
-    pub(super) unsafe fn sharpen(&mut self, actor: u32, first: bool) {
+    pub(super) unsafe fn sharpen(&mut self, actor: u32) {
         unsafe {
             if let Some(matrix) = particle::joint_matrix(actor, u32::from(BLADE_JOINTS[0])) {
-                PARTICLES.emit(
-                    SHARPEN_SPARK + self.spark,
+                self.bank().emit(
+                    SHARPEN_SPARK + (particle::random_u32() % 3) as usize,
                     Anchor::World(read(matrix, 48), read(actor, 4076)),
-                );
-                self.spark = (self.spark + 1) % 3;
-            }
-            if first && let Some(parent) = particle::parent(actor) {
-                PARTICLES.emit(
-                    SHARPEN_FLASH,
-                    Anchor::Joint {
-                        parent,
-                        joint: i16::from(BLADE_JOINTS[0]),
-                        offset: None,
-                    },
                 );
             }
         }
+    }
+
+    pub(super) unsafe fn sharpen_glint(&mut self, actor: u32, active: bool, elapsed: f32) {
+        if !active {
+            self.sharpen_flash_in = 0.;
+            return;
+        }
+        self.sharpen_flash_in -= elapsed;
+        if self.sharpen_flash_in > 0. {
+            return;
+        }
+        unsafe {
+            let Some(parent) = particle::parent(actor) else { return };
+            // FZ type 18 alternates nodes 14/18 over its four subparticles
+            // and repeats the 0..14 timeline while the blade polish is live.
+            for (joint, mask) in BLADE_JOINTS.into_iter().zip([0b0101, 0b1010]) {
+                self.bank().emit_layers(
+                    SHARPEN_FLASH,
+                    Anchor::Joint {
+                        parent,
+                        joint: i16::from(joint),
+                        offset: None,
+                    },
+                    mask,
+                    |_, _| {},
+                );
+            }
+        }
+        self.sharpen_flash_in = SHARPEN_FLASH_PERIOD + self.sharpen_flash_in % SHARPEN_FLASH_PERIOD;
     }
 }
 

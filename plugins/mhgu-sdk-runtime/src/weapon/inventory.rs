@@ -1,6 +1,6 @@
 //! SDK-owned equipment catalogue and per-character inventory.
 use super::{
-    local_hunter, profile,
+    gu, local_hunter, profile,
     style::{Entry, register_entry, registered_entries},
 };
 use crate::save::{CHARACTER, INVENTORY_LIMIT, OwnedWeapon};
@@ -303,7 +303,8 @@ pub(super) fn save_slots(mut slots: alloc::vec::Vec<u32>) {
 }
 
 pub(super) fn select(id: Option<u32>) -> bool {
-    if id.is_some_and(|id| owned_equipment(id).is_none()) {
+    let kind = id.and_then(owned_equipment).and_then(|(_, entry)| entry.kind);
+    if id.is_some() && kind.is_none() {
         return false;
     }
     let changed =
@@ -311,6 +312,9 @@ pub(super) fn select(id: Option<u32>) -> bool {
     if changed {
         // 26E964 uses 2861C4 to schedule GU's live equipment-part refresh.
         unsafe {
+            if let Some(kind) = kind && native_hunter() {
+                check_armor(current_equipment(), kind.ranged, true);
+            }
             let actor = local_hunter();
             let eq = actor_equipment(actor);
             if eq != 0 && (7..=21).contains(&(read::<u16>(eq + 28) & 31)) {
@@ -324,6 +328,13 @@ pub(super) fn select(id: Option<u32>) -> bool {
         profile::selection_changed();
     }
     true
+}
+
+// 26EE54 only reads the incoming weapon category at record +4. GU clears
+// incompatible armor via its usual slot setter and leaves the box rows intact.
+pub(super) unsafe fn check_armor(equipment: u32, ranged: bool, refresh: bool) {
+    let weapon = [0u32, if ranged { 17 } else { 7 }];
+    unsafe { gu!(0x26ee54, equipment, weapon.as_ptr() as u32, u32::from(refresh)) };
 }
 
 unsafe fn read<T: Copy>(addr: u32) -> T {

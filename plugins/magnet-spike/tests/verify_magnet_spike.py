@@ -187,7 +187,10 @@ def verify(sdk_last):
     g.stub(0xB84114, lambda table, index, *_: potion_name if table == names and index == 2 * POTION else 0)
     g.put(pouch + 26, (2 << 16) | POTION)
 
-    preview_manager, pose = g.alloc(40032), g.alloc(64)
+    preview_manager = g.alloc(40032)
+    # The purchase confirmation also passes the hunter's equipment to GU's
+    # armor compatibility check, which reads all five armor records.
+    pose = preview_manager + 124
     g.put(0x1885B58, preview_manager)
     g.put(pose + 28, 7 | (1 << 16))
     g.stub(0x275A30, lambda manager, *_: pose if manager == preview_manager else 0)

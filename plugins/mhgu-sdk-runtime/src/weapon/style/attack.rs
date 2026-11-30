@@ -20,8 +20,8 @@ use mhgu_sdk::{
 };
 
 mod reaction;
-pub(super) mod stun;
 pub(super) mod stop;
+pub(super) mod stun;
 
 struct HitData {
     actor: u32,
@@ -151,9 +151,20 @@ unsafe fn targeted_owner(hit: u32) -> Option<(u32, bool, u32)> {
 unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
     use crate::weapon::{read, set};
     let Some((actor, local, style_id)) = (unsafe { targeted_owner(hit) }) else {
-        let result = original!(manager, hit, target);
-        unsafe { stop::finish_contact(hit) };
-        return result;
+        let settle = || {
+            let result = original!(manager, hit, target);
+            unsafe { stop::finish_contact(hit) };
+            result
+        };
+        return unsafe {
+            if crate::weapon::style::world_contact::prioritizes_cut(hit)
+                && let Some(result) =
+                    mhgu_sdk::combat::collision::hurt::with_best_cut_part(manager, hit, target, settle)
+            {
+                return result;
+            }
+            settle()
+        };
     };
     unsafe {
         let entry = if local {
@@ -255,8 +266,10 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
         }
     }
     let part_impact = entry.part_impact.load(Ordering::Acquire);
-    if !part_impact.is_null() && part != 0
-        && let Some(monster) = unsafe { MonsterSpawn::from_damage_target(actor, target) } {
+    if !part_impact.is_null()
+        && part != 0
+        && let Some(monster) = unsafe { MonsterSpawn::from_damage_target(actor, target) }
+    {
         let owned = unsafe { read::<u8>(target, 29728) } != 0;
         if !local && !owned {
             return;
@@ -281,6 +294,7 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
                     zone,
                     local,
                     owned,
+                    position: unsafe { read(hit, 32) },
                     joint: unsafe { read(part, 0) },
                     part: unsafe { read(part, 8) },
                     tag,
@@ -471,7 +485,9 @@ unsafe fn submit_row(
             data.row[12] &= 0x00ff_ffff;
         }
         if attack.shape != 0 {
-            data.row[8] &= !0xff;
+            if registered.is_none() {
+                data.row[8] &= !0xff;
+            }
             hit_shape.write(attack.shape);
         }
         let hand = if registered.is_some() {

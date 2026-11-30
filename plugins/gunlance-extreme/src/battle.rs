@@ -450,7 +450,10 @@ impl Battle {
                         } else {
                             0.
                         };
-                        write(actor, 11072, span + bonus);
+                        movement::set_evade_invulnerability(actor, span + bonus);
+                        if kind == 7 {
+                            movement::record_drawn_evade(actor, movement::DrawnEvade::LanceHop);
+                        }
                     }
                     9 if self.local => {
                         movement::stamina(actor, -150., false);

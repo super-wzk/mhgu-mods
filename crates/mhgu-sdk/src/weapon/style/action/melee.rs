@@ -342,6 +342,8 @@ pub struct PartContact {
     pub joint: u16,
     pub local: bool,
     pub owned: bool,
+    /// World position selected by GU's hit resolver.
+    pub position: [f32; 3],
 }
 pub type PartImpact = extern "C" fn(u32, &PartContact);
 const PART: &core::ffi::CStr = c"mhgu::StrikePart";

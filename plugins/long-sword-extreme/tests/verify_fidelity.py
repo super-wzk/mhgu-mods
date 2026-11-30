@@ -78,6 +78,17 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     stub(0x27F678, lambda p, *_: (g.half(p + 5132) - 0x4000) & 65535)
     for addr in (0x27D5C4, 0x3A5ED0, 0x5584A0, 0x27F728):
         stub(addr, lambda *_: 0)
+    evades = []
+    stub(0x2DF9D0, lambda owner, kind, *_: evades.append((owner, kind)) or 0)
+    stub(0x2A69DC, lambda *_: 0)
+    for state in (0, 5, 21, 22, 25, 26, 32, 66, 70, 77):
+        evades.clear()
+        put_float(actor + 11072, 0)
+        begin(state)
+        tick(0)
+        expected = state in (5, 21, 22, 25, 26, 32, 66)
+        assert evades == ([(actor, 0)] if expected else []), state
+        assert number(actor + 11072) == {32: 14., 77: 44.}.get(state, 0.), state
     shoulder_layout = g.get(0x1897F78) + 17518
     old_layout = bytes(g.cpu.mem_read(shoulder_layout, 1))
     def mapped(frame, held, previous, *, strength=0):

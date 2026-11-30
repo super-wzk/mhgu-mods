@@ -158,6 +158,19 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     g.cpu.hook_del(g.traps.pop(0x27E608))
     skill = 0
     stub(0x2864C4, lambda _, candidate, *__: int(skill == candidate))
+    evades = []
+    stub(0x2DF834, lambda owner, kind, *_: evades.append(("fire", owner, kind)) or 0)
+    stub(0x2DF9D0, lambda owner, kind, *_: evades.append(("scale", owner, kind)) or 0)
+    for state in (36, 37, 58, 106, 107, 108, 119, 120, 152, 153, 154, 167):
+        evades.clear()
+        num(actor + 5088, 900)
+        num(actor + 11072, 0)
+        enter(state)
+        frame(0)
+        expected = [] if state in (58, 167) else [("fire", actor, 2), ("scale", actor, 0)]
+        assert evades == expected, (state, evades)
+        timer, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
+        assert timer == (60. if state == 167 else 14.), state
     num(actor + 5088, 900)
     for skill, lower, upper in ((0, 60, 270), (152, 48, 216), (153, 72, 324)):
         fz_skill = {0: None, 152: 0x12e, 153: 0x130}[skill]

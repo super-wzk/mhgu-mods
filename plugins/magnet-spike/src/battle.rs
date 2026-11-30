@@ -341,7 +341,7 @@ impl Battle {
         }
         .is_none()
         {
-            unsafe { self.finish(actor) };
+            unsafe { self.abort_motion(actor) };
             return false;
         }
         unsafe {
@@ -503,11 +503,27 @@ impl Battle {
             }
             motion::set_mode(actor, self.mode);
             self.cursor = Some(program::cursor(id));
-            if self.play_step(actor) && matches!(id, 66 | 67) {
-                magnet::begin_repel(actor, self.mode);
+            if self.play_step(actor) {
+                // Ground evades from the w13 evade table, including disconnection.
+                if matches!(
+                    id,
+                    11 | 12 | 38 | 39 | 51 | 53 | 66 | 67 | 106..=108
+                        | 116 | 117 | 135 | 136 | 138 | 146 | 158
+                ) {
+                    movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
+                }
+                if matches!(id, 66 | 67) {
+                    magnet::begin_repel(actor, self.mode);
+                }
             }
         }
         true
+    }
+
+    unsafe fn abort_motion(&mut self, actor: u32) {
+        self.cursor = None;
+        self.flight = None;
+        unsafe { action::abort_weapon_motion(actor) };
     }
 
     unsafe fn finish(&mut self, actor: u32) {
@@ -720,8 +736,11 @@ impl Battle {
             if launch_clip
                 && !in_coast_pose
                 && flight.coasting()
-                && unsafe { motion::play(actor, self.mode.coast_clip(), 0, 0) }.is_some()
             {
+                if unsafe { motion::play(actor, self.mode.coast_clip(), 0, 0) }.is_none() {
+                    unsafe { self.abort_motion(actor) };
+                    return true;
+                }
                 motion::coast(actor, state);
                 self.audio.seek(self.mode.coast_clip(), 0.);
             }

@@ -34,6 +34,29 @@ pub unsafe fn bind(id: u32, expand: Expand) -> bool {
     false
 }
 
+/// Report whether this expanded capsule prefers GU's highest cutting hitzone
+/// among the hurt volumes it actually intersects on each monster.
+pub type CutPriority = unsafe extern "C" fn(owner: u32, hit: u32) -> bool;
+const CUT_NAME: &core::ffi::CStr = c"mhgu::StyleCutPriorityV1";
+const CUT_MAGIC: u32 = u32::from_le_bytes(*b"SCPR");
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct CutPriorityService(pub extern "C" fn(u32, CutPriority) -> bool);
+
+/// # Safety
+/// Called once by the registry during Forge initialization.
+#[doc(hidden)]
+pub unsafe fn publish_cut_priority(api: &'static CutPriorityService) -> bool {
+    unsafe { service::publish(CUT_NAME, CUT_MAGIC, api) }
+}
+
+pub fn bind_cut_priority(id: u32, select: CutPriority) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<CutPriorityService>(CUT_NAME, CUT_MAGIC) }
+            .is_some_and(|api| (api.0)(id, select))
+}
+
 /// Enqueue independently timed style contacts before GU expands the attack list.
 pub type CollisionPass = unsafe extern "C" fn(manager: u32);
 const PASS_NAME: &core::ffi::CStr = c"mhgu::StyleCollisionPassV1";
@@ -84,11 +107,13 @@ pub fn bind_hurt(id: u32, pass: HurtPass) -> bool {
             .is_some_and(|api| (api.0)(id, pass))
 }
 
-/// Observe the whole collision pass for any local quest hunter. `active`
+/// Observe a collision pass for any local quest hunter. `active`
 /// reports whether that hunter currently uses the observer's style.
 pub type HurtObserver = extern "C" fn(&HurtScene<'_>, active: bool);
 const OBSERVER_NAME: &core::ffi::CStr = c"mhgu::StyleHurtObserverV1";
 const OBSERVER_MAGIC: u32 = u32::from_le_bytes(*b"SHO1");
+const RESOLVED_NAME: &core::ffi::CStr = c"mhgu::StyleResolvedHurtV1";
+const RESOLVED_MAGIC: u32 = u32::from_le_bytes(*b"SRH1");
 
 #[doc(hidden)]
 #[repr(transparent)]
@@ -104,6 +129,21 @@ pub unsafe fn publish_hurt_observers(api: &'static HurtObservers) -> bool {
 pub fn observe_hurt(id: u32, observe: HurtObserver) -> bool {
     service::on_game_thread()
         && unsafe { service::find::<HurtObservers>(OBSERVER_NAME, OBSERVER_MAGIC) }
+            .is_some_and(|api| (api.0)(id, observe))
+}
+
+/// # Safety
+/// Called once by the registry during Forge initialization.
+#[doc(hidden)]
+pub unsafe fn publish_resolved_hurt(api: &'static HurtObservers) -> bool {
+    unsafe { service::publish(RESOLVED_NAME, RESOLVED_MAGIC, api) }
+}
+
+/// Observe after GU clears the previous pass's damage buffers and resolves
+/// contacts. Damage submitted here is available to GU's monster update.
+pub fn observe_resolved_hurt(id: u32, observe: HurtObserver) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<HurtObservers>(RESOLVED_NAME, RESOLVED_MAGIC) }
             .is_some_and(|api| (api.0)(id, observe))
 }
 

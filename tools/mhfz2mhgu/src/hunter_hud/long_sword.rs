@@ -117,7 +117,7 @@ impl Sprites<'_> {
             let x = pose.x + dx as f32 * pose.sx;
             let y = pose.y + dy as f32 * pose.sy;
             for py in ((y + ymin * pose.sy).floor().max(0.) as usize)
-                ..((y + ymax * pose.sy).ceil() as usize).min(H)
+                ..((y + ymax * pose.sy).ceil() as usize).min(tile.len() / (W * 4))
             {
                 for px in ((x + xmin * pose.sx).floor().max(0.) as usize)
                     ..((x + xmax * pose.sx).ceil() as usize).min(W)
@@ -345,7 +345,7 @@ pub fn magnet_panel(dat: &Path) -> Result<Vec<u8>> {
     let mut atlas = vec![0; COLUMNS * W * ATLAS_H * 4];
     let mut tile = vec![0; W * H * 4];
     let mut full_cell = [[0u8; 4]; 17 * 10];
-    for index in 0..=548 {
+    for index in 0..=546 {
         tile.fill(0);
         match index {
             0..=302 => {
@@ -402,27 +402,7 @@ pub fn magnet_panel(dat: &Path) -> Result<Vec<u8>> {
                     }
                 }
             }
-            507 | 547 | 548 => {
-                // 8122652C draws group 4 sprite B6: near, far, unmarked.
-                let part = match index {
-                    547 => 0,
-                    548 => 1,
-                    _ => 2,
-                };
-                sprites.paint(
-                    &mut tile,
-                    0xb6,
-                    Some(part),
-                    Pose {
-                        x: 16.,
-                        y: 16.,
-                        sx: 2. / 3.,
-                        sy: 2. / 3.,
-                        alpha: 1.,
-                    },
-                    255,
-                )?;
-            }
+            507 => {}
             508 => sprites.paint(
                 &mut tile,
                 181,
@@ -470,4 +450,32 @@ pub fn magnet_panel(dat: &Path) -> Result<Vec<u8>> {
         }
     }
     mhgu_resource::tex::rgba8_unmipped((COLUMNS * W) as u32, ATLAS_H as u32, &atlas)
+}
+
+/// FZ 8122652C draws group 4 sprite B6 at up to its full authored size.
+pub fn magnet_reticle(dat: &Path) -> Result<Vec<u8>> {
+    let data = pac::decode(crate::read(&dat.join("mhf.bin"))?)?;
+    let layout = pac::member(&data, 20)?;
+    let sprites = Sprites {
+        layout: &layout,
+        texture: image::decode(&pac::member(&data, 4)?)?,
+    };
+    const CELL: usize = 48;
+    let mut atlas = vec![0; W * ATLAS_H * 4];
+    for (part, frame) in [2, 3, 1].into_iter().enumerate() {
+        sprites.paint(
+            &mut atlas,
+            0xb6,
+            Some(part),
+            Pose {
+                x: (CELL * frame + CELL / 2) as f32,
+                y: (CELL / 2) as f32,
+                sx: 1.,
+                sy: 1.,
+                alpha: 1.,
+            },
+            255,
+        )?;
+    }
+    mhgu_resource::tex::rgba8_unmipped(W as u32, ATLAS_H as u32, &atlas)
 }

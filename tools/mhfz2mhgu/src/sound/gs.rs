@@ -78,7 +78,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         7 => include_str!("ls_native.txt"),
         4 => include_str!("sns_native.txt"),
         9 => include_str!("gl_native.txt"),
-        11..=13 => "",
+        11..=12 => "",
+        13 => include_str!("ms_native.txt"),
         _ => anyhow::bail!("unsupported weapon sound timeline {weapon}"),
     };
     for l in native.lines().filter(|l| !l.starts_with('#')) {

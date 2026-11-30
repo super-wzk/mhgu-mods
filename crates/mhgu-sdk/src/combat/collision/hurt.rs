@@ -32,9 +32,28 @@ core::arch::global_asm!(
     "blx r2",
     "vmov r0,s0",
     "pop {{r4,pc}}",
+    ".global mhgu_cut_hitzone",
+    ".hidden mhgu_cut_hitzone",
+    ".type mhgu_cut_hitzone,%function",
+    "mhgu_cut_hitzone:",
+    "ldr ip,[sp]",
+    "push {{r4,lr}}",
+    "sub sp,sp,#16",
+    "str r3,[sp,#4]",
+    "add r3,sp,#8",
+    "mov r4,#0",
+    "str r4,[sp]",
+    "vmov s1,r4",
+    "movt r4,#0x42c8",
+    "vmov s0,r4",
+    "blx ip",
+    "vmov r0,s0",
+    "add sp,sp,#16",
+    "pop {{r4,pc}}",
 );
 unsafe extern "C" {
     fn mhgu_monster_part_scale(actor: u32, part: u32, method: usize) -> u32;
+    fn mhgu_cut_hitzone(manager: u32, monster: u32, row: u32, zone: u32, method: usize) -> u32;
 }
 
 /// Identity of a GU monster spawn during a hunt, independent of hit part.
@@ -151,6 +170,42 @@ impl Monster<'_> {
                 (limit as u16).max(1)
             }
         }
+    }
+
+    /// Bitmask of stagger parts whose current body hitzones accept native KO (GU 9DB54).
+    pub fn stun_parts(&self) -> u8 {
+        let zones = core::array::from_fn::<_, 8, _>(|i| {
+            let address = self.status.get(Field::at(1048 + 4 * i));
+            unsafe { Object::at(address) }.is_some_and(|zone| zone.get::<u8>(Field::at(8)) != 0)
+        });
+        active_rows(self.actor).fold(0, |mask, (_, row, _)| {
+            let zone = usize::from(row.get::<u8>(Field::at(6)));
+            let part = row.get::<u8>(Field::at(8));
+            if part < 8 && zones.get(zone) == Some(&true) {
+                mask | 1 << part
+            } else {
+                mask
+            }
+        })
+    }
+
+    /// The current DTT break stage accepts cutting buildup (GU 711F8, 97DDC).
+    pub fn part_has_cut_break(&self, part: u8) -> bool {
+        if part >= 8 {
+            return false;
+        }
+        let Some(tune) = (unsafe { Object::at(self.actor.get(Field::at(30188))) }) else {
+            return false;
+        };
+        let Some(rows) = (unsafe { Object::at(tune.get(Field::at(104))) }) else {
+            return false;
+        };
+        let entry = 10 * usize::from(part);
+        let stage = self.status.get::<u8>(Field::at(957 + 12 * usize::from(part)));
+        rows.get::<u16>(Field::at(entry)) != 0
+            && rows.get::<u16>(Field::at(entry + 2)) > u16::from(stage)
+            && (rows.get::<u8>(Field::at(entry + 4)) == 1
+                || rows.get::<u8>(Field::at(entry + 5)) == 1)
     }
 
     /// Add native cutting buildup to the part's break counter (GU 176AD0).
@@ -681,18 +736,108 @@ fn hurt_rows(monster: Object<'_>) -> Option<Object<'_>> {
     unsafe { Object::at(rows(monster.addr())) }
 }
 
-fn active_rows(monster: Object<'_>) -> impl Iterator<Item = (u8, Object<'_>, u16)> {
+fn rows(monster: Object<'_>) -> impl Iterator<Item = (u8, Object<'_>)> {
     hurt_rows(monster).into_iter().flat_map(move |rows| {
         // Preserve raw row numbers when native expansion skips a disabled part.
         (0..u8::MAX)
             .map(move |index| (index, unsafe { rows.embedded(usize::from(index) * 44) }))
             .take_while(|(_, row)| row.get::<u16>(Field::at(0)) != u16::MAX)
-            .filter_map(move |(index, row)| {
-                let flags = row.get::<u16>(Field::at(10));
-                (flags & 0x8152 == 0 && !part_disabled(monster, row.get(Field::at(12))))
-                    .then_some((index, row, flags))
-            })
     })
+}
+
+fn active_rows(monster: Object<'_>) -> impl Iterator<Item = (u8, Object<'_>, u16)> {
+    rows(monster).filter_map(move |(index, row)| {
+        let flags = row.get::<u16>(Field::at(10));
+        (flags & 0x8152 == 0 && !part_disabled(monster, row.get(Field::at(12))))
+            .then_some((index, row, flags))
+    })
+}
+
+/// Select one overlapping hurt volume for an opted-in cutting capsule.
+/// Ties follow the native row order. Settlement sees the original world
+/// capsule and the original hurt row and runs once.
+///
+/// # Safety
+/// All arguments must be the current native arguments to GU 16C0C0. The
+/// callback must perform settlement on this thread before returning.
+#[doc(hidden)]
+pub unsafe fn with_best_cut_part(
+    manager: u32,
+    hit: u32,
+    target: u32,
+    settle: impl FnOnce() -> u32,
+) -> Option<u32> {
+    let scene = unsafe { Object::at(manager) }?;
+    let monster = unsafe { Object::at(target) }?;
+    let hit = unsafe { Object::at(hit) }?;
+    // Special attack classes in 16C0C0 select a different set of hurt rows.
+    if matches!(hit.get::<u8>(Field::at(58)), 8 | 9 | 0x25..=0x2f | 0x45) {
+        return None;
+    }
+    let index = hit.get::<u32>(Field::at(28));
+    if index >= 64 {
+        return None;
+    }
+    let attack = unsafe { scene.embedded(8240 + 32 * index as usize) };
+    if attack.get::<u8>(Field::at(0)) != 2 {
+        return None;
+    }
+    let capsule = expanded_capsule(attack);
+    let status = unsafe { Object::at(monster.get(Field::at(5160))) }?;
+    let base = status.get::<u32>(Field::at(1280));
+    let capacity = 256u32.checked_sub(base)?;
+    let volume = |index: u8| unsafe { scene.embedded(28 + 32 * (base + u32::from(index)) as usize) };
+    let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0xbab60)) };
+    let special_allowed = || {
+        let enabled: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc03b8)) };
+        hit.get::<u8>(Field::at(48)) & 4 != 0 && unsafe { enabled(target) } != 0
+    };
+    let mut best = None;
+    for (index, row) in rows(monster).take_while(|(i, _)| u32::from(*i) < capacity) {
+        let flags = row.get::<u16>(Field::at(10));
+        if flags & 0x152 != 0
+            || flags & 0x8000 != 0 && !special_allowed()
+            || part_disabled(monster, row.get(Field::at(12)))
+        {
+            continue;
+        }
+        let shape = volume(index);
+        if capsule_contact(
+            &capsule,
+            u32::from(shape.get::<u8>(Field::at(0))),
+            &expanded_capsule(shape),
+        )
+        .is_none()
+        {
+            continue;
+        }
+        let zone = u32::from(row.get::<u8>(Field::at(6)));
+        let zone_row = unsafe { lookup(target, zone) };
+        if zone_row == 0 {
+            // GU may still use this native contact. Keep its normal ordering.
+            return None;
+        }
+        // 16DC6C returns S0 (cut) and S1 (impact) after current monster
+        // corrections. Use a neutral 100% cut and zero impact.
+        let score = f32::from_bits(unsafe {
+            mhgu_cut_hitzone(manager, target, zone_row, zone, entry(0x16dc6c))
+        });
+        if best.is_none_or(|(_, previous)| score > previous) {
+            best = Some((index, score));
+        }
+    }
+    let (index, _) = best?;
+    Some(with_only_hurt_volume(monster, capacity, volume, index, settle))
+}
+
+fn expanded_capsule(shape: Object<'_>) -> Capsule {
+    Capsule {
+        radius: shape.get(Field::at(4)),
+        start: vector(shape.get(Field::at(8))),
+        end: vector(shape.get(Field::at(20))),
+    }
 }
 
 /// Run GU's intersection on an eligible hurt row. A selected row must win
@@ -727,14 +872,19 @@ pub unsafe fn with_target_row(
     if selected.is_none() {
         return Some(intersect(point));
     }
-    let rows = hurt_rows(monster)?;
+    Some(with_only_hurt_volume(monster, capacity, volumes, index, || intersect(point)))
+}
+
+fn with_only_hurt_volume<'a>(
+    monster: Object<'_>,
+    capacity: u32,
+    volumes: impl Fn(u8) -> Object<'a>,
+    index: u8,
+    settle: impl FnOnce() -> u32,
+) -> u32 {
     let mut saved = [0u8; 256];
-    let count = (0..u8::MAX)
-        .take_while(|&i| {
-            u32::from(i) < capacity
-                && unsafe { rows.embedded(44 * usize::from(i)) }.get::<u16>(Field::at(0))
-                    != u16::MAX
-        })
+    let count = rows(monster)
+        .take_while(|(i, _)| u32::from(*i) < capacity)
         .count();
     for (i, kind) in saved[..count].iter_mut().enumerate() {
         if i != usize::from(index) {
@@ -743,13 +893,13 @@ pub unsafe fn with_target_row(
             volume.set(Field::at(0), 0u8);
         }
     }
-    let result = intersect(point);
+    let result = settle();
     for (i, kind) in saved[..count].iter().copied().enumerate() {
         if kind != 0 {
             volumes(i as u8).set(Field::at(0), kind);
         }
     }
-    Some(result)
+    result
 }
 
 pub(crate) fn terrain_between(
@@ -845,6 +995,10 @@ fn intersect(
     sweep: &Capsule,
 ) -> Option<[f32; 3]> {
     let (kind, volume) = expand_shape(monster, row, flags);
+    capsule_contact(sweep, kind, &volume)
+}
+
+fn capsule_contact(sweep: &Capsule, kind: u32, volume: &Capsule) -> Option<[f32; 3]> {
     let sphere = [
         volume.start[0],
         volume.start[1],

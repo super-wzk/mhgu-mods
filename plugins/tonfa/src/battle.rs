@@ -39,6 +39,7 @@ struct Battle {
     particles: crate::fx::Timeline,
     pistons: crate::piston::Pistons,
     flight: crate::flight::Flight,
+    recovery: crate::recovery::Recovery,
     airborne: bool,
     flick: mhfz_sdk::sprint::Flick,
 }
@@ -274,6 +275,16 @@ fn repeat_hop_direction(actor: u32) -> u8 {
     program::HOP + 4 + directional(actor, [0, 1, 2, 3])
 }
 
+unsafe fn start_airborne(actor: u32) {
+    unsafe {
+        action::start_airborne_weapon_state(actor);
+        // GU 2F4EE0 treats this flag as persistent super armor.
+        // Tonfa uses its authored armor and evade events during flight.
+        let flags = (actor + 10057) as *mut u8;
+        flags.write(flags.read() & !0x40);
+    }
+}
+
 impl Battle {
     fn new(actor: u32) -> Self {
         Self {
@@ -288,7 +299,8 @@ impl Battle {
         self.airborne = false;
         let sample = unsafe { MotionFrame::sample(actor) };
         if sample.blend <= 0. {
-            self.pistons.advance((sample.next - sample.frame).max(0.));
+            self.pistons
+                .advance(actor, (sample.next - sample.frame).max(0.));
         }
         if movement::ground_idle(unsafe { action::current(actor) }) {
             let length = if unsafe { action::weapon_drawn(actor) } {
@@ -297,7 +309,7 @@ impl Battle {
                 0
             };
             for side in 0..2 {
-                self.pistons.change(side, length, 0.);
+                self.pistons.change(actor, side, length, 0.);
             }
         }
         self.pistons.publish(actor);
@@ -340,7 +352,7 @@ impl Battle {
         let mut piston_events = [None; 2];
         while let Some((event, value, late)) = cursor.next_event() {
             match event {
-                1 if value & 2 != 0 => unsafe { action::start_airborne_weapon_state(actor) },
+                1 if value & 2 != 0 => unsafe { start_airborne(actor) },
                 2 => unsafe { action::set_weapon_drawn(actor, value != 0) },
                 3 => {
                     if (105..=110).contains(&value) {
@@ -365,6 +377,7 @@ impl Battle {
                     };
                     if (79..=90).contains(&value) {
                         self.punch_count = self.punch_count.saturating_add(1);
+                        crate::fx::fist_progress(actor, self.punch_count);
                     }
                 }
                 11 if local => {
@@ -381,7 +394,9 @@ impl Battle {
                         0.
                     };
                     unsafe {
-                        movement::grant_evade_invulnerability(
+                        // 81ECB76C assigns the new evade clock, including on
+                        // a cancel out of another evade with time remaining.
+                        movement::set_evade_invulnerability(
                             actor,
                             (2. * f32::from(value) + bonus - late).max(0.),
                         )
@@ -440,7 +455,7 @@ impl Battle {
         }
         for (side, event) in piston_events.into_iter().enumerate() {
             if let Some((next, late)) = event {
-                self.pistons.change(side, next, late);
+                self.pistons.change(actor, side, next, late);
             }
         }
         self.pistons.publish(actor);
@@ -525,14 +540,24 @@ impl Battle {
         entered
     }
 
+    unsafe fn abort_motion(&mut self, actor: u32) {
+        self.cursor = None;
+        self.charge_fx.clear();
+        self.release_pending = false;
+        self.particles.trails.clear();
+        self.airborne = false;
+        unsafe { action::abort_weapon_motion(actor) };
+    }
+
     unsafe fn begin(&mut self, actor: u32, id: u8, local: bool) -> bool {
-        if matches!(id, 57 | 137 | 138) {
+        let dance_start = matches!(id, 57 | 137 | 138);
+        if dance_start {
             self.punch_count = 0;
             crate::dragon::start_dance(actor);
         }
         if local {
             crate::gauge::take_hit();
-            if matches!(id, 57 | 137 | 138) {
+            if dance_start {
                 crate::gauge::spend(program::param(1468));
             }
             if !matches!(id, 46 | 59 | 87 | 91..=94 | 140) {
@@ -548,7 +573,6 @@ impl Battle {
                     actor,
                     14. + mhfz_sdk::combat::evade_bonus_frames(actor),
                 );
-                mhfz_sdk::combat::bladescale_evade(actor, mhfz_sdk::combat::DrawnEvade::Roll);
             }
         }
         self.poise = false;
@@ -559,22 +583,25 @@ impl Battle {
         }
         self.airborne = self.flight.enter(id);
         if self.airborne && !matches!(id, 11 | 12 | 23) {
-            unsafe { action::start_airborne_weapon_state(actor) }
+            unsafe { start_airborne(actor) }
         } else {
             unsafe { action::start_weapon_state(actor) }
         }
         let mut cursor = program::cursor(id);
         if !unsafe { self.play(actor, &mut cursor) } {
             if local {
-                unsafe { action::finish_weapon_state(actor) }
+                unsafe { self.abort_motion(actor) }
             }
             return false;
+        }
+        if local && dance_start {
+            crate::gauge::start_dance();
         }
         if local
             && (program::hop_clip(id).is_some()
                 || matches!(id, 6 | 7 | 77 | 80 | 84 | 85 | 100..=113))
         {
-            unsafe { movement::recover_fireblight_with_step(actor) };
+            unsafe { movement::record_drawn_evade(actor, movement::DrawnEvade::Step) };
         }
         unsafe { self.events(actor, &mut cursor, local) };
         self.cursor = Some(cursor);
@@ -606,7 +633,8 @@ impl Battle {
         let mut step = program::step(id, cursor.time.step).unwrap();
         let mut sample = unsafe { MotionFrame::sample(actor) };
         if sample.blend <= 0. {
-            self.pistons.advance((sample.next - sample.frame).max(0.));
+            self.pistons
+                .advance(actor, (sample.next - sample.frame).max(0.));
         }
         // The first GU dispatch after play or hitstop can be several frames
         // later. Scan from the last evaluated pose; the clocks deduplicate it.
@@ -619,7 +647,7 @@ impl Battle {
             cursor.time.step += 1;
             if !unsafe { self.play(actor, &mut cursor) } {
                 if local {
-                    unsafe { action::finish_weapon_state(actor) };
+                    unsafe { self.abort_motion(actor) };
                 } else {
                     cursor.time.step -= 1;
                     self.cursor = Some(cursor);
@@ -864,18 +892,23 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         let b = slot.as_mut().unwrap();
         let elapsed = mhgu_sdk::combat::collision::scene_frames();
         let current = unsafe { action::current(actor) };
+        let extra_recovery = unsafe { b.recovery.sample(actor, current, input.command(3)) };
         let state = action::custom_id(current.0, current.1);
         let clip = b
             .cursor
             .as_ref()
             .and_then(|c| program::step(c.state, c.time.step))
             .map_or(0, |s| s.clip);
+        // 81ED2022 clears the fist-dance HUD at frame 110 of the exit.
+        let dance = matches!(state, Some(57 | 118..=126 | 137 | 138))
+            || state == Some(58) && unsafe { MotionFrame::sample(actor) }.frame < 110.;
         crate::gauge::tick(
             elapsed,
             state,
             clip,
             state.is_some() && b.airborne,
             current == (1, 6) || state.is_some_and(|id| program::hop_clip(id).is_some()),
+            dance.then(|| crate::dragon::dance_hits(actor)),
         );
         let dash = b.flick.update(input, elapsed);
         let stroke = crate::controls::take(actor);
@@ -958,7 +991,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         let drawn = unsafe { action::weapon_drawn(actor) };
         // FZ 81ECF2A8 selects the common air recovery when 150 units
         // above the floor. The two grounded reactions differ by direction.
-        if let Some(id) = unsafe {
+        let recovery = unsafe {
             mhfz_sdk::combat::knockback_recovery_with_air(
                 actor,
                 current,
@@ -967,7 +1000,11 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 [27, 29],
                 Some(26),
             )
-        } && unsafe { b.enter(actor, id) }
+        };
+        if let Some(id) = recovery.or_else(|| {
+            (extra_recovery && drawn && unsafe { movement::has_evade_stamina(actor, 150.) })
+                .then_some(26)
+        }) && unsafe { b.enter(actor, id) }
         {
             return 0;
         }

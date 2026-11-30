@@ -543,13 +543,18 @@ impl Battle {
                         write(actor, 10288, frames);
                     }
                     5 => self.poise = true,
-                    6 => write(actor, 11072, frames),
-                    7 => write(actor, 11072, frames + evade_bonus_frames(actor)),
-                    8 => write(
+                    6 => movement::set_evade_invulnerability(actor, frames),
+                    7 => movement::set_evade_invulnerability(
                         actor,
-                        11072,
-                        (14. + evade_bonus_frames(actor) - late).max(0.),
+                        frames + evade_bonus_frames(actor),
                     ),
+                    8 => {
+                        movement::set_evade_invulnerability(
+                            actor,
+                            (14. + evade_bonus_frames(actor) - late).max(0.),
+                        );
+                        movement::record_drawn_evade(actor, movement::DrawnEvade::Roll);
+                    }
                     10 => {
                         let active = match param {
                             3 => true,
@@ -580,9 +585,9 @@ impl Battle {
                     // collision clock can advance faster than the hunter's clip.
                     17 if matches!(param, 57 | 58 | 69 | 75 | 79) => self.pending_blade = Some(param),
                     17 => strike(self.slot, actor, param, c.time.frame, late),
-                    // 817C426E's extra dodge and the +996 attack modifier
-                    // require Frontier equipment effects (816D6482/816D699A).
-                    18 => {}
+                    // FZ 817C426E marks a fade attack. Its extra protection
+                    // and attack bonus still require Frontier equipment.
+                    18 => movement::record_drawn_evade(actor, movement::DrawnEvade::Roll),
                     19 => mhfz_sdk::feedback::camera(actor, param),
                     20 | 21 => self.trail.start(self.slot, actor, frames, kind == 21),
                     22 | 23 => fx::spirit_flash(actor, kind == 23),

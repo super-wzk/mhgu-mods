@@ -333,6 +333,17 @@ unsafe fn compatible(save: u32, slot: u32) -> u32 {
     if for_save(save).is_some() {
         return u32::from(row(slot, |_| ()).is_some());
     }
+    if let Some((_, entry)) = inventory::selected() && let Some(kind) = entry.kind {
+        unsafe {
+            // The stock query reads the live hunter's native weapon kind.
+            let equipment = inventory::current_equipment();
+            let native_kind = read::<u8>(equipment, 1236);
+            set(equipment, 1236, if kind.ranged { 10u8 } else { 0u8 });
+            let result = original!(save, slot);
+            set(equipment, 1236, native_kind);
+            return result;
+        }
+    }
     original!(save, slot)
 }
 
@@ -452,9 +463,10 @@ unsafe fn refresh_cell(save: u32, kind: u32, slot: u32) -> u32 {
 #[forge::hook(offset = 0x72c6cc)]
 unsafe fn compare_weapon(arg: u32, copy: u32, slot: u32) -> u32 {
     if scope().is_some_and(|s| matches!(s.phase, Phase::Comparison)) {
-        if let Some(item) = row(slot, |r| r.instance) {
-            crate::weapon::records::remember(copy, crate::weapon::records::DisplayEquipment::owned(item));
+        if let Some((item, ranged)) = row(slot, |r| (r.instance, r.ranged)) {
             unsafe {
+                inventory::check_armor(copy, ranged, false);
+                crate::weapon::records::remember(copy, crate::weapon::records::DisplayEquipment::owned(item));
                 gu!(0x26e580, copy, 1);
                 gu!(0x26fc24, copy);
                 return gu!(0x4d0720, read::<u32>(forge::mem::text_addr(), 0x1896c20),

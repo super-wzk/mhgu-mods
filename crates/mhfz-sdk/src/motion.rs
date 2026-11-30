@@ -69,6 +69,16 @@ impl MotionBanks {
         }
     }
 
+    /// Prepare and bind the weapon's three banks without starting a clip.
+    ///
+    /// # Safety
+    /// The actor must be a live GU hunter during quest setup on the game thread.
+    pub unsafe fn bind_for_hunt(&self, actor: u32, clips: [u16; 3]) {
+        for clip in clips {
+            unsafe { self.encode(actor, clip) };
+        }
+    }
+
     /// Cache the locomotion, terrain, and weapon attack banks during hunter setup.
     /// `attack_clip` is a clip present in this weapon's attack bank.
     ///

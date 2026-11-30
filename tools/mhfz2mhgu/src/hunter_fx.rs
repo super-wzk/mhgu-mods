@@ -267,6 +267,19 @@ fn convert_assets(
                     row[8..10].copy_from_slice(&route.to_le_bytes());
                 }
             }
+            // FZ 81F96C06 samples family 21 at the hunter joint. The
+            // existing type-4 path emits a world snapshot at that position.
+            let flash = playback.sharpen_flash()?;
+            for row in motion.chunks_exact_mut(18) {
+                if (half(row, 0)?, half(row, 4)?, half(row, 6)?) == (1210, 1, 21) {
+                    row[4..6].copy_from_slice(&4u16.to_le_bytes());
+                    row[8..10].copy_from_slice(&flash.to_le_bytes());
+                }
+            }
+            // 816B30E2 uses family 4011 for the periodic blood pulse.
+            playback.bank(&load_bank(4011)?, 4011, &[1])?;
+            playback.bank(&load_bank(4012)?, 4012, &[13, 14, 15, 16])?;
+            playback.bank(&load_bank(4010)?, 4010, &[0, 1, 2, 4, 5])?;
             playback.bank(&load_bank(4010)?, 4010, &[17, 21])?;
             // 81ED18A4 adds these five charge stages outside the MOT timeline.
             playback.bank(&load_bank(4010)?, 4010, &[52, 53, 54, 55, 56])?;

@@ -98,6 +98,7 @@ python3 tools/package_weapon_styles.py
 | --- | --- |
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |
 | 装备箱选择、快捷键与 GU 命令优先级 | [装备箱与保存](../plugins/great-sword-extreme/tests/verify_menu.py)、[聊天、目标切换与地图缩放](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py)、[大剑输入及动作生命周期](../plugins/great-sword-extreme/tests/verify_style.py)。 |
+| 枪手换装与防具兼容性 | 设置 `MHGU_ROMFS` 后运行 [枪手防具换装回放](../plugins/mhgu-sdk-runtime/tests/verify_armor_switch.py)。使用 GU 原版防具目录和弓、重弩、轻弩猎人，核对原版与扩展武器的跨类别警告、取消、候选对比、卸甲、装备箱及切回后重新穿戴。 |
 | 个人和队友状态、装备组合风格名称、自定义武器 | [状态与装备资料回放](../plugins/great-sword-extreme/tests/verify_menu.py)覆盖 GU 状态页面、装备资料收发、队友槽位复用、扩展装备箱原版控制器的打开、翻页、排序和换位重载、GU 原版出售确认、等级售价与钱包、换装、原版装备数据完整性、组合应用、按孔装珠、替换与一键卸下、实例存档重载和缺少武器插件时的回退。[磁斩锤装备回放](../plugins/magnet-spike/tests/verify_magnet_spike.py)核对原版技能点、任务斩味与 HUD、选档冷启动的首次模型请求、延迟加载中切档及公会卡片的延迟模型绑定，还有猎人笔记里的独立武器分类。实机用同版本 SDK 的两台客户端在集会所和任务中互查状态，切回原版后再检查一次。 |
 | 扩展武器购买、制造和强化 | [交易与存档回放](../plugins/great-sword-extreme/tests/verify_trade.py)覆盖原版工房与商店入口、翻页、原版成功音效和立即装备分支、配方、余额、道具袋和道具箱扣除、实例强化、库存满、GU 保存失败和强化等级重载。存档部分在 GU 的 ARM32 文件系统入口注入打开、创建、写入、回读、替换和提交错误，检查旧档和重试。[穿龙棍工房回放](../plugins/tonfa/tests/verify_port.py)从已有的试制穿龙棍逐级强化至 Lv.8，检查七瓶回复药的扣除、钱包、轰龙穿龙棍的独立配方及两把武器的存档重载。实机用已登记交易的内容插件检查原版工房与商店的列表布局、确认、取消和重进角色。 |
 | 冲刺收刀和击飞受身 | [公共动作回放](../plugins/mhgu-sdk-runtime/tests/verify_ground_recovery.py)核对冲刺、刹停和普通收刀选片、GU 的收刀退出，六把武器冲刺和刹停时的三个狩技输入，以及双剑、斩斧和铳枪击飞后提前按 B 的前后受身。[收刀联机回放](../plugins/mhgu-sdk-runtime/tests/verify_sheathe_multiplayer.py)使用 `MHGU_ROMFS` 验证队友跳过冲刺或刹停时的选片。 |

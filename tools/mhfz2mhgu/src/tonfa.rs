@@ -184,7 +184,7 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
             data: ShapeGroups::new(groups).encode()?,
         });
     }
-    dragon_data(dat, &sdt, &output.join("dragon.bin"))?;
+    dragon_data(&sdt, &output.join("dragon.bin"))?;
     save(&output.join("icon.tex"), crate::weapon_icon(dat, 93)?)?;
     let (sounds, timeline) = sound::tonfa(dat)?;
     assets.extend(sounds);
@@ -207,18 +207,13 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
 }
 
 // 816F96BA takes buildup from family 100's 16-byte auxiliary rows.
-// 816B1736/816B17DC use nine part groups per species in mhfemd.
-fn dragon_data(dat: &Path, sdt: &[u8], output: &Path) -> Result<()> {
+fn dragon_data(sdt: &[u8], output: &Path) -> Result<()> {
     fn pointer(b: &[u8], at: usize) -> Result<usize> {
         Ok(
             u32::from_le_bytes(b.get(at..at + 4).context("short tonfa table")?.try_into()?)
                 as usize,
         )
     }
-    let em = pac::decode(read(&dat.join("mhfemd.bin"))?)?;
-    let tiers = pointer(&em, 40)?;
-    let groups = pointer(&em, 44)?;
-    let damage = pointer(&em, 48)?;
     let aux = pointer(sdt, 5 * 28 + 12)?;
     let parameters = pointer(sdt, 5 * 28 + 20)?;
     let mut out = Vec::new();
@@ -240,31 +235,5 @@ fn dragon_data(dat: &Path, sdt: &[u8], output: &Path) -> Result<()> {
     }
     // 81DE1934 reads parameter row 95, word 4.
     out.extend(u16::try_from(pointer(sdt, parameters + 95 * 32 + 16)?)?.to_le_bytes());
-    for species in 0..177 {
-        let at = groups + 18 * species;
-        for part in 0..9 {
-            let group = i16::from_le_bytes(em[at + 2 * part..at + 2 * part + 2].try_into()?);
-            out.push(group as u8);
-        }
-        let at = damage + 36 * species;
-        out.extend(&em[at..at + 36]);
-        for rank in [0, 1, 2] {
-            let base = pointer(&em, tiers + 4 * rank)? + 90 * species;
-            for part in 0..9 {
-                for field in [0, 18] {
-                    let at = base + field + 2 * part;
-                    out.extend(&em[at..at + 2]);
-                }
-                out.push(u8::try_from(u16::from_le_bytes(
-                    em[base + 72 + 2 * part..base + 74 + 2 * part].try_into()?,
-                ))?);
-            }
-        }
-    }
-    // 8168D472 returns the 52-byte species row used by aerial rebound checks.
-    let species_rows = pointer(&em, 8)?;
-    for id in 0..177 {
-        out.push(*em.get(species_rows + 52 * id + 50).context("missing w11 rebound flags")?);
-    }
     save(output, out)
 }

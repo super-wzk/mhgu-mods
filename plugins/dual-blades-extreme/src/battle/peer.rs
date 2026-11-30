@@ -129,6 +129,11 @@ unsafe extern "C" fn observe(local: u32) {
                 current.0 == action::GROUP && !matches!(custom, Some(SPRINT | BRAKE)),
             );
             let visible = drawn && read::<u8>(local, 4180) == read::<u8>(actor, 4180);
+            b.effects.sharpen_glint(
+                actor,
+                visible && b.polish.active(),
+                if melee::hitstop_active(actor) { 0. } else { dt },
+            );
             let mode = if visible { bits(b.peer_slot) } else { 0 };
             b.effects.demon(actor, mode & 3, mode & 4 != 0, dt);
         })

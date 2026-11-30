@@ -300,12 +300,57 @@ pub unsafe fn has_stamina(actor: u32) -> bool {
     unsafe { ((actor + 5088) as *const f32).read() > 0. }
 }
 
+const EVADE_INVULNERABILITY: u32 = 11072;
+
+/// Remaining time on GU's evade invulnerability clock, in GU frames.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn evade_invulnerability_remaining(actor: u32) -> f32 {
+    unsafe { ((actor + EVADE_INVULNERABILITY) as *const f32).read() }
+}
+
+/// Replace the remaining time on GU's evade invulnerability clock.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn set_evade_invulnerability(actor: u32, frames: f32) {
+    unsafe { ((actor + EVADE_INVULNERABILITY) as *mut f32).write(frames) };
+}
+
 /// Extend the invulnerability clock used by GU's evade action and damage checks.
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live quest hunter on the game thread.
 pub unsafe fn grant_evade_invulnerability(actor: u32, frames: f32) {
-    let timer = (actor + 11072) as *mut f32;
-    unsafe { timer.write(timer.read().max(frames)) };
+    unsafe { set_evade_invulnerability(actor, evade_invulnerability_remaining(actor).max(frames)) };
+}
+
+pub enum DrawnEvade {
+    Roll,
+    /// Counts like a roll for Bladescale Hone and uses step fireblight recovery.
+    Step,
+    /// Standard lance-family hop (GU evade progress category 3).
+    LanceHop,
+    DemonStep,
+}
+
+/// Apply GU's evade entry effects, including Bladescale Hone (2DF9D0).
+/// # Safety
+/// Call once per accepted local drawn evade that bypasses GU's evade action.
+pub unsafe fn record_drawn_evade(actor: u32, evade: DrawnEvade) {
+    let kind = match evade {
+        DrawnEvade::Roll => 0,
+        DrawnEvade::Step => {
+            unsafe { recover_fireblight_with_step(actor) };
+            0
+        }
+        DrawnEvade::LanceHop => {
+            unsafe { recover_fireblight(actor, 1) };
+            3
+        }
+        DrawnEvade::DemonStep => 6,
+    };
+    let apply: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0x2df9d0)) };
+    unsafe { apply(actor, kind) };
 }
 
 /// Advance GU's fireblight recovery for an accepted custom step (2DF834).
@@ -314,9 +359,13 @@ pub unsafe fn grant_evade_invulnerability(actor: u32, frames: f32) {
 /// # Safety
 /// Call once per accepted step for the live local quest hunter on the game thread.
 pub unsafe fn recover_fireblight_with_step(actor: u32) {
+    unsafe { recover_fireblight(actor, 2) };
+}
+
+unsafe fn recover_fireblight(actor: u32, kind: u32) {
     let step: unsafe extern "C" fn(u32, u32) -> u32 =
         unsafe { core::mem::transmute(entry(0x2df834)) };
-    unsafe { step(actor, 2) };
+    unsafe { step(actor, kind) };
 }
 
 /// Defer natural stamina recovery through GU's countdown at 29DBDC.

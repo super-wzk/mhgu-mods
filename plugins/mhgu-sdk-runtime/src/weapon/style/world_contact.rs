@@ -5,14 +5,16 @@ use mhgu_sdk::{
     combat::collision::{attack::AttackScene, hurt::HurtScene},
     weapon::style::{
         hunter,
-        world_contact::{self, AttackPass, Expand, HurtObserver, HurtPass},
+        world_contact::{self, AttackPass, CutPriority, Expand, HurtObserver, HurtPass},
     },
 };
 
 static SERVICE: world_contact::Service = world_contact::Service(bind);
 static PASSES: Subscribers = Subscribers::new();
 static HURT_OBSERVERS: Subscribers = Subscribers::new();
+static RESOLVED_HURT: Subscribers = Subscribers::new();
 static LOCAL_QUERIES: AtomicBool = AtomicBool::new(false);
+static CUT_PRIORITY: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn bind(id: u32, callback: Expand) {
     if let Some(entry) = super::registered_entry(id) {
@@ -22,18 +24,21 @@ unsafe extern "C" fn bind(id: u32, callback: Expand) {
     }
 }
 
-pub(crate) unsafe fn expand(owner: u32, hit: u32) -> u32 {
+unsafe fn contact_style(owner: u32) -> Option<&'static super::Entry> {
     if owner == 0 {
-        return 0;
+        return None;
     }
-    let entry = unsafe {
+    unsafe {
         if super::local_hunter() == owner {
             super::actor_entry(owner)
         } else {
             super::multiplayer::peer_entry(owner)
         }
-    };
-    let Some(entry) = entry else {
+    }
+}
+
+pub(crate) unsafe fn expand(owner: u32, hit: u32) -> u32 {
+    let Some(entry) = (unsafe { contact_style(owner) }) else {
         return 0;
     };
     let callback = entry.world_contact.load(Ordering::Acquire);
@@ -42,6 +47,27 @@ pub(crate) unsafe fn expand(owner: u32, hit: u32) -> u32 {
     }
     let expand: Expand = unsafe { core::mem::transmute(callback) };
     unsafe { expand(owner, hit) }
+}
+
+extern "C" fn bind_cut_priority(id: u32, select: CutPriority) -> bool {
+    let Some(entry) = super::registered_entry(id) else {
+        return false;
+    };
+    entry.cut_priority.store(select as *mut (), Ordering::Release);
+    CUT_PRIORITY.store(true, Ordering::Release);
+    true
+}
+
+pub(super) unsafe fn prioritizes_cut(hit: u32) -> bool {
+    if !CUT_PRIORITY.load(Ordering::Acquire) {
+        return false;
+    }
+    let owner = unsafe { crate::weapon::read(hit, 12) };
+    let Some(entry) = (unsafe { contact_style(owner) }) else {
+        return false;
+    };
+    let select = entry.cut_priority.load(Ordering::Acquire);
+    !select.is_null() && unsafe { core::mem::transmute::<_, CutPriority>(select)(owner, hit) }
 }
 
 unsafe extern "C" fn bind_pass(id: u32, pass: world_contact::CollisionPass) {
@@ -82,6 +108,35 @@ extern "C" fn bind_attack(id: u32, pass: AttackPass) -> bool {
     true
 }
 
+extern "C" fn observe_resolved_hurt(id: u32, observe: HurtObserver) -> bool {
+    let Some(entry) = super::registered_entry(id) else {
+        return false;
+    };
+    entry
+        .resolved_hurt_observer
+        .store(observe as *mut (), Ordering::Release);
+    RESOLVED_HURT.include(entry);
+    true
+}
+
+fn notify(
+    scene: &HurtScene<'_>,
+    active: Option<&super::Entry>,
+    subscribers: &Subscribers,
+    callback: impl Fn(&super::Entry) -> *mut (),
+) {
+    for entry in subscribers.entries() {
+        let callback = callback(entry);
+        if !callback.is_null() {
+            let observe: HurtObserver = unsafe { core::mem::transmute(callback) };
+            observe(
+                scene,
+                active.is_some_and(|active| core::ptr::eq(active, entry)),
+            );
+        }
+    }
+}
+
 #[forge::hook(offset = 0x16abac)]
 unsafe fn collision_pass(manager: u32) -> u32 {
     for entry in PASSES.entries() {
@@ -118,29 +173,51 @@ unsafe fn collision_pass(manager: u32) -> u32 {
             pass(&hurt_scene);
         }
     }
-    for entry in HURT_OBSERVERS.entries() {
-        let callback = entry.hurt_observer.load(Ordering::Acquire);
-        if !callback.is_null() {
-            let observe: HurtObserver = unsafe { core::mem::transmute(callback) };
-            observe(
-                &hurt_scene,
-                active.is_some_and(|active| core::ptr::eq(active, entry)),
-            );
-        }
+    notify(&hurt_scene, active, &HURT_OBSERVERS, |entry| {
+        entry.hurt_observer.load(Ordering::Acquire)
+    });
+    result
+}
+
+#[forge::hook(offset = 0x16b15c)]
+unsafe fn resolved_collision_pass(manager: u32) -> u32 {
+    let result = original!(manager);
+    // 16B15C starts with 17260C, which clears the previous damage and
+    // status buffers through 9D67C. Observer damage belongs to this pass.
+    if RESOLVED_HURT.is_empty() {
+        return result;
     }
+    let owner = unsafe { crate::weapon::local_hunter() };
+    if owner == 0 || !unsafe { hunter::is_quest(owner) } {
+        return result;
+    }
+    let active = unsafe { crate::weapon::style::local_entry(owner) };
+    let Some(hurt_scene) = (unsafe { HurtScene::from_raw(owner) }) else {
+        return result;
+    };
+    notify(&hurt_scene, active, &RESOLVED_HURT, |entry| {
+        entry.resolved_hurt_observer.load(Ordering::Acquire)
+    });
     result
 }
 
 pub(super) fn install(base: u32) {
+    static CUT: world_contact::CutPriorityService =
+        world_contact::CutPriorityService(bind_cut_priority);
     static PASS: world_contact::PassService = world_contact::PassService(bind_pass);
     static HURT: world_contact::HurtService = world_contact::HurtService(bind_hurt);
     static OBSERVERS: world_contact::HurtObservers = world_contact::HurtObservers(observe_hurt);
+    static RESOLVED: world_contact::HurtObservers =
+        world_contact::HurtObservers(observe_resolved_hurt);
     static ATTACK: world_contact::AttackService = world_contact::AttackService(bind_attack);
     if unsafe { world_contact::publish_pass(&PASS) } {
         forge::install_hook!(base, collision_pass);
+        forge::install_hook!(base, resolved_collision_pass);
         unsafe { world_contact::publish_hurt(&HURT) };
         unsafe { world_contact::publish_hurt_observers(&OBSERVERS) };
+        unsafe { world_contact::publish_resolved_hurt(&RESOLVED) };
         unsafe { world_contact::publish_attack(&ATTACK) };
     }
     unsafe { world_contact::publish(&SERVICE) };
+    unsafe { world_contact::publish_cut_priority(&CUT) };
 }

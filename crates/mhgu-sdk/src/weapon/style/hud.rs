@@ -143,10 +143,11 @@ impl GaugePlate {
         }
     }
 
-    /// Select the visible crop in each 32-pixel-high row of a private sheet.
+    /// Select the visible crop in each row of a private sheet. Rows are at
+    /// least 32 pixels high and grow to fit taller sprites.
     pub const fn with_cells(mut self, columns: u32, cell: [u32; 2]) -> Self {
         assert!(
-            columns > 0 && cell[0] > 0 && columns * cell[0] <= 8191 && cell[1] > 0 && cell[1] <= 32
+            columns > 0 && cell[0] > 0 && columns * cell[0] <= 8191 && cell[1] > 0 && cell[1] <= 1024
         );
         self.cell = cell;
         self.columns = columns;
@@ -210,7 +211,7 @@ impl GaugePlate {
     }
 
     fn crop(&self, frame: u32) -> [f32; 4] {
-        let top = (32 * (frame / self.columns)) as f32;
+        let top = (32u32.max(self.cell[1]) * (frame / self.columns)) as f32;
         let left = (self.cell[0] * (frame % self.columns)) as f32;
         [
             left,
@@ -225,7 +226,7 @@ impl GaugePlate {
     /// The sprite must be a live GU texture object owned by the meter on the GUI thread.
     #[doc(hidden)]
     pub unsafe fn paint_meter_sprite(&self, sprite: u32, frame: u16) -> Option<[f32; 2]> {
-        if u32::from(frame) >= 32 * self.columns {
+        if u32::from(frame) >= (1024 / 32u32.max(self.cell[1])) * self.columns {
             return None;
         }
         let desc = unsafe { self.atlas() }?;

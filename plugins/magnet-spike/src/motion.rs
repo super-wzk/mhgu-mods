@@ -224,7 +224,7 @@ pub(super) unsafe fn current_source(actor: u32) -> Option<u16> {
 
 pub(super) unsafe fn public_source(actor: u32) -> Option<u16> {
     unsafe { current_source(actor) }
-        .filter(|clip| matches!(clip, 1001..=1011 | 1020 | 1021 | 1024 | 1462 | 1463))
+        .filter(|&clip| matches!(clip, 1001..=1011 | SHARPEN | 1020 | 1021 | 1024 | 1462 | 1463))
 }
 
 extern "C" fn part_clip(pose: Pose) -> Clip {
@@ -258,10 +258,8 @@ pub unsafe extern "C" fn preload(actor: u32) {
     crate::magnet::reset();
     crate::native_media::reset(None);
     crate::shock::reset(actor);
-    for clip in [1002, 1201, 1440] {
-        unsafe { BANKS.preload(clip) };
-    }
     unsafe {
+        BANKS.bind_for_hunt(actor, [1002, 1201, 1440]);
         crate::combat::preload();
         crate::shock::preload();
         crate::fx::preload();
@@ -278,7 +276,10 @@ pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     } else {
         return PASS;
     };
-    unsafe { BANKS.encode(actor, clip) }.map_or(PASS, u32::from)
+    unsafe { BANKS.encode(actor, clip) }.map_or(
+        if request >> 16 == 1 { action::NO_MOTION } else { PASS },
+        u32::from,
+    )
 }
 
 pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {

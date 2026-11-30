@@ -203,10 +203,10 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         QUEST_CAMERA_ORBIT, QUEST_CAMERA_UPDATE, QUEST_CAMERA_TERRAIN,
         FX_RELEASE,
         SHARPNESS,
-        0x27C7EC,
+        0x27C7EC, 0xDEE34, 0x4D0788,
         HIT_EXPAND,
         HUNTER_COLLISION,
-        0xA2C04, 0x1EB1E8, 0xCC154,
+        0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,
         0x9D67C, 0x9A828, 0x16C0C0,
         BLOCK,
         SETTLE_GUARD,
@@ -289,14 +289,15 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             DRAW_ROUTE,
             DB_DRAW_ROUTE,
             LS_DRAW_ROUTE, SA_DRAW_ROUTE, SNS_DRAW_ROUTE, COLLISION_PASS, QUEST_CAMERA,
+            0x16B15C,  # Observers that queue damage after GU resolves contacts.
             QUEST_CAMERA_ORBIT, QUEST_CAMERA_UPDATE, QUEST_CAMERA_TERRAIN,
             BLOCK,
             SETTLE_GUARD,
             SHARPNESS,
-            0x27C7EC,
+            0x27C7EC, 0xDEE34, 0x4D0788, 0x2AC990, 0x2DF9D0,
             GUARD_REACTION,
             DRAW_MODEL,
-            0xA2C04, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
+            0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
             0x3DFAFC, 0x3E21B8, 0x3E0980, 0x3E1308, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8,
@@ -323,7 +324,7 @@ def hunters(g):
     actor = g.alloc(14000)
     eq = g.alloc(1500)
     remote = g.alloc(14000)
-    mgr = g.alloc(128)
+    mgr = g.alloc(40032)
     for a in actor, remote:
         g.put(a, 0x1749A88)
         g.put(a + 5060, eq)
@@ -846,6 +847,72 @@ def verify_guard_body(g, hunter, units, impact_route):
     assert -15.1 < step(0, -75)[1] < -14.5
     g.cpu.mem_write(hunter + 64, previous_hunter)
     print("GU precise guard body: front stop, contact hold, side slide, bypass and release passed")
+
+
+def verify_radiance_hit_parts(g, player, collision, origin):
+    from unicorn import arm_const as arm
+
+    target, status, vtable, rows, zones, callback, scale, disabled = (
+        g.alloc(size) for size in (48000, 26000, 1016, 44 * 4, 48, 4, 4, 4)
+    )
+    g.put(target, vtable)
+    g.put(target + 5160, status)
+    g.put(vtable + 152, callback)
+    g.put(vtable + 396, scale)
+    g.put(vtable + 880, disabled)
+    g.put(vtable + 1012, callback)
+    g.stub(callback, lambda *_: 0)
+    blocked_parts = set()
+    g.stub(disabled, lambda _, part, *__: int(part in blocked_parts))
+    g.stub(scale, lambda _, zone, *__: g.cpu.reg_write(
+        arm.UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", (2.5, .5, 1.)[zone]))[0]))
+
+    x, y, z = origin
+    for i, (cut, distance) in enumerate(((30, 20.), (60, 65.), (95, 250.))):
+        g.cpu.mem_write(rows + 44 * i, struct.pack("<HHHBBHHH", i, 0, 1, i, 0, i, 0, i))
+        g.put(status + 1048 + 4 * i, zones + 16 * i)
+        g.cpu.mem_write(zones + 16 * i, bytes((cut, 100 - cut)))
+        shape = struct.pack("<B3x7f", 1, 5., x + distance, y + 100., z, 0., 0., 0.)
+        g.cpu.mem_write(collision + 28 + 32 * i, shape)
+    g.cpu.mem_write(rows + 44 * 3, b"\xff\xff")
+
+    settled = []
+
+    def record_part(manager, hit, monster, _):
+        assert (manager, monster) == (collision, target)
+        row = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP) + 8)
+        settled.append((hit, (row - rows) // 44))
+
+    attacker_callback = g.get(g.get(player) + 148)
+    stubs = {0x710B0: lambda *_: rows, 0x170968: record_part}
+    if attacker_callback not in g.traps:
+        stubs[attacker_callback] = lambda *_: 0
+    for addr, fn in stubs.items():
+        g.stub(addr, fn)
+    saved = bytes(g.cpu.mem_read(collision + 28, 32 * 3))
+    wave = player + 12320
+    normal = g.alloc(184)
+    g.cpu.mem_write(normal, bytes(g.cpu.mem_read(wave, 184)))
+
+    def expect(hit, part):
+        settled.clear()
+        g.run(0x16C0C0, collision, hit, target)
+        assert settled == [(hit, part)], settled
+        assert bytes(g.cpu.mem_read(collision + 28, 32 * 3)) == saved
+
+    expect(wave, 1)   # First overlap is part 0. The best overall zone is too far away.
+    expect(normal, 0)
+    blocked_parts.add(1)
+    expect(wave, 0)
+    blocked_parts.clear()
+    g.cpu.mem_write(zones + 16, b"\x1e")
+    expect(wave, 0)   # Equal cutting hitzones retain native hurt-row order.
+    g.cpu.mem_write(zones + 16, b"\x3c")
+    g.cpu.mem_write(target + 46880, b"\1")
+    expect(wave, 0)   # A live monster reaction makes the first zone softer.
+    for addr in stubs:
+        g.cpu.hook_del(g.traps.pop(addr))
+    print("GU Shining Sword: native settlement selects the highest in-range cutting hitzone once")
 
 
 def verify_battle(g, p, remote, resources):
@@ -2052,6 +2119,8 @@ def verify_battle(g, p, remote, resources):
                 assert struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32)) == (
                     2, 200., x, y + 150., z, x, y + 50., z
                 )
+                if delta == 1 and elapsed == 84 and not pause and not interrupt:
+                    verify_radiance_hit_parts(g, p, collision, origin)
                 f(64, 100.)
             if clip() == 66:
                 break

@@ -84,9 +84,7 @@ pub(super) unsafe fn emit(
 
 pub(super) unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
     unsafe {
-        if hit == owner + 12320
-            && let Some(origin) =
-                crate::battle::radiance_origin(owner, *((hit + 132) as *const u32))
+        if let Some(origin) = radiance_origin(owner, hit)
             && let Some(contact) = Contact::from_raw(hit)
         {
             let (radius, offsets) = crate::program::radiance_capsule();
@@ -95,6 +93,17 @@ pub(super) unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
         }
         0
     }
+}
+
+unsafe fn radiance_origin(owner: u32, hit: u32) -> Option<[f32; 3]> {
+    if hit != owner + 12320 {
+        return None;
+    }
+    crate::battle::radiance_origin(owner, unsafe { *((hit + 132) as *const u32) })
+}
+
+pub(super) unsafe extern "C" fn prioritizes_cut(owner: u32, hit: u32) -> bool {
+    unsafe { radiance_origin(owner, hit) }.is_some()
 }
 
 // 811D83CE consumes one contact per blade event. Reactions 2 and 3 use preset 2.

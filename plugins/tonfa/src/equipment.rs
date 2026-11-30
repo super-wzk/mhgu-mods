@@ -43,10 +43,10 @@ static TRIAL_LEVELS: [EquipmentLevel; 8] = [
 ];
 
 static TIGREX_LEVELS: [EquipmentLevel; 4] = [
-    level(475, 5, 3, 131, 10),
-    level(495, 5, 3, 131, 10),
-    level(515, 5, 3, 131, 10),
-    level(540, 10, 3, 131, 12),
+    level(280, -15, 3, 131, 10),
+    level(300, -15, 3, 131, 10),
+    level(320, -15, 3, 131, 10),
+    level(340, -15, 3, 131, 12),
 ];
 
 fn recipe(zenny: u32, materials: [(u16, u16); 4]) -> Recipe {
@@ -84,7 +84,7 @@ pub fn register(registry: &WeaponRegistry) -> Result<(), RegisterError> {
             sound_request: 0,
         },
         &TIGREX_LEVELS,
-        c"辿异轰龙穿龙棍",
+        c"死兆·加利",
         c"粗壮的双棍由轰龙素材制成，能够在工房强化三次。",
         Some(MODEL),
     )?;

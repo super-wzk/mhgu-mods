@@ -536,8 +536,15 @@ impl Battle {
                     ),
                     6 => write(actor, 10288, duration),
                     7 => self.poise = true,
-                    8 | 10 => write(actor, 11072, duration),
-                    9 => write(actor, 11072, duration + evade_bonus_frames(actor)),
+                    8 | 10 => movement::set_evade_invulnerability(actor, duration),
+                    9 => {
+                        movement::set_evade_invulnerability(
+                            actor,
+                            duration + evade_bonus_frames(actor),
+                        );
+                        // The w12 event 9 rows are the two forms' side hops and sprint evades.
+                        movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
+                    }
                     12 | 14 => movement::stamina(actor, -EVADE_STAMINA_COST, false),
                     13 => movement::stamina(actor, -AXE_SWING_STAMINA_COST, false),
                     15 | 17 if !resume_entry => {

@@ -381,7 +381,7 @@ def replay(weapon, plugin, recoil, recoil_clip):
         power_and_trails(g, actor, eq, vt, trails, begin, tick, set_action)
         polish_hitstop(g, actor, begin, tick, set_action, contact)
         polish_followups(g, actor, begin, tick, transition, skills, set_action, submitted)
-        demon_effects(g, actor, inputs, vt, begin, tick)
+        demon_effects(g, actor, inputs, vt, begin, tick, set_action)
         aerial_followup(g, actor, begin, tick, set_action)
         roll_followup(g, actor, set_action)
     else:
@@ -480,10 +480,12 @@ def polish_followups(g, actor, begin, tick, transition, skills, set_action, subm
     g.stub(0x27E608, lambda *_: int(g.half(actor + 5136) >= 48))
     g.stub(0x27E638, lambda *_: 0)
     g.stub(0x27F678, lambda *_: aim)
+    g.stub(0x27DB78, lambda *_: 0)  # Camera adjustment after the B command.
 
     def pad(frame, held=0, *, stick=0, ended=False, common=0):
         nonlocal previous
         g.cpu.mem_write(actor + 5108, struct.pack("<3H", held, previous & ~held, held & ~previous))
+        g.put(actor + 5124, held & ~previous)
         previous = held
         g.cpu.mem_write(actor + 5140, bytes(32))
         g.cpu.mem_write(actor + 5136, struct.pack("<h", stick))
@@ -533,6 +535,15 @@ def polish_followups(g, actor, begin, tick, transition, skills, set_action, subm
             assert not submitted
         assert pad(strike_frame) == state
         assert submitted == [12320, 12504], (state, submitted)
+        # Physical B through GU's own command builder. Include 1/46
+        # drawn movement and a stock step queued before dispatch.
+        for slot, strength in ((0, 0), (46, 100), (6, 100), (7, 0)):
+            previous = 0
+            set_action(1, slot)
+            if slot in (6, 7):
+                g.cpu.mem_write(actor + 5, b"\0")
+            assert pad(0, 0x80, stick=strength) == state, (activation, slot)
+        pad(1)
         for aim in (0x4000, 0x8000, 0xc000):
             set_action(1, 0)
             g.put(actor + 4076, 0)
@@ -924,7 +935,7 @@ def roll_followup(g, actor, set_action):
     print("GU DB rolls: stock attack cannot consume the buffered X follow-up")
 
 
-def demon_effects(g, actor, inputs, vtable, begin, tick):
+def demon_effects(g, actor, inputs, vtable, begin, tick, set_action):
     root = PLUGINS / "dual-blades-extreme"
     routes = list(struct.iter_unpack("<HH", (root / "target/assets/effects/routes.bin").read_bytes()))
     pel = root / "dist/dual-blades-extreme/romfs/nativeNX/effect/frontier_db/particles.pel"
@@ -1117,6 +1128,26 @@ def demon_effects(g, actor, inputs, vtable, begin, tick):
     g.cpu.mem_write(actor + 28, struct.pack("<f", 7200.))
     tick(48)
     palette(2, 2)  # Full flame can be reached in true demon as well.
+    # Retail type 18 follows both blade nodes and renews only during polish.
+    set_action(1, 0)
+    tick(0)
+    g.put(actor + 28, 0)
+    begin(24)
+    spawned.clear()
+    tick(28)
+    assert sorted(g.half(p + 66) for p in proofs(4)) == [8, 8, 12, 12]
+    spawned.clear()
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 29.))
+    tick(29)
+    assert not proofs(4)
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 1.))
+    tick(30)
+    assert sorted(g.half(p + 66) for p in proofs(4)) == [8, 8, 12, 12]
+    set_action(1, 0)
+    spawned.clear()
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 7200.))
+    tick(0)
+    assert not proofs(4)
     native_anchors(pel, anchors)
     print("GU DB demon FX: A follow-up, side evade angles, white strip suppression, bursts, wet/dry placement and blade palettes passed")
 

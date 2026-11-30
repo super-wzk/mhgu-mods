@@ -3,7 +3,7 @@ use mhfz_sdk::{
     motion::{MotionBanks, play_step},
 };
 use mhgu_sdk::weapon::style::{
-    PASS,
+    PASS, action::NO_MOTION,
     part_motion::{Clip, Motions, Offhand, Pose, Socket},
 };
 
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
         source(request)
     };
     clip.and_then(|id| unsafe { BANKS.encode(actor, id) })
-        .map_or(PASS, u32::from)
+        .map_or(if request >> 16 == 1 { NO_MOTION } else { PASS }, u32::from)
 }
 pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
     unsafe { BANKS.decode(actor, packed as u16) }.map_or(PASS, |id| match id {
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn preload(actor: u32) {
     }
     crate::dragon::reset();
     unsafe {
-        BANKS.preload_for_hunt(1401);
+        BANKS.bind_for_hunt(actor, [1002, 1211, 1401]);
         crate::media::preload();
         crate::fx::preload();
         crate::gauge::ART.preload();

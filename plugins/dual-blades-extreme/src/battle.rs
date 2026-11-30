@@ -18,7 +18,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::{Cursor, Time},
-    combat::{DrawnEvade, HitWindow, bladescale_evade, evade_bonus_frames, knockback_recovery},
+    combat::{HitWindow, evade_bonus_frames, knockback_recovery},
     sound::Clock,
     sprint::{self, Flick, Resume},
 };
@@ -30,7 +30,7 @@ use mhgu_sdk::weapon::style::{
         melee::{self, BLADE_CONTACT_OFFSETS},
     },
     input::{
-        DeferredAttack, attack_buttons_pressed, attack_chord_pressed, attack_chord_with_shoulder,
+        DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed, attack_chord_with_shoulder,
         attack_combo_pending,
     },
     movement::{self, CLIMBS, stamina},
@@ -484,14 +484,14 @@ impl Battle {
                             0.
                         };
                         let remaining = (2. * f32::from(parameter) + extra - late).max(0.);
-                        write(actor, 11072, read::<f32>(actor, 11072).max(remaining));
+                        movement::grant_evade_invulnerability(actor, remaining);
                     }
                     8 => self.keep_evade = true,
                     9 if self.peer_slot == 0 => {
                         stamina(actor, -EVADE_STAMINA_COST, false);
                         if matches!(state, 36..=40 | 73..=75 | 83..=88) {
                             // GU w11 11C17DC uses category 6 on entry to its demon step.
-                            bladescale_evade(actor, DrawnEvade::DemonStep);
+                            movement::record_drawn_evade(actor, movement::DrawnEvade::DemonStep);
                         }
                     }
                     10 if self.peer_slot == 0 => mhfz_sdk::feedback::camera(actor, parameter),
@@ -511,9 +511,10 @@ impl Battle {
                     }
                     15 => self.polish.add_stack(),
                     16 => {
-                        self.effects.sharpen(actor, !self.polish.active());
+                        self.effects.sharpen(actor);
                         sound::sharpen(actor);
                         self.polish.activate(2. * f32::from(parameter));
+                        self.effects.sharpen_glint(actor, true, 0.);
                         if self.peer_slot == 0 {
                             sound::PAD.play(actor, 0);
                         }
@@ -660,7 +661,7 @@ impl Battle {
                 write(actor, 10288, read::<f32>(actor, 10288).max(8.));
             }
             if self.keep_evade {
-                write(actor, 11072, read::<f32>(actor, 11072).max(4.));
+                movement::grant_evade_invulnerability(actor, 4.);
             }
             if self.polish.active() && matches!(state, 0..=6 | 8 | 12..=17 | 20..=23 | 43 | 54 | 55)
             {
@@ -884,6 +885,11 @@ impl Battle {
             }
             self.polish
                 .tick(actor, self.elapsed, drawn, in_attack_chain);
+            self.effects.sharpen_glint(
+                actor,
+                self.polish.active(),
+                if melee::hitstop_active(actor) { 0. } else { self.elapsed },
+            );
             let mode = phase(actor);
             if drawn && mode >= 2 {
                 self.flame_subframe += self.elapsed;
@@ -962,7 +968,15 @@ impl Battle {
                     return self.begin(actor, if mode == 3 { 84 } else { 40 });
                 }
             }
-            if !drawn || !ground {
+            // GU also uses the shared 1/6 and 1/7 evade requests from
+            // standing and walking. Recover B before a queued stock step
+            // has evaluated any motion or spent stamina.
+            let evade =
+                commands.has(0) || Pad::sample(actor).pressed(PadButton::B)
+                    && movement::has_evade_stamina(actor, EVADE_STAMINA_COST);
+            let queued_step = mode >= 2 && evade
+                && matches!(current, (1, 6 | 7)) && read::<u8>(actor, 5) == 0;
+            if !drawn || !(ground || queued_step) {
                 return false;
             }
             let has_stamina = read::<f32>(actor, 5088) > 0.;
@@ -976,14 +990,14 @@ impl Battle {
             if mode != 0 && !can_sustain(actor, mode) {
                 return self.begin(actor, 18);
             }
+            if mode >= 2 && evade {
+                // FZ 811F08D4 uses the current movement heading for the
+                // forward slash. Attack cancels use 811EF15A.
+                let facing = movement::attack_turn_yaw(actor)
+                    .map(|yaw| read::<u16>(actor, 4076).wrapping_sub(yaw));
+                return self.begin_facing(actor, if mode == 3 { 84 } else { 40 }, facing);
+            }
             if commands.has(0) {
-                if mode >= 2 {
-                    // Free movement (w06 callback 811F08D4) enters the forward
-                    // evade in the movement heading. Attack cancels use 811EF15A.
-                    let facing = movement::attack_turn_yaw(actor)
-                        .map(|yaw| read::<u16>(actor, 4076).wrapping_sub(yaw));
-                    return self.begin_facing(actor, if mode == 3 { 84 } else { 40 }, facing);
-                }
                 return self.evade(actor, commands.relative_yaw, false);
             }
             if let Some(state) = idle_attack(commands, mode, read::<i16>(actor, 5078) > 1) {

@@ -13,6 +13,8 @@ const HEIGHT_OFFSET: f32 = 100.;
 const SPEED: f32 = 90. / 2.;
 const ACCELERATION_FRAMES: f32 = 5. * 2.;
 const GRAVITY: f32 = -2.3 / 4.;
+const GUIDED_DESCENT_LIMIT: f32 = 550.;
+const GUIDED_ASCENT_LIMIT: f32 = 1000.;
 const MAX_GUIDED_FRAMES: f32 = ATTRACT_LIMIT / SPEED + ACCELERATION_FRAMES;
 // Longer than the longest guided ascent and ballistic fall to launch height.
 const MAX_AIRBORNE_FRAMES: f32 = 8. * 60.;
@@ -258,8 +260,12 @@ impl Flight {
                     direction =
                         core::array::from_fn(|i| 0.2 * self.direction[i] + 0.8 * direction[i]);
                 }
-                if let Some((floor, _)) = unsafe { particle::ground_heights(actor, origin) } {
-                    let height = (origin[1] - floor).clamp(0., 90.);
+                // The FZ ground probe starts 90 units above the hunter.
+                // A floor above the current root is not the floor below this flight.
+                if let Some((floor, _)) = unsafe { particle::ground_heights(actor, origin) }
+                    && floor <= origin[1]
+                {
+                    let height = (origin[1] - floor).min(90.);
                     direction[1] = direction[1].max(-height / 90.);
                 }
                 let norm = length(direction);
@@ -298,7 +304,9 @@ impl Flight {
             self.elapsed += elapsed;
             (self.elapsed >= 26. * 2.).then_some(164.)
         } else {
-            can_land.then_some(0.)
+            // FZ 812212E8 runs the landing transition in coast. The guided
+            // stages use a floor correction without ending the action.
+            (can_land && self.phase != Phase::Guided).then_some(0.)
         };
         let extra = [
             forward.distance(elapsed),
@@ -311,6 +319,16 @@ impl Flight {
         if step.landed {
             self.phase = Phase::Landed;
             return FlightStep::Landed;
+        }
+        if self.phase == Phase::Guided {
+            let position = unsafe { movement::position(actor) };
+            let min = self.takeoff[1] - GUIDED_DESCENT_LIMIT;
+            let max = self.takeoff[1] + GUIDED_ASCENT_LIMIT;
+            let floor = unsafe { particle::ground_heights(actor, position) }
+                .map(|(floor, _)| floor)
+                .filter(|&floor| floor > position[1] && floor < position[1] + 90.);
+            let height = floor.unwrap_or(position[1]).clamp(min, max);
+            unsafe { movement::displace_vertical(actor, height - position[1]) };
         }
         // GU's floor query can keep missing after flying outside a walkable
         // surface. Leave the private action before it can fall indefinitely.
@@ -327,9 +345,8 @@ impl Flight {
         if self.evade_until_landing && state == 73 {
             unsafe { movement::grant_evade_invulnerability(actor, AIRBORNE_PROTECTION) };
         }
-        if step.blocked && self.phase != Phase::Drop {
-            self.coast();
-        }
+        // A wall clips horizontal travel, but FZ 812212E8 keeps updating
+        // guidance until the travel window finishes or the mark is lost.
         FlightStep::Airborne
     }
 }

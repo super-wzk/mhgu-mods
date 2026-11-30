@@ -114,10 +114,15 @@ static PANEL_ATLAS: GaugePlate =
     GaugePlate::new(0x465a4d50, cr"GUI\frontier_magnet_spike\panel", [0.; 4])
         .with_cells(18, [192, 32]);
 
+static RETICLE_ATLAS: GaugePlate =
+    GaugePlate::new(0x465a4d52, cr"GUI\frontier_magnet_spike\reticle", [0.; 4])
+        .with_cells(4, [48, 48]);
+
 pub(super) unsafe fn preload() {
     unsafe {
         FLASH_ATLAS.preload();
-        PANEL_ATLAS.preload()
+        PANEL_ATLAS.preload();
+        RETICLE_ATLAS.preload();
     };
 }
 
@@ -492,15 +497,11 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
         };
         if let Some([x, y]) = offset.filter(|[x, y]| x.abs() <= 640. && y.abs() <= 360.) {
             sprites[9] = MeterSprite {
-                atlas: Some(&PANEL_ATLAS),
-                frame: match signal {
-                    1 => 547,
-                    2 => 548,
-                    _ => 507,
-                },
+                atlas: Some(&RETICLE_ATLAS),
+                frame: u16::from(signal) + 1,
                 centered: true,
                 offset: [x - 24., y - 24.],
-                scale: [1.5; 2],
+                scale: [1.; 2],
             };
         }
     }
@@ -736,6 +737,7 @@ pub unsafe fn launch(actor: u32) {
     let aim = LOCAL.with(|state| {
         state
             .shot_aim
+            .take()
             .filter(|aim| state.owner == actor && aim.area == area)
     });
     let Some(aim) = aim else {
@@ -801,16 +803,30 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
             }
             let step = frames.min(shot.remaining);
             let end = shot.end_at(step);
-            // FZ 81165A8E stops at stage geometry or the higher floor/water surface.
-            if scene.terrain(shot.position, end).is_some()
-                || scene
-                    .surface_height(end)
-                    .is_some_and(|height| end[1] <= height)
+            // Sweep only the portion of this tick that the projectile can
+            // reach. A wall at the far end must not discard a nearer part.
+            let terrain = scene.terrain(shot.position, end);
+            let surface = scene.surface_height(end).filter(|height| end[1] <= *height);
+            let blocked = terrain.is_some() || surface.is_some();
+            let delta: [f32; 3] = core::array::from_fn(|i| end[i] - shot.position[i]);
+            let length_squared = delta.into_iter().map(|component| component * component).sum::<f32>();
+            let along = |point: [f32; 3]| {
+                let dot = (0..3).map(|i| (point[i] - shot.position[i]) * delta[i]).sum::<f32>();
+                (dot / length_squared).clamp(0., 1.)
+            };
+            let surface_limit = surface.map_or(1., |height| {
+                if delta[1] < 0. {
+                    ((height - shot.position[1]) / delta[1]).clamp(0., 1.)
+                } else {
+                    0.
+                }
+            });
+            let limit = terrain.map_or(1., along).min(surface_limit);
+            let reachable = core::array::from_fn(|i| shot.position[i] + delta[i] * limit);
+            if limit > 0.
+                && let Some(target) = scene.sweep(shot.position, reachable, radius)
+                && (!blocked || scene.position(&target).is_some_and(|point| along(point) < limit))
             {
-                ended.push((shot.serial, None));
-                return false;
-            }
-            if let Some(target) = scene.sweep(shot.position, end, radius) {
                 // FZ 81227846 has one mark per owner. Parameter 14 counts
                 // native simulation ticks (30 Hz), while GU time is 60 Hz.
                 *mark = Some(Mark {
@@ -819,6 +835,10 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
                     effect: None,
                 });
                 ended.push((shot.serial, Some(target)));
+                return false;
+            }
+            if blocked {
+                ended.push((shot.serial, None));
                 return false;
             }
             let active = shot.advance(end, step);
