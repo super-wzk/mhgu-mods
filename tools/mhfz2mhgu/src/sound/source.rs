@@ -42,11 +42,6 @@ fn member(file: &[u8], i: usize) -> Result<Vec<u8>> {
 }
 
 impl Bank {
-    pub fn read(path: &Path) -> Result<Self> {
-        let file = fs::read(path.join("em080.snp"))?;
-        let seq = member(&fs::read(path.join("em999.snd"))?, 2)?;
-        Self::parse(&file, &seq, 0..100, Some(80))
-    }
     pub fn player(path: &Path, cues: impl IntoIterator<Item = u8>) -> Result<Self> {
         let file = fs::read(path)?;
         Self::player_bytes(&file, cues)

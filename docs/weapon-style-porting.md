@@ -14,7 +14,8 @@
 | [极之型斩斧F](../plugins/switch-axe-extreme/README.md) | 12，`motion/w12.mot` | 8 | 13 |
 | [极之型单手剑](../plugins/sword-shield-extreme/README.md) | 4，`motion/w04.mot` | 1 | 14 |
 | [极之型铳枪](../plugins/gunlance-extreme/README.md) | 9，`motion/w09.mot` | 9 | 15 |
-| [试作型磁斩锤－α](../plugins/magnet-spike/README.md) | 13，`motion/w13.mot` 和 `motion/w13w.mot` | SDK 类型 16 | 16 |
+| [极之型磁斩锤](../plugins/magnet-spike/README.md) | 13，`motion/w13.mot` 和 `motion/w13w.mot` | SDK 类型 16 | 16 |
+| [极之型穿龙棍](../plugins/tonfa/README.md) | 11，`motion/w11goku.mot` | SDK 类型 17 | 17 |
 
 每招先记录输入及优先级、前置状态、源状态、片段组和槽、起始帧、混合及循环、出判定与音效帧、派生窗口、结束动作。命中、格挡、落地或该层播放到末帧才允许的转移，应注明触发条件。由原生函数补充的分支也要登记，动作表的记录数只说明有多少状态槽。
 

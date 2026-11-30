@@ -100,6 +100,8 @@ GU 提交普通保存或预先准备好的存档缓冲区时，SDK 按该缓冲�
 
 JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风格，`equipment_sets` 记录组合的风格 ID、武器编号和指纹。`inventory.instances` 按实例 ID 记录装备定义编号与强化级别，`inventory.decorations` 按实例 ID 保存已镶嵌的装饰品，空记录省略。`inventory.equipped` 记录当前实例，`inventory.sets` 按组合槽保存实例 ID 和原版组合指纹。`guild_card` 保存装备快照、武器类型使用次数和与原版日记条目关联的扩展资料。缺少该字段时从空白记录开始。旧的 `custom_weapons` 启用标记会被忽略。
 
+## 风格注册与动作派发
+
 | 风格 | GU 武器编号 | 自定义风格 ID |
 | --- | --- | --- |
 | 极之型大剑 | `0` | `10` |
@@ -115,6 +117,8 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 本地任务猎人使用角色装备记录时，运行时优先派发已装备的扩展武器风格，过滤回退武器的原生命令和动作槽。GU 仍处理公共动作与狩技。扩展武器的狩技兼容校验只作用于角色装备记录。固定配装的斗技场等模式按 GU 分配的装备记录派发，由 GU 管理配发狩技。扩展武器须实现自己的武器输入与私有动作，才能在任务中出招。[扩展武器控制及狩技回放](../great-sword-extreme/tests/verify_menu.py)
 
+## 联机同步
+
 联机由 [multiplayer 模块](src/weapon/style/multiplayer.rs) 转接 GU 的 `netPlAction` 收发、远端风格查找、私有动作与逐帧观察派发。风格注册成功后通过 [`remote::bind_playback`](../../crates/mhgu-sdk/src/weapon/style/remote.rs) 登记一次回放描述符。注册器按当前名册和远端猎人的装备武器选择回放。每把武器负责自己的动作、附加状态值与效果清理。动作包格式沿用现有 GU 布局。运行时与武器 NRO 使用同次构建的成品。
 
 扩展武器通过装备资料包识别实际武器类型和装备 ID。其三位可选动作状态值和存在标记放在 `mPlAttr` 的位 22–25，确保回退武器仍按原版解读位 16–19，与收刀标记的位 20–21 也互不重叠。
@@ -129,17 +133,23 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 `art_slots` 指定狩技槽位数（0–3），装备、充能和发动由 GU 处理。扩展武器在原版「切换风格」页确认已装备风格后，进入 GU 狩技页。换装时，运行时让 GU 按当前武器清理不兼容的狩技，在风格槽位额度内保留通用狩技。狩技仍由 GU 保存。扩展武器和原版武器的风格页统一由[风格注册运行时](src/weapon/style/menu.rs)接入。`independent` 使 GU 的固定长度风格表使用索引 0，并停用勇气槽。仅替换动作资源的风格可以省略控制器。
 
+## 资源与渲染
+
 内容可用 `archive::bind` 登记资源命名空间、私有 ARC 和可选依赖。首次匹配请求时，通过 GU `BCAD18` 依次载入已登记的依赖及私有 ARC，并持有缓存引用。GU `B39F58` 按注册归档的目录顺序加载。其他请求沿用原生资源加载。[打包回归](../../tools/tests/verify_packed_release.py)
 
 极之型武器使用同一个[预读入口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)。GU `29B7D4` 完成任务初始化后，注册器只调用本地猎人当前风格的预读回调。男女模型共用的三组动作库和私有命中形状同步准备，供入场后的首次攻击使用。PEL、SRQR 和 HUD TEX 交给 GU 资源加载线程，原生资源标记完成后才能使用。动作库在实际播放时绑定到猎人。
 
 内容插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 保存及恢复 GU 绘制状态，并派发粒子释放回调。没有匹配渲染器时，模型粒子沿用 GU 绘制。
 
+## 离线验证
+
 构建注册器与武器模组后，用装有 Unicorn 的 Python 运行 `plugins/great-sword-extreme/tests/verify_style.py` 和 `verify_menu.py`。后者回放装备箱选择、角色槽隔离、GU 保存失败、单文件重载、装备组合保存和应用、概要及详情、个人与队友状态及装备资料收发。使用内存文件、渲染替身和传输替身。[交易与存档回放](../great-sword-extreme/tests/verify_trade.py)执行成品 NRO 的工房、商店和保存钩子，使用 GU 原生金额及扣材料函数验证购买、制造、强化、容量、材料扣除失败和强化等级重载。
 
 `verify_menu.py` 也从 GU 原版「装备强化」的调用点回放装备组合检查，核对原版组合查询和出售资格，并拦截 Recomp 无法解析的函数内部跳转。见[扩展装备箱入口排查](../../docs/weapon-style-troubleshooting.md#扩展装备箱入口)。
 
 按[开发指引](../../docs/development.md#验证范围)打包全部武器后，运行 `python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py`。该入口覆盖 SDK 最后启动、猎人笔记与暂停菜单中的手册显示和返回，以及各武器的任务预读与粒子资源。手册文字随武器 NRO 更新。
+
+## 战斗判定、规则与格挡转接
 
 在选中并已注册控制器的风格中，同次采样的实体面键优先于触屏特殊攻击。SDK 在 GU `27EBBC` 清除冲突的队列项 79，GU `27CA28` 继续解析实体特殊攻击键和单独的触屏输入。普通风格沿用 GU 的输入优先级。[穿龙棍输入回放](../tonfa/tests/verify_port.py)
 

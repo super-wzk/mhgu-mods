@@ -79,6 +79,7 @@ pub enum EvadeClock {
 }
 
 /// Signed local-axis travel from FZ 817CC02A, 81811B0C or 81811C5E.
+#[cfg_attr(not(all(target_arch = "arm", target_endian = "little")), allow(dead_code))]
 pub struct EvadeDistance {
     side: bool,
     distance: f32,
@@ -105,6 +106,7 @@ impl EvadeDistance {
         }
     }
 
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
     fn portion(&self, frame: f32, next: f32, elapsed: f32) -> f32 {
         let overlap = next.min(self.end) - frame.max(self.start);
         if next <= frame || overlap <= 0. || elapsed <= 0. {

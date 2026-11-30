@@ -41,8 +41,7 @@ pub(super) unsafe fn sample(clock: &mut MotionClock, actor: u32, clip: u16, samp
                 4 if cue == 0 => contact(actor, ContactSound::Armour),
                 4 if cue == 4 => contact(actor, ContactSound::WaistArmour),
                 2 if cue >= 32 => {
-                    let equipment = ((actor + 5060) as *const u32).read();
-                    let female = equipment != 0 && ((equipment + 1240) as *const u8).read() == 1;
+                    let female = mhgu_sdk::weapon::style::hunter::is_female(actor);
                     BANKS[3 + usize::from(female)].play(actor, cue);
                 }
                 2 if mhgu_sdk::weapon::style::hunter::uses_primary_model(actor, cr"weapon\frontier\magnet_spike\wk400") => TRIAL.play(actor, cue),

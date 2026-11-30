@@ -22,4 +22,12 @@ impl<T> Shared<T> {
         self.0.store(false, Ordering::Release);
         result
     }
+    pub fn try_with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if self.0.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let result = f(unsafe { &mut *self.1.get() });
+        self.0.store(false, Ordering::Release);
+        Some(result)
+    }
 }

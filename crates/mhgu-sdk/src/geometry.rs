@@ -10,6 +10,9 @@ impl Angle {
     pub const fn units(self) -> u16 {
         self.0
     }
+    pub fn from_radians(radians: f32) -> Self {
+        Self((radians * (65536. / core::f32::consts::TAU)) as i32 as u16)
+    }
     pub fn radians(self) -> f32 {
         f32::from(self.0) * (core::f32::consts::TAU / 65536.)
     }
@@ -39,9 +42,7 @@ impl Bearing {
         let (dx, dz) = (to.0 - from.0, to.1 - from.1);
         Self {
             distance: libm::sqrtf(dx * dx + dz * dz),
-            yaw: Angle::from_units(
-                (libm::atan2f(dx, dz) * (65536. / core::f32::consts::TAU)) as i32 as u16,
-            ),
+            yaw: Angle::from_radians(libm::atan2f(dx, dz)),
         }
     }
 }

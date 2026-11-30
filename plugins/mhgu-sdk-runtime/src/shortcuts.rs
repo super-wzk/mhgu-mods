@@ -109,7 +109,11 @@ unsafe fn touch_menu_update(menu: u32) -> u32 {
 #[forge::hook(offset = 0x657338)]
 unsafe fn target_hint(panel: u32) -> u32 {
     unsafe {
-        let control = crate::shortcuts::settings().add(CONTROL_TYPE).cast_mut();
+        let settings = crate::shortcuts::settings();
+        if settings.is_null() {
+            return original!(panel);
+        }
+        let control = settings.add(CONTROL_TYPE).cast_mut();
         let layout = control.replace(2);
         let result = original!(panel);
         control.write(layout);

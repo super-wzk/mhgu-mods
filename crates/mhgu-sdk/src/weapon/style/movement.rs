@@ -491,10 +491,16 @@ pub unsafe fn camera_center_ray() -> Option<([f32; 3], [f32; 3])> {
 pub unsafe fn hud_projection(point: [f32; 3]) -> Option<[f32; 2]> {
     let camera = unsafe { Object::at(singleton(0x2126504)?.get(Field::at(84))) }?;
     let eye = camera.get::<[f32; 3]>(Field::at(64));
+    let target = camera.get::<[f32; 3]>(Field::at(96));
     let fov = camera.get::<f32>(Field::at(60));
-    let forward = unsafe { camera_direction() }?;
+    let view: [f32; 3] = core::array::from_fn(|i| target[i] - eye[i]);
+    let length = libm::sqrtf(view.into_iter().map(|x| x * x).sum());
+    if !length.is_finite() || length <= 0. {
+        return None;
+    }
+    let forward = view.map(|x| x / length);
     let horizontal = libm::hypotf(forward[0], forward[2]);
-    if !(0. ..180.).contains(&fov) || fov == 0. || horizontal < 0.0001 {
+    if !(fov > 0. && fov < 180.) || horizontal < 0.0001 {
         return None;
     }
     let right = [-forward[2] / horizontal, 0., forward[0] / horizontal];
@@ -572,6 +578,14 @@ pub fn sheathed_movement(current: (u16, u16)) -> bool {
     matches!(current, (2, 0..=3 | 5 | 13..=15))
 }
 
+/// Read the hunter's current facing yaw in GU angle units.
+///
+/// # Safety
+/// The actor must be a live hunter on the game thread.
+pub unsafe fn yaw(actor: u32) -> u16 {
+    unsafe { ((actor + 4076) as *const u16).read_unaligned() }
+}
+
 /// Set both the hunter's current and target facing.
 ///
 /// # Safety
@@ -589,8 +603,7 @@ pub unsafe fn set_facing(actor: u32, yaw: u16) {
 /// The actor must be a live hunter on the game thread.
 pub unsafe fn turn(actor: u32, offset: u16) {
     unsafe {
-        let facing = ((actor + 4076) as *const u16).read_unaligned();
-        set_facing(actor, facing.wrapping_add(offset));
+        set_facing(actor, yaw(actor).wrapping_add(offset));
     }
 }
 

@@ -51,8 +51,7 @@ unsafe fn write<T: Copy>(actor: u32, offset: u32, value: T) {
 unsafe fn active(actor: u32) -> bool {
     use mhgu_sdk::weapon::style::{hunter, selected};
     unsafe {
-        actor != 0
-            && hunter::local() == Some(actor)
+        hunter::local() == Some(actor)
             && hunter::is_quest(actor)
             && hunter::equipped_weapon(actor) == Some(WEAPON)
             && selected(WEAPON) == Some(STYLE_ID)

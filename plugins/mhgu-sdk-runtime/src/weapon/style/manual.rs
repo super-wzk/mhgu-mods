@@ -503,15 +503,12 @@ unsafe extern "C" fn close_manual() -> u32 {
         // native close and removal sequence through its original callees.
         let base = forge::mem::text_addr();
         let container = gu!(0x55d2b4, get::<u32>(base, UI_MANAGER), 0);
-        if container != 0 {
-            let dialog = gu!(0x65cb3c, container, MANUAL_SLOT);
-            if dialog != 0 {
-                gu!(0x56e04c, dialog);
-            }
-        }
-        let container = gu!(0x55d2b4, get::<u32>(base, UI_MANAGER), 0);
         if container == 0 {
             return 0;
+        }
+        let dialog = gu!(0x65cb3c, container, MANUAL_SLOT);
+        if dialog != 0 {
+            gu!(0x56e04c, dialog);
         }
         gu!(0x65cb04, container, MANUAL_SLOT)
     }

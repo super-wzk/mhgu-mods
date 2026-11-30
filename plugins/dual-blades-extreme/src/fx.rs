@@ -46,10 +46,6 @@ const EXTREME_DEMON_WET: usize = EXTREME_DEMON_DRY + 1;
 const LEFT_DEMON_GLOW: usize = EXTREME_DEMON_WET + 1;
 static SWINGS: TrackedUnits<10> = TrackedUnits::new();
 
-fn yaw_from_radians(radians: f32) -> u16 {
-    (radians * (65536. / core::f32::consts::TAU)) as i32 as u16
-}
-
 unsafe fn stop_swings(slot: usize) {
     unsafe { SWINGS.stop_slots(2 * slot..2 * slot + 2) };
 }
@@ -173,9 +169,9 @@ impl Effects {
                             // for mode 2, while mode 4 uses a quarter-turn yaw.
                             let (sin, _) = Angle::from_units(yaw).sin_cos();
                             let rotation = match e.mode {
-                                2 => yaw_from_radians(-libm::sinf(sin)),
+                                2 => Angle::from_radians(-libm::sinf(sin)).units(),
                                 4 => yaw.wrapping_add(0x4000),
-                                _ => yaw_from_radians(libm::sinf(sin)),
+                                _ => Angle::from_radians(libm::sinf(sin)).units(),
                             };
                             PARTICLES.emit(
                                 if water.is_some() { wet } else { dry },
@@ -190,7 +186,7 @@ impl Effects {
                             // 817BCA7C uses its negated forward X as yaw in radians.
                             let rotation = if e.mode == 2 {
                                 let (sin, _) = Angle::from_units(yaw).sin_cos();
-                                yaw_from_radians(-sin)
+                                Angle::from_radians(-sin).units()
                             } else {
                                 yaw
                             };

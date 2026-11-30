@@ -137,6 +137,16 @@ fn notify(
     }
 }
 
+unsafe fn local_hurt_scene() -> Option<(u32, Option<&'static super::Entry>, HurtScene<'static>)> {
+    let owner = unsafe { crate::weapon::local_hunter() };
+    if owner == 0 || !unsafe { hunter::is_quest(owner) } {
+        return None;
+    }
+    let active = unsafe { crate::weapon::style::local_entry(owner) };
+    let hurt_scene = unsafe { HurtScene::from_raw(owner) }?;
+    Some((owner, active, hurt_scene))
+}
+
 #[forge::hook(offset = 0x16abac)]
 unsafe fn collision_pass(manager: u32) -> u32 {
     for entry in PASSES.entries() {
@@ -151,12 +161,7 @@ unsafe fn collision_pass(manager: u32) -> u32 {
     if !LOCAL_QUERIES.load(Ordering::Acquire) && HURT_OBSERVERS.is_empty() {
         return result;
     }
-    let owner = unsafe { crate::weapon::local_hunter() };
-    if owner == 0 || !unsafe { hunter::is_quest(owner) } {
-        return result;
-    }
-    let active = unsafe { crate::weapon::style::local_entry(owner) };
-    let Some(hurt_scene) = (unsafe { HurtScene::from_raw(owner) }) else {
+    let Some((owner, active, hurt_scene)) = (unsafe { local_hurt_scene() }) else {
         return result;
     };
     if let Some(entry) = active {
@@ -187,12 +192,7 @@ unsafe fn resolved_collision_pass(manager: u32) -> u32 {
     if RESOLVED_HURT.is_empty() {
         return result;
     }
-    let owner = unsafe { crate::weapon::local_hunter() };
-    if owner == 0 || !unsafe { hunter::is_quest(owner) } {
-        return result;
-    }
-    let active = unsafe { crate::weapon::style::local_entry(owner) };
-    let Some(hurt_scene) = (unsafe { HurtScene::from_raw(owner) }) else {
+    let Some((_, active, hurt_scene)) = (unsafe { local_hurt_scene() }) else {
         return result;
     };
     notify(&hurt_scene, active, &RESOLVED_HURT, |entry| {

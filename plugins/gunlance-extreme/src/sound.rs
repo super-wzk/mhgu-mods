@@ -54,8 +54,7 @@ pub(super) unsafe fn update(
                 _ => {}
             },
             2 if cue >= 32 => {
-                let equipment: u32 = crate::read(actor, 5060);
-                let female = equipment != 0 && crate::read::<u8>(equipment, 1240) == 1;
+                let female = mhgu_sdk::weapon::style::hunter::is_female(actor);
                 BANKS[3 + usize::from(female)].play(actor, cue);
             }
             0..=2 => BANKS[usize::from(bank)].play(actor, cue),

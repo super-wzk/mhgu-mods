@@ -258,11 +258,9 @@ pub(super) unsafe fn after_change(actor: u32, group: u32, slot: u32) {
     }
     unsafe {
         if group == u32::from(GROUP) && recoil_slot(actor).map(u32::from) == Some(slot) {
-            let timer = (actor + 11072) as *mut f32;
-            timer.write(
-                timer
-                    .read()
-                    .max(f32::from_bits(INVULNERABILITY.load(Relaxed))),
+            movement::grant_evade_invulnerability(
+                actor,
+                f32::from_bits(INVULNERABILITY.load(Relaxed)),
             );
         } else {
             clear(actor);

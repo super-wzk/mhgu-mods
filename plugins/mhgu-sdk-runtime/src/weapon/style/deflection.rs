@@ -187,12 +187,11 @@ unsafe fn ignores_deflection(actor: u32, hit: u32) -> bool {
         let base = forge::mem::text_addr();
         let flags = *((hit + 48) as *const u32);
         let checks_skills = flags & 0x40000 == 0;
-        let has: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(base + 0x2864c4);
         if flags & 0x08000000 != 0
             || (checks_skills
                 && [87, 303, 278, 296]
                     .into_iter()
-                    .any(|id| has(actor, id) != 0))
+                    .any(|id| mhgu_sdk::weapon::style::hunter::has_skill(actor, id)))
         {
             return true;
         }
@@ -217,6 +216,15 @@ unsafe fn ignores_deflection(actor: u32, hit: u32) -> bool {
     }
 }
 
+unsafe fn after_hit(actor: u32, hit: u32, target: u32, part: u32, factor: *const f32) {
+    unsafe {
+        crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
+        impact(actor, hit, target, part, factor);
+        notify_contact(actor, hit, target);
+        record(actor, hit, target, part, factor);
+    }
+}
+
 #[forge::hook(offset = 0x178030)]
 unsafe fn hunter(
     manager: u32,
@@ -229,12 +237,7 @@ unsafe fn hunter(
     element: u32,
 ) -> u32 {
     let result = original!(manager, hit, target, part, point, actor, factor, element);
-    unsafe {
-        crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
-        impact(actor, hit, target, part, factor);
-        notify_contact(actor, hit, target);
-        record(actor, hit, target, part, factor)
-    };
+    unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }
 
@@ -250,12 +253,7 @@ unsafe fn alternate(
     element: u32,
 ) -> u32 {
     let result = original!(manager, hit, target, part, point, actor, factor, element);
-    unsafe {
-        crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
-        impact(actor, hit, target, part, factor);
-        notify_contact(actor, hit, target);
-        record(actor, hit, target, part, factor)
-    };
+    unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }
 

@@ -137,9 +137,11 @@ pub unsafe fn sword_flash(bank: &mhgu_sdk::weapon::style::particle::Bank, actor:
                 Anchor::RotatedWorld(point, angles),
             );
         }
-        let floor = ground_heights(actor, point)
-            .map_or_else(|| ((actor + 68) as *const f32).read(), |(height, _)| height);
-        let yaw = ((actor + 4076) as *const u16).read();
+        let floor = ground_heights(actor, point).map_or_else(
+            || mhgu_sdk::weapon::style::movement::position(actor)[1],
+            |(height, _)| height,
+        );
+        let yaw = mhgu_sdk::weapon::style::movement::yaw(actor);
         bank.emit(first + 1, Anchor::World([point[0], floor, point[2]], yaw));
     }
 }
@@ -162,7 +164,7 @@ pub fn world_pose_angles(pose: &[f32; 16]) -> [u16; 3] {
         (libm::atan2f(-xz, xx), 0.)
     };
     [libm::atan2f(-zy, horizontal), yaw, roll]
-        .map(|r| (r * (65536. / core::f32::consts::TAU)) as i32 as u16)
+        .map(|r| mhgu_sdk::geometry::Angle::from_radians(r).units())
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

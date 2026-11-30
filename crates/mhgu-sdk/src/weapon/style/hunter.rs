@@ -94,6 +94,15 @@ pub unsafe fn equipped_weapon(actor: u32) -> Option<u8> {
     }
 }
 
+/// # Safety
+/// The actor must be a live GU hunter on the game thread.
+pub unsafe fn is_female(actor: u32) -> bool {
+    unsafe {
+        let equipment = ((actor + 5060) as *const u32).read();
+        equipment != 0 && ((equipment + 1240) as *const u8).read() == 1
+    }
+}
+
 /// Compare the primary part's bound rModel path (GU BCB6BC and 307F18).
 /// # Safety
 /// The actor must be a live GU hunter on the game thread.

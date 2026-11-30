@@ -1,9 +1,5 @@
 //! Drive the w09 table through GU input, playback and native contacts.
 use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
 use mhfz_sdk::{
     action::{Cursor, Time},
     combat::{HitWindow, evade_bonus_frames, knockback_recovery},
@@ -107,10 +103,7 @@ struct Battle {
     fired: bool,
 }
 
-struct Local(UnsafeCell<Option<Battle>>);
-unsafe impl Sync for Local {}
-static LOCAL: Local = Local(UnsafeCell::new(None));
-static BUSY: AtomicBool = AtomicBool::new(false);
+static LOCAL: Shared<Option<Battle>> = Shared::new(None);
 static IGNITION_HUD: Shared<Option<IgnitionHud>> = Shared::new(None);
 static PEERS: PeerStates<Battle> = PeerStates::new();
 static DISCHARGE: Shared<Option<(u32, u8, u8)>> = Shared::new(None);
@@ -1389,47 +1382,47 @@ fn commands_pressed(
 }
 
 pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
-    if BUSY.swap(true, Ordering::Acquire) {
-        return PASS;
-    }
-    let mut handled = false;
-    unsafe {
-        let saved = &mut *LOCAL.0.get();
-        if let Some(input) = input.as_ref() {
-            let equipment = read(actor, 5060);
-            if saved
-                .as_ref()
-                .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
-            {
-                if let Some(old) = saved.as_ref() {
-                    heat::unlock(if old.actor == actor { actor } else { 0 }, false);
+    let handled = LOCAL
+        .try_with(|saved| unsafe {
+            let handled = if let Some(input) = input.as_ref() {
+                let equipment = read(actor, 5060);
+                if saved
+                    .as_ref()
+                    .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
+                {
+                    if let Some(old) = saved.as_ref() {
+                        heat::unlock(if old.actor == actor { actor } else { 0 }, false);
+                    }
+                    *saved = Some(Battle {
+                        actor,
+                        equipment,
+                        local: true,
+                        ..Battle::default()
+                    });
                 }
-                *saved = Some(Battle {
-                    actor,
-                    equipment,
-                    local: true,
-                    ..Battle::default()
-                });
-            }
-            handled = saved.as_mut().unwrap().tick(input);
-        } else if let Some(old) = saved.take() {
-            heat::unlock(actor, false);
-            if old.actor == actor && actor != 0 {
-                let (group, slot) = action::current(actor);
-                if action::custom_id(group, slot).is_some() {
-                    native!(0x2b6e5c, actor);
+                saved.as_mut().unwrap().tick(input)
+            } else if let Some(old) = saved.take() {
+                heat::unlock(actor, false);
+                if old.actor == actor && actor != 0 {
+                    let (group, slot) = action::current(actor);
+                    if action::custom_id(group, slot).is_some() {
+                        native!(0x2b6e5c, actor);
+                    }
                 }
-            }
-        }
-        let hud = saved.as_ref().map(|battle| IgnitionHud {
-            owner: (battle.actor, battle.equipment),
-            active: battle.heat_blade,
-            cooldown: battle.ignition_cooldown,
-            cooldown_total: battle.ignition_cooldown_total,
-        });
-        IGNITION_HUD.with(|current| *current = hud);
-    }
-    BUSY.store(false, Ordering::Release);
+                false
+            } else {
+                false
+            };
+            let hud = saved.as_ref().map(|battle| IgnitionHud {
+                owner: (battle.actor, battle.equipment),
+                active: battle.heat_blade,
+                cooldown: battle.ignition_cooldown,
+                cooldown_total: battle.ignition_cooldown_total,
+            });
+            IGNITION_HUD.with(|current| *current = hud);
+            handled
+        })
+        .unwrap_or(false);
     if handled { 0 } else { PASS }
 }
 

@@ -6,9 +6,12 @@ use crate::{
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhfz_sdk::effects::{MotionClock, world_pose_angles};
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
-    particle::{self, Anchor, Bank},
+use mhgu_sdk::{
+    geometry::Angle,
+    weapon::style::{
+        action::MotionFrame,
+        particle::{self, Anchor, Bank},
+    },
 };
 
 const SELECTORS: &[[u8; 4]] = include_bytes!("../target/assets/effects/selectors.bin")
@@ -73,10 +76,6 @@ unsafe fn matrix(actor: u32, node: u16) -> Option<[f32; 16]> {
     }
 }
 
-fn angle_units(radians: f32) -> u16 {
-    (radians * (65536. / core::f32::consts::TAU)) as i32 as u16
-}
-
 fn swing_angles(yaw: u16, [pitch, roll]: [f32; 2]) -> [u16; 3] {
     if pitch == 0. {
         return [0, yaw, (roll * (65536. / 360.)) as i32 as u16];
@@ -87,9 +86,9 @@ fn swing_angles(yaw: u16, [pitch, roll]: [f32; 2]) -> [u16; 3] {
     let (sr, cr) = libm::sincosf(roll.to_radians());
     let zx = sr * sp;
     [
-        angle_units(libm::atan2f(cr * sp, libm::hypotf(zx, cp))),
-        yaw.wrapping_add(angle_units(libm::atan2f(zx, cp))),
-        angle_units(libm::atan2f(sr, cr * cp)),
+        Angle::from_radians(libm::atan2f(cr * sp, libm::hypotf(zx, cp))).units(),
+        yaw.wrapping_add(Angle::from_radians(libm::atan2f(zx, cp)).units()),
+        Angle::from_radians(libm::atan2f(sr, cr * cp)).units(),
     ]
 }
 

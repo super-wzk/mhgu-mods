@@ -102,6 +102,16 @@ pub unsafe fn find<T>(name: &CStr, magic: u32) -> Option<&'static T> {
     }
 }
 
+/// # Safety
+/// Same contract as [`find`], except it returns `None` off the GU startup thread.
+#[doc(hidden)]
+pub unsafe fn find_on_game_thread<T>(name: &'static CStr, magic: u32) -> Option<&'static T> {
+    if !on_game_thread() {
+        return None;
+    }
+    unsafe { find(name, magic) }
+}
+
 /// MT service lookup is only performed on the initialized GU startup thread.
 #[doc(hidden)]
 pub fn on_game_thread() -> bool {

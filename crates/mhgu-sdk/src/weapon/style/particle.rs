@@ -494,8 +494,8 @@ pub unsafe fn joint_matrix(actor: u32, joint: u32) -> Option<u32> {
 /// # Safety
 /// The actor must be a live GU hunter with its model initialized.
 pub unsafe fn joint_position(actor: u32, joint: u32) -> Option<[f32; 3]> {
-    let matrix = unsafe { Object::at(joint_matrix(actor, joint)?) }?;
-    Some(matrix.get(Field::at(48)))
+    let matrix = unsafe { joint_matrix(actor, joint)? };
+    Some(unsafe { ((matrix + 48) as *const [f32; 3]).read() })
 }
 
 /// Sample a joint on the live main weapon part using GU's model joint table.

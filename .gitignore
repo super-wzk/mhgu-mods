@@ -1,4 +1,5 @@
 .idea
+.env
 /mhfz/*
 !/mhfz/.gitkeep
 /mhgu/*

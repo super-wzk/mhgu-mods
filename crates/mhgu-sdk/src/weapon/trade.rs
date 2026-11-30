@@ -54,16 +54,22 @@ mod native {
         unsafe { service::publish(NAME, MAGIC, api) }
     }
 
-    fn register(call: impl FnOnce(&Service) -> u32) -> Result<(), RegisterError> {
-        if !service::on_game_thread() {
-            return Err(RegisterError::Invalid);
-        }
-        let api = unsafe { service::find(NAME, MAGIC) }.ok_or(RegisterError::Invalid)?;
+    fn register_with<S: 'static>(
+        name: &'static CStr,
+        magic: u32,
+        call: impl FnOnce(&S) -> u32,
+    ) -> Result<(), RegisterError> {
+        let api =
+            unsafe { service::find_on_game_thread(name, magic) }.ok_or(RegisterError::Invalid)?;
         match call(api) {
             0 => Ok(()),
             2 => Err(RegisterError::Conflict),
             _ => Err(RegisterError::Invalid),
         }
+    }
+
+    fn register(call: impl FnOnce(&Service) -> u32) -> Result<(), RegisterError> {
+        register_with(NAME, MAGIC, call)
     }
 
     #[repr(C)]
@@ -103,17 +109,7 @@ mod native {
     }
 
     fn register_sale(call: impl FnOnce(&SaleRegistration) -> u32) -> Result<(), RegisterError> {
-        if !service::on_game_thread() {
-            return Err(RegisterError::Invalid);
-        }
-        let api: &SaleRegistration =
-            unsafe { service::find(c"mhgu::EquipmentSale", u32::from_le_bytes(*b"SALE")) }
-                .ok_or(RegisterError::Invalid)?;
-        match call(api) {
-            0 => Ok(()),
-            2 => Err(RegisterError::Conflict),
-            _ => Err(RegisterError::Invalid),
-        }
+        register_with(c"mhgu::EquipmentSale", u32::from_le_bytes(*b"SALE"), call)
     }
 
     /// Sell a new level-zero instance at the weapon shop. Register its weapon first.

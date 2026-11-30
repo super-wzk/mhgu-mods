@@ -6,10 +6,6 @@ use crate::{
     trail::History,
     write,
 };
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
 use mhfz_sdk::{
     action::Cursor,
     combat::evade_bonus_frames,
@@ -17,13 +13,16 @@ use mhfz_sdk::{
     sound::Clock,
     sprint::{self, Flick, Resume},
 };
-use mhgu_sdk::weapon::style::{
-    self, ActionRequest, Input, NATIVE_ACTION, PASS,
-    action::{self, MotionFrame, command::CommandSet, melee},
-    hunter,
-    input::{DeferredAttack, PadButton},
-    movement,
-    remote::{self, PeerStates, Roster},
+use mhgu_sdk::{
+    sync::Shared,
+    weapon::style::{
+        self, ActionRequest, Input, NATIVE_ACTION, PASS,
+        action::{self, MotionFrame, command::CommandSet, melee},
+        hunter,
+        input::{DeferredAttack, PadButton},
+        movement,
+        remote::{self, PeerStates, Roster},
+    },
 };
 
 #[derive(Default)]
@@ -48,10 +47,7 @@ struct Battle {
     peer_round_force: bool,
 }
 static PEERS: PeerStates<Battle> = PeerStates::new();
-struct Local(UnsafeCell<Option<Battle>>);
-unsafe impl Sync for Local {}
-static LOCAL: Local = Local(UnsafeCell::new(None));
-static BUSY: AtomicBool = AtomicBool::new(false);
+static LOCAL: Shared<Option<Battle>> = Shared::new(None);
 static TERRAIN: CommandSet = CommandSet::new(&[]).retaining_native(1, movement::CLIMBS);
 
 pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const CommandSet {
@@ -595,46 +591,43 @@ impl Battle {
 }
 
 pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
-    if BUSY.swap(true, Ordering::Acquire) {
-        return PASS;
-    }
-    let mut result = PASS;
-    unsafe {
-        let saved = &mut *LOCAL.0.get();
-        if let Some(input) = input.as_ref() {
-            let eq = read(actor, 5060);
-            if saved
-                .as_ref()
-                .is_none_or(|b| (b.actor, b.equipment) != (actor, eq))
-            {
-                if let Some(previous) = saved.as_ref() {
+    LOCAL
+        .try_with(|saved| unsafe {
+            if let Some(input) = input.as_ref() {
+                let eq = read(actor, 5060);
+                if saved
+                    .as_ref()
+                    .is_none_or(|b| (b.actor, b.equipment) != (actor, eq))
+                {
+                    if let Some(previous) = saved.as_ref() {
+                        motion::clear_roll(previous.actor);
+                    }
+                    collision::reset(0);
+                    *saved = Some(Battle {
+                        actor,
+                        equipment: eq,
+                        ..Battle::default()
+                    });
+                }
+                if saved.as_mut().unwrap().tick(input) {
+                    return 0;
+                }
+            } else {
+                if actor != 0
+                    && saved.as_ref().is_some_and(|b| b.actor == actor)
+                    && action::custom_id(action::current(actor).0, action::current(actor).1)
+                        .is_some()
+                {
+                    native!(0x2b6e5c, actor);
+                }
+                if let Some(previous) = saved.take() {
                     motion::clear_roll(previous.actor);
                 }
                 collision::reset(0);
-                *saved = Some(Battle {
-                    actor,
-                    equipment: eq,
-                    ..Battle::default()
-                });
             }
-            if saved.as_mut().unwrap().tick(input) {
-                result = 0;
-            }
-        } else {
-            if actor != 0
-                && saved.as_ref().is_some_and(|b| b.actor == actor)
-                && action::custom_id(action::current(actor).0, action::current(actor).1).is_some()
-            {
-                native!(0x2b6e5c, actor);
-            }
-            if let Some(previous) = saved.take() {
-                motion::clear_roll(previous.actor);
-            }
-            collision::reset(0);
-        }
-    }
-    BUSY.store(false, Ordering::Release);
-    result
+            PASS
+        })
+        .unwrap_or(PASS)
 }
 
 pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {

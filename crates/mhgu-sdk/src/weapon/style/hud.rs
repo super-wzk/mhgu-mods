@@ -196,7 +196,7 @@ impl GaugePlate {
     /// Called on the GUI thread with the live GU hud4 or hud5 layout.
     pub unsafe fn show(&self, layout: u32, frame: Option<u32>) {
         unsafe {
-            if layout == 0 || (frame.is_none() && self.atlas.load(Ordering::Relaxed) == 0) {
+            if frame.is_none() && self.atlas.load(Ordering::Relaxed) == 0 {
                 return;
             }
             let Some(children) = weapon_children(layout) else {

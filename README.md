@@ -1,16 +1,25 @@
 # MHGU 移植开发
 
-本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk Rust 接口](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)和 Frontier 资源转换工具。
+本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)、MHF-Z 资源转换工具与 8 种武器移植插件。
 
-[查看更新日志](CHANGELOG.md)
+## 仓库组成
 
-## 开发文档
+| 模块 | 说明 |
+| --- | --- |
+| [crates/mhgu-sdk](crates/mhgu-sdk/README.md) | GU 1.4 引擎绑定、动作/碰撞/资源与武器风格注册接口 |
+| [crates/mhfz-sdk](crates/mhfz-sdk/README.md) | MHF-Z 极之型共用的动作游标、技能帧数补正、弹刀与表现时序 |
+| [plugins/mhgu-sdk-runtime](plugins/mhgu-sdk-runtime/README.md) | 共享运行时 `mhgu-sdk.nro`，管理风格注册、扩展装备与角色存档 |
+| [六种极之型风格](docs/weapon-style-porting.md#1-确认源武器和招式表) | 大剑、双剑、太刀、斩斧 F、单手剑、铳枪的动作、派生与表现插件 |
+| [磁斩锤](plugins/magnet-spike/README.md) / [穿龙棍](plugins/tonfa/README.md) | 独立扩展武器（含专属装备、模型、交易、存档与动作控制） |
+| [tools/mhfz2mhgu](tools/mhfz2mhgu/README.md) | Frontier 动作、模型、粒子、音效与 HUD 资源转换工具 |
 
-- [开发指引](docs/development.md)介绍仓库结构、本地输入、构建、安装和验证。
-- [武器风格移植流程](docs/weapon-style-porting.md)从源招式调查走到 GU 动作、输入、命中和表现接入。
-- [极之型武器实现与回归](docs/weapon-style-implementation.md)记录各武器的派生、槽、狩技、特效和联机行为，并链接对应实现及回放。
-- [常见故障与排查](docs/weapon-style-troubleshooting.md)记录已遇到的问题、可观察的证据和修复位置。
-- [极之型缺陷跟踪](docs/known-issues.md)收录玩家反馈、修复情况和离线回放入口。
-- [AGENTS.md](AGENTS.md)提供 agent 开工时需要的项目约定和文档入口。
+## 文档导航
 
-武器的当前操作见各插件 README，也可在游戏内从猎人笔记的「武器操作指南」或暂停菜单的「使用说明书」查看。
+- [开发指引](docs/development.md)：本地输入、构建打包、安装与验证范围
+- [武器风格移植流程](docs/weapon-style-porting.md)：从源招式调查到 GU 动作、输入与表现接入的步骤
+- [极之型武器实现与回归](docs/weapon-style-implementation.md)：各武器的派生、槽、狩技、特效与联机实现说明
+- [常见故障与排查](docs/weapon-style-troubleshooting.md)：按模块整理的常见问题、关键入口与排查方法
+- [极之型缺陷跟踪](docs/known-issues.md)：待跟进事项与已修复问题归档
+- [更新日志](CHANGELOG.md) · [仓库开发约定](AGENTS.md)
+
+各武器的操作方式见对应插件 README，也可在游戏内「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」中查看。
