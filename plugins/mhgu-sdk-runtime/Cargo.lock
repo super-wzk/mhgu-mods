@@ -88,6 +88,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af188c6b769c886adf66c9182d3d644e0351c065f5af9824c5ffef58cf763038"
 
 [[package]]
+name = "mhgu-monster-dsl"
+version = "0.1.0"
+dependencies = [
+ "mhgu-sdk",
+]
+
+[[package]]
 name = "mhgu-sdk"
 version = "0.1.0"
 dependencies = [
@@ -100,6 +107,7 @@ name = "mhgu-sdk-runtime"
 version = "0.1.0"
 dependencies = [
  "mhgu-forge",
+ "mhgu-monster-dsl",
  "mhgu-sdk",
  "serde",
  "serde_json",

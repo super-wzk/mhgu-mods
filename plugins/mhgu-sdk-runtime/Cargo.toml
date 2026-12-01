@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 mhgu-sdk = { path = "../../crates/mhgu-sdk" }
+mhgu-monster-dsl = { path = "../../crates/mhgu-monster-dsl" }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 

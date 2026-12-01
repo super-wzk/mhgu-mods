@@ -164,3 +164,11 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 绕开 GU 原生回避动作的持刀回避，可在动作被接受后调用一次 `movement::record_drawn_evade`。它经 `2DF9D0` 登记刃鳞研磨等原生效果。`Step` 按普通回避累计刃鳞并调用跳步的火异常恢复。`LanceHop` 使用 GU 长枪系普通跳步的刃鳞计数类别 3 和火异常恢复类别 1。`Roll` 和 `DemonStep` 只登记各自的回避类别。回避登记和无敌计时可在各自的事件帧独立调用。
 
 `weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
+
+## 怪物行为扩展
+
+[monster](src/monster/mod.rs) 提供宿主机可编译的值类型（`MonsterKind`、`MonsterSelector`、`ActionId`、`TransitionMode`、`ActionDecision`）与纯 Rust 声明式规则引擎 [policy](src/monster/policy.rs)（`BehaviorProfile`、`ActionRule`、`Condition`、`RuleOutcome`、`const` 链式构造器 `ActionRule::replace` / `replace_group` / `block` / `custom`、`validate_rules`、`evaluate_rules`），以及 Switch ARM32 运行时接口：
+
+- [context](src/monster/context.rs)：`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，提供种类、变种、出生标识、区域、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
+- [behavior](src/monster/behavior.rs)：通过 `behavior::when_ready` 在 Forge 初始化阶段向 `BehaviorRegistry` 登记常驻 `BehaviorHooks`（`on_spawn`、`on_think`、`on_action_request`、`on_action_tick`、`on_event`）、声明式 `BehaviorProfile`（不设固定条数上限，按 `trigger.group` 建索引）、编译后的 [BehaviorProgram](src/monster/program.rs)（32 位寄存器字节码 IR 与 Tier 0 VM），或原生 `EMC` 表覆盖 [EmcOverlay](src/monster/emc.rs)（支持在原生 `EMC` 流中嵌入 `0xA8` 自定义谓词块与 `0xA9` 自定义效应指令）。支持通过 `upsert_hooks` / `upsert_profile` / `upsert_program` / `upsert_emc_overlay` / `upsert_predicate` / `upsert_effect` 与 `unregister_*` 在游戏线程热替换或卸载已登记项。第三方扩展模组还可通过 `register_predicate`（`PredicateId`）、`register_effect`（`EffectId`）与 `register_middleware`（`EngineMiddleware`）扩展规则引擎及 `EMC` 字节码；未注册或未匹配时保留 GU 原生行为。
+- 宿主机工具 [mhgu-monster-dsl](../mhgu-monster-dsl/src/lib.rs) 提供块结构 `.mbh` DSL（`mbh 1;`、`remap { on ... => ... }`、`think { state N { ... } }`、`macro M { ... }`、`after ... { ... }`、`if/else`、`choose { ... }`、`goto`、`wait`、`native(...)` 与命名空间/别名扩展）的编译器（含 `compile_emc` 原生 `EMC` 直编）与 IR 反编译器；[mhgu-monster-extract](../../tools/mhgu-monster-extract/src/main.rs) 可在不启动游戏的情况下从 `mhgu/main.elf` 提取 `uEnemy` 虚表覆写槽位并生成通过编译校验的 `main.mbh` 骨架，完整 `rEnemyCmd` opcode 目录见 [EMC Opcode 目录](../../docs/emc-opcode-catalog.md)。

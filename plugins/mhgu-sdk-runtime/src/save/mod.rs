@@ -158,7 +158,7 @@ impl Save {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod fs;
+pub(crate) mod fs;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod native;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

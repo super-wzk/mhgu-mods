@@ -166,3 +166,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 攻击者默认沿用 GU 模板的停顿系数和原生分档。显式时长使用 GU 场景帧。风格可以登记按有效肉质返回停顿请求的回调。运行时从 GU `178030` 或 `1748A8` 取得修正后的肉质，经 `16DB68` 消费本次结果，并由原生 `29CEC4` 倒计时。两种停顿均沿用 GU `29BEF4` 的动作播放处理。[停顿接入](src/weapon/style/attack/stop.rs) · [命中回放](../magnet-spike/tests/verify_battle.py)
 
 扩展武器的原地格挡在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 确认命中并回调一次。GU 继续走已防御分支，后续反击由武器控制器按其动作表派发。[格挡转接](src/weapon/style/guard.rs)
+
+## 怪物行为服务
+
+[怪物模块](src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 服务，并挂接 GU 怪物动作派发入口 `76154`、基础更新入口 `AD59C` 与析构入口 `C9D98`。在未登记任何行为规则、程序、钩子或引擎中间件、或目标怪物不匹配已登记的 `MonsterSelector` 时，所有钩子直接走 GU 原生路径。登记时对 `BehaviorProfile` 按 `trigger.group` 建桶索引、对 `BehaviorProgram` 按 `(TriggerKind, ActionId)` 建索引，并支持 `upsert_*` 热替换重建索引与 `unregister_*` 卸载。对于本机控制的怪物（`locally_owned`），`76154` 入口依次执行 `EngineMiddleware::before_evaluate`、匹配的 `BehaviorProfile` 组索引规则或 `BehaviorProgram`（`ActionRequest` / `AfterAction`，由 Tier 0 VM 执行并附带 [Arm32Emitter](src/monster_jit.rs) 编译候选，支持第三方注册的 `Condition::Custom` 谓词与 `RuleOutcome::Custom` 效应器）、`BehaviorHooks::on_action_request` 及 `EngineMiddleware::after_evaluate`；未注册的自定义谓词或效应器安全回退至原生。`AD59C` 入口按实例追踪首次出生与换区事件，并驱动 `on_think`、按 `EMC` 状态槽（`actor+29437`）匹配 `state N` 的 `Think` 字节码入口与 `on_action_tick`；`82F80` 入口为已登记 `EmcOverlay` 的怪物克隆并覆写 `rEnemyCmd` 表指针（`actor+29428`），并在原生 `EMC` 解释循环中无缝分派 `0xA8`（`PredicateId` 条件块）与 `0xA9`（`EffectId` 效应指令）扩展字节码；`C9D98` 负责清理已销毁实例的跟踪与绑定记录。

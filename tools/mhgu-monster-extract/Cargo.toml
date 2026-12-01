@@ -1,0 +1,11 @@
+[package]
+name = "mhgu-monster-extract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+mhgu-monster-dsl = { path = "../../crates/mhgu-monster-dsl" }
+mhgu-sdk = { path = "../../crates/mhgu-sdk" }
