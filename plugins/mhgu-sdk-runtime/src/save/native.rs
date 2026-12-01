@@ -246,29 +246,74 @@ unsafe fn create_character(manager: u32) -> u32 {
     out
 }
 
-#[forge::hook(offset = 0x3e1308)]
-unsafe fn save_progress(manager: u32) -> u32 {
+unsafe fn track_save(
+    manager: u32,
+    writing: u32,
+    done: u32,
+    fail: u32,
+    started: impl Fn(u32) -> bool,
+    original: impl FnOnce() -> u32,
+) -> u32 {
     let before = unsafe { read::<u32>(manager, 60) };
-    let out = original!(manager);
-    match (before, unsafe { read::<u32>(manager, 60) }) {
-        (18 | 20, 21) => {
-            // Both submissions have a serialized system buffer here. The
-            // ordinary serializer stamps its slot at +7 before launching I/O.
-            let buffer = unsafe { read::<u32>(manager, 40) };
-            let slot = unsafe { read::<u8>(buffer, 7) };
-            if slot < 3 {
-                begin(slot);
-            }
+    let out = original();
+    let after = unsafe { read::<u32>(manager, 60) };
+    if started(before) && after == writing {
+        // Both submissions have a serialized system buffer here. The
+        // ordinary serializer stamps its slot at +7 before launching I/O.
+        let buffer = unsafe { read::<u32>(manager, 40) };
+        let slot = if buffer != 0 {
+            unsafe { read::<u8>(buffer, 7) }
+        } else {
+            255
+        };
+        if slot < 3 {
+            begin(slot);
         }
-        (21, 24) => finish(unsafe { read::<u8>(manager, 112) } != 0),
-        (21, 22) => finish(false),
-        _ => {}
+    } else if before == writing && after == done {
+        finish(unsafe { read::<u8>(manager, 108) != 0 || read::<u8>(manager, 112) != 0 });
+    } else if before == writing && after == fail {
+        finish(false);
     }
     out
+}
+
+#[forge::hook(offset = 0x3e1308)]
+unsafe fn save_progress(manager: u32) -> u32 {
+    unsafe {
+        track_save(
+            manager,
+            21,
+            24,
+            22,
+            |before| matches!(before, 18 | 20),
+            || original!(manager),
+        )
+    }
+}
+
+// Mode 3 (e.g. quest/continue pre-serialized save) runs 18 -> 19 -> 21 -> 24.
+#[forge::hook(offset = 0x3e1be4)]
+unsafe fn save_preserialized(manager: u32) -> u32 {
+    unsafe { track_save(manager, 21, 24, 22, |before| before == 19, || original!(manager)) }
+}
+
+// Mode 8 save runs 34 -> 35 -> 36 -> 37 -> 40.
+#[forge::hook(offset = 0x3e3cc4)]
+unsafe fn save_mode8(manager: u32) -> u32 {
+    unsafe { track_save(manager, 37, 40, 38, |before| before == 36, || original!(manager)) }
+}
+
+// Modes 10/11 save run 59 -> 60 -> 61 -> 62 -> 65.
+#[forge::hook(offset = 0x3e53b8)]
+unsafe fn save_mode11(manager: u32) -> u32 {
+    unsafe { track_save(manager, 62, 65, 63, |before| before == 61, || original!(manager)) }
 }
 
 pub(crate) fn install(base: u32) {
     forge::install_hook!(base, select_character);
     forge::install_hook!(base, create_character);
     forge::install_hook!(base, save_progress);
+    forge::install_hook!(base, save_preserialized);
+    forge::install_hook!(base, save_mode8);
+    forge::install_hook!(base, save_mode11);
 }

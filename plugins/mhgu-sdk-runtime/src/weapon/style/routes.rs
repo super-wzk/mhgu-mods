@@ -110,18 +110,11 @@ pub(super) fn filtered_shared_slot(group: u16, slot: u16) -> bool {
 }
 
 pub(super) fn allows_filtered_shared_action(entry: &Entry, actor: u32, group: u16, slot: u16) -> bool {
-    if !owns_weapon_moves(entry) {
-        return true;
-    }
-    // Expanded weapons run on the neutral Guild Great Sword (0, 0) base, so
-    // only GS's native guard group (32:0..=14) needs filtering here.
-    if entry.kind.is_some() && group != 32 {
-        return true;
-    }
-    group == 32
-        && (entry.kind.is_none()
-            || entry.stance_angle.load(Relaxed) != 0
-            || (matches!(slot, 3..=5 | 8) && super::guard::pending(actor)))
+    !owns_weapon_moves(entry)
+        || (group == 32
+            && (entry.kind.is_none()
+                || entry.stance_angle.load(Relaxed) != 0
+                || (matches!(slot, 3..=5 | 8) && super::guard::pending(actor))))
 }
 
 unsafe fn keeps_native_slot(actor: u32, style: &Style, slot: u16, flags: u16) -> bool {
