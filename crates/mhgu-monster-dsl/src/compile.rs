@@ -315,11 +315,11 @@ fn compile_cond(
                     }
                     FieldId::TargetKind
                 }
-                "combat_mode" => {
+                "move_mode" => {
                     if *op != CmpOp::Eq || !is_u8_float(*value) {
-                        return Err(Error::at(span, "combat_mode only supports == 0..=255"));
+                        return Err(Error::at(span, "move_mode only supports == 0..=255"));
                     }
-                    FieldId::CombatMode
+                    FieldId::MoveMode
                 }
                 "emc_mode" => {
                     if *op != CmpOp::Eq || !is_u8_float(*value) {
@@ -370,7 +370,7 @@ fn compile_cond(
                     | FieldId::SubKind
                     | FieldId::QuestRank
                     | FieldId::TargetKind
-                    | FieldId::CombatMode
+                    | FieldId::MoveMode
                     | FieldId::EmcMode
                     | FieldId::EmcState
                     | FieldId::QuestMap
@@ -390,7 +390,7 @@ fn compile_cond(
                     | FieldId::SubKind
                     | FieldId::QuestRank
                     | FieldId::TargetKind
-                    | FieldId::CombatMode
+                    | FieldId::MoveMode
                     | FieldId::EmcMode
                     | FieldId::EmcState
                     | FieldId::QuestMap,

@@ -359,7 +359,7 @@ fn describe_unmapped_cond(op: u8, header: &[u8], case_args: Option<&[u8]>, negat
         (0x6f, None) => format!("{prefix}mode_check"),
         (0x4b, _) => format!("{prefix}target_check({:02x?})", header),
         (0x0a, Some([val, ..])) => format!("ai_phase == {val}"),
-        (0x0c, Some([val, ..])) => format!("combat_mode == {val}"),
+        (0x0c, Some([val, ..])) => format!("move_mode == {val}"),
         (0x6d, Some([val, ..])) => format!("target_kind == {val}"),
         (0x65, Some([val, ..])) => format!("cond_65 == {val}"),
         (0x57, Some([val, ..])) => format!("cond_57 == {val}"),
@@ -384,12 +384,15 @@ fn describe_unmapped_cond(op: u8, header: &[u8], case_args: Option<&[u8]>, negat
     }
 }
 
-fn format_combat_mode(v: u8) -> String {
+fn format_move_mode(v: u8) -> String {
     match v {
-        0 => "CombatMode::Idle".to_owned(),
-        1 => "CombatMode::Alert".to_owned(),
-        2 => "CombatMode::Search".to_owned(),
-        3 => "CombatMode::Combat".to_owned(),
+        0 => "MoveMode::Ground".to_owned(),
+        1 => "MoveMode::Air".to_owned(),
+        2 => "MoveMode::Float".to_owned(),
+        3 => "MoveMode::Hover".to_owned(),
+        4 => "MoveMode::Submerged".to_owned(),
+        5 => "MoveMode::Wall".to_owned(),
+        6 => "MoveMode::Ceiling".to_owned(),
         _ => v.to_string(),
     }
 }
@@ -429,7 +432,7 @@ fn apply_cond_case(
         (0x77, Some(1)) => next_ctx.state = Some(EmcState::Enraged),
         (0x77, Some(2)) => next_ctx.state = Some(EmcState::Fatigued),
         (0x6f, Some(val)) => next_ctx.extra_conds.push(format!("self.emc_mode == {val}")),
-        (0x0c, Some(val)) => next_ctx.extra_conds.push(format!("self.combat_mode == {}", format_combat_mode(val))),
+        (0x0c, Some(val)) => next_ctx.extra_conds.push(format!("self.move_mode == {}", format_move_mode(val))),
         (0x6d, Some(val)) => next_ctx.extra_conds.push(format!("self.target_kind == {}", format_target_kind(val))),
         (0x29, Some(val)) => next_ctx.extra_conds.push(format!("quest.map == {val}")),
         (0x73, Some(t)) => next_ctx.extra_conds.push(format!("self.target_dy() <= {}", u16::from(t) * 100)),
@@ -484,7 +487,7 @@ fn apply_cond_cases_else(
         }
         0x0c => {
             for v in vals {
-                next_ctx.extra_conds.push(format!("self.combat_mode != {}", format_combat_mode(v)));
+                next_ctx.extra_conds.push(format!("self.move_mode != {}", format_move_mode(v)));
             }
         }
         0x6f => {

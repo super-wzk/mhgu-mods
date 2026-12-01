@@ -200,10 +200,13 @@ impl Parser {
             ("TargetKind", "None") => Some(0.0),
             ("TargetKind", "Player") => Some(1.0),
             ("TargetKind", "Monster") => Some(2.0),
-            ("CombatMode", "Idle") => Some(0.0),
-            ("CombatMode", "Alert") => Some(1.0),
-            ("CombatMode", "Search") => Some(2.0),
-            ("CombatMode", "Combat") => Some(3.0),
+            ("MoveMode", "Ground") => Some(0.0),
+            ("MoveMode", "Air") => Some(1.0),
+            ("MoveMode", "Float") => Some(2.0),
+            ("MoveMode", "Hover") => Some(3.0),
+            ("MoveMode", "Submerged") => Some(4.0),
+            ("MoveMode", "Wall") => Some(5.0),
+            ("MoveMode", "Ceiling") => Some(6.0),
             _ => None,
         }
     }

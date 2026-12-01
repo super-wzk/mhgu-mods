@@ -109,7 +109,7 @@ fn emit_emc_cond_open(
                 out.extend_from_slice(&[0x6F, 0x00, 0x00, 0x6F, 0x01, *value as u8]);
                 closers.push(vec![0x6F, 0xFF]);
             }
-            ("combat_mode", CmpOp::Eq) => {
+            ("move_mode", CmpOp::Eq) => {
                 out.extend_from_slice(&[0x0C, 0x00, 0x0C, 0x01, *value as u8]);
                 closers.push(vec![0x0C, 0xFF]);
             }
@@ -147,7 +147,7 @@ fn emit_emc_cond_open(
                 out.extend_from_slice(&[0x1C, 0x00, 0x1C, 0x02]);
                 closers.push(vec![0x1C, 0xFF]);
             }
-            CondExpr::FieldCmp { field, op: CmpOp::Eq, value } if field == "combat_mode" => {
+            CondExpr::FieldCmp { field, op: CmpOp::Eq, value } if field == "move_mode" => {
                 out.extend_from_slice(&[0x0C, 0x00, 0x0C, 0x01, *value as u8, 0x0C, 0x02]);
                 closers.push(vec![0x0C, 0xFF]);
             }

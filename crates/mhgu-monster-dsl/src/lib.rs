@@ -281,7 +281,7 @@ mod tests {
             think {
                 if self.has_target()
                     && self.target_angle() > 45
-                    && self.combat_mode == 3
+                    && self.move_mode == 3
                     && self.target_kind == 1
                     && self.emc_mode == 1
                     && self.target_dy() <= 200
@@ -298,7 +298,7 @@ mod tests {
             eval: RuleEvalState {
                 target_valid_mask: 0b0000_0001,
                 target_angle: 90.0,
-                combat_mode: 3,
+                move_mode: 3,
                 target_kind: 1,
                 emc_mode: 1,
                 target_dy: 120.0,
@@ -429,8 +429,8 @@ mod tests {
             monster 1;
             think {
                 state[2] => {
-                    match self.combat_mode {
-                        CombatMode::Combat => {
+                    match self.move_mode {
+                        MoveMode::Hover => {
                             if quest.rank >= QuestRank::G && self.target_kind == TargetKind::Player {
                                 choose {
                                     50% => action[2:2]();

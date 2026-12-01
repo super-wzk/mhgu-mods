@@ -39,7 +39,7 @@
 | `0x09` (9) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 23 | 已分析 | Status 字节条件分支（`0x83e48`：`sub==0` 读 `status` 字节偏移经 `sub_8E144(mode=0)` 匹配） |
 | `0x0A` (10) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 157 | 已分析 | AI 阶段/位阶字节判断（`0x8472c`：读 `status+704` (`0x2c0`) 经 `sub_8E144(mode=0)` 匹配） |
 | `0x0B` (11) | BLOCK(`0x81`, start=3B, case=3B, else/end=2B) | 3093 | 已解析 | 目标距离段判断（`sub_8E144(mode=4/21)`，`sub_71164` 距离表；`0..300`/`300..650`/`650..1200`/`>1200`） |
-| `0x0C` (12) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 666 | 已解析 | 战斗/警戒模式判断（`status+442` -> `FieldId::CombatMode` / `self.combat_mode == val`） |
+| `0x0C` (12) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 666 | 已解析 | 移动/空间姿态模式判断（`status+442` -> `FieldId::MoveMode` / `self.move_mode == MoveMode::{Ground,Air,Float,Hover,Submerged,Wall,Ceiling}`） |
 | `0x0D` (13) | FIXED(1B) | 26 | 已分析 | 待机/状态切表命令（`sub_8282C(1)`：清 `actor+5128` bit8，按 `actor+30092`、`status+1436/1444`、`actor+29664==16`、`status+1285==3` 切换 `actor+29436/29432`） |
 | `0x0E` (14) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 23 | 已分析 | 区域记录存在性检查（`sub_86668`：查 `sub_492D0`/`sub_492A8`，非空时进入 `then`） |
 | `0x0F` (15) | FIXED(4B) | 0 | 已分析 | 追踪/接近目标点移动命令（`sub_86728`：写 `status+23755=a2[0]` 与到达半径 `status+566/568=100*a2[1]`，调 `sub_B6200`/`sub_B6A4C`/`sub_C6E14(10)`/`sub_C46C8`） |

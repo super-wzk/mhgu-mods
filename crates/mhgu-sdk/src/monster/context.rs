@@ -26,7 +26,7 @@ const STATUS_POS_Y: Field<f32> = Field::at(68);
 const STATUS_POS_Z: Field<f32> = Field::at(72);
 const STATUS_YAW_U16: Field<u32> = Field::at(84);
 const SET_ID: Field<u16> = Field::at(438);
-const COMBAT_MODE: Field<u8> = Field::at(442);
+const MOVE_MODE: Field<u8> = Field::at(442);
 const TARGET0_X: Field<f32> = Field::at(464);
 const TARGET0_Y: Field<f32> = Field::at(468);
 const TARGET0_Z: Field<f32> = Field::at(472);
@@ -239,7 +239,7 @@ impl<'a> MonsterContext<'a> {
             part_broken_mask,
             target_valid_mask,
             target_kind: self.status.get(TARGET_KIND),
-            combat_mode: self.status.get(COMBAT_MODE),
+            move_mode: self.status.get(MOVE_MODE),
             emc_mode: self.emc_mode(),
             emc_table: self.emc_table(),
             emc_state: self.emc_state(),
