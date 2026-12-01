@@ -1387,9 +1387,10 @@ impl Compiler {
         self.layer(casing, None)?;
         self.route(first);
 
-        // Local equivalents of the type 31 charge and 4004 chambering layers.
+        self.wyvern_charge()?;
+
+        // Local equivalents of the 4004 chambering layers.
         for (mesh, life, size, tint) in [
-            (59, 50, 1.6, [255, 180, 105, 108]), // Wyvern Fire charge
             (66, 12, 1.1, [255, 209, 135, 126]), // one shell inserted
             (74, 19, 0.9, [187, 178, 163, 96]),  // chamber vapour
         ] {
@@ -1459,7 +1460,9 @@ impl Compiler {
         let previous = self.native_delay;
         self.native_delay = true;
         // Vita 81FC250A, type 31/1 variant 3. The three groups reuse the
-        // same source positions at 82C8B2E8 and draw meshes 74, 78 and 94.
+        // same source positions at 82C8B2E8. 8100C160 rotates that offset
+        // by 0x3f0bd989 radians (about 31.3°) before the node 14 transform.
+        let (sin, cos) = f32::from_bits(0x3f0bd989).sin_cos();
         let first = self.count;
         for (mesh, delay, distance, size) in [
             (74, 14, 320., 1.4), (74, 17, 480., 1.6), (74, 20, 640., 1.6),
@@ -1467,25 +1470,8 @@ impl Compiler {
             (94, 6, 320., 1.4), (94, 9, 480., 1.6), (94, 12, 640., 1.6),
             (78, 5, 160., 1.2), (94, 3, 160., 1.2),
         ] {
-            let (life, start, end, color) = match mesh {
-                74 => (30, 10., 12., vec![(0, [192, 96, 0, 0]), (3, [192, 96, 0, 255]),
-                                           (10, [0, 0, 0, 255]), (30, [0; 4])]),
-                78 => (25, 1., 1.5, vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])]),
-                _ => (3, 10., 12., vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])]),
-            };
-            let mut layer = Layer::legacy(mesh, life);
-            layer.delay = delay;
-            layer.facing = Facing::Camera;
-            layer.position = [0., 0., distance];
-            layer.color = color;
-            layer.scale = vec![(0, [start * size, start * size, 1.]),
-                               (u32::from(life), [end * size, end * size, 1.])];
-            if mesh == 74 {
-                layer.blend = Blend::Alpha;
-                layer.spread = [25.; 3];
-                layer.movement.push((30, [0., 48., 0.]));
-            }
-            self.layer(layer, None)?;
+            let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
+            self.wyvern_layer(mesh, delay, [distance * sin, 0., distance * cos], size, spread)?;
         }
         self.route(first);
 
@@ -1502,9 +1488,73 @@ impl Compiler {
         }
         self.route(first);
         // 81E482A0 -> 812025C2 submits 4004:5 at node 14 for chambered fire.
-        let result = self.bank(chamber_bank, 4004, &[5]);
+        // 81E482A0 selects 0–4 from the damaging weapon attribute.
+        self.bank(chamber_bank, 4004, &[5, 0, 1, 2, 3, 4])?;
+        // The impact shell also spawns type 31/1 variant 2 (81FBDFF8).
+        let first = self.count;
+        for (mesh, delays) in [(74, [10, 14, 19]), (78, [4, 8, 13])] {
+            for (delay, size) in delays.into_iter().zip([1., 1.2, 1.5]) {
+                self.wyvern_layer(mesh, delay, [0.; 3], size, [100.; 3])?;
+            }
+        }
+        self.route(first);
         self.native_delay = previous;
-        result
+        Ok(())
+    }
+
+    fn wyvern_layer(
+        &mut self, mesh: u16, delay: u16, position: V3, size: f32, spread: V3,
+    ) -> Result<()> {
+        let (life, start, end, color) = match mesh {
+            74 => (30, 10., 12., vec![(0, [192, 96, 0, 0]), (3, [192, 96, 0, 255]),
+                                       (10, [0, 0, 0, 255]), (30, [0; 4])]),
+            78 => (25, 1., 1.5, vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])]),
+            _ => (3, 10., 12., vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])]),
+        };
+        let mut layer = Layer::legacy(mesh, life);
+        layer.delay = delay;
+        layer.facing = Facing::Camera;
+        layer.position = position;
+        layer.spread = spread;
+        layer.color = color;
+        layer.scale = vec![(0, [start * size, start * size, 1.]),
+                           (u32::from(life), [end * size, end * size, 1.])];
+        if mesh == 74 {
+            layer.blend = Blend::Alpha;
+            layer.movement.push((30, [0., 48., 0.]));
+        }
+        self.layer(layer, None)
+    }
+
+    fn wyvern_charge(&mut self) -> Result<()> {
+        // Type 31/4 variant 0 (827BF144): the main flame and its halo
+        // use the warm 827BEF18 ramp and the 827BF3C8 / 827BF3FC scales.
+        let first = self.count;
+        let mut flame = Layer::legacy(17, 50);
+        flame.facing = Facing::CameraAlongZ;
+        flame.inherit_joint_rotation = true;
+        flame.scale = vec![(0, [0.4, 1., 0.5]), (45, [0.5, 1., 2.]), (50, [0.8, 1., 2.])];
+        let mut halo = Layer::legacy(81, 50);
+        halo.facing = Facing::Camera;
+        halo.scale = vec![(0, [0.3, 0.3, 1.]), (50, [0.6, 0.6, 1.])];
+        for mut layer in [flame, halo] {
+            let sizes = layer.scale;
+            layer.scale = (0..=50)
+                .map(|age| {
+                    let pulse = if age % 2 == 0 { 1. } else { 1.2 };
+                    (age, sample(&sizes, age).map(|size| size * pulse))
+                })
+                .collect();
+            layer.color = [0x00c08040, 0xffc08040, 0x802020a0]
+                .into_iter()
+                .zip([0, 35, 50])
+                .map(|(color, age)| (age, argb_as_rgba(color)))
+                .collect();
+            layer.soft_particle = 0.01;
+            self.layer(layer, None)?;
+        }
+        self.route(first);
+        Ok(())
     }
 
     pub fn gunlance_blade(&mut self) -> Result<()> {

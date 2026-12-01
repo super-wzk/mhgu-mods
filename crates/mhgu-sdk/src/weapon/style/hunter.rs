@@ -162,6 +162,14 @@ pub unsafe fn has_skill(actor: u32, skill: u32) -> bool {
     unsafe { has(actor, skill) != 0 }
 }
 
+/// # Safety
+/// The actor must be a live, equipped GU hunter on the game thread.
+pub unsafe fn has_food_skill(actor: u32, skill: u32) -> bool {
+    let has: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0x2864d4)) };
+    unsafe { has(actor, skill) == 1 }
+}
+
 /// Resolve the effective Evasion level, including GU's conditional bonuses.
 ///
 /// # Safety

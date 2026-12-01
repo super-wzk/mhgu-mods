@@ -791,8 +791,9 @@ fn maybe_load_or_reload_enemy(
     }
     state.resource_slots[slot_idx].last_check_frame = state.frame_counter;
 
-    let mbh_path = format!("romfs:/nativeNX/enemy/{stem}/main.mbh");
-    let mbhb_path = format!("romfs:/nativeNX/enemy/{stem}/main.mbhb");
+    let mount = forge::fs::romfs::mount_point();
+    let mbh_path = format!("{mount}:/nativeNX/enemy/{stem}/main.mbh");
+    let mbhb_path = format!("{mount}:/nativeNX/enemy/{stem}/main.mbhb");
     let mbh_cstr = CString::new(mbh_path).ok();
     let mbhb_cstr = CString::new(mbhb_path).ok();
 

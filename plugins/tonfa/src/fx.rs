@@ -424,3 +424,15 @@ impl Drop for Charge {
         self.clear();
     }
 }
+
+#[forge::hook(offset = 0x282624)]
+unsafe fn whetstone_flash(actor: u32, effect: u32, emitter: u32, count: u32) -> u32 {
+    if unsafe { crate::motion::current_clip(actor) } == Some(1210) {
+        return 0;
+    }
+    original!(actor, effect, emitter, count)
+}
+
+pub fn install() {
+    forge::install_hook!(forge::mem::text_addr(), whetstone_flash);
+}

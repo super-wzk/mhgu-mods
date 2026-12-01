@@ -161,7 +161,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `Monster::hurt_part_joints` 遍历当前有效碰撞行的硬直部位与关节。`drop_material` 在指定世界坐标请求这只怪物的原版掉落物，由 GU 的 rHagi 表、剩余掉落次数和地面检测决定结果。
 
-绕开 GU 原生回避动作的持刀回避，可在动作被接受后调用一次 `movement::record_drawn_evade`。它经 `2DF9D0` 登记刃鳞研磨等原生效果。`Step` 按普通回避累计刃鳞并调用跳步的火异常恢复。`LanceHop` 使用 GU 长枪系普通跳步的刃鳞计数类别 3 和火异常恢复类别 1。`Roll` 和 `DemonStep` 只登记各自的回避类别。回避登记和无敌计时可在各自的事件帧独立调用。
+绕开 GU 原生回避动作的持刀回避，可在动作被接受后调用一次 `movement::record_drawn_evade`（空中回避不改写地面地形标志时调用 `movement::record_airborne_evade`）。它经 `2DF9D0` 登记刃鳞研磨等原生效果。`Step` 按普通回避累计刃鳞并调用跳步的火异常恢复。`LanceHop` 使用 GU 长枪系普通跳步的刃鳞计数类别 3 和火异常恢复类别 1。`Roll` 和 `DemonStep` 只登记各自的回避类别。回避登记和无敌计时可在各自的事件帧独立调用。
 
 `weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 

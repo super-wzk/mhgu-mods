@@ -333,6 +333,7 @@ pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
 #[repr(C)]
 pub struct PartContact {
     pub monster: MonsterSpawn,
+    /// Native BDD hitzone index. GU uses a default hitzone at indices outside `zones`.
     pub zone: u8,
     pub part: u8,
     /// Content-defined identifier captured when the strike was submitted.

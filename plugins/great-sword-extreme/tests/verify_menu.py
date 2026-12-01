@@ -627,11 +627,9 @@ def verify_set_styles(g):
     save_character(g)
     select_character(g, 0)
     assert g.run(selected, 0) == 0 and set(g.files) == {SAVE}
-    g.stub(g.originals[0x3DFAFC], lambda mgr, *rest: (
-        g.put(mgr + 60, 9), g.cpu.mem_write(mgr + 108, b"\x01")
-    ) and 1)
+    g.put(MANAGER + 56, 0)
     g.put(MANAGER + 60, 6)
-    g.run(g.hooks[0x3DFAFC], MANAGER)
+    g.run(g.hooks[0x3E6434], MANAGER)
     select_character(g, 0)
     assert g.run(selected, 0) == 0
     assert all(json.loads(data)["data"]["equipment_sets"] == {} for data in g.files.values())
@@ -641,8 +639,9 @@ def verify_set_styles(g):
     g.files[SAVE] = character_save({0: 10})
     select_character(g, 0)
     g.fs_failures["create"] = 0xE02
+    g.put(MANAGER + 56, 0)
     g.put(MANAGER + 60, 6)
-    g.run(g.hooks[0x3DFAFC], MANAGER)
+    g.run(g.hooks[0x3E6434], MANAGER)
     assert g.run(selected, 0) == 0 and g.files[SAVE] == character_save({0: 10})
     save_character(g)
     select_character(g, 0)
@@ -842,12 +841,14 @@ def verify():
     open_box()
     press(0x10)  # up from Guild wraps to the custom row
     assert row() == 6 and press(0x2000) == 2 and press(0x2000) == 5
-    save_character(g)
+    g.defer_creates = True
+    save_character(g, mode=3)
     saved = json.loads(g.files[SAVE])
     assert saved["data"]["weapons"][0] == 10
     last_saved = g.files[SAVE]
+    reopened = boot(elf, last_saved)
+    assert reopened.run(service(reopened)[1], 0) == 10
     restarted = boot(elf, character_save({0: 10, 11: 11}))
-    assert restarted.run(service(restarted)[1], 0) == 10
     verify_status(restarted)
     verify_guild(boot(elf, character_save({0: 10})))
     verify_expansion_controls(boot(elf, character_save({}), ("registry",)))

@@ -346,6 +346,14 @@ pub unsafe fn ground_evade_terrain(actor: u32) {
 /// Call once per accepted local ground evade that bypasses GU's evade action.
 pub unsafe fn record_drawn_evade(actor: u32, evade: DrawnEvade) {
     unsafe { ground_evade_terrain(actor) };
+    unsafe { record_airborne_evade(actor, evade) };
+}
+
+/// Apply GU's drawn evade entry effects (fireblight recovery and Bladescale Hone)
+/// without modifying ground terrain flags.
+/// # Safety
+/// Call once per accepted local airborne evade for the live quest hunter.
+pub unsafe fn record_airborne_evade(actor: u32, evade: DrawnEvade) {
     let kind = match evade {
         DrawnEvade::Roll => 0,
         DrawnEvade::Step => {
@@ -557,8 +565,15 @@ pub const CLIMBS: &[u16] = &[137, 138, 139];
 /// # Safety
 /// Call on the local quest hunter after starting the weapon state.
 pub unsafe fn bind_drawn_ground(actor: u32) {
+    let terrain: unsafe extern "C" fn(u32, u32, u32, u32) =
+        unsafe { core::mem::transmute(entry(0x283238)) };
     let bind: unsafe extern "C" fn(u32, u32, u32) = unsafe { core::mem::transmute(entry(0x2e9b7c)) };
-    unsafe { bind(actor, 2000, 0) };
+    let running: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0x2a25a8)) };
+    unsafe {
+        terrain(actor, 0, 0x1180, 0);
+        bind(actor, 2000, 0);
+        running(actor, 1);
+    }
 }
 
 /// Table selection for a controller-owned run that uses GU's climb actions.

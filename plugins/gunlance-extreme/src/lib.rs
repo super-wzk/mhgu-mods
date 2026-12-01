@@ -74,13 +74,14 @@ mod entry {
         controller: Some(battle::dispatch),
         request: Some(battle::request),
         actions: program::ACTIONS,
-        guard: None,
+        guard: Some(battle::guard_policy),
         commands: Some(battle::commands),
     };
 
     static RULES: rules::Rules = rules::Rules {
         deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(motion::finish_ground),
+        guard_half_angle: 0x4000,
         ..rules::Rules::EMPTY
     };
 

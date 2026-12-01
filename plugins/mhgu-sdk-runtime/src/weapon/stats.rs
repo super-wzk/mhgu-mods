@@ -122,13 +122,22 @@ unsafe fn base_stats(stats: u32) -> u32 {
 // bitset. GU 4D0788 indexes the table by the physical equipment category.
 #[forge::hook(offset = 0x4d0788)]
 unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32) -> u32 {
-    if equipment != 0 && unsafe { extended_melee(equipment) }
-        && ranged_kind(unsafe { profile::equipment_weapon(equipment) })
+    if equipment != 0
+        && let Some(weapon) = unsafe { records::display(equipment) }
     {
-        let mut view = unsafe { (equipment as *const [u32; 344]).read_unaligned() };
-        let copy = view.as_mut_ptr() as u32;
-        unsafe { ((copy + 1236) as *mut u8).write(0) };
-        return original!(manager, member, copy, skill);
+        if let Some(applicable) =
+            crate::weapon::style::skill_applicable_override(weapon.definition.kind.id, skill)
+        {
+            return u32::from(applicable);
+        }
+        if !weapon.definition.kind.ranged
+            && ranged_kind(unsafe { profile::equipment_weapon(equipment) })
+        {
+            let mut view = unsafe { (equipment as *const [u32; 344]).read_unaligned() };
+            let copy = view.as_mut_ptr() as u32;
+            unsafe { ((copy + 1236) as *mut u8).write(0) };
+            return original!(manager, member, copy, skill);
+        }
     }
     original!(manager, member, equipment, skill)
 }

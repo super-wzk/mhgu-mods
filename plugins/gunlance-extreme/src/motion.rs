@@ -19,6 +19,7 @@ static BANKS: MotionBanks = MotionBanks::new([
 ]);
 
 const GROUND: &[(u32, u16)] = &[(5001, 1001), (5002, 1002), (5003, 1003), (5004, 1004)];
+const THRUST_GUARD_POSE: u16 = 1006;
 
 pub unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
@@ -55,6 +56,9 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
     };
     if clip == SPRINT_SHEATHE {
         return 5003;
+    }
+    if clip == THRUST_GUARD_POSE {
+        return 5006;
     }
     GROUND
         .iter()
@@ -93,6 +97,26 @@ unsafe fn sprint_reload_open(actor: u32) -> bool {
                 frame > 38. && frame < 88.
             }
     }
+}
+
+#[forge::hook(offset = 0x2c62b4)]
+unsafe fn guard_entry(actor: u32, variant: u32) -> u32 {
+    unsafe {
+        let (group, slot) = action::previous(actor);
+        if variant == 0
+            && action::current(actor) == (32, 0)
+            && matches!(action::custom_id(group, slot), Some(2 | 15 | 16 | 21 | 22))
+            && crate::active(actor)
+            // Vita 81206A08 returns to 2:12 even after R is released.
+            // 81808C2A blends straight into the guard pose from 1416.
+            && play(actor, THRUST_GUARD_POSE, 0, 2).is_some()
+        {
+            let vtable = crate::read(actor, 0);
+            let set_guard: unsafe extern "C" fn(u32, u32) -> u32 = crate::read(vtable, 1592);
+            return set_guard(actor, variant);
+        }
+    }
+    original!(actor, variant)
 }
 
 #[forge::hook(offset = 0x312ab4)]
@@ -145,6 +169,7 @@ unsafe fn draw_route(actor: u32, kind: u32) -> u32 {
 
 pub(super) fn install() {
     forge::install_hook!(forge::mem::text_addr(), draw_route);
+    forge::install_hook!(forge::mem::text_addr(), guard_entry);
     forge::install_hook!(forge::mem::text_addr(), weapon_parts);
     forge::install_hook!(forge::mem::text_addr(), clear_part_layer);
 }

@@ -119,6 +119,14 @@ unsafe extern "C" fn run_commands(actor: u32, table: u32) -> *const mhgu_sdk::we
     }
 }
 
+extern "C" fn skill_applicable(skill: u32) -> i8 {
+    if matches!(skill, 172 | 173 | 265 | 302 | 306) {
+        1
+    } else {
+        -1
+    }
+}
+
 static RULES: rules::Rules = rules::Rules {
     // FZ 81813350 reads w13's 90-degree half-angle at mhfdat[0x65c].
     ground_motion: Some(motion::finish_ground_motion),
@@ -126,6 +134,7 @@ static RULES: rules::Rules = rules::Rules {
     deflection: Some(mhfz_sdk::combat::deflection),
     camera_yaw: Some(bind::camera_yaw),
     camera_lens: Some(bind::camera_lens),
+    skill_applicable: Some(skill_applicable),
     ..rules::Rules::EMPTY
 };
 

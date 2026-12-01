@@ -454,9 +454,9 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
         assert not g.fs_failures and f"slot=0: {label}" in g.logs[-1][1]
         assert "rc=0x00000e02" in g.logs[-1][1]
 
-    # A commit error must keep the session dirty even after files were renamed.
-    for _ in range(2):
-        g.fs_failures["commit"] = 0xE02
+    # Both commit phases must keep the previous sidecar and leave the session dirty on failure.
+    for phase in (1, 2):
+        g.fs_failures["commit", phase] = 0xE02
         save_character(g)
         assert not g.fs_failures and "slot=0: commit" in g.logs[-1][1]
         assert g.files[SAVE] == prior and backup not in g.files
@@ -477,7 +477,7 @@ def verify_save_and_quit():
 
     # Run GU's real save state machine with a prepared system buffer. The
     # asynchronous storage service and save dialog are supplied by the replay.
-    g.cpu.hook_del(g.traps.pop(0x3E1308))
+    g.cpu.hook_del(g.traps.pop(0x3E6434))
     g.put(0x188C670, g.alloc(27704))
     storage, buffer = g.alloc(3272), g.alloc(28)
     g.put(0x2120320, storage)
@@ -497,7 +497,7 @@ def verify_save_and_quit():
         return 0
 
     g.stub(0x8775F4, launch_write)
-    progress = g.hooks[0x3E1308]
+    progress = g.hooks[0x3E6434]
     def prepare_write():
         g.put(MANAGER + 40, buffer)
         g.put(MANAGER + 60, 18)
@@ -541,7 +541,6 @@ def verify_save_and_quit():
         g.put(manager + 124, 0)
         g.put(storage + 32, 1)
         return 1
-    g.cpu.hook_del(g.traps.pop(0x3E0980))
     g.stub(0x3E0980, serialize)
     g.put(MANAGER + 56, 6)
     g.put(MANAGER + 64, 2)
@@ -549,16 +548,19 @@ def verify_save_and_quit():
     g.cpu.mem_write(MANAGER + 108, bytes(5))
     g.run(progress, MANAGER)
     complete_write()
+    g.stub(0x3E6434, g.save_update)
     result = g.alloc(8)
     select_character(g, 0)
     assert not g.run(instance, 1, result)
     select_character(g, 2)
     assert g.run(instance, 1, result) and g.half(result + 6) == 1
     assert g.run(upgrade, 1)
+    g.cpu.hook_del(g.traps.pop(0x3E6434))
     g.put(MANAGER + 56, 2)
     g.put(MANAGER + 64, 0)
     prepare_write()
     complete_write()
+    g.stub(0x3E6434, g.save_update)
     select_character(g, 0)
     assert not g.run(instance, 1, result)
     select_character(g, 2)

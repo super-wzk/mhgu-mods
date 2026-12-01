@@ -1,8 +1,8 @@
 //! Optional behavior supplied by a registered style.
 use crate::service;
 
-const NAME: &core::ffi::CStr = c"mhgu::StyleRulesV2";
-const MAGIC: u32 = u32::from_le_bytes(*b"SRL2");
+const NAME: &core::ffi::CStr = c"mhgu::StyleRulesV3";
+const MAGIC: u32 = u32::from_le_bytes(*b"SRL3");
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub struct CameraLens {
 }
 /// Adjust the current orbit geometry and lens once per camera update.
 pub type CameraLensUpdate = unsafe extern "C" fn(actor: u32, elapsed: f32, lens: &mut CameraLens);
+/// Override status-screen skill applicability (`4D0788`): `> 0` applicable, `0` inapplicable, `< 0` defer to GU.
+pub type SkillApplicable = extern "C" fn(skill: u32) -> i8;
 
 #[repr(C)]
 pub struct Rules {
@@ -47,6 +49,7 @@ pub struct Rules {
     pub camera_offset: Option<CameraOffset>,
     pub camera_yaw: Option<CameraYaw>,
     pub camera_lens: Option<CameraLensUpdate>,
+    pub skill_applicable: Option<SkillApplicable>,
 }
 
 impl Rules {
@@ -57,6 +60,7 @@ impl Rules {
         camera_offset: None,
         camera_yaw: None,
         camera_lens: None,
+        skill_applicable: None,
     };
 }
 

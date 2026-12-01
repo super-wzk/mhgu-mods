@@ -67,9 +67,7 @@ class Game:
             0x1C95A4,
         ]:
             self.stub(addr, lambda *_: 0)
-        self.stub(0x3E21B8, lambda mgr, *_: self.put(mgr + 60, 17))
-        self.stub(0x3E0980, lambda *_: 1)
-        self.stub(0x3E1308, self.save_progress)
+        self.stub(0x3E6434, self.save_update)
         self.mount_string = self.alloc(16)
         c.mem_write(self.mount_string, b"savedata\0")
         self.install_file_service()
@@ -157,16 +155,33 @@ class Game:
         assert end == until, hex(end)
         return c.reg_read(REGS[0])
 
-    def save_progress(self, mgr, *_):
-        if self.get(mgr + 60) == 20:
-            self.put(mgr + 60, 21)
+    def save_update(self, mgr, *_):
+        mode, state = self.get(mgr + 56), self.get(mgr + 60)
+        if mode == 0:
+            assert state == 6
+            self.put(mgr + 60, 9)
+            self.cpu.mem_write(mgr + 108, b"\x01")
             return
-        self.put(mgr + 60, 24 if self.write_success else 22)
+        if mode in (1, 4, 5):
+            assert state == 14
+            self.put(mgr + 60, 17)
+            return
+        submit, writing, done, failed = {
+            2: (20, 21, 24, 22), 3: (19, 21, 24, 22), 6: (20, 21, 24, 22),
+            8: (36, 37, 40, 38), 10: (61, 62, 65, 63), 11: (61, 62, 65, 63),
+        }[mode]
+        if state == submit:
+            self.put(mgr + 60, writing)
+            return
+        assert state == writing
+        self.put(mgr + 60, done if self.write_success else failed)
         self.cpu.mem_write(mgr + 112, bytes([self.write_success]))
 
     def install_file_service(self):
         # GU 1.4 nn::fs ARM32 imports. Files have a fixed extent in write-only mode.
         self.fs_failures = {}
+        self.defer_creates = False
+        self.pending_creates = set()
 
         def bind(offset, operation, fn):
             def call(*args):
@@ -180,6 +195,8 @@ class Game:
             if path in self.files:
                 return 0x402
             self.files[path] = bytes(size)
+            if self.defer_creates:
+                self.pending_creates.add(path)
             return 0
 
         def open_file(out, path, mode, _):
@@ -220,11 +237,14 @@ class Game:
             self.opened.pop(handle)
 
         def delete(path, *_):
-            return 0 if self.files.pop(self.string(path), None) is not None else 0x202
+            path = self.string(path)
+            self.pending_creates.discard(path)
+            return 0 if self.files.pop(path, None) is not None else 0x202
 
         def rename(src, dest, *_):
             src, dest = self.string(src), self.string(dest)
-            if src not in self.files:
+            # Recomp opens pending files by their guest names, but renames the host path.
+            if src not in self.files or src in self.pending_creates:
                 return 0x202
             if dest in self.files:
                 return 0x402
@@ -236,6 +256,10 @@ class Game:
 
         def commit(mount, *_):
             assert self.string(mount) == "savedata" and not self.opened
+            self.commit_attempt += 1
+            if failure := self.fs_failures.pop(("commit", self.commit_attempt), None):
+                return failure
+            self.pending_creates.clear()
             return 0
 
         bind(0x13F04A8, "create", create)
@@ -253,10 +277,14 @@ class Game:
         if not self.mount_available:
             return 0
         self.io_mount = True
+        self.commit_attempt = 0
         return 1
 
     def unmount(self, *_):
         assert self.io_mount and not self.opened
+        for path in self.pending_creates:
+            self.files.pop(path)
+        self.pending_creates.clear()
         self.io_mount = False
 
     def load(self, path, base, host=None):

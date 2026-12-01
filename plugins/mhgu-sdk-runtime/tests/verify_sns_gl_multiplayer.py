@@ -339,6 +339,25 @@ def gunlance():
         clear()
     half(g, equipment + 800 + 2 * 27, 0)
 
+    # Charged shots share the explosion contact, then use either the native
+    # impact/KO field or the weapon's damaging element (including channel two).
+    for element, expected in ((0, (14, 0, 0, 3)), (2, (1, 60, 0x20, 0))):
+        half(g, equipment + 800 + 2 * 17, 6)  # Ailment is not a damaging element.
+        half(g, equipment + 800 + 2 * 18, element)
+        half(g, equipment + 800 + 2 * 3, 20)
+        send(peer, 33, 1)
+        replay_frame(g, peer, 68)
+        second, explosion = contacts()
+        assert damage(explosion) == (21, 0)
+        assert (*damage(second), g.get(second + 72), g.cpu.mem_read(second + 86, 1)[0]) == expected
+        assert not g.cpu.mem_read(second + 89, 1)[0]
+        g.put(second + 44, 0)
+        assert settle(g, target, second, 1) >= expected[0]
+        assert settle(g, target, explosion, 1) == 21
+        clear()
+    half(g, equipment + 800 + 2 * 17, 0)
+    half(g, equipment + 800 + 2 * 18, 0)
+
     send(peer, 66, 1)
     replay_frame(g, peer, 7)
     assert not contacts()
@@ -404,6 +423,9 @@ def gunlance():
     clear()
 
     send(peer, 48, 0, chambers=2)
+    replay_frame(g, peer, 1)
+    assert not contacts()
+    replay_frame(g, peer, 2)
     short, = contacts()
     assert damage(short) == (190, 40), damage(short)
     assert shape(short) == (2, 150, 0, 0, 0, 0, 0, 750)

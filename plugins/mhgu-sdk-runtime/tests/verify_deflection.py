@@ -825,6 +825,23 @@ def cancel_windows(g, actor, begin, tick, pad, enter, skills):
     assert pad(38, common=polish) == 20
     assert pad(40, common=evade) == 83
 
+    # The same forward slide can be the first or second in an Extreme chain.
+    # Both FZ rows accept command 13 in [6, 48) and execute it in [28, 48).
+    for count in (1, 2):
+        for frame in (6, 47, 48):
+            enter(84)
+            slide = 83 + count
+            if count == 2:
+                assert pad(28, stick=100, common=evade) == slide
+            if frame == 6:
+                assert pad(frame, common=polish) == slide
+                assert pad(27) == slide
+                assert pad(28) == 57
+            elif frame == 47:
+                assert pad(frame, common=polish) == 57
+            else:
+                assert pad(frame, common=polish, ended=True) != 57
+
     enter(67)
     assert pad(10) == 67
     assert pad(22) == 67  # 1440 -> 1448, starting at 12.

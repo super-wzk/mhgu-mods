@@ -316,35 +316,34 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
             return;
         }
         let zone = unsafe { read::<u8>(part, 6) };
-        if zone < 8 {
-            // BAB60: pointers into the live 10-byte zone rows (BAB88/BABB8).
-            let status = unsafe { read::<u32>(target, 5160) };
-            let zones = core::array::from_fn(|i| {
-                let row = unsafe { read::<u32>(status, 1048 + 4 * i as u32) };
-                if row == 0 {
-                    [0; 3]
-                } else {
-                    unsafe { read::<[u8; 3]>(row, 0) }
-                }
-            });
-            let notify: melee::PartImpact = unsafe { core::mem::transmute(part_impact) };
-            notify(
-                actor,
-                &melee::PartContact {
-                    monster,
-                    zone,
-                    local,
-                    owned,
-                    position: unsafe { read(hit, 32) },
-                    joint: unsafe { read(part, 0) },
-                    part: unsafe { read(part, 8) },
-                    tag,
-                    zones,
-                    power,
-                    affinity: unsafe { affinity.read() },
-                },
-            );
-        }
+        // BAB60 accepts out-of-table zones through the monster's default
+        // hitzone virtual. The BDD stagger part is still valid on those hits.
+        let status = unsafe { read::<u32>(target, 5160) };
+        let zones = core::array::from_fn(|i| {
+            let row = unsafe { read::<u32>(status, 1048 + 4 * i as u32) };
+            if row == 0 {
+                [0; 3]
+            } else {
+                unsafe { read::<[u8; 3]>(row, 0) }
+            }
+        });
+        let notify: melee::PartImpact = unsafe { core::mem::transmute(part_impact) };
+        notify(
+            actor,
+            &melee::PartContact {
+                monster,
+                zone,
+                local,
+                owned,
+                position: unsafe { read(hit, 32) },
+                joint: unsafe { read(part, 0) },
+                part: unsafe { read(part, 8) },
+                tag,
+                zones,
+                power,
+                affinity: unsafe { affinity.read() },
+            },
+        );
     }
     if !callback.is_null() {
         let spawn = unsafe { MonsterSpawn::from_damage_target(actor, target) };

@@ -174,6 +174,16 @@ pub(super) fn registered_entry(id: u32) -> Option<&'static Entry> {
     registered_entries().find(|entry| entry.style.id == id)
 }
 
+pub(in crate::weapon) fn skill_applicable_override(
+    weapon: mhgu_sdk::weapon::WeaponId,
+    skill: u32,
+) -> Option<bool> {
+    let entry = registered_entries().find(|entry| entry.kind.is_some_and(|kind| kind.id == weapon))?;
+    let check = entry.rules()?.skill_applicable?;
+    let decision = check(skill);
+    (decision >= 0).then_some(decision > 0)
+}
+
 struct Subscription {
     entry: &'static Entry,
     next: AtomicPtr<Subscription>,

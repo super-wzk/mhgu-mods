@@ -28,6 +28,8 @@ const UPWARD_SHELL: usize = STEAM + 1;
 const WYVERN_BLAST: usize = UPWARD_SHELL + 3;
 const WYVERN_SMOKE: usize = WYVERN_BLAST + 1;
 const CHAMBER_BLAST: usize = WYVERN_SMOKE + 1;
+const ELEMENT_SHELL: usize = CHAMBER_BLAST + 1;
+const IMPACT_BURST: usize = ELEMENT_SHELL + 5;
 const CORE_LAYERS: usize = 2;
 const FLAME_LAYERS: usize = CORE_LAYERS + 7;
 const BARREL_ATTACHMENTS: u32 = 0x188ff10;
@@ -82,7 +84,13 @@ impl Muzzle {
     pub unsafe fn update(&mut self, actor: u32) {
         if let Some(owner) = self.owner
             && self.pending != 0
-            && let Some(anchor) = unsafe { muzzle(actor) }
+            && let Some(anchor) = unsafe {
+                if self.route == WINDUP {
+                    Barrel::equipped(actor).map(|barrel| barrel.frontier_anchor(FZ_BLADE))
+                } else {
+                    muzzle(actor)
+                }
+            }
         {
             self.pending = unsafe {
                 MUZZLES.emit_layers(
@@ -158,6 +166,34 @@ impl Flash {
 }
 
 pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
+    unsafe { emit_muzzle(actor, UPWARD_SHELL + flash as usize) };
+}
+
+pub unsafe fn shell_flash(actor: u32, charged: bool, large: bool) {
+    let element = if charged {
+        unsafe { crate::ballistics::weapon_element(actor).0.id() }
+    } else {
+        0
+    };
+    if element != 0 {
+        let selector = [0, 1, 2, 4, 3][usize::from(element - 1)];
+        unsafe { emit_muzzle(actor, ELEMENT_SHELL + selector) };
+    } else {
+        unsafe { muzzle_flash(actor, Flash::shell(charged || large)) };
+        if charged {
+            unsafe {
+                let pose = shell_pose(actor);
+                let anchor = Anchor::RotatedWorld(
+                    particle::transform_offset(&pose, [105., 15., 167.]),
+                    world_pose_angles(&pose),
+                );
+                BANK.emit(IMPACT_BURST, anchor);
+            }
+        }
+    }
+}
+
+unsafe fn emit_muzzle(actor: u32, route: usize) {
     unsafe {
         let anchor = muzzle(actor).unwrap_or_else(|| {
             let pose = shell_pose(actor);
@@ -166,7 +202,7 @@ pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
                 world_pose_angles(&pose),
             )
         });
-        BANK.emit(UPWARD_SHELL + flash as usize, anchor);
+        BANK.emit(route, anchor);
     }
 }
 
@@ -175,14 +211,33 @@ pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
         let pose = shell_pose(actor);
         let angles = world_pose_angles(&pose);
         if chambered {
-            BANK.emit(CHAMBER_BLAST, Anchor::RotatedWorld(particle::transform_offset(&pose, [0.; 3]), angles));
+            let local = crate::ballistics::chamber_effect();
+            let world = core::array::from_fn(|i| {
+                let row = i % 4;
+                let col = i / 4 * 4;
+                pose[row] * local[col]
+                    + pose[4 + row] * local[col + 1]
+                    + pose[8 + row] * local[col + 2]
+                    + pose[12 + row] * local[col + 3]
+            });
+            BANK.emit(
+                CHAMBER_BLAST,
+                Anchor::RotatedWorld([world[12], world[13], world[14]], world_pose_angles(&world)),
+            );
         } else {
-            muzzle_flash(actor, Flash::Wyvern);
-            BANK.emit(WYVERN_BLAST, Anchor::RotatedWorld(particle::transform_offset(&pose, [105., 15., 167.]), angles));
+            // FZ 81FC1280 and 81FC250A use the same node 14 origin for
+            // the first flash and explosion train. Fit that point to the
+            // equipped GU gun before taking the world snapshot.
+            let point = Barrel::equipped(actor)
+                .and_then(|barrel| barrel.frontier_world(actor, FZ_ACCESSORY))
+                .unwrap_or_else(|| particle::transform_offset(&pose, [105., 15., 167.]));
+            let origin = Anchor::RotatedWorld(point, angles);
+            BANK.emit(UPWARD_SHELL + Flash::Wyvern as usize, origin);
+            BANK.emit(WYVERN_BLAST, origin);
         }
-        let anchor = muzzle(actor).unwrap_or_else(|| Anchor::RotatedWorld(
-            particle::transform_offset(&pose, [110., 16., 170.]), angles,
-        ));
+        let anchor = muzzle(actor).unwrap_or_else(|| {
+            Anchor::RotatedWorld(particle::transform_offset(&pose, [110., 16., 170.]), angles)
+        });
         BANK.emit(WYVERN_SMOKE, anchor);
     }
 }
@@ -244,12 +299,30 @@ impl Barrel {
     }
 
     fn anchor(&self, point: [f32; 3]) -> Anchor {
-        let position = core::array::from_fn(|axis| (point[axis] - self.min[axis]) / self.span);
+        let offset = self.bind_offset(point);
         Anchor::JointPose {
             parent: self.parent,
             joint: self.joint,
-            offset: Some(particle::transform_offset(&self.bind, position)),
+            offset: Some(offset),
         }
+    }
+
+    fn bind_offset(&self, point: [f32; 3]) -> [f32; 3] {
+        let position = core::array::from_fn(|axis| (point[axis] - self.min[axis]) / self.span);
+        particle::transform_offset(&self.bind, position)
+    }
+
+    fn frontier_point(&self, point: [f32; 3]) -> [f32; 3] {
+        point.map(|v| v * (self.tip / FZ_BLADE[2]))
+    }
+
+    fn frontier_anchor(&self, point: [f32; 3]) -> Anchor {
+        self.anchor(self.frontier_point(point))
+    }
+
+    unsafe fn frontier_world(&self, actor: u32, point: [f32; 3]) -> Option<[f32; 3]> {
+        let pose = unsafe { particle::weapon_joint_pose(actor, self.joint as u8) }?;
+        Some(particle::transform_offset(&pose, self.bind_offset(self.frontier_point(point))))
     }
 
     unsafe fn equipped(actor: u32) -> Option<Self> {
@@ -315,10 +388,9 @@ unsafe fn blade_anchors(actor: u32, fire: bool) -> Option<[Anchor; 3]> {
         // 827BF144 uses separate main and halo offsets for non-fire elements.
         // Map the source forward reference to the GU model's tip.
         let [main, halo] = if fire { [1., 1.] } else { [0.86, 0.98] };
-        let factor = barrel.tip / FZ_BLADE[2];
         Some(
             [(FZ_BLADE, main), (FZ_BLADE, halo), (FZ_ACCESSORY, 1.)]
-                .map(|(point, ratio)| barrel.anchor(point.map(|v| v * ratio * factor))),
+                .map(|(point, ratio)| barrel.frontier_anchor(point.map(|v| v * ratio))),
         )
     }
 }
@@ -336,10 +408,9 @@ impl Flame {
         self.owner = Some(owner);
         self.remaining = 100.; // Type 31/4 lives for 50 FZ logic ticks.
         unsafe {
-            // GU 2ACFB8 reads primary element from property 17 and strength from 2.
-            let element = native!(0x27c708, actor, 17);
-            let row = if (1..=5).contains(&element) && native!(0x27c708, actor, 2) as i32 > 0 {
-                element as usize - 1
+            let (element, _) = crate::ballistics::weapon_element(actor);
+            let row = if element != mhgu_sdk::weapon::Element::NONE {
+                usize::from(element.id() - 1)
             } else {
                 5 // FZ 81202256 selects row 7 for a weapon without an element.
             };

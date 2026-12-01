@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / "plugins/mhgu-sdk-runtime/tests"))
 from verify_weapon_arts import Scene, float_bits
-from verify_style import api_for, quest_entries
+from verify_style import CHANGE_ACTION, DISPATCH, api_for, quest_entries
 
 
 def source():
@@ -333,6 +333,40 @@ def round_force(s, waves, load, shape):
     print("Round Force I/II/III: first hit, oil stacking, expiry and peer style marker passed")
 
 
+def replay_item_oils():
+    from unicorn import arm_const
+
+    s = Scene(1, "sword-shield", 0x174A354)
+    g, a = s.g, s.actor
+    s.stub(g.get(0x174A354 + 440), lambda *_: 0)
+
+    def change(_, group, slot, _flags):
+        s.action(group, slot)
+        return 1
+
+    # The shared item dispatch reaches w01's application cue through 1:195
+    # and 1:261. Keep the stock handler and effect application in the replay.
+    s.stub(g.originals[CHANGE_ACTION], change)
+    s.stub(g.get(0x174A354 + 864), lambda *_: 0)
+    assert g.run(g.hooks[CHANGE_ACTION], a, 1, 194, 0) == 0
+    for slot in (195, 261):
+        for kind in range(1, 5):
+            s.action(1, 0)
+            g.put(a + 13096, 0)
+            g.put(a + 13104, 0)
+            assert g.run(g.hooks[CHANGE_ACTION], a, 1, slot, 0) == 1, slot
+            g.cpu.mem_write(a + 5, b"\2")
+            g.cpu.mem_write(a + 9504, struct.pack("<H", 93 + kind))
+            s.stub(0x280C1C, lambda *_: 0)
+            g.run(DISPATCH, a)
+            assert g.get(a + 13096) == 0
+            s.stub(0x280C1C, lambda *_: 1)
+            g.cpu.reg_write(arm_const.UC_ARM_REG_S0, float_bits(80))
+            g.run(DISPATCH, a)
+            assert g.get(a + 13096) == kind and g.get(a + 13104), (slot, kind)
+    print("GU w01: the shared dispatcher applies all four item oils at the motion cue")
+
+
 def replay():
     from unicorn import arm_const
 
@@ -594,3 +628,4 @@ if __name__ == "__main__":
     source()
     resources()
     replay()
+    replay_item_oils()

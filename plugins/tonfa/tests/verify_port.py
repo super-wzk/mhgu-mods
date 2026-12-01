@@ -129,11 +129,10 @@ def verify_mesh_binding(g, actor):
     g.put(0x2126A64, 0)
 
 
-def verify_evade(g, actor, callback, charge, bonus, serial=123, boosts=False, retire_first=False):
+def evade_scene(g, actor):
     manager, hit, table, resource, group, rows, lookup, scene = (
         g.alloc(n) for n in (10316, 184, 72, 4, 12, 4, 4, 8)
     )
-    g.put(manager + 8224, hit)
     g.put(manager + 10288, 1)
     g.put(hit + 132, resource)
     g.put(resource, table)
@@ -142,13 +141,22 @@ def verify_evade(g, actor, callback, charge, bonus, serial=123, boosts=False, re
     g.put(group + 8, rows)
     g.put(rows, rows)
     g.stub(lookup, lambda *_: group)
-    g.cpu.mem_write(hit + 5, bytes([1, 0, 0, 1]))
-    g.cpu.mem_write(hit + 16, bytes([1]))
-    g.cpu.mem_write(hit + 52, struct.pack("<H2xH", serial, 20))
     g.cpu.mem_write(scene, struct.pack("<II", manager, actor))
     g.cpu.mem_write(
         manager + 28, struct.pack("<B3x7f", 2, 8.0, 0.0, 0.0, 0.0, 0.0, 80.0, 0.0)
     )
+    return manager, hit, scene
+
+
+def verify_evade(g, actor, callback, fixture, charge, bonus, serial=123,
+                 boosts=False, retire_first=False, projectile=False):
+    manager, hit, scene = fixture
+    g.put(manager + 8224, hit)
+    g.cpu.mem_write(hit + 5, bytes([1, 0, 0, 1]))
+    g.cpu.mem_write(hit + 16, bytes([2 if projectile else 1]))
+    g.cpu.mem_write(hit + 110, b"\1" if projectile else b"\0")
+    g.cpu.mem_write(hit + 52, struct.pack("<H2xH", serial, 20))
+    g.cpu.mem_write(hit + 96, struct.pack("<f", 12.))
     volume = manager + 8240
 
     def sphere(x):
@@ -176,7 +184,8 @@ def verify_evade(g, actor, callback, charge, bonus, serial=123, boosts=False, re
         g.cpu.mem_write(actor + 11072, bytes(4))
         g.run(callback, scene)
         assert charge() == base and bonus() == boosts
-    g.cpu.mem_write(hit + 5, bytes(1))
+    # Native 16919C can leave +5 set for the last motion sample.
+    g.put(hit + 96, 0)
     g.run(callback, scene)
     gained = charge() - base
     assert gained > 0 and (boosts or gained == 150), gained
@@ -185,6 +194,9 @@ def verify_evade(g, actor, callback, charge, bonus, serial=123, boosts=False, re
         g.cpu.mem_write(actor + 11072, bytes(4))
         g.run(callback, scene)
         assert bonus() == boosts
+    sphere(8.0)
+    g.run(callback, scene)
+    assert charge() == base + gained
     g.put(manager + 8224, 0)
     g.run(callback, scene)
     assert charge() == base + gained
@@ -649,13 +661,23 @@ def replay():
     def evade_bonus():
         return bool(g.run(g.get(callbacks[b"StylePositionState"]), actor) & 0x100)
 
-    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], charge, evade_bonus)
+    evasion = evade_scene(g, actor)
+    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus)
+    # A sheathed roll can evade a hit whose immediate owner is a projectile.
+    set_action(1, 6)
+    drawn_flags = bytes(g.cpu.mem_read(actor + 10057, 1))
+    g.cpu.mem_write(actor + 10057, b"\0")
+    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
+                 serial=125, projectile=True)
+    g.cpu.mem_write(actor + 10057, drawn_flags)
     set_action(1, 0)
     pad.poll(0)
     pad.dispatch()
     pad.poll(r | 0x10)
     pad.dispatch()
     assert changes[-1] == (16, 0x8000 + 77), changes
+    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
+                 serial=126, boosts=True, retire_first=True)
     # A locally controlled Rathian in slot zero. Twenty SDT 100:36 hits
     # contribute 400 points to GU stagger part zero.
     monster = g.alloc(48000)
@@ -785,7 +807,7 @@ def replay():
     verify_movement(g, actor, set_action, tick)
     verify_air_recovery(g, actor, pad, set_action, tick, motions)
     def evade():
-        verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], charge, evade_bonus,
+        verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
                      serial=124, boosts=True, retire_first=True)
 
     emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade)
@@ -860,6 +882,9 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
     # Head of em001_00 (GU BDD row 5): zone 0, stagger part 6.
     g.cpu.mem_write(row, struct.pack("<HHHBBH", 0, 0, 1, 0, 0, 6))
     g.cpu.mem_write(row + 44, b"\xff\xff")
+    default_zone = g.alloc(4)
+    g.put(table + 788, default_zone)
+    stub(default_zone, lambda *_: zone)
     scale_calls = []
     scale = g.alloc(4)
     g.put(table + 396, scale)
@@ -897,7 +922,10 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
         g.run(0x16C0C0, collision, blade, monster)
         resolved_damage_pass(g, monster, clock, 0.)
 
-    for hyper in (0, 1):
+    for hyper, zone_id in ((0, 0), (1, 8)):
+        # GU accepts a BDD row beyond the indexed hitzone table via BAB60's
+        # default hitzone virtual. Its stagger part remains the same.
+        g.cpu.mem_write(row + 6, bytes([zone_id]))
         g.cpu.mem_write(monster + 46880, bytes([hyper]))
         g.cpu.mem_write(status + 23744, bytes([hyper + 1]))
         scale_calls.clear()
@@ -910,7 +938,7 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
         hit(12)
         resolved_damage_pass(g, monster, clock, 100.)
         assert g.half(status + 1160 + 2 * 6) == 20, hyper
-        assert scale_calls == [0] * (22 if hyper else 0), (hyper, scale_calls)
+        assert scale_calls == [zone_id] * (22 if hyper else 0), (hyper, scale_calls)
     g.put(g.get(0x1851FE0) + 28, previous)
     print("Native GU collision: normal and Hyper monster hits charge and detonate the BDD stagger part")
 

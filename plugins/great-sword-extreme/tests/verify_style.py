@@ -195,19 +195,21 @@ def character_save(weapons, *, slot=0, sets=None):
 
 
 def select_character(g, slot):
+    g.put(MANAGER + 56, 1)
     g.put(MANAGER + 60, 14)
     g.put(MANAGER + 64, slot)
-    g.run(g.hooks[0x3E21B8], MANAGER)
+    g.run(g.hooks[0x3E6434], MANAGER)
 
 
-def save_character(g, slot=0, *, success=True):
+def save_character(g, slot=0, *, success=True, mode=2):
     g.write_success = success
     buffer = g.alloc(28)
     g.cpu.mem_write(buffer + 7, bytes([slot]))
     g.put(MANAGER + 40, buffer)
-    g.put(MANAGER + 60, 20)
-    g.run(g.hooks[0x3E1308], MANAGER)
-    g.run(g.hooks[0x3E1308], MANAGER)
+    g.put(MANAGER + 56, mode)
+    g.put(MANAGER + 60, {2: 20, 3: 19, 6: 20, 8: 36, 10: 61, 11: 61}[mode])
+    g.run(g.hooks[0x3E6434], MANAGER)
+    g.run(g.hooks[0x3E6434], MANAGER)
 
 
 def boot(elf, config, order=("registry", "sword"), mount_ok=True):
@@ -334,7 +336,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             DRAW_MODEL,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
-            0x3DFAFC, 0x3E21B8, 0x3E1308, 0x3E1BE4, 0x3E3CC4, 0x3E53B8, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
+            0x76154, 0x82F80, 0xAD59C, 0xC9D98,  # Monster behavior runtime.
+            0x3E6434, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8, 0x5C7638, 0x5C82B4, 0xA42430,
             0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
         }

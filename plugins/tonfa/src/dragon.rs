@@ -66,6 +66,7 @@ struct Target {
     armed: u16,
     active: u16,
     sharpened: bool,
+    stun_tenths: u8,
     delay: f32,
     serial: u16,
 }
@@ -83,6 +84,7 @@ impl Target {
             armed: 0,
             active: 0,
             sharpened: false,
+            stun_tenths: 0,
             delay: 0.,
             serial: 0,
         }
@@ -308,6 +310,35 @@ fn fist_contact(actor: u32, hit: &PartContact, monster: &Monster<'_>, row: u8) {
     }
 }
 
+unsafe fn ko_skill(actor: u32) -> bool {
+    actor != 0
+        && ([172, 265, 306]
+            .into_iter()
+            .any(|id| unsafe { hunter::has_skill(actor, id) })
+            || unsafe { hunter::has_food_skill(actor, 40) })
+}
+
+unsafe fn artillery_multiplier(actor: u32) -> f32 {
+    if actor == 0 {
+        return 1.;
+    }
+    let base = if [175, 287]
+        .into_iter()
+        .any(|id| unsafe { hunter::has_skill(actor, id) })
+    {
+        1.2
+    } else if unsafe { hunter::has_skill(actor, 176) } {
+        1.1
+    } else {
+        1.0
+    };
+    if unsafe { hunter::has_food_skill(actor, 42) } {
+        base * 1.1
+    } else {
+        base
+    }
+}
+
 pub fn contact(actor: u32, hit: &PartContact) {
     let Some(scene) = (unsafe { hunter::local().and_then(|a| HurtScene::from_raw(a)) }) else {
         return;
@@ -335,6 +366,17 @@ pub fn contact(actor: u32, hit: &PartContact) {
     let tag = usize::from(hit.tag as u8);
     let packet = TARGETS.with(|targets| {
         let state = target(&mut targets[usize::from(monster.local_slot())], &monster);
+        if matches!(state.roles[group], Effect::Stun) && unsafe { ko_skill(actor) } {
+            let base_stun = crate::program::contact(u16::from(row))[33];
+            if (1..=9).contains(&base_stun) {
+                state.stun_tenths += base_stun;
+                let bonus = u16::from(state.stun_tenths / 10);
+                if bonus != 0 {
+                    state.stun_tenths %= 10;
+                    monster.add_stun(bonus);
+                }
+            }
+        }
         let (value, detail) = if detonator(hit.tag) {
             // 816B1A7C only adds groups during an existing countdown if
             // this particular fist struck another group that is already full.
@@ -543,7 +585,10 @@ impl Target {
                 if let Some(caster) = caster {
                     unsafe { crate::media::finishing_burst(caster, tier, burst.point) };
                 }
-                monster.queue_part_damage(burst.part, crate::program::finishing_damage(burst.hits));
+                let damage = (f32::from(crate::program::finishing_damage(burst.hits))
+                    * unsafe { artillery_multiplier(caster.unwrap_or(0)) })
+                    as u16;
+                monster.queue_part_damage(burst.part, damage);
             }
             if heavy
                 && before > -60.
@@ -737,8 +782,11 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 if monster.locally_owned() {
                     // GU's native damage queue floors positive hits at one after defense.
                     // Preserve the hit when the percentage itself is below one HP.
+                    let artillery = unsafe { artillery_multiplier(scene.owner()) };
                     let amount =
-                        ((monster.max_health() as f32 * effect.damage_fraction()) as u16).max(1);
+                        ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
+                            as u16)
+                            .max(1);
                     monster.queue_part_hit(i as u8, amount);
                 }
                 let (route, duration) = match effect {

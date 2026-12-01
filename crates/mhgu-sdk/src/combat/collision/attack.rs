@@ -31,11 +31,15 @@ impl AttackScene<'_> {
 
     /// Whether the collision manager still has a live attack with this serial.
     /// Movement, targeting changes and separation from the hunter do not
-    /// retire an attack. GU 16919C clears its active byte when it expires.
+    /// retire an attack. GU 16919C can leave the active byte set for one
+    /// pass after the timer reaches zero.
     pub fn strike_is_live(&self, serial: u16) -> bool {
         let mut next = self.manager.get(Field::at(8224));
         while let Some(hit) = unsafe { Object::at(next) } {
-            if hit.get::<u16>(Field::at(52)) == serial && hit.get::<u8>(Field::at(5)) != 0 {
+            if hit.get::<u16>(Field::at(52)) == serial
+                && hit.get::<u8>(Field::at(5)) != 0
+                && hit.get::<f32>(Field::at(96)) > 0.
+            {
                 return true;
             }
             next = hit.get(Field::at(44));
@@ -70,6 +74,17 @@ impl AttackScene<'_> {
         }
         let capsule = volume(body);
         self.any_active_strike(|hit| {
+            let serial = hit.get(Field::at(52));
+            if hit.get::<f32>(Field::at(96)) <= 0. {
+                return false;
+            }
+            // 16B15C skips contacts already settled against this hunter.
+            let history = unsafe { self.hunter.embedded(12772) };
+            let seen: unsafe extern "C" fn(u32, u32, u16) -> bool =
+                unsafe { core::mem::transmute(entry(0x16ba4c)) };
+            if unsafe { seen(0, history.addr(), serial) } {
+                return false;
+            }
             if self.any_shape(hit, |index| {
                 let shape = unsafe { self.manager.embedded(8240 + 32 * index) };
                 let kind = shape.get::<u8>(Field::at(0));
@@ -89,7 +104,7 @@ impl AttackScene<'_> {
                     unsafe { core::mem::transmute(entry(offset)) };
                 unsafe { intersect(attack.as_ptr(), capsule.as_ptr(), point.as_mut_ptr()) != 0 }
             }) {
-                visit(hit.get(Field::at(52)), hit.get(Field::at(56)));
+                visit(serial, hit.get(Field::at(56)));
             }
             false
         });
@@ -103,7 +118,7 @@ impl AttackScene<'_> {
             // Match GU 16B15C's activity, area, hunter mask and target filter.
             // Owner type 1 is a monster, including the root owner of projectiles.
             let owner = hit.get::<u8>(Field::at(16));
-            if (owner == 1 || owner >= 4 && hit.get::<u8>(Field::at(110)) == 1)
+            if (owner == 1 || owner >= 2 && hit.get::<u8>(Field::at(110)) == 1)
                 && hit.get::<u8>(Field::at(5)) != 0
                 && hit.get::<f32>(Field::at(92)) <= 0.
                 && hit.get::<u8>(Field::at(7)) == area

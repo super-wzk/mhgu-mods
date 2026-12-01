@@ -608,11 +608,17 @@ impl Battle {
         if local && dance_start {
             crate::gauge::start_dance();
         }
-        if local
-            && (program::hop_clip(id).is_some()
-                || matches!(id, 6 | 7 | 77 | 80 | 84 | 85 | 100..=113))
-        {
-            unsafe { movement::record_drawn_evade(actor, movement::DrawnEvade::Step) };
+        if local {
+            if program::hop_clip(id).is_some()
+                || matches!(
+                    id,
+                    6 | 7 | 11 | 12 | 23 | 26 | 77 | 80 | 84 | 85 | 100..=113
+                )
+            {
+                unsafe { movement::record_drawn_evade(actor, movement::DrawnEvade::Step) };
+            } else if matches!(id, 40..=43 | 114..=117 | 149..=152) {
+                unsafe { movement::record_airborne_evade(actor, movement::DrawnEvade::Step) };
+            }
         }
         unsafe { self.events(actor, &mut cursor, local) };
         self.cursor = Some(cursor);

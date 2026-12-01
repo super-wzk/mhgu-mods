@@ -6,7 +6,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 
 游戏只需安装一份 SDK 模组。升级时更新 SDK 和武器模组。武器的固定位置碰撞继续使用 SDK 统一挂接的 GU 碰撞展开入口 `1696FC`。
 
-独立风格启用控制器后，`2E9B7C` 绑定命令表和 `2AB670` 切换动作都过滤由 GU 武器虚表派发的跳步、空战和武士道派生、勇气纳刀与回避。扩展武器通过 `guard::bind_stance` 启用 GU 普通防御。未绑定防御姿态的扩展武器只在 GU 结算已接受的精确防御时进入防御硬直。收到已识别装备标签的队友也采用相同规则，明确识别为扩展武器时只接受其注册武器动作和 GU 共用武器槽。普通回避、受击、落地、共用互动和风格保留的狩技仍走 GU。风格可用 `action::command::bind_native_filter` 进一步过滤自己的命令表。原版风格和未标明风格的队友继续使用 GU 动作。
+独立风格启用控制器后，`2E9B7C` 绑定命令表和 `2AB670` 切换动作都过滤由 GU 武器虚表派发的跳步、空战和武士道派生、勇气纳刀与回避。扩展武器通过 `guard::bind_stance` 启用 GU 普通防御。未绑定防御姿态的扩展武器只在 GU 结算已接受的精确防御时进入防御硬直。收到已识别装备标签的队友也采用相同规则，明确识别为扩展武器时只接受其注册武器动作和 GU 共用武器槽。普通回避、受击、落地、共用互动、片手刃药动作 `1:195/261` 和风格保留的狩技仍走 GU。风格可用 `action::command::bind_native_filter` 进一步过滤自己的命令表。原版风格和未标明风格的队友继续使用 GU 动作。
 
 风格可为单胶囊斩击登记 `world_contact::bind_cut_priority`。运行时以 GU 已展开的碰撞形状和有效斩肉质选择受击行，伤害与部位结算沿用 GU 原生入口。[回放](../great-sword-extreme/tests/verify_style.py)
 
@@ -90,9 +90,9 @@ GU 刷新名片装备时，同时写入已装备的扩展武器编号和强化�
 
 ## 角色存档
 
-GU 提交普通保存或预先准备好的存档缓冲区时，SDK 按该缓冲区的角色槽记录当时的装备和强化等级。主存档及其备份都写入成功后，SDK 再提交这份扩展资料。
+SDK 在 GU 存档对象的更新入口 `3E6434` 读取角色加载和保存的阶段。GU 提交普通保存或预先准备好的存档缓冲区时，SDK 按该缓冲区的角色槽记录当时的风格、装备和强化等级。主存档及其备份都写入成功后，SDK 再提交这份扩展资料。
 
-菜单的「保存并退出」、床上休息和任务结算都会同步保存扩展资料。GU 确认角色保存成功后，SDK 将风格、扩展库存、强化等级和公会卡片的扩展资料写入 `savedata:/mhgu-sdk-<角色槽>.json`。每个角色管理一份，例如第一个角色用 `mhgu-sdk-0.json`。SDK 用 GU 的 `nn::fs` 按 JSON 的实际长度创建 `.tmp`，写入、刷盘并回读校验。替换期间，上一版保存在同名 `.bak` 中，提交成功后清理。原版角色存档仍保存金钱和材料。若在 GU 保存成功后、扩展资料写入前退出，两边可能相差最后一笔交易。
+菜单的「保存并退出」、床上休息和任务结算都会同步保存扩展资料。GU 确认角色保存成功后，SDK 将风格、扩展库存、强化等级和公会卡片的扩展资料写入 `savedata:/mhgu-sdk-<角色槽>.json`。每个角色管理一份，例如第一个角色用 `mhgu-sdk-0.json`。SDK 用 GU 的 `nn::fs` 按 JSON 的实际长度创建 `.tmp`，写入、刷盘、回读校验并提交到存档设备，然后才重命名为 `.json`。MHGURecomp 在提交前可读回新建文件，但重命名只能访问已提交的文件。替换期间，上一版保存在同名 `.bak` 中，提交成功后清理。原版角色存档仍保存金钱和材料。若在 GU 保存成功后、扩展资料写入前退出，两边可能相差最后一笔交易。
 
 正式文件缺失时优先恢复 `.bak`，也兼容旧版仅留下完整 `.tmp` 的情况。扩展资料写入失败后，下次在同一角色保存时会重试。Forge 日志的 `failed to save character data` 会带角色槽、失败步骤和可用的文件系统返回码。
 
@@ -155,7 +155,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 刀身判定可使用 [first_impact](../../crates/mhgu-sdk/src/weapon/style/action/melee.rs) 登记一次本地怪物接触回调，取得 GU 结算的有效肉质。运行时按猎人、左右刀身、当前动作和本次判定序号匹配，重交判定或退出动作时释放该次监听。
 
-内容插件可通过 [StyleRulesV2](../../crates/mhgu-sdk/src/weapon/style/rules.rs) 登记格挡半角、公共动作结束条件、弹刀与镜头回调。普通任务镜头在 GU `255CC` 的手动镜头输入前读取风格的水平视角，在 `26E64` 的原生碰撞前读取构图和视野角。视野角供当前镜头投影与绘制使用，下一次 `21A90` 更新原版镜头前恢复基准。垂直震动在 `898AC0` 的视图更新中计算。注册器在 GU 近战解算后按猎人、动作槽和刀身的打击序号匹配 `Attack::DEFLECTABLE` 或 `Strike::deflectable` 标记的命中，并用 GU 的斩味修正、心眼与相关豁免完成判定。动作控制器通过 `mhgu::BladeDeflectionV1` 取得结果。
+内容插件可通过 [StyleRulesV3](../../crates/mhgu-sdk/src/weapon/style/rules.rs) 登记格挡半角、公共动作结束条件、弹刀、镜头与状态栏技能适用性回调（覆盖 GU `4D0788`）。普通任务镜头在 GU `255CC` 的手动镜头输入前读取风格的水平视角，在 `26E64` 的原生碰撞前读取构图和视野角。视野角供当前镜头投影与绘制使用，下一次 `21A90` 更新原版镜头前恢复基准。垂直震动在 `898AC0` 的视图更新中计算。注册器在 GU 近战解算后按猎人、动作槽和刀身的打击序号匹配 `Attack::DEFLECTABLE` 或 `Strike::deflectable` 标记的命中，并用 GU 的斩味修正、心眼与相关豁免完成判定。动作控制器通过 `mhgu::BladeDeflectionV1` 取得结果。
 
 本地任务猎人的负向斩味变化可以由选中风格通过 `guard::bind_sharpness` 拦截。没有已注册且匹配的拦截回调时，继续走 GU 原生斩味和精准防御处理。
 
@@ -168,5 +168,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 扩展武器的原地格挡在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 确认命中并回调一次。GU 继续走已防御分支，后续反击由武器控制器按其动作表派发。[格挡转接](src/weapon/style/guard.rs)
 
 ## 怪物行为服务
+
+怪物首次更新、换区及后续定期检查时，从 Forge 提供的 GU RomFS 挂载点（通常是 `app:`）查找 `nativeNX/enemy/<怪物类名去掉前缀 u 后转小写>/main.mbh`，找不到时再查 `main.mbhb`。两者都缺失时沿用已有的注册和 GU 原生行为。
 
 [怪物模块](src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 服务，并挂接 GU 怪物动作派发入口 `76154`、基础更新入口 `AD59C` 与析构入口 `C9D98`。在未登记任何行为规则、程序、钩子或引擎中间件、或目标怪物不匹配已登记的 `MonsterSelector` 时，所有钩子直接走 GU 原生路径。登记时对 `BehaviorProfile` 按 `trigger.group` 建桶索引、对 `BehaviorProgram` 按 `(TriggerKind, ActionId)` 建索引，并支持 `upsert_*` 热替换重建索引与 `unregister_*` 卸载。对于本机控制的怪物（`locally_owned`），`76154` 入口依次执行 `EngineMiddleware::before_evaluate`、匹配的 `BehaviorProfile` 组索引规则或 `BehaviorProgram`（`ActionRequest` / `AfterAction`，由 Tier 0 VM 执行并附带 [Arm32Emitter](src/monster_jit.rs) 编译候选，支持第三方注册的 `Condition::Custom` 谓词与 `RuleOutcome::Custom` 效应器）、`BehaviorHooks::on_action_request` 及 `EngineMiddleware::after_evaluate`；未注册的自定义谓词或效应器安全回退至原生。`AD59C` 入口按实例追踪首次出生与换区事件，并驱动 `on_think`、按 `EMC` 状态槽（`actor+29437`）匹配 `state N` 的 `Think` 字节码入口与 `on_action_tick`；`82F80` 入口为已登记 `EmcOverlay` 的怪物克隆并覆写 `rEnemyCmd` 表指针（`actor+29428`），并在原生 `EMC` 解释循环中无缝分派 `0xA8`（`PredicateId` 条件块）与 `0xA9`（`EffectId` 效应指令）扩展字节码；`C9D98` 负责清理已销毁实例的跟踪与绑定记录。

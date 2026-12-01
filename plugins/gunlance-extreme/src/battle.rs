@@ -69,6 +69,7 @@ struct Battle {
     fx_owner: usize,
     flame: fx::Flame,
     muzzle: fx::Muzzle,
+    next_chamber_flame: f32,
     next_vapour: f32,
     steam: f32,
     next_steam: f32,
@@ -95,6 +96,7 @@ struct Battle {
     hop_attack: Option<u16>,
     sprint_reload: bool,
     sprint_shot: bool,
+    sprint_shot_elapsed: f32,
     sprint_guard_elapsed: f32,
     windup: f32,
     aim: i8,
@@ -178,6 +180,7 @@ impl Battle {
         self.pending_transition = None;
         self.sprint_reload = false;
         self.sprint_shot = false;
+        self.sprint_shot_elapsed = 0.;
         self.sprint_guard_elapsed = 0.;
         self.hop_attack = None;
         let resumed = state == program::SPRINT && self.resume.pending();
@@ -189,6 +192,7 @@ impl Battle {
         self.burst_groups = 0;
         self.overchambered = false;
         self.reload_rounds = 0;
+        self.next_chamber_flame = 0.;
         self.next_vapour = 0.;
         if self.steam == 0. {
             self.muzzle.stop();
@@ -264,7 +268,6 @@ impl Battle {
         }
         if matches!(state, 48 | 50) {
             self.resist_impact(32.); // 8120300A writes sixteen ticks on entry.
-            self.wyvern_fire(state);
         }
     }
 
@@ -538,7 +541,7 @@ impl Battle {
                     if self.local {
                         crate::sound::PAD.play(actor, 1);
                     }
-                    fx::muzzle_flash(actor, fx::Flash::shell(ignited || shell::shell_type(actor) != 0));
+                    fx::shell_flash(actor, ignited, shell::shell_type(actor) != 0);
                     sound::full_burst(actor);
                     self.fired = true;
                 }
@@ -615,8 +618,7 @@ impl Battle {
                                 HitWindow::new(row.start, row.duration, cursor.time.frame, late)
                         {
                             let heat_blade = self.heat_blade > 0.;
-                            // Keep GU's weapon element without its native heat-gauge modifier.
-                            let mut flags = 1 << 1; // 2B76CC loads the equipped element or status.
+                            let mut flags = Attack::WEAPON_MODIFIERS;
                             if !heat_blade {
                                 flags |= Attack::DEFLECTABLE;
                             }
@@ -692,7 +694,7 @@ impl Battle {
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
-                        fx::muzzle_flash(actor, fx::Flash::shell(charged || shell::shell_type(actor) != 0));
+                        fx::shell_flash(actor, charged, shell::shell_type(actor) != 0);
                     }
                     19 => self.vent(),
                     20 => self.wyvern_fire(state),
@@ -821,9 +823,14 @@ impl Battle {
                     sound::first_chamber(actor);
                 }
                 (47 | 49, 1) => {
-                    // Selector 8 of FZ bank 4004 runs every three FZ ticks
-                    // while additional shells can be loaded.
                     if dt > 0. {
+                        // 812031BA refreshes 31/4 variant 0 every 20 FZ ticks.
+                        self.next_chamber_flame -= dt;
+                        if self.next_chamber_flame <= 0. {
+                            self.muzzle.start_charge(self.fx_owner);
+                            self.next_chamber_flame = 40.;
+                        }
+                        // Bank 4004 selector 8 runs every three FZ ticks.
                         self.next_vapour -= dt;
                         if self.next_vapour <= 0. {
                             fx::chamber(actor, false);
@@ -845,7 +852,10 @@ impl Battle {
         if state == 66 && sample.blend <= 0. && sample.frame >= 8. {
             self.vent();
         }
-        if (state == 59 || program::high_wyvern(state)) && sample.blend <= 0. && sample.frame >= 2. {
+        if (matches!(state, 48 | 50 | 59) || program::high_wyvern(state))
+            && sample.blend <= 0.
+            && sample.frame >= 2.
+        {
             self.wyvern_fire(state);
         }
         self.events();
@@ -932,6 +942,12 @@ impl Battle {
                     self.sprint_shot = !self.sprint_reload
                         && (self.sprint_shot || bits & (1 << 6) != 0);
                     // Let the second key arrive through GU's two-poll chord resolver.
+                    let shot_ready = self.sprint_shot && self.sprint_shot_elapsed >= 4.;
+                    self.sprint_shot_elapsed = if self.sprint_shot {
+                        self.sprint_shot_elapsed + dt
+                    } else {
+                        0.
+                    };
                     let guard = bits & (1 << 11) != 0;
                     let guard_ready = guard && self.sprint_guard_elapsed >= 4.;
                     self.sprint_guard_elapsed = if guard { self.sprint_guard_elapsed + dt } else { 0. };
@@ -950,7 +966,9 @@ impl Battle {
                             Some(76)
                         } else if bits & (1 << 3) != 0 {
                             Some(75)
-                        } else if self.sprint_shot {
+                        } else if self.sprint_reload {
+                            Some(67)
+                        } else if shot_ready {
                             Some(if !self.can_fire() {
                                 78
                             } else if self.heat_blade > 0. {
@@ -958,8 +976,6 @@ impl Battle {
                             } else {
                                 77
                             })
-                        } else if self.sprint_reload {
-                            Some(67)
                         } else {
                             None
                         };
@@ -1174,6 +1190,9 @@ impl Battle {
                     || read::<u8>(actor, 5) == 0
                 {
                     self.start(state);
+                    if state == program::SPRINT {
+                        self.sprint_reload = buttons & (1 << 8) != 0 && shell::can_reload(actor);
+                    }
                 } else if read::<u16>(actor, 1204) == self.packed {
                     self.advance(Some(input), buttons, yaw, dt);
                 } else {
@@ -1284,7 +1303,7 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
         return;
     };
     unsafe {
-        let attribute = match ballistics::weapon_element(actor) {
+        let attribute = match ballistics::weapon_element(actor).0 {
             Element::FIRE => 0x10,
             Element::WATER => 0x20,
             Element::THUNDER => 0x40,
@@ -1299,7 +1318,7 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
             power,
             delay: window.delay,
             duration: window.duration,
-            flags: Attack::SECONDARY,
+            flags: Attack::SECONDARY | (Attack::WEAPON_MODIFIERS & !(1 << 1)),
             shape: 0,
             no_sharpness_cost: 1,
         };
@@ -1315,13 +1334,16 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
     }
 }
 
-fn guard_held(actor: u32, input: &Input) -> bool {
-    let shoulder = if unsafe { mhgu_sdk::weapon::style::input::auxiliary_shoulder_mask() } == 0x40 {
+fn guard_shoulder() -> u16 {
+    if unsafe { mhgu_sdk::weapon::style::input::auxiliary_shoulder_mask() } == 0x40 {
         PadButton::Zr as u16
     } else {
         PadButton::R as u16
-    };
-    input.command(27) || unsafe { read::<u16>(actor, 5108) & shoulder != 0 }
+    }
+}
+
+fn guard_held(actor: u32, input: &Input) -> bool {
+    input.command(27) || unsafe { read::<u16>(actor, 5108) & guard_shoulder() != 0 }
 }
 
 fn commands_pressed(
@@ -1337,8 +1359,18 @@ fn commands_pressed(
     let pair = unsafe { read::<u32>(actor, 5188) };
     let x = input.weapon_command(0) || input.weapon_command(1);
     let a = input.weapon_command(2);
+    // The sprint command table retains only terrain routes. Accept the physical
+    // chord there even if the weapon mapper suppressed its command.
+    let run_reload = state == Some(program::SPRINT) && unsafe {
+        let a = PadButton::A as u16;
+        let shoulder = guard_shoulder();
+        let held = read::<u16>(actor, 5108) | read::<u16>(actor, 5116);
+        let pressed = read::<u16>(actor, 5112) | read::<u16>(actor, 5124);
+        held & (a | shoulder) == a | shoulder && pressed & (a | shoulder) != 0
+    };
     let guard_shot = input.weapon_command(3)
-        || (r && (pair & 0x100 != 0 || input.weapon_command(24)));
+        || (r && (pair & 0x100 != 0 || input.weapon_command(24)))
+        || run_reload;
     let guard_thrust = r && (input.weapon_command(7) || input.command(16));
     let rising = input.weapon_command(5);
     // GU may emit ordinary X+A when the guard shoulder is already held.
@@ -1379,6 +1411,38 @@ fn commands_pressed(
         bits |= 1 << 12;
     }
     bits
+}
+
+pub(super) unsafe extern "C" fn guard_policy(
+    actor: u32,
+    result: *mut mhgu_sdk::weapon::style::guard::GuardResult,
+) -> mhgu_sdk::weapon::style::guard::Decision {
+    use mhgu_sdk::weapon::style::guard::{Decision, GuardResult};
+    let current = unsafe { action::current(actor) };
+    let Some(state) = action::custom_id(current.0, current.1) else {
+        return Decision::Native;
+    };
+    let open = LOCAL.try_with(|saved| {
+        saved
+            .as_ref()
+            .filter(|b| b.actor == actor)
+            .and_then(|b| b.cursor.as_ref())
+            .is_some_and(|c| {
+                c.state == state
+                    && matches!(state, 3 | 37 | 38 | 47 | 49)
+                    && c.time.step == 1
+            })
+    });
+    if open != Some(true) || unsafe { action::waiting_to_start(actor) } {
+        return Decision::Reject;
+    }
+    unsafe {
+        result.write(GuardResult {
+            invulnerability: 8.,
+            ..GuardResult::default()
+        });
+    }
+    Decision::InPlace
 }
 
 pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {

@@ -111,6 +111,8 @@ pub(super) fn filtered_shared_slot(group: u16, slot: u16) -> bool {
 
 pub(super) fn allows_filtered_shared_action(entry: &Entry, actor: u32, group: u16, slot: u16) -> bool {
     !owns_weapon_moves(entry)
+        // GU's w01 item-use handler (116E030) applies blade oil at its cue.
+        || (entry.style.weapon == 1 && group == 1 && matches!(slot, 195 | 261))
         || (group == 32
             && (entry.kind.is_none()
                 || entry.stance_angle.load(Relaxed) != 0

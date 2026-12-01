@@ -44,10 +44,19 @@ unsafe extern "C" fn run_commands(actor: u32, table: u32) -> *const mhgu_sdk::we
         core::ptr::null()
     }
 }
+extern "C" fn skill_applicable(skill: u32) -> i8 {
+    if matches!(skill, 172 | 173 | 175 | 176 | 265 | 287 | 302 | 306) {
+        1
+    } else {
+        -1
+    }
+}
+
 static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     deflection: Some(mhfz_sdk::combat::deflection),
     guard_half_angle: 20025, // mhfdat +0x65c, row 11: 110 degrees.
+    skill_applicable: Some(skill_applicable),
     ..rules::Rules::EMPTY
 };
 
@@ -103,6 +112,7 @@ fn register() -> Result<(), RegisterError> {
         return Err(RegisterError::Invalid);
     }
     mhfz_sdk::effects::model::install();
+    fx::install();
     trail::install();
     Ok(())
 }

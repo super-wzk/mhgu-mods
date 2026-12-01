@@ -246,6 +246,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
             // 8173208A presents the inclusive last pose for one FZ tick.
             // GU 951A80 wraps on reaching the end; its boundary is exclusive.
             let hold_last = (weapon == Weapon::GreatSword && group == 4 && slot == 65)
+                || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 6 | 16))
                 || (matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike) && loop_frame.is_some());
             let frames = frames + 2 * u32::from(hold_last);
             let male = merge(&rigs[0], male, frames as usize)?;
@@ -1003,6 +1004,17 @@ pub fn gunlance_shell_parameters(dat: &Path) -> Result<Vec<u8>> {
     }
     let at = word(&data, 1836)? + 32 * 0x85;
     out.extend(data.get(at..at + 16).context("short w09 attack scaling")?);
+    // Vita 81E49444 passes 200 in s0 to 812025C2. 81003E5A builds
+    // Rz * Ry * Rx, then 8100C022 applies it to the local translation.
+    let at = word(&data, 0x65c)? + 0x82c;
+    let mut values = [0.; 6];
+    for (i, value) in values.iter_mut().enumerate() {
+        *value = f32::from_bits(word(&data, at + 4 * i)? as u32);
+    }
+    let [x, y, z, pitch, yaw, roll] = values;
+    let rotation = glam::Mat4::from_euler(glam::EulerRot::ZYX, roll, yaw, pitch);
+    let placement = rotation * glam::Mat4::from_translation(glam::Vec3::new(-x, -y, 200. - z));
+    out.extend(placement.to_cols_array().into_iter().flat_map(f32::to_le_bytes));
     Ok(out)
 }
 

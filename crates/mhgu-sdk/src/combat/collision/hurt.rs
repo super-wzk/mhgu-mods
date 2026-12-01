@@ -239,6 +239,16 @@ impl Monster<'_> {
         self.queue_damage(part, amount, true);
     }
 
+    /// Add KO buildup directly to the monster's native stun accumulator (`status + 1234`).
+    pub fn add_stun(&self, amount: u16) {
+        if amount == 0 || !self.locally_owned() {
+            return;
+        }
+        let field = Field::<u16>::at(1234);
+        self.status
+            .set(field, self.status.get(field).saturating_add(amount));
+    }
+
     fn queue_damage(&self, part: u8, amount: u16, hit: bool) {
         if amount == 0 || part >= 8 || !self.locally_owned() {
             return;

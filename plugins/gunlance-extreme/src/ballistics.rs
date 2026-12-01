@@ -23,6 +23,11 @@ const CHAMBER_COST: usize = CHAMBER_POWER + 96;
 const OVERLOAD_POWER: usize = CHAMBER_COST + 48;
 const OVERLOAD_COST: usize = OVERLOAD_POWER + 96;
 const ATTACK_SCALE: usize = OVERLOAD_COST + 48;
+const CHAMBER_EFFECT: usize = ATTACK_SCALE + 16;
+
+pub(super) fn chamber_effect() -> [f32; 16] {
+    core::array::from_fn(|i| number(PARAMETERS, CHAMBER_EFFECT + i * 4))
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +56,7 @@ struct Profile {
     physical: u16,
     element: u16,
     attribute: Element,
-    stagger: u8,
+    stun: u8,
     duration: f32,
     repeat: u8,
 }
@@ -78,16 +83,20 @@ fn number(data: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(data[at..at + 4].try_into().unwrap())
 }
 
-pub(super) unsafe fn weapon_element(actor: u32) -> Element {
+pub(super) unsafe fn weapon_element(actor: u32) -> (Element, u16) {
     unsafe {
-        match native!(0x27c708, actor, 17) {
-            1 => Element::FIRE,
-            2 => Element::WATER,
-            3 => Element::THUNDER,
-            4 => Element::DRAGON,
-            5 => Element::ICE,
-            _ => Element::NONE,
+        // GU 2ACFB8's two weapon channels, in Frontier 81E47E3C's selection order.
+        for element in [Element::FIRE, Element::WATER, Element::THUNDER, Element::DRAGON, Element::ICE] {
+            for (attribute, value) in [(17, 2), (18, 3)] {
+                if native!(0x27c708, actor, attribute) == u32::from(element.id()) {
+                    let amount = native!(0x27c708, actor, value) as i32;
+                    if amount > 0 {
+                        return (element, amount as u16);
+                    }
+                }
+            }
         }
+        (Element::NONE, 0)
     }
 }
 
@@ -98,13 +107,14 @@ fn profile(
     attack: f32,
     grade: u32,
     artillery: u32,
+    bombardier: bool,
     element: (Element, u16),
 ) -> Profile {
     let kind = shot.kind as usize;
     let family = model % 3;
     let row = &PARAMETERS[16 * model..][..16];
     let attack_scale = number(PARAMETERS, ATTACK_SCALE + family * 4);
-    let (attack_row, mut raw, mut elemental, attribute, mut stagger) = match shot.kind {
+    let (attack_row, mut raw, mut elemental, attribute, mut stun) = match shot.kind {
         Kind::Vent => (6, 0, 0, Element::NONE, 0),
         Kind::Wyvern | Kind::Overload => {
             let gain = attack * attack_scale * number(PARAMETERS, ATTACK_SCALE + 12);
@@ -163,7 +173,7 @@ fn profile(
     if shot.kind == Kind::IgnitedBurst && direction >= 2 {
         raw *= u32::from(shot.rounds);
         elemental *= u32::from(shot.rounds);
-        stagger = stagger.saturating_mul(shot.rounds);
+        stun = stun.saturating_mul(shot.rounds);
     }
     let power = u32::from(word(PARAMETERS, NORMAL + family * 14 + kind * 2));
     let low_grade = if grade <= 1 {
@@ -195,9 +205,11 @@ fn profile(
     } else {
         100 + 10 * artillery
     };
+    let bombardier = if bombardier { 11 } else { 10 };
     let physical =
         ((u64::from(raw) * u64::from(power) * u64::from(low_grade) * u64::from(artillery)
-            / 100_000_000)
+            * bombardier
+            / 1_000_000_000)
             .max(1) as f32
             * chamber_multiplier) as u16;
     let element = ((u64::from(elemental) * u64::from(power) * u64::from(low_grade) / 1_000_000)
@@ -217,7 +229,7 @@ fn profile(
         physical,
         element,
         attribute,
-        stagger,
+        stun,
         duration,
         repeat: GEOMETRY[at + 31],
     }
@@ -267,10 +279,8 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
         } else {
             u32::from(hunter::has_skill(actor, 176))
         };
-        let element = (
-            weapon_element(actor),
-            (native!(0x27c708, actor, 2) as i32).max(0) as u16,
-        );
+        let bombardier = hunter::has_food_skill(actor, 42);
+        let element = weapon_element(actor);
         let directions: &[u8] = match shot.angle {
             3 => &[3],
             2 => &[2, 3],
@@ -285,7 +295,7 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
         };
         CONTACTS.with(|contacts| {
             for &direction in directions {
-                let p = profile(shot, direction, index, attack, grade, artillery, element);
+                let p = profile(shot, direction, index, attack, grade, artillery, bombardier, element);
                 let index = contacts
                     .iter()
                     .position(|hit| hit.owner == 0)
@@ -322,7 +332,7 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
                         physical: p.physical,
                         element: p.element,
                         attribute: p.attribute,
-                        stagger: p.stagger,
+                        stun: p.stun,
                         duration: p.duration,
                     },
                     &shape,

@@ -303,17 +303,22 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
         }
         // FZ 816B2C26 normalizes the struck part against the monster's impact
         // hitzones. GU keeps its active rows in eight native slots (BAB60).
-        let selected = u32::from(hit.zones[usize::from(hit.zone)][1]);
         let (sum, count) = hit
             .zones
             .iter()
             .map(|z| u32::from(z[1]))
             .filter(|&z| z != 0)
             .fold((0, 0), |(sum, count), z| (sum + z, count + 1));
-        if sum == 0 || selected == 0 {
+        if sum == 0 {
             return;
         }
-        let relative = selected * count * 100 / sum;
+        let relative = hit
+            .zones
+            .get(usize::from(hit.zone))
+            .map_or(100, |zone| u32::from(zone[1]) * count * 100 / sum);
+        if relative == 0 {
+            return;
+        }
         let base = (relative * 2).div_ceil(5);
         let gain = if g.form == 0 {
             base * u32::from(param(1540)) / 1000

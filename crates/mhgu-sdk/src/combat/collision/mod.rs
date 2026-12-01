@@ -38,7 +38,7 @@ pub struct FixedDamage {
     pub physical: u16,
     pub element: u16,
     pub attribute: crate::weapon::Element,
-    pub stagger: u8,
+    pub stun: u8,
     pub duration: f32,
 }
 
@@ -161,8 +161,9 @@ impl<'a> Contact<'a> {
         row[3] = 1;
         // GU 168960 copies HDP +24 to the contact's attribute mask at +72.
         row[6] = element_mask;
-        row[8] = 255 << 24;
-        row[9] = 255 | (u32::from(damage.stagger) << 24);
+        // HDP +34 is signed base KO. +39 is status buildup.
+        row[8] = (255 << 24) | (u32::from(damage.stun.min(127)) << 16);
+        row[9] = 255;
         row[10] = 1f32.to_bits();
         row[11] = 1f32.to_bits();
         unsafe { self.init_world_attack(actor, &row, shape.as_raw(), 0x0200_0000, 0) };
