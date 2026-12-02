@@ -1,5 +1,5 @@
 //! GU weapon-specific entry points used by registered styles.
-use super::{Entry, local_style, resolve_request};
+use super::{Entry, local_entry, local_style, resolve_request};
 use core::sync::atomic::Ordering::Relaxed;
 use mhgu_sdk::weapon::style::{ActionRequest, Style, action, rules::GroundMotion};
 
@@ -191,6 +191,17 @@ unsafe fn draw_route(actor: u32, native: u32, weapon: u32) -> u32 {
 #[forge::hook(offset = 0x115fcf4)]
 unsafe fn great_sword_draw_route(actor: u32, kind: u32) -> u32 {
     let native = original!(actor, kind);
+    // GU 2C181C probes the draw-guard route when a reaction ends. If the
+    // route is rejected later by 2AB670, GU stays in the finished reaction.
+    // Report an unavailable route up front so GU can resume locomotion.
+    if kind == 2
+        && let Some(&[32, slot, _]) = unsafe { (native as *const [u16; 3]).as_ref() }
+        && filtered_shared_slot(32, slot)
+        && let Some(entry) = unsafe { local_entry(actor) }
+        && !allows_filtered_shared_action(entry, actor, 32, slot)
+    {
+        return 0;
+    }
     // Routes 2 and 4 explicitly request draw-guard.
     if matches!(kind, 0 | 1 | 3) {
         return unsafe { draw_route(actor, native, 0) };

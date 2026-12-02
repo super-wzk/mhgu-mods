@@ -155,7 +155,7 @@ impl Flight {
     }
 
     pub fn follow_up(&mut self, state: u8) {
-        if matches!(state, 59 | 73) {
+        if crate::program::is_attraction_drop(state) {
             // 81224122 and 81224070 bypass the magnetic guidance routine.
             self.phase = Phase::Drop;
             self.velocity = [0.; 3];

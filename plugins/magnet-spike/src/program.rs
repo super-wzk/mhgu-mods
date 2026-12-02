@@ -110,6 +110,10 @@ pub fn is_attraction(state: u8) -> bool {
     matches!(state, 58 | 61 | 62 | 68 | 71 | 72)
 }
 
+pub fn is_attraction_drop(state: u8) -> bool {
+    matches!(state, 59 | 73)
+}
+
 pub fn is_bind_drop(state: u8) -> bool {
     matches!(state, 94 | 97)
 }

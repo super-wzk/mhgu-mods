@@ -619,7 +619,7 @@ impl Battle {
                         {
                             let heat_blade = self.heat_blade > 0.;
                             let mut flags = Attack::WEAPON_MODIFIERS;
-                            if !heat_blade {
+                            if !heat_blade && program::can_deflect(state) {
                                 flags |= Attack::DEFLECTABLE;
                             }
                             if matches!(state, program::DRAW | program::DRAW_SWEEP) {
@@ -777,32 +777,6 @@ impl Battle {
             cursor.time.observe(sample.frame, blend)
         };
         let phase = cursor.time.step;
-        let mut press = None;
-        if input.is_some() {
-            const SINGLE_ATTACKS: u32 = (1 << 3) | (1 << 4) | (1 << 6);
-            if bits & SINGLE_ATTACKS != 0 {
-                press = self
-                    .attack_press
-                    .take()
-                    .filter(|press| press.commands() & bits != 0);
-                if let Some(press) = press {
-                    bits = (bits & !SINGLE_ATTACKS) | press.commands();
-                }
-            } else if bits & ((1 << 5) | (1 << 7) | (1 << 8)) == 0
-                && unsafe { attack_combo_pending(actor) }
-            {
-                let button = unsafe { attack_buttons_pressed(actor) };
-                if button.count_ones() == 1 {
-                    self.attack_press = Some(AttackPress {
-                        button,
-                        time: cursor.time,
-                        yaw,
-                    });
-                }
-            } else {
-                self.attack_press = None;
-            }
-        }
         unsafe {
             // 81207560 starts the blade at frame 100 on both cycles of 1427.
             if step.clip == 1427 && previous < 100. && sample.frame >= 100. {
@@ -862,6 +836,44 @@ impl Battle {
         if self.burst != 0 {
             self.fire_burst(state, sample);
         }
+        // FZ 81207560 advances the opening clip before resolving the branch table.
+        let advanced_sweep = phase == 0
+            && program::is_sweep(state)
+            && state != program::PROPULSION_SWEEP
+            && step.complete(self.cursor.as_ref().unwrap().time, sample, wrapped);
+        if advanced_sweep {
+            self.cursor.as_mut().unwrap().time.step += 1;
+            self.play_step();
+        }
+        let Some(cursor) = self.cursor.as_ref() else {
+            return;
+        };
+        let mut press = None;
+        if input.is_some() {
+            const SINGLE_ATTACKS: u32 = (1 << 3) | (1 << 4) | (1 << 6);
+            if bits & SINGLE_ATTACKS != 0 {
+                press = self
+                    .attack_press
+                    .take()
+                    .filter(|press| press.commands() & bits != 0);
+                if let Some(press) = press {
+                    bits = (bits & !SINGLE_ATTACKS) | press.commands();
+                }
+            } else if bits & ((1 << 5) | (1 << 7) | (1 << 8)) == 0
+                && unsafe { attack_combo_pending(actor) }
+            {
+                let button = unsafe { attack_buttons_pressed(actor) };
+                if button.count_ones() == 1 {
+                    self.attack_press = Some(AttackPress {
+                        button,
+                        time: cursor.time,
+                        yaw,
+                    });
+                }
+            } else {
+                self.attack_press = None;
+            }
+        }
         let heat_blade = self.heat_blade > 0.;
         let eligible = |condition| {
             let artillery = matches!(condition, 2 | 3)
@@ -879,12 +891,21 @@ impl Battle {
                 self.cursor = None;
                 return;
             }
-            if unsafe { melee::take_deflection(actor) } && self.begin(program::RECOIL) {
+            let queued_shell = cursor
+                .pending_action()
+                .or(self.pending_transition.map(|pending| pending.destination))
+                .is_some_and(|dest| program::shell_cancels_recoil(state, dest));
+            if unsafe { melee::take_deflection(actor) }
+                && !queued_shell
+                && self.begin(program::RECOIL)
+            {
                 unsafe { melee::clear_hitstop(actor) };
                 return;
             }
             if let Some(mut pending) = self.pending_transition.take() {
-                pending.remaining -= dt;
+                if !program::is_sweep(state) || !unsafe { melee::hitstop_active(actor) } {
+                    pending.remaining -= dt;
+                }
                 if pending.remaining >= 0. && self.transition(pending.destination, pending.yaw) {
                     return;
                 }
@@ -984,7 +1005,8 @@ impl Battle {
                         {
                             return;
                         }
-                        if !self.sprint_reload && guard_ready
+                        if !self.sprint_reload && !self.sprint_shot && guard_ready
+                            && !attack_combo_pending(actor)
                             && action::transition_to(actor, 32, 0)
                         {
                             return;
@@ -1013,7 +1035,7 @@ impl Battle {
         let awaiting_attack = self.attack_press.is_some_and(|press| {
             cursor.press_window(press.commands(), press.time, eligible)
         });
-        if step.complete(cursor.time, sample, wrapped)
+        if !advanced_sweep && step.complete(cursor.time, sample, wrapped)
             && self.burst == 0
             && !awaiting_attack
         {
@@ -1156,7 +1178,9 @@ impl Battle {
                 if x { PadButton::X as u16 } else { 0 },
                 yaw.is_some(),
             );
-            let guard_down = guard_held(actor, input);
+            let guard_down = guard_held(actor, input)
+                || state == Some(program::SPRINT)
+                    && read::<u16>(actor, 5116) & guard_shoulder() != 0;
             let buttons = commands_pressed(
                 actor,
                 input,
@@ -1359,14 +1383,16 @@ fn commands_pressed(
     let pair = unsafe { read::<u32>(actor, 5188) };
     let x = input.weapon_command(0) || input.weapon_command(1);
     let a = input.weapon_command(2);
-    // The sprint command table retains only terrain routes. Accept the physical
-    // chord there even if the weapon mapper suppressed its command.
+    // 2A79CC saves the current and previous physical edges before filtering.
+    // Recover a sprint chord even when the first key was released on the next poll.
     let run_reload = state == Some(program::SPRINT) && unsafe {
-        let a = PadButton::A as u16;
-        let shoulder = guard_shoulder();
+        let chord = PadButton::A as u16 | guard_shoulder();
         let held = read::<u16>(actor, 5108) | read::<u16>(actor, 5116);
         let pressed = read::<u16>(actor, 5112) | read::<u16>(actor, 5124);
-        held & (a | shoulder) == a | shoulder && pressed & (a | shoulder) != 0
+        let recent = pressed | read::<u16>(actor, 5128);
+        pair & 0x100 != 0
+            || pressed & chord != 0 && (held | recent) & chord == chord
+                && (held | pressed) & PadButton::X as u16 == 0
     };
     let guard_shot = input.weapon_command(3)
         || (r && (pair & 0x100 != 0 || input.weapon_command(24)))
@@ -1387,9 +1413,11 @@ fn commands_pressed(
     if wyvern_fire {
         bits |= 1 << 7;
     } else if guard_shot {
-        // FZ w09 accepts command 6 from guard thrusts and propulsion.
+        // FZ w09 accepts command 6 from guard thrusts, propulsion and sweeps.
         // GU reports the same face edge as its shoulder+A command.
-        bits |= if matches!(state, Some(2 | 15 | 16 | 21 | 22 | 66)) {
+        bits |= if state.is_some_and(program::is_sweep)
+            || matches!(state, Some(2 | 15 | 16 | 21 | 22 | 66))
+        {
             1 << 6
         } else {
             1 << 8

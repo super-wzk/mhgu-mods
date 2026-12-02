@@ -745,6 +745,21 @@ def verify_actions():
             if first != both:
                 pad(both, both & ~first)
             assert (state(), ammo()) == (67, 5), (layout, first, state(), ammo())
+        # 2A79CC retains both edges when the weapon-filtered bank has lost A.
+        start(82)
+        g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
+        g.cpu.mem_write(a + 5188, bytes(16))
+        g.cpu.mem_write(a + 5108, bytes(6))
+        tick(26, common=1 << 27)
+        tick(28, common=1 << 27)
+        g.put(a + 5116, shoulder)
+        g.put(a + 5124, shoulder)
+        g.put(a + 5128, 0x100)
+        tick(32, common=1 << 27)
+        assert (state(), ammo()) == (67, 5), (layout, state(), ammo())
+        g.put(a + 5116, 0)
+        g.put(a + 5124, 0)
+        g.put(a + 5128, 0)
     g.cpu.mem_write(settings + 17518, b"\0")
     # The drawn sprint table can leave only the saved physical R+A press.
     start(82)
@@ -825,6 +840,59 @@ def verify_actions():
     allow_transition = True
     tick(82, end=True)
     assert state() == 14
+
+    for sweep in (29, 46, 76):
+        start(5)
+        start(sweep)
+        tick(39, end=True, command=1 << 2)
+        assert (state(), g.half(a + 1204)) == (sweep, 1432)
+        tick(66)
+        assert state() == 30, (sweep, state())
+    start(5)
+    start(29)
+    g.put(a + 5188, 0)
+    g.cpu.mem_write(a + 1206, b"\x04")
+    pad(0x100, 0x100, frame=39)
+    g.cpu.mem_write(a + 1206, b"\0")
+    pad(0, 0, frame=40)
+    pad(0, 0, frame=42)
+    tick(66)
+    assert state() == 30
+    for sweep, frame in ((29, 66), (46, 66), (70, 50), (76, 66)):
+        start(5)
+        start(sweep)
+        if sweep != 70:
+            tick(39, end=True)
+        pad(0, 0)
+        g.put(a + 5188, 0)
+        pad(0x140, 0x140, frame=frame)
+        assert state() == 30, (sweep, state())
+    pad(0, 0)
+
+    start(5)
+    start(70)
+    allow_transition = False
+    tick(78, command=1 << 2)
+    g.put(a + 10156, real(12))
+    for _ in range(6):
+        tick(78)
+    assert state() == 70
+    allow_transition = True
+    g.put(a + 10156, 0)
+    tick(80)
+    assert state() == 30
+
+    for slot, expected in ((0, True), (2, True), (4, True), (6, True),
+                           (29, False), (30, False), (33, False), (46, False),
+                           (70, False), (75, True), (76, False)):
+        attacks.clear()
+        start(slot)
+        if slot in (29, 46, 75, 76):
+            tick(39, end=True)
+        elif slot == 70:
+            tick(34)
+        assert len(attacks) == 1 and bool(attacks[0][4] & (1 << 27)) == expected, (slot, attacks)
+    print("Gunlance sprint reload beats guard, sweep chains survive clip handoff and hitstop, and recoil follows w09 states")
 
     g.run(0x2AD4F4, a, 5)
     set_action(1, 0)

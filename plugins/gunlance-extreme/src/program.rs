@@ -29,11 +29,26 @@ pub fn hop(yaw: Option<u16>) -> u8 {
 }
 pub const DRAW: u8 = 20;
 pub const DRAW_SWEEP: u8 = 29;
+pub const PROPULSION_SWEEP: u8 = 70;
 
 pub const EMPTY: u8 = 14;
 pub const HEAT_BLADE: u8 = 28;
 pub const RECOIL: u8 = 7;
 const PARAMS: usize = DATA.len() - 220;
+
+pub fn is_sweep(state: u8) -> bool {
+    matches!(state, DRAW_SWEEP | 46 | PROPULSION_SWEEP | 76)
+}
+
+pub fn can_deflect(state: u8) -> bool {
+    // 81207560 only consumes blade recoil in these w09 states.
+    matches!(state, 0 | 2 | 4 | 6 | 8..=11 | 15..=18 | 20..=22 | 51 | 52 | 75)
+}
+
+pub fn shell_cancels_recoil(state: u8, destination: u16) -> bool {
+    // 81207560 skips recoil during advancing/draw thrust when command 6 is queued.
+    matches!(state, 6 | DRAW | 52) && matches!(destination, 91 | 94)
+}
 
 pub const QUICK_RELOAD: usize = 0;
 pub const QUICK_RELOAD_POWER: f32 = half(PARAMS + 6) as f32 / 1000.;

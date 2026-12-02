@@ -236,6 +236,42 @@ def gunlance_blade_element():
     print("Gunlance: native thrust carries its weapon element and a separate ignition hit")
 
 
+def gunlance_deflection():
+    vtable = 0x174E110
+    s = DrawScene(9, "gunlance", vtable)
+    g, actor = s.g, s.actor
+    for offset in (440, 520):
+        s.stub(g.get(vtable + offset), lambda *_: 0)
+    s.stub(g.get(vtable + 508), lambda *_: 4)
+    s.stub(0xDF814, lambda *_: g.get(actor + 5060))
+    s.stub(0xDD4C4, lambda *_: 0)
+    s.stub(g.originals[0x178030], lambda *_: 0)
+    target, part, factor = (g.alloc(size) for size in (16, 16, 4))
+    g.put(factor, float_bits(0.1))
+
+    for state, queued_shell, expected in ((0, False, 7), (6, False, 7),
+                                          (6, True, 1), (29, False, 29)):
+        s.idle(True)
+        s.change(16, 0x8000 + state)
+        s.frame(0)
+        if state == 29:
+            g.cpu.mem_write(actor + 1206, b"\x04")
+            s.frame(90)
+            g.cpu.mem_write(actor + 1206, b"\0")
+        hit, = s.hits
+        if queued_shell:
+            g.cpu.mem_write(actor + 11140, b"\x05")
+            g.run(0x2AD4F4, actor, 5)
+            g.put(s.inputs + 16, 1 << 2)
+            s.frame(24)
+            g.put(s.inputs + 16, 0)
+            assert s.active() == 0x8000 + state
+        g.run(g.hooks[0x178030], 0, hit, target, part, part, actor, factor, factor)
+        s.frame(42 if state == 29 else 36)
+        assert s.active() == 0x8000 + expected, (state, queued_shell, hex(s.active()))
+    print("Gunlance: real blade submissions recoil on hard hits, with sweep and queued-shell exemptions")
+
+
 def aerial_hitstop():
     s = DrawScene(11, "dual-blades", 0x174F2B4)
     s.idle(True)
@@ -306,6 +342,7 @@ if __name__ == "__main__":
     ground_draws()
     gunlance_draw_chord()
     gunlance_blade_element()
+    gunlance_deflection()
     dual_blade_openings()
     aerial_hitstop()
     axe_charge()

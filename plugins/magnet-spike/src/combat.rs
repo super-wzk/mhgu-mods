@@ -46,7 +46,7 @@ pub unsafe fn events(
             // FZ 81225C5C writes the drawn byte used by 8121DA12.
             2 => unsafe { action::set_weapon_drawn(actor, value != 0) },
             // FZ 81225C60 spawns a single family-120 contact.
-            3 => unsafe { strike(actor, value, bonus) },
+            3 => unsafe { strike(actor, cursor.state, value, bonus) },
             4 if value == 1 => {
                 unsafe { sound::shot(actor) };
                 on_event(event, value, late);
@@ -58,7 +58,7 @@ pub unsafe fn events(
     }
 }
 
-unsafe fn strike(actor: u32, id: u16, bonus: u8) {
+unsafe fn strike(actor: u32, state: u8, id: u16, bonus: u8) {
     let Some(row) = program::melee_row(id) else {
         return;
     };
@@ -70,7 +70,9 @@ unsafe fn strike(actor: u32, id: u16, bonus: u8) {
         return;
     };
     // FZ 81225C60 arms deflection for each family-120 melee event.
-    if let Some((strike, shape)) = unsafe { build_strike(row, shape, bonus, true, 0.) } {
+    if let Some((mut strike, shape)) = unsafe { build_strike(row, shape, bonus, true, 0.) } {
+        // The down attacks enter 8182DFB6(2, 1, 0), which skips recoil in 8121F57C.
+        strike.deflectable = !program::is_attraction_drop(state);
         strike.submit(actor, &shape);
     }
 }

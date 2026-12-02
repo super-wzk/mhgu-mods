@@ -3693,6 +3693,12 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     def state():
         return g.half(actor + 9482)
 
+    def hard_blade_contact(contact):
+        factor = g.alloc(4)
+        put_vec(factor, 0.1)
+        part = collision + 28
+        g.run(g.hooks[0x178030], 0, contact, monster, part, part, actor, factor, factor)
+
     def aerial_x(frame):
         put_vec(actor + 1280, frame)
         put_vec(actor + 11072, 0.)  # The attraction's opening evade has expired.
@@ -3955,9 +3961,12 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     tick(frame=54.)
     power = [g.half(contact + 56) for contact in contacts]
     assert 200 in power, power  # FZ melee record 16.
-    airborne_contact(contacts[power.index(200)], 200)
+    blade = contacts[power.index(200)]
+    hard_blade_contact(blade)
+    airborne_contact(blade, 200)
     assert math.isclose(position(actor + 64)[1], y - 80., abs_tol=0.001)
     tick(frame=56.)
+    assert state() == 0x8000 + 59
     assert math.isclose(position(actor + 64)[1], y - 80. - 80. * 0.97 - 6., abs_tol=0.001)
     put_vec(actor + 64, steered[0], 0.25, steered[2])
     put_vec(actor + 11072, 2.)
@@ -4024,6 +4033,7 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
     assert math.dist(position(actor + 64), position(pose + 48)) < 300.
     assert aerial_x(8.) == 0x8000 + 73
     assert state() == 0x8000 + 73 and g.half(actor + 1204) == 1017
+    hard_blade_contact(contacts[0])
     airborne_contact(contacts[0], 25)
     x, _, z = position(actor + 64)
     put_vec(actor + 64, x, 1000., z)
@@ -4039,6 +4049,9 @@ def verify_shot(g, actor, monster, status, monster_vt, hurt, collision, credit, 
             y -= 5. * ((frame - 42) // 2)
         tick(frame=frame)
         assert state() == 0x8000 + 73 and math.isclose(position(actor + 64)[1], y, abs_tol=0.001), frame
+        if frame == 40:
+            assert g.half(contacts[1] + 56) == 80
+            hard_blade_contact(contacts[1])
     assert g.half(contacts[1] + 56) == 80
     # FZ waits for tick 26, then checks contact 164 units below the root.
     put_vec(actor + 64, x, 160., z)
