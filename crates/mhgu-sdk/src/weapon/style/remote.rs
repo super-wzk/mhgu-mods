@@ -222,7 +222,8 @@ const POSITION_MAGIC: u32 = u32::from_le_bytes(*b"SPOS");
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct PositionSample {
-    /// 0–7 for the matching private action, or `u8::MAX` when absent.
+    /// 0–7 for the matching private action, or 0–127 when weapon is absent.
+    /// Use `u8::MAX` when absent.
     pub action: u8,
     /// 0–3 for the equipped weapon across actions, or `u8::MAX` when absent.
     pub weapon: u8,
@@ -246,7 +247,7 @@ pub unsafe fn publish_position(api: &'static PositionService) -> bool {
 }
 
 /// Carry optional weapon and private-action state on GU's periodic position
-/// updates. For an expanded weapon with registered playback, decode receives
+/// updates. For a style with registered playback, decode receives
 /// the newest weapon value and the value for the matching accepted action.
 pub fn bind_position_state(id: u32, codec: &'static PositionState) -> bool {
     service::on_game_thread()
@@ -257,7 +258,7 @@ pub fn bind_position_state(id: u32, codec: &'static PositionState) -> bool {
 const EVENT_NAME: &core::ffi::CStr = c"mhgu::StylePositionEventV1";
 const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"SPE1");
 
-/// An event from a peer wearing the registered expanded weapon. GU supplies
+/// An event from a peer using the registered weapon style. GU supplies
 /// the sender's position on the same update as the 27-bit style payload.
 #[repr(C)]
 pub struct PositionEvent {
@@ -287,7 +288,7 @@ fn position_events() -> Option<&'static PositionEvents> {
     service::on_game_thread().then(|| unsafe { service::find(EVENT_NAME, EVENT_MAGIC) })?
 }
 
-/// Bind to a registered expanded weapon with remote playback.
+/// Bind position events to a registered weapon style with remote playback.
 pub fn bind_position_events(style: u32, receive: ReceivePositionEvent) -> bool {
     position_events().is_some_and(|api| (api.bind)(style, receive))
 }

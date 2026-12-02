@@ -85,9 +85,9 @@ pub(super) unsafe fn resolve_stock_slot(
 }
 
 pub(super) unsafe fn shared_weapon_slot(actor: u32, slot: u16) -> bool {
-    // GU's shared weapon dispatcher (2B81A0) owns the kick and mounted
-    // knife attacks. Drawn special input still belongs to the style.
-    matches!(slot, 803..=805 | 810)
+    // 2B81A0 dispatches the common wall, airborne and mounted knife actions.
+    // 808 has no handler. The kick shares its drawn input with the style.
+    matches!(slot, 801..=807 | 809 | 810)
         || (slot == 800 && unsafe { *((actor + 10057) as *const u8) & 1 == 0 })
 }
 

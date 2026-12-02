@@ -46,6 +46,7 @@ pub(super) struct Entry {
     sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
     world_contact: AtomicPtr<()>,
+    world_impact: AtomicPtr<()>,
     cut_priority: AtomicPtr<()>,
     collision_pass: AtomicPtr<()>,
     attack_pass: AtomicPtr<()>,
@@ -133,6 +134,7 @@ pub(super) unsafe fn register_entry(
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
             world_contact: AtomicPtr::new(ptr::null_mut()),
+            world_impact: AtomicPtr::new(ptr::null_mut()),
             cut_priority: AtomicPtr::new(ptr::null_mut()),
             collision_pass: AtomicPtr::new(ptr::null_mut()),
             attack_pass: AtomicPtr::new(ptr::null_mut()),
@@ -414,8 +416,6 @@ unsafe fn playback_style(actor: u32) -> Option<&'static Style> {
             let entry = multiplayer::peer_entry(actor)?;
             let style = entry.style;
             let current = action::current(actor);
-            // Only the confirmed expanded equipment profile can select its
-            // locomotion bank. Retail peers can share a fallback weapon type.
             if current.0 == 1 && entry.kind.is_some() {
                 return Some(style);
             }
@@ -428,6 +428,19 @@ unsafe fn playback_style(actor: u32) -> Option<&'static Style> {
             let id = action::custom_id(group, slot)?;
             style.actions.contains(id).then_some(style)
         })
+    }
+}
+
+unsafe fn motion_style(actor: u32) -> Option<&'static Style> {
+    unsafe {
+        // Only an advertised profile identifies ordinary walk, guard and item
+        // motions. Keep legacy private-action and sheathe selection below.
+        if actor != 0 && actor != local_hunter()
+            && let Some(entry) = multiplayer::advertised_entry(actor)
+        {
+            return entry.multiplayer.playback().map(|_| entry.style);
+        }
+        playback_style(actor)
     }
 }
 
@@ -453,13 +466,25 @@ unsafe fn encode(actor: u32, request: u32) -> u32 {
         {
             (Some(style), selected)
         } else {
-            (playback_style(actor), request)
+            (motion_style(actor), request)
         }
     };
-    if let Some(f) = style.and_then(|style| style.encode) {
+    if let Some(style) = style && let Some(f) = style.encode {
         let out = unsafe { f(actor, selected) };
         if out != PASS {
             return out;
+        }
+        // 2E5810 asks for carrier-specific variants of drawn walking. Give
+        // expanded weapons that map the common walk the same request on every
+        // carrier, while honoring an explicit mapping for the variant first.
+        if matches!(selected, 5024 | 5034 | 5042 | 5043)
+            && registered_entry(style.id).is_some_and(|entry| entry.kind.is_some())
+            && matches!(unsafe { action::current(actor) }, (2, 0 | 16 | 30))
+        {
+            let walk = unsafe { f(actor, 5004) };
+            if walk != PASS {
+                return walk;
+            }
         }
     }
     original!(actor, request)
@@ -470,7 +495,7 @@ unsafe fn decode(actor: u32, packed: u32) -> u32 {
     let style = unsafe {
         peer_sheathe(actor)
             .map(|(style, _)| style)
-            .or_else(|| playback_style(actor))
+            .or_else(|| motion_style(actor))
     };
     if let Some(f) = style.and_then(|style| style.decode) {
         let out = unsafe { f(actor, packed) };

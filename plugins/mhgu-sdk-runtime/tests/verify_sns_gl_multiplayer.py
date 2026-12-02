@@ -1,9 +1,12 @@
 """Replay Extreme SnS and Gunlance through GU's native packets and monster HP."""
 import struct
+import math
 import zlib
+from pathlib import Path
+from unicorn.arm_const import UC_ARM_REG_SP
 
 from verify_gs_db_multiplayer import network_scene
-from verify_style import quest_entries
+from verify_style import WEAPON_DISPATCH, quest_entries
 
 
 def half(g, address, value):
@@ -36,7 +39,7 @@ def configure_target(g, target):
     g.cpu.mem_write(monster + 46585, b"\1")
 
 
-def settle(g, target, hit, player):
+def settle(g, target, hit, player, *, expected_ko=None):
     monster, status, collision, credit = target
     g.put(collision + 10288, 0)
     assert g.run(g.hooks[0x1696FC], hit) > 0
@@ -47,6 +50,8 @@ def settle(g, target, hit, player):
     g.run(0x16B15C, collision)
     damage = g.half(status + 1160)
     assert damage > 0 and credit[-1] == (0, player, damage), (damage, credit)
+    if expected_ko is not None:
+        assert g.half(status + 1234) == expected_ko, (g.half(status + 1234), expected_ko)
     g.run(0x97DDC, monster)
     assert g.get(status + 880) == before - damage
     g.run(0x9D67C, monster)
@@ -203,8 +208,9 @@ def sword_shield():
 
 def gunlance():
     vtable = 0x174E110
+    resources = {}
     g, _, _, manager, _, packet, local, peer, other, sender, target = network_scene(
-        9, "gunlance-extreme", vtable
+        9, "gunlance-extreme", vtable, resources=resources
     )
     configure_target(g, target)
     collision = target[2]
@@ -304,6 +310,14 @@ def gunlance():
         assert g.run(g.hooks[0x1696FC], hit) == 1
         return struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
 
+    def check_shape(hit, kind, radius, start, end=0):
+        # Unit-node endpoints measured by executing Vita 81E469A2.
+        axis = (0.50583149, 0.11088559, 0.85547592)
+        actual = shape(hit)
+        assert actual[:2] == (kind, radius), actual
+        for distance, xyz in ((start, actual[2:5]), (end, actual[5:])):
+            assert math.dist(xyz, [v * distance for v in axis]) < .002, actual
+
     send(peer, 1, 1, marked=False)
     assert not contacts()
     send(peer, 1, 1)
@@ -311,13 +325,13 @@ def gunlance():
     assert g.get(normal + 12) == peer and ammo(peer) == 0
     assert g.cpu.mem_read(peer + 13100, 3) == b"\x01\x01\x01"
     assert damage(normal) == (27, 5), damage(normal)
-    assert shape(normal) == (1, 120, 0, 0, 150, 0, 0, 0)
+    check_shape(normal, 1, 120, 150, 0)
     assert settle(g, target, normal, 1) >= 27
     for _ in range(3):
         assert contacts() == [normal]
-        assert shape(normal) == (1, 120, 0, 0, 150, 0, 0, 0)
+        check_shape(normal, 1, 120, 150, 0)
     assert contacts() == [normal]
-    assert shape(normal) == (2, 45, 0, 0, 150, 0, 0, 400)
+    check_shape(normal, 2, 45, 150, 400)
     for _ in range(3):
         assert contacts() == [normal]
     assert not contacts()
@@ -331,16 +345,46 @@ def gunlance():
     clear()
     half(g, equipment + 336, 100)
     half(g, equipment + 800, 360)
-    for family, expected in enumerate(((27, 5), (40, 15), (34, 11))):
-        half(g, equipment + 800 + 2 * 27, family)
-        send(peer, 1, 1)
-        shell, = contacts()
-        assert damage(shell) == expected, (family, damage(shell))
-        clear()
+    g.cpu.hook_del(g.traps.pop(0x173944))
+    zone = g.run(0xBAB60, target[0])
+    for level, profiles in ((1, ((27, 5), (40, 15), (34, 11))),
+                            (5, ((51, 14), (77, 34), (63, 24)))):
+        half(g, equipment + 800 + 2 * 28, level)
+        for fire_zone in (0, 20):
+            g.cpu.mem_write(zone + 3, bytes([fire_zone]))
+            for family, (physical, fire) in enumerate(profiles):
+                half(g, equipment + 800 + 2 * 27, family)
+                send(peer, 1, 1)
+                shell, = contacts()
+                assert damage(shell) == (physical, fire)
+                assert settle(g, target, shell, 1) == physical + fire * fire_zone // 100
+                clear()
+    g.cpu.mem_write(zone + 3, bytes(1))
+    half(g, equipment + 800 + 2 * 28, 1)
     half(g, equipment + 800 + 2 * 27, 0)
 
     # Charged shots share the explosion contact, then use either the native
     # impact/KO field or the weapon's damaging element (including channel two).
+    fx, heard = [], []
+    for global_addr in (0x188A0D4, 0x2126F48, 0x1896F5C):
+        g.put(global_addr, g.alloc(128))
+    for kind in (0x1889FDC, 0x2125BEC):
+        resources[kind] = g.alloc(176)
+        g.put(resources[kind] + 80, 1)
+    handle = g.alloc(16)
+    g.stub(0x3268D8, lambda *_: handle)
+    g.stub(0x326C78, lambda *_: 0)
+    g.stub(0x3288C4, lambda *_: g.alloc(416))
+    def spawn(_, unit, *__):
+        selector = g.get(g.cpu.reg_read(UC_ARM_REG_SP))
+        fx.append((selector, bytes(g.cpu.mem_read(unit + 304, 12))))
+        return 1
+    g.stub(0x3267D0, spawn)
+    g.stub(0xB68280, lambda *_: 1)
+    g.stub(0x4EEAA4, lambda _, __, bank, cue: heard.append(cue - 4096) or 1)
+    routes = Path(__file__).resolve().parents[2] / "gunlance-extreme/target/assets/effects/routes.bin"
+    first, _ = struct.unpack_from("<2H", routes.read_bytes(), 72 * 4)
+    clear()
     for element, expected in ((0, (14, 0, 0, 3)), (2, (1, 60, 0x20, 0))):
         half(g, equipment + 800 + 2 * 17, 6)  # Ailment is not a damaging element.
         half(g, equipment + 800 + 2 * 18, element)
@@ -348,26 +392,56 @@ def gunlance():
         send(peer, 33, 1)
         replay_frame(g, peer, 68)
         second, explosion = contacts()
+        heard.clear()
+        fx.clear()
         assert damage(explosion) == (21, 0)
         assert (*damage(second), g.get(second + 72), g.cpu.mem_read(second + 86, 1)[0]) == expected
         assert not g.cpu.mem_read(second + 89, 1)[0]
         g.put(second + 44, 0)
-        assert settle(g, target, second, 1) >= expected[0]
-        assert settle(g, target, explosion, 1) == 21
+        g.cpu.mem_write(zone + 8, bytes([100]))
+        assert settle(g, target, second, 1, expected_ko=expected[3]) >= expected[0]
+        origin = bytes(g.cpu.mem_read(second + 32, 12))
+        assert [pos for selector, pos in fx if first <= selector < first + 3] == (
+            [origin] * 3 if element == 0 else [])
+        previous = len(fx)
+        assert settle(g, target, explosion, 1, expected_ko=0) == 21
+        g.cpu.mem_write(zone + 8, bytes(1))
+        assert len(fx) == previous
+        for tick in range(2, 15):
+            contacts()
+            count = sum(tick >= t for t in (4, 8, 13)) if element == 0 else 0
+            assert heard.count(134) == count, (element, tick, heard)
         clear()
     half(g, equipment + 800 + 2 * 17, 0)
     half(g, equipment + 800 + 2 * 18, 0)
 
-    send(peer, 66, 1)
-    replay_frame(g, peer, 7)
-    assert not contacts()
-    replay_frame(g, peer, 8)
-    replay_frame(g, peer, 8)
-    vent, = contacts()
-    assert ammo(peer) == 1 and damage(vent) == (1, 0)
-    assert shape(vent) == (1, 120, 0, 0, 180, 0, 0, 0)
-    assert settle(g, target, vent, 1) == 1
-    clear()
+    # Supply a susceptible target and check the persistent gauge, past the per-hit field.
+    tune = g.run(0x71078, target[0])
+    threshold = g.alloc(16)
+    g.cpu.mem_write(threshold, struct.pack("<6h", 20, 20, 5, 200, 10, 200))
+    g.put(tune + 64, threshold)
+    half(g, target[1] + 23928, 20)
+    half(g, equipment + 800 + 2 * 28, 5)
+    for hitzone, buildup in ((0, 0), (100, 7), (100, 14), (100, 20)):
+        g.cpu.mem_write(zone + 8, bytes([hitzone]))
+        send(peer, 33, 1)
+        replay_frame(g, peer, 68)
+        impact_hit, _ = contacts()
+        g.put(impact_hit + 44, 0)
+        settle(g, target, impact_hit, 1)
+        assert g.half(target[1] + 23926) == buildup
+        clear()
+    g.put(tune + 64, 0)
+    half(g, equipment + 800 + 2 * 28, 1)
+    for slot in (63, 64, 65, 66):
+        send(peer, slot, 1)
+        replay_frame(g, peer, 8)
+        replay_frame(g, peer, 8)
+        assert ammo(peer) == 1 and not contacts()
+    send(peer, 1, 1)
+    assert len(contacts()) == 1
+    send(peer, 0, 1)
+    assert not contacts(), "shell survived replacement of its firing motion"
 
     grade = 1
     skilled = True
@@ -428,7 +502,7 @@ def gunlance():
     replay_frame(g, peer, 2)
     short, = contacts()
     assert damage(short) == (190, 40), damage(short)
-    assert shape(short) == (2, 150, 0, 0, 0, 0, 0, 750)
+    check_shape(short, 2, 150, 0, 750)
     discharge(short, 1, 2, 2)
     clear()
 
@@ -441,16 +515,14 @@ def gunlance():
     replay_frame(g, peer, 30)
     overcharged, = contacts()
     assert damage(overcharged) == (244, 52)
-    assert shape(overcharged) == (2, 300, 0, 0, 0, 0, 0, 1400)
+    check_shape(overcharged, 2, 300, 0, 1400)
     discharge(overcharged, 1, 2, 2)
     clear()
 
     other_equipment = g.get(other + 5060)
     half(g, other_equipment + 800 + 2 * 17, 3)
     half(g, other_equipment + 800 + 2 * 2, 24)
-    g.cpu.hook_del(g.traps.pop(0x173944))
-    fire_zone = g.run(0xBAB60, target[0], 0)
-    g.cpu.mem_write(fire_zone + 3, b"\x64")
+    g.cpu.mem_write(zone + 3, b"\x64")
     send(other, 59, 3)
     replay_frame(g, other, 1)
     assert not contacts()
@@ -474,10 +546,141 @@ def gunlance():
         replay_frame(g, peer, 2)
         aimed, = contacts()
         assert ammo(peer) == 3 and damage(aimed) == (56, 12)
-        assert shape(aimed) == (2, 140, 0, 0, 140, 0, 0, 640), shape(aimed)
+        check_shape(aimed, 2, 140, 140, 640)
         discharge(aimed, 1, 5, 2)
         clear()
+        g.cpu.mem_write(peer + 1206, bytes([4]))
+        replay_frame(g, peer, 180)
+        half(g, peer + 1204, 0xffff)
+        replay_frame(g, peer, 0)
+        assert g.half(peer + 1204) == 0xffff  # No new netPlAction arrived.
+        g.cpu.mem_write(peer + 1206, bytes(1))
     print("GL: weapon base attack, three shell types, and 5/2/2 Wyvern Fire HP hits with hunter credit passed")
+    verify_windup_sync(g, manager, packet, local, sender, peer, heard)
+
+
+def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
+    process, position = g.alloc(48), g.alloc(64)
+    g.put(process + 36, 1)
+    g.put(0x1897F78, g.alloc(17600))
+    g.stub(0x9FBA6C, lambda *_: 0)
+    g.stub(g.originals[0x9FC3D8], lambda _, __, payload, ___:
+           g.cpu.mem_write(position, bytes(g.cpu.mem_read(payload, 48))) or 1)
+    g.put(sender + 9536, 1)
+    g.stub(0x27E608, lambda actor, *_: g.get(actor + 5136))
+    g.stub(0x65FA04, lambda *_: 0x800)
+    for pc in (0x282850, 0x282870, 0x2A063C):
+        g.stub(pc, lambda *_: 0)
+
+    def frame(actor, time, *, end=False, command=0):
+        g.put(manager + 28, sender if actor == sender else local)
+        number(g, actor + 1276, time)
+        number(g, actor + 1280, time)
+        g.put(actor + 5156, command)
+        g.cpu.mem_write(actor + 1206, bytes([4 if end else 0]))
+        g.run(g.hooks[WEAPON_DISPATCH], actor)
+
+    def start(state):
+        g.put(manager + 28, sender)
+        action(g, sender, 0x8000 + state)
+        g.cpu.mem_write(sender + 5, bytes(1))
+        g.cpu.mem_write(sender + 11138, bytes([5]))
+        g.run(0x1FED90, packet, sender, 0)
+        g.put(manager + 28, local)
+        g.run(0x1FF308, packet, peer)
+        for actor in (sender, peer):
+            frame(actor, 0)
+            frame(actor, 48, end=True)
+
+    def snapshot():
+        g.put(manager + 28, sender)
+        g.run(0x200438, process, sender)
+        return bytes(g.cpu.mem_read(position, 48))
+
+    def receive(data):
+        g.put(manager + 28, local)
+        g.cpu.mem_write(position, data)
+        g.run(0x1FFFF4, position, peer)
+        frame(peer, 4)
+
+    start(3)
+    g.put(sender + 5136, 64)
+    g.put(sender + 5132, 0)  # physical right in Type 2
+    for _ in range(20):
+        frame(sender, 4)
+    right = snapshot()
+    receive(right)
+    for actor in (sender, peer):
+        assert (g.half(actor + 1204), g.get(actor + 1276)) == (1215, 0x42A00000)
+    start(3)
+    receive(right)  # An older instance of this same windup.
+    assert g.half(peer + 1204) == 1418
+    g.put(sender + 5132, 0x8000)
+    frame(sender, 4)
+    receive(snapshot())
+    assert g.half(peer + 1204) == 1216 and g.get(peer + 1276) == 0x40800000
+
+    start(47)
+    frame(sender, 4, command=1 << 2)
+    frame(sender, 4, command=1 << 2)
+    loaded = snapshot()
+    for _ in range(2):
+        receive(loaded)
+        assert bytes(g.cpu.mem_read(peer + 11138, 1)) == bytes([2])
+    # A receiver without recoil skills still plays the sender's shortened motion.
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    g.stub(0x2864C4, lambda actor, skill, *_: int(actor == sender and skill == 103))
+    for slot, clip in ((59, 1468), (60, 1472), (61, 1471), (96, 1247)):
+        start(slot)
+        assert g.half(sender + 1204) == g.half(peer + 1204) == clip
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    g.stub(0x2864C4, lambda *_: 0)
+
+    # Drop the sender's ignition action. Recover the persistent buff solely from
+    # its timed position event, then reject the delayed active sample after expiry.
+    g.put(0x18843F0, g.alloc(64))
+    g.cpu.mem_write(process + 16, bytes([1]))
+    g.cpu.hook_del(g.traps.pop(0x227B3C))
+    g.stub(0x227B3C, lambda _, kind, *__: process if kind == 6 else 0)
+    def local_action(slot):
+        action(g, sender, 0x8000 + slot)
+        g.cpu.mem_write(sender + 5, bytes(1))
+        frame(sender, 0)
+    local_action(28)
+    for _ in range(2):
+        frame(sender, 100)
+        frame(sender, 147, end=True)
+        frame(sender, 0)
+    active = bytes(g.cpu.mem_read(position, 48))
+    def event_timer(data):
+        flags, = struct.unpack_from("<I", data, 44)
+        assert flags >> 31, hex(flags)
+        return (((flags & 0x7fffff00) >> 4) | (flags & 15)) & 2047
+    assert event_timer(active) == 1800
+    def thrust_feedback():
+        # An ignited thrust queues a blade request independently of its timeline.
+        heard.clear()
+        action(g, peer, 0x8000)
+        g.cpu.mem_write(peer + 5, bytes(1))
+        frame(peer, 0)
+        return any(cue in (1, 28) for cue in heard)
+    assert not thrust_feedback()
+    receive(active)
+    assert thrust_feedback()
+    number(g, sender + 28, 7200)
+    frame(sender, 4)
+    number(g, sender + 28, 2)
+    expired = bytes(g.cpu.mem_read(position, 48))
+    assert event_timer(expired) == 0
+    receive(expired)
+    receive(active)
+    assert not thrust_feedback()
+    local_action(59)
+    frame(sender, 2)
+    frame(sender, 44)
+    flags = g.get(position + 44)
+    assert flags >> 31 and (((flags & 0x7fffff00) >> 4) >> 11 & 1023) == 600
+    print("GL: windup, recoil skills, chamber snapshots, missed ignition, stale timers and cooling steam passed")
 
 
 if __name__ == "__main__":

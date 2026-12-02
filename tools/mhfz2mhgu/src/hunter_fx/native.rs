@@ -223,6 +223,7 @@ enum Facing {
     CameraYaw = 3,
     CameraPosition = 13,
     CameraAlongZ,
+    CameraWithLocalTravel,
 }
 
 impl Facing {
@@ -417,6 +418,7 @@ impl Compiler {
         };
         model[80..80 + mesh.len()].copy_from_slice(mesh.as_bytes());
         let (native_facing, draw_flags) = match layer.facing {
+            Facing::CameraWithLocalTravel => (Facing::Camera, layer.mirror_axes),
             Facing::CameraAlongZ => (Facing::World, layer.mirror_axes | FACE_CAMERA_ALONG_Z),
             facing => (facing, layer.mirror_axes),
         };
@@ -1487,10 +1489,11 @@ impl Compiler {
         // Type 31/1 variant 2 samples this spread from -150 rather than
         // centering it at zero, then rotates the sample around the Y axis.
         let first = self.count;
-        let center = [-50. * (cos + sin), -50., -50. * (cos - sin)];
         for (mesh, delays) in [(74, [10, 14, 19]), (78, [4, 8, 13])] {
             for (delay, size) in delays.into_iter().zip([1., 1.2, 1.5]) {
-                let layer = Self::gunlance_blast_layer(mesh, delay, center, size, [100.; 3], 48);
+                // The caller samples the same three positions for smoke, flashes and audio.
+                let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
+                let layer = Self::gunlance_blast_layer(mesh, delay, [0.; 3], size, spread, 48);
                 self.layer(layer, None)?;
             }
         }
@@ -1521,7 +1524,51 @@ impl Compiler {
         self.gunlance_smoke(40)?;
         self.gunlance_smoke(46)?;
         self.bank(chamber_bank, 4004, &[7])?;
+        self.gunlance_impact()?;
         self.native_delay = previous;
+        Ok(())
+    }
+
+    // 816EFCC4 case 28 starts 14/0 and 14/8 at unit scale. 81F9B6FE
+    // samples the curves from local age one. The main flash and dust
+    // use independent lifetimes, even though they share the contact point.
+    fn gunlance_impact(&mut self) -> Result<()> {
+        let first = self.count;
+        let mut emit = |mesh, delay, scales: &[(u32, f32)], fade, life, depth| -> Result<()> {
+            let mut layer = Layer::legacy(mesh, life);
+            layer.delay = delay;
+            layer.facing = Facing::Camera;
+            layer.rotation_range[2] = std::f32::consts::PI;
+            layer.scale = scales.iter().map(|&(t, s)| (t, [s, s, 1.])).collect();
+            layer.color = vec![(1, [255; 4]), (fade, [255; 4]), (life.into(), [255, 255, 255, 0])];
+            layer.camera_depth = vec![(0, [0., 0., depth])];
+            if mesh == 78 {
+                // 827B8FF8 advances through the 4x4 atlas at these ages.
+                layer.uv_stepped = true;
+                layer.uv_keys = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19, 21]
+                    .into_iter().enumerate().map(|(tile, age)| {
+                        (age, [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.])
+                    }).collect();
+            }
+            if matches!(mesh, 77 | 79) {
+                layer.blend = Blend::Alpha;
+                if mesh == 77 { layer.uv_origin[1] = 0.25; }
+                layer.movement.push((life.into(), [0., f32::from(life) * 0.75575, 0.]));
+            }
+            self.layer(layer, None)
+        };
+        emit(78, 0, &[(1, 7./15.), (3, 1.)], 22, 27, 10.)?;
+        emit(80, 0, &[(1, 1.), (2, 2.5), (3, 3.), (6, 2.6)], 3, 8, 20.)?;
+        emit(88, 0, &[(1, 0.5), (4, 2.25), (9, 4.)], 4, 9, 0.)?;
+        for delay in 3..=6 {
+            emit(78, delay, &[(1, 7./15.), (3, 1.)], 22, 27, 10.)?;
+        }
+        for kind in 0..4 {
+            let (middle, fade, end) = if kind & 2 == 0 { (10, 40, 80) } else { (8, 28, 60) };
+            let mesh = if kind & 1 == 0 { 77 } else { 79 };
+            emit(mesh, 6, &[(1, 0.9), (middle, 1.), (fade, 1.15), (end, 1.25)], fade, end as u16, 0.)?;
+        }
+        self.route(first);
         Ok(())
     }
 
@@ -1565,6 +1612,18 @@ impl Compiler {
         layer.color = color.into_iter().map(|(age, color)| (age + 1, color)).collect();
         layer.scale = vec![(1, [start * size, start * size, 1.]),
                            (u32::from(last_frame + 1), [end * size, end * size, 1.])];
+        if mesh == 78 {
+            // 81FC1280 advances the tile and moves this child along the launch axis.
+            let (sin, cos) = f32::from_bits(0x3f0bd989).sin_cos();
+            let travel = 10. * f32::from(life) / f32::from(parent_life);
+            layer.movement.push((u32::from(life), [sin * travel, 0., cos * travel]));
+            layer.facing = Facing::CameraWithLocalTravel;
+            layer.inherit_joint_rotation = true;
+            layer.uv_stepped = true;
+            layer.uv_keys = (0..16).map(|tile| {
+                (tile + 1, [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.])
+            }).collect();
+        }
         if mesh == 74 {
             layer.blend = Blend::Alpha;
             // Mode 2 keeps the billboard basis in world space, so this rise stays vertical.

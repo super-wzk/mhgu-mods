@@ -45,9 +45,23 @@ impl<const GROUPS: usize> MotionBanks<GROUPS> {
             } else {
                 slot
             });
+            Self::bind_resource(actor, resource, slot)
+        }
+    }
+
+    /// Bind an exact skeletal clip to a live GU model's motion banks.
+    ///
+    /// # Safety
+    /// The model must be initialized on the game thread.
+    pub unsafe fn encode_model(&self, model: u32, group: usize, slot: u8) -> Option<u16> {
+        unsafe { Self::bind_resource(model, self.resource(group, u32::from(slot))?, u32::from(slot)) }
+    }
+
+    unsafe fn bind_resource(model: u32, resource: u32, slot: u32) -> Option<u16> {
+        unsafe {
             let mut free = None;
             for bank in (8..16).rev() {
-                let r = ((actor + 3844 + 4 * bank) as *const u32).read();
+                let r = ((model + 3844 + 4 * bank) as *const u32).read();
                 if r == resource {
                     return Some((bank * 256 + slot) as u16);
                 }
@@ -58,7 +72,7 @@ impl<const GROUPS: usize> MotionBanks<GROUPS> {
             let bank = free?;
             let bind: unsafe extern "C" fn(u32, u32, u32) =
                 core::mem::transmute(crate::memory::entry(0x957400));
-            bind(actor, resource, bank);
+            bind(model, resource, bank);
             Some((bank * 256 + slot) as u16)
         }
     }

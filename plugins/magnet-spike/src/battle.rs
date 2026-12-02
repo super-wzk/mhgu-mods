@@ -873,12 +873,21 @@ impl Battle {
             .flick
             .get_or_insert_with(Flick::default)
             .update(input, elapsed);
-        let charging = action::custom_id(current.0, current.1) == Some(34);
+        let state = action::custom_id(current.0, current.1);
+        let drawn = unsafe { action::weapon_drawn(actor) };
+        let roll = drawn && current == (1, 6);
+        let ground = movement::ground_idle(current) || !drawn && movement::sheathed_movement(current);
         let resumed = unsafe { self.resume.after_terrain(actor, current,
             self.cursor.as_ref().is_some_and(|c| matches!(c.state, 40 | 41 | 44 | 45)), input.stick_strength) };
         let stroke = crate::controls::take(actor);
-        let commands = unsafe { commands(actor, input, sprint || resumed, charging, stroke) };
-        if action::custom_id(current.0, current.1).is_none() {
+        // Translating R into a weapon modifier consumes GU commands 0 and 31.
+        // Leave those commands with GU during climbing and other public actions.
+        let commands = if state.is_some() || roll || ground {
+            unsafe { commands(actor, input, sprint || resumed, state == Some(34), stroke) }
+        } else {
+            0
+        };
+        if state.is_none() {
             if let Some(clip) = unsafe { motion::public_source(actor) } {
                 let sample = unsafe { action::MotionFrame::sample(actor) };
                 unsafe {
@@ -896,7 +905,7 @@ impl Battle {
                 self.particles = MotionClock::new();
             }
         }
-        if current == (1, 6) && unsafe { action::weapon_drawn(actor) } {
+        if roll {
             self.cursor = None;
             self.flight = None;
             let sample = unsafe { action::MotionFrame::sample(actor) };
@@ -917,7 +926,7 @@ impl Battle {
         }
         self.roll_pending = 0;
         motion::ROLL.clear_for(actor);
-        if let Some(state) = action::custom_id(current.0, current.1) {
+        if let Some(state) = state {
             if matches!(state, 40 | 41 | 44 | 45) && unsafe { movement::step_off_ledge(actor, 0) } {
                 return true;
             }
@@ -936,7 +945,6 @@ impl Battle {
         }
         self.cursor = None;
         self.flight = None;
-        let drawn = unsafe { action::weapon_drawn(actor) };
         let recoveries = if self.mode == program::Mode::Impact {
             [104, 103]
         } else {
@@ -951,7 +959,7 @@ impl Battle {
             self.mode = program::Mode::Slash;
             motion::set_mode(actor, self.mode);
         }
-        if !(movement::ground_idle(current) || !drawn && movement::sheathed_movement(current)) {
+        if !ground {
             return false;
         }
         if commands & RESERVED == 0 && unsafe { action::activate_hunter_art(actor) } {

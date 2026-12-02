@@ -58,7 +58,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
         cues[2].insert(12);
         cues[1].insert(235);
     } else if weapon == 9 {
-        cues[1].insert(101);
+        cues[0].extend([0, 1, 3, 10, 11, 12, 13, 14, 15, 16, 17]); // 81207560, 812031BA.
+        cues[1].extend([101, 133, 134, 135]); // 81FC1280, delayed type 31/1 blasts.
         // 812031BA plays the first chamber sound outside the motion table.
         cues[2].extend([12, 13]);
     } else if weapon == 0 {

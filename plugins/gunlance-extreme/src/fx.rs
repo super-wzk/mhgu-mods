@@ -37,6 +37,7 @@ const FLAME_LAYERS: usize = CORE_LAYERS + 7;
 const SHELL_SMOKE: usize = LONG_BURST + 1;
 const HIGH_SHELL_SMOKE: usize = SHELL_SMOKE + 1;
 const VENT: usize = HIGH_SHELL_SMOKE + 1;
+const IMPACT_HIT: usize = VENT + 1;
 const BARREL_ATTACHMENTS: u32 = 0x188ff10;
 const BARREL_ATTACHMENT_COUNT: u32 = 26;
 // Vita 81FBE17C's [128, 25, 201] and the accessory origin [105, 15, 167],
@@ -167,12 +168,9 @@ pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
     unsafe { emit_muzzle(actor, UPWARD_SHELL + flash as usize) };
 }
 
-pub unsafe fn shell_flash(actor: u32, charged: bool) {
-    let element = if charged {
-        unsafe { crate::ballistics::weapon_element(actor).0.id() }
-    } else {
-        0
-    };
+pub unsafe fn shell_flash(actor: u32, charge: Option<mhgu_sdk::weapon::Element>) {
+    let charged = charge.is_some();
+    let element = charge.map_or(0, |element| element.id());
     if element != 0 {
         let selector = [0, 1, 2, 4, 3][usize::from(element - 1)];
         unsafe { emit_muzzle(actor, ELEMENT_SHELL + selector) };
@@ -180,32 +178,46 @@ pub unsafe fn shell_flash(actor: u32, charged: bool) {
     }
     unsafe {
         // 81202C5E reads 824F02FC: normal, wide and long use variants 0, 2 and 1.
-        let family = crate::shell::shell_type(actor);
+        let family = if charged { 0 } else { crate::shell::shell_type(actor) };
         muzzle_flash(actor, Flash::shell(charged || family != 0));
         let pose = shell_pose(actor);
-        let (route, point, angles) = if charged {
-            (
-                IMPACT_BURST,
-                particle::transform_offset(&pose, [105., 15., 167.]),
-                world_pose_angles(&pose),
-            )
+        let (point, basis) = Barrel::equipped(actor)
+            .and_then(|barrel| {
+                let muzzle = barrel.muzzle_point()?;
+                let joint = particle::weapon_joint_pose(actor, barrel.joint as u8)?;
+                Some((particle::transform_offset(&joint, barrel.bind_offset(muzzle)), joint))
+            })
+            .unwrap_or_else(|| (particle::transform_offset(&pose, [0., 0., 150.]), pose));
+        let route = if charged { IMPACT_BURST } else { [NORMAL_BURST, IMPACT_BURST, LONG_BURST][family as usize] };
+        emit_blast(actor, route, point, basis);
+    }
+}
+
+unsafe fn emit_blast(actor: u32, route: usize, point: [f32; 3], mut pose: [f32; 16]) {
+    unsafe {
+        pose[12..15].copy_from_slice(&point);
+        let angles = world_pose_angles(&pose);
+        let (sin, cos) = (0.51951915, 0.8544588); // 8100C160, yaw 0x3f0bd989 radians.
+        let world = |[x, y, z]: [f32; 3]| particle::transform_offset(&pose, [x*cos + z*sin, y, z*cos - x*sin]);
+        if route == IMPACT_BURST {
+            // 81FC250A samples three offsets and reuses each for both particle groups.
+            let points: [[f32; 3]; 3] = core::array::from_fn(|_| world(core::array::from_fn(|_| {
+                (particle::random_u32() % 201) as f32 - 150.
+            })));
+            for i in 0..6 {
+                BANK.emit_layers(route, Anchor::RotatedWorld(points[i % 3], angles), 1 << i, |_, _| {});
+            }
+            for (ticks, pos) in [4, 8, 13].into_iter().zip(points) { crate::sound::blast(actor, ticks, 134, pos); }
         } else {
-            let (point, angles) = Barrel::equipped(actor)
-                .and_then(|barrel| {
-                    let muzzle = barrel.muzzle_point()?;
-                    let joint = particle::weapon_joint_pose(actor, barrel.joint as u8)?;
-                    Some((
-                        particle::transform_offset(&joint, barrel.bind_offset(muzzle)),
-                        world_pose_angles(&joint),
-                    ))
-                })
-                .unwrap_or_else(|| (
-                    particle::transform_offset(&pose, [0., 0., 150.]),
-                    world_pose_angles(&pose),
-                ));
-            ([NORMAL_BURST, IMPACT_BURST, LONG_BURST][family as usize], point, angles)
-        };
-        BANK.emit(route, Anchor::RotatedWorld(point, angles));
+            BANK.emit(route, Anchor::RotatedWorld(point, angles));
+            if route == LONG_BURST {
+                crate::sound::blast(actor, 4, 133, world([0., 0., 80.]));
+            } else if route == WYVERN_BLAST {
+                for (ticks, distance) in [(5, 160.), (8, 320.), (11, 480.), (14, 640.)] {
+                    crate::sound::blast(actor, ticks, 135, world([0., 0., distance]));
+                }
+            }
+        }
     }
 }
 
@@ -237,7 +249,7 @@ pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
                 .unwrap_or_else(|| particle::transform_offset(&pose, [105., 15., 167.]));
             let origin = Anchor::RotatedWorld(point, angles);
             BANK.emit(UPWARD_SHELL + Flash::Wyvern as usize, origin);
-            BANK.emit(WYVERN_BLAST, origin);
+            emit_blast(actor, WYVERN_BLAST, point, pose);
         }
         shell_smoke(actor, 3);
     }
@@ -279,6 +291,35 @@ fn chamber_anchor(pose: &[f32; 16], forward_offset: f32) -> Anchor {
 
 pub unsafe fn vent(actor: u32) {
     unsafe { BANK.emit(VENT, chamber_anchor(&shell_pose(actor), -50.)) };
+}
+
+pub unsafe fn impact(point: [f32; 3]) {
+    unsafe {
+        let forward = mhgu_sdk::weapon::style::movement::camera_direction().unwrap_or([0., 0., 1.]);
+        let (sin, cos) = mhgu_sdk::geometry::Bearing::between_xz((0., 0.), (forward[0], forward[2])).yaw.sin_cos();
+        let right = [cos, 0., -sin];
+        let up = [-sin * forward[1], sin * forward[0] + cos * forward[2], -cos * forward[1]];
+        let sample = || ((particle::random_u32() & 1023) as i32 - 512) as f32;
+        let offset = |x, y, depth| core::array::from_fn(|i| {
+            point[i] + right[i] * x + up[i] * y - forward[i] * depth
+        });
+        BANK.emit_layers(IMPACT_HIT, Anchor::World(point, 0), 7, |_, _| {});
+        // 81F9C16C gives each of the two satellite flashes an independent 50% chance.
+        for _ in 0..2 {
+            if particle::random_u32() & 1 == 0 {
+                let mask = 1 << (3 + (particle::random_u32() & 3));
+                BANK.emit_layers(IMPACT_HIT, Anchor::World(offset(sample()*0.2, sample()*0.2, 0.), 0),
+                    mask, |_, _| {});
+            }
+        }
+        for i in 0..3 {
+            let kind = particle::random_u32() & 3;
+            let scale = 0.7 + (particle::random_u32() & 1023) as f32 * 0.0008;
+            let position = offset(sample()*0.2, sample()*0.1, -30. - i as f32 * 5.);
+            BANK.emit_layers(IMPACT_HIT, Anchor::ScaledWorld { position, angles: [0; 3], scale },
+                1 << (7 + kind), |_, _| {});
+        }
+    }
 }
 
 pub unsafe fn casings(actor: u32, count: u8) {
@@ -448,7 +489,7 @@ impl Flame {
         }
     }
 
-    pub unsafe fn start(&mut self, actor: u32, owner: usize) {
+    pub unsafe fn start(&mut self, actor: u32, owner: usize) -> u8 {
         self.stop();
         self.owner = Some(owner);
         self.remaining = 100.; // Type 31/4 lives for 50 FZ logic ticks.
@@ -463,6 +504,7 @@ impl Flame {
             let accessory_count = BANK.layer_count(self.core_route + 1).unwrap_or(0);
             self.pending = [0b01, 0b10, (1 << accessory_count) - 1];
             self.update(actor, 0.);
+            if element.id() == 0 { 7 } else { element.id() }
         }
     }
 

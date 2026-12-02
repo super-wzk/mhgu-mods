@@ -1,4 +1,6 @@
 use mhfz_sdk::sound::Clock;
+use alloc::vec::Vec;
+use mhgu_sdk::{sync::Shared, weapon::style::{hunter, remote::Roster}};
 use mhgu_sdk::weapon::style::{
     feedback::PadBank,
     sound::{Bank, ContactSound, contact},
@@ -15,14 +17,63 @@ pub(crate) static PAD: PadBank = PadBank::new(c"sound\\se\\pl\\frontier_gl\\feed
 
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_gl_sound.flse");
 
+struct Blast {
+    owner: u32,
+    area: u8,
+    remaining: f32,
+    cue: u8,
+    position: [f32; 3],
+}
+static BLASTS: Shared<Vec<Blast>> = Shared::new(Vec::new());
+
+pub(super) unsafe fn blast(owner: u32, ticks: u8, cue: u8, position: [f32; 3]) {
+    let area = unsafe { hunter::area(owner) };
+    BLASTS.with(|pending| pending.push(Blast {
+        owner, area, remaining: f32::from(ticks) * 2., cue, position,
+    }));
+}
+
+pub(super) unsafe fn advance(frames: f32, roster: Option<&Roster>, area: Option<u8>) {
+    BLASTS.with(|pending| pending.retain_mut(|blast| {
+        if area != Some(blast.area)
+            || !roster.is_some_and(|r| r.local() == blast.owner || r.peer_index(blast.owner).is_some())
+            || unsafe { hunter::area(blast.owner) } != blast.area
+        {
+            return false;
+        }
+        blast.remaining -= frames;
+        if blast.remaining > 0. { return true; }
+        unsafe { BANKS[1].play_at(blast.owner, blast.cue, blast.position) };
+        false
+    }));
+}
+
 pub(super) unsafe fn ignition(actor: u32) {
     // FZ 81FC9E0A: effect 41/0 uses common cue 101 for player weapon 9.
     unsafe { BANKS[1].play(actor, 101) };
 }
 
 pub(super) unsafe fn first_chamber(actor: u32) {
-    // FZ 812031BA requests the weapon's chamber sound on insertion.
-    unsafe { BANKS[2].play(actor, 12) };
+    // 8174A95C only routes FZ models 3718, 3719 and 4037 to their special bank.
+    // GU gunlances use the ordinary w09 (818DD2DC) request.
+    unsafe { BANKS[0].play(actor, 3) };
+}
+
+/// 824F02EC and 824F0504, indexed by the same type as the blade particle.
+pub(super) unsafe fn blade(actor: u32, row: u8, alternate: &mut bool) -> u8 {
+    let opening = [1, 1, 11, 13, 15, 17, 1, 1][usize::from(row)];
+    let model_sound = opening == 1 && *alternate;
+    if opening == 1 {
+        *alternate = !*alternate;
+    }
+    unsafe {
+        if model_sound { BANKS[2].play(actor, 28) } else { BANKS[0].play(actor, opening) };
+    }
+    opening - 1
+}
+
+pub(super) unsafe fn blade_release(actor: u32, cue: u8) {
+    unsafe { BANKS[0].play(actor, cue) };
 }
 
 pub(super) unsafe fn full_burst(actor: u32) {

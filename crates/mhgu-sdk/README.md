@@ -120,6 +120,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的本地猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
 
+`world_contact::bind_impact` 可订阅 GU 确认的独立判定命中。回调收到猎人、判定实例及命中世界坐标，内容插件按自己持有的判定筛选。武器模型可通过 `MotionBanks::encode_model` 绑定指定的骨骼片段。
+
 [world_contact::bind_attack](src/weapon/style/world_contact.rs) 在 GU 展开攻击形状后、伤害结算前派发。回调可通过 [AttackScene](src/combat/collision/attack.rs) 用世界坐标球查询当前任务猎人收到的怪物来袭攻击。判定球的位置、半径和时限由风格提供，原版攻击继续进入原有伤害结算流程。需要使用猎人本体时，`AttackScene::visit_body_hits` 以 GU 当前的受击胶囊查询相交攻击，返回各碰撞实例的序号和 HDP 威力。需要等待来袭判定结束时，可用同一序号调用 `AttackScene::strike_is_live`，查询碰撞管理器中的原生活跃状态。
 
 独立武器可用 [melee::bind_strike_contact](src/weapon/style/action/melee.rs) 监听本地命中。运行时在 GU 结算会心后按猎人、碰撞槽和原生命中编号匹配近战。场景命中可登记 `bind_world_strike_power`，在自己的接触池中核对当前有效的接触对象并返回其动作值。两者通过同一回调提供原始动作值、生成时的加成及该次命中的实际会心倍率。独立近战的 `Strike::reaction` 可声明 `MonsterReaction::Topple`，用于在 GU 结算伤害后请求可倒地的地面怪物进入 GU 地面倒地动作。控制端用 `MonsterStrikes::restrained_contact` 指定出招者当前束缚的目标部位，其他怪物沿用原生几何判定。
@@ -138,11 +140,11 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 扩展武器通过 [`remote::bind_playback`](src/weapon/style/remote.rs) 登记队友动作回放。`ActionState` 可随动作包携带一个 0–7 的值，例如用于选择共有动作下的武器部件姿势。注册器根据收到的装备资料选择回放，内容插件按队友分别保存游标。[磁斩锤回放实现](../../plugins/magnet-spike/src/peer.rs)
 
-扩展武器可调用 [`remote::bind_position_events`](src/weapon/style/remote.rs) 登记任务位置事件。发送时沿用 GU 的任务位置包，在保留位携带 27 位武器数据。SDK 验证发射者装备，并把发射者的原生坐标一起交给接收回调。内容插件负责载荷格式、重复事件和效果清理。[磁力弹回放](../../plugins/magnet-spike/src/magnet/network.rs)
+已注册联机回放的武器风格可调用 [`remote::bind_position_events`](src/weapon/style/remote.rs) 登记任务位置事件。发送时沿用 GU 的任务位置包，在保留位携带 27 位武器数据。SDK 验证发射者装备，并把发射者的原生坐标一起交给接收回调。内容插件负责载荷格式、重复事件和效果清理。[磁力弹回放](../../plugins/magnet-spike/src/magnet/network.rs)
 
 扩展武器可通过 `remote::bind_target_events` 接收队友的怪物部位接触，再用 `remote::send_target_event` 发送本地扫掠取得的 `Target`。SDK 复用 GU 的怪物资料包，按原生发送者槽、装备、区域、怪物配置 ID、复活序号和受击形状行解析目标。风格使用事件序号处理先后顺序，可在后续动作中继续查询目标骨骼上的接触点。[怪物接触接口](src/weapon/style/remote.rs)
 
-`remote::bind_position_state` 通过 `PositionState` 登记 GU 周期位置包的编解码回调。`PositionSample::action` 可携带同一私有动作内的 0–7 值，按动作 ID 与动作序号核对。`PositionSample::weapon` 可携带跨动作的 0–3 值，按该武器状态的更新序号核对，待机时也能使用。两个字段都用 `u8::MAX` 表示本次未提供。位置与朝向由 GU 接收。[位置包实现](../../plugins/mhgu-sdk-runtime/src/weapon/style/multiplayer/position.rs)
+`remote::bind_position_state` 通过 `PositionState` 登记 GU 周期位置包的编解码回调。`PositionSample::action` 可携带同一私有动作内的 0–7 值，省略 `weapon` 时可携带 0–127，按动作 ID 与动作序号核对。`PositionSample::weapon` 可携带跨动作的 0–3 值，按该武器状态的更新序号核对，待机时也能使用。两个字段都用 `u8::MAX` 表示本次未提供。位置与朝向由 GU 接收。[位置包实现](../../plugins/mhgu-sdk-runtime/src/weapon/style/multiplayer/position.rs)
 
 [feedback](src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[melee::first_impact](src/weapon/style/action/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
 

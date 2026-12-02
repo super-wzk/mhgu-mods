@@ -11,6 +11,28 @@ const MAGIC: u32 = u32::from_le_bytes(*b"SWC1");
 /// leave the contact's original HTS expansion in place.
 pub type Expand = unsafe extern "C" fn(owner: u32, hit: u32) -> u32;
 
+/// Observe a hunter-owned world contact at the position accepted by GU's monster resolver.
+pub type Impact = unsafe extern "C" fn(owner: u32, hit: u32, position: &[f32; 3]);
+const IMPACT: &core::ffi::CStr = c"mhgu::WorldContactImpactV1";
+const IMPACT_MAGIC: u32 = u32::from_le_bytes(*b"WCIM");
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct ImpactService(pub extern "C" fn(u32, Impact) -> bool);
+
+/// # Safety
+/// Publish once from the runtime during initialization.
+#[doc(hidden)]
+pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
+    unsafe { service::publish(IMPACT, IMPACT_MAGIC, api) }
+}
+
+pub fn bind_impact(style: u32, callback: Impact) -> bool {
+    service::on_game_thread()
+        && unsafe { service::find::<ImpactService>(IMPACT, IMPACT_MAGIC) }
+            .is_some_and(|api| (api.0)(style, callback))
+}
+
 #[doc(hidden)]
 #[repr(C)]
 pub struct Service(pub unsafe extern "C" fn(u32, Expand));

@@ -14,7 +14,7 @@ from damage_target import damage_target
 from verify_style import character_save, STYLE_IDS, boot, guard_body_scene, load_registered_style, quest_entries
 
 
-def network_scene(weapon, name, vtable):
+def network_scene(weapon, name, vtable, *, resources=None):
     g = boot((ROOT / "mhgu/main.elf").read_bytes(), character_save({weapon: STYLE_IDS[name]}), ("registry",))
     nx = ROOT / "plugins" / name / "dist" / name / "romfs/nativeNX"
     if weapon == 1:
@@ -88,7 +88,7 @@ def network_scene(weapon, name, vtable):
             return resource(raw[:8 + 4*count])[0]
         if kind == 0x1857810:
             return shapes[path.with_suffix(".hts")]
-        return 0
+        return resources.get(kind, 0) if resources is not None else 0
     g.stub(loader, load)
     def hunter(slot):
         actor, eq = g.alloc(14000), g.alloc(1600)

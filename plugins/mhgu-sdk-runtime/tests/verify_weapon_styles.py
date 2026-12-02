@@ -9,7 +9,7 @@ sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
 from verify_native_fx import binding_stack
 from verify_style import (
     character_save,
-    COLLISION_PASS, DISPATCH, ENCODE, FX_RELEASE, GAME_STYLE, INIT_HUNTER, MANAGER, PROVIDER,
+    COLLISION_PASS, DECODE, DISPATCH, ENCODE, FX_RELEASE, GAME_STYLE, INIT_HUNTER, MANAGER, PROVIDER,
     SUBMIT_MODEL, api_for, boot, hunters, load_registered_style, select_character, service,
     setup_controller, style_descriptor,
 )
@@ -166,10 +166,13 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     assert g.run(init, actor) == 7
     prefix = f"player/mot/frontier_{tag}"
     attack_bank = f"{prefix}/4.lmt"
-    assert {file.name for file in (nx / prefix).glob("*.lmt")} == {"0.lmt", "2.lmt", "4.lmt"}
+    motion_files = {"0.lmt", "2.lmt", "4.lmt"}
+    if tag == "gl":
+        motion_files.add("reload.lmt")
+    assert {file.name for file in (nx / prefix).glob("*.lmt")} == motion_files
     sounds = [f"sound/se/pl/frontier_{tag}/{bank}.srqr" for bank in audio]
     expected = {
-        f"{prefix}/0.lmt", f"{prefix}/2.lmt", attack_bank, *sounds,
+        *(f"{prefix}/{name}" for name in motion_files), *sounds,
         f"sound/se/pl/frontier_{tag}/feedback.vib",
         f"effect/frontier_{tag}/particles.pel",
         *(f"player/hit/frontier_{tag}/{shape}.hts" for shape in shapes),
@@ -343,7 +346,16 @@ def verify_callback_dispatch(elf):
     from unicorn import UC_HOOK_CODE
 
     g = boot(elf, character_save({}), ("registry",))
-    actor, _, _ = hunters(g)
+    actor, _, guest = hunters(g)
+    guest_slot = g.get(0x1885B58) + 32
+    assert g.get(guest_slot) == 0
+    g.put(guest_slot, guest)
+    for group, slot, request in ((2, 30, 5034), (32, 1, 5006), (32, 3, 5211)):
+        g.cpu.mem_write(guest + 9478, struct.pack("<H2xH", group, slot))
+        packed = g.run(ENCODE, guest, request)
+        assert packed == g.run(g.originals[ENCODE], guest, request)
+        assert g.run(DECODE, guest, packed) == g.run(g.originals[DECODE], guest, packed)
+    g.put(guest_slot, 0)
     manager = g.alloc(32)
     unit = g.alloc(32)
     calls = []

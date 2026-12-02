@@ -202,6 +202,13 @@ unsafe fn resolved_collision_pass(manager: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
+    extern "C" fn bind_impact(id: u32, callback: world_contact::Impact) -> bool {
+        let Some(entry) = super::registered_entry(id) else { return false };
+        entry.world_impact.store(callback as *mut (), Ordering::Release);
+        true
+    }
+    static IMPACT: world_contact::ImpactService = world_contact::ImpactService(bind_impact);
+    unsafe { world_contact::publish_impact(&IMPACT) };
     static CUT: world_contact::CutPriorityService =
         world_contact::CutPriorityService(bind_cut_priority);
     static PASS: world_contact::PassService = world_contact::PassService(bind_pass);

@@ -181,7 +181,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         let advancing_shield = weapon == Weapon::SwordShield && group == 4;
         let wyvern_aim = weapon == Weapon::Gunlance && group == 2;
         let extra = if wyvern_aim {
-            23
+            42
         } else if advancing_shield {
             4
         } else {
@@ -347,6 +347,24 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         assets.extend(magnet_spike_weapon_tracks(dat)?);
         assets.extend(magnet_spike_shapes(dat)?);
     }
+    if weapon == Weapon::Gunlance {
+        // GU wg09_00, _14 and _18 use different mechanisms between their
+        // native drawn and folded poses. The clip playhead is degrees of fold.
+        let mut w = Writer::new(3)?;
+        for (slot, bone, usage) in [(0, 1, Usage::Rotation), (1, 3, Usage::Translation), (2, 4, Usage::Scale)] {
+            let samples = (0..=180).map(|degree| {
+                let fraction = degree as f32 / 180.;
+                match usage {
+                    // wg09_00's native reload (104) folds towards positive X.
+                    Usage::Rotation => Vec4::from_array(Quat::from_rotation_x((degree as f32).to_radians()).to_array()),
+                    Usage::Translation => Vec4::new(0., 0., 70. * (1. - fraction), 1.),
+                    _ => Vec4::new(1., 1., 1. - 0.55 * fraction, 0.),
+                }
+            }).collect();
+            w.clip(slot, 181, &[Track { bone, usage, samples }])?;
+        }
+        assets.push(arc::Asset { name: r"player\mot\frontier_gl\reload".into(), kind: arc::MOTION, data: w.finish() });
+    }
     Ok(assets)
 }
 
@@ -488,16 +506,18 @@ fn gunlance_aim(w: &mut Writer, mot: &MotionArchive, rigs: &[Rig; 2], slots: usi
         }
         // 824F05D0 blends the two directional discharge motions. Bake each
         // interior weight so GU can play and replicate it as one action.
-        let (frames, positive) = read_motion(52)?;
-        let (negative_len, negative) = read_motion(51)?;
-        ensure!(frames == negative_len, "Wyvern Fire motion lengths differ");
-        for weight in 1..20 {
-            let slot = start + 3 + weight;
-            let tracks = blend_wyvern(rig, &positive, &negative, frames, |frame| {
-                (frame, weight as f32 / 20.)
-            });
-            w.clip(slot, frames, &tracks)?;
-            gunlance_equipment(w, slot, 1452)?;
+        for (first, upper, lower) in [(start + 4, 52, 51), (start + 23, 72, 71)] {
+            let (frames, positive) = read_motion(upper)?;
+            let (negative_len, negative) = read_motion(lower)?;
+            ensure!(frames == negative_len, "Wyvern Fire motion lengths differ");
+            for weight in 1..20 {
+                let slot = first + weight - 1;
+                let tracks = blend_wyvern(rig, &positive, &negative, frames, |frame| {
+                    (frame, weight as f32 / 20.)
+                });
+                w.clip(slot, frames, &tracks)?;
+                gunlance_equipment(w, slot, 1400 + upper)?;
+            }
         }
     }
     Ok(())

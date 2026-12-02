@@ -1,6 +1,7 @@
 """Build the Extreme Gunlance Forge overlay from local game data."""
 
 import argparse
+import math
 import os
 import shutil
 import struct
@@ -61,12 +62,23 @@ def extract_shell_geometry(vita_elf, output):
     attacks, = struct.unpack("<I", read(0x827409E4, 4))
     shapes = struct.unpack("<13I", read(0x82C7A470, 13 * 4))
     geometry = bytearray(read(attacks, 8 * 40))
+    pitch, yaw, roll = struct.unpack("<3f", struct.pack("<3I", 0x3D80ADFC, 0xBF0A8264, 0xC04307B3))
+    x, y = math.sin(yaw) * math.cos(pitch), -math.sin(pitch)
+    forward = (x * math.cos(roll) - y * math.sin(roll),
+               x * math.sin(roll) + y * math.cos(roll), math.cos(yaw) * math.cos(pitch))
     for pointer in shapes:
         row = read(pointer, 40)
         if row[:2] != b"\x7e\0":
             raise ValueError("Unexpected Vita shell shape anchor")
-        geometry.extend(row[12:])
+        # 81E482A0 and 81E469A2 both apply 8100BFC8 before the node pose.
+        # Every w09 endpoint lies on the local Z axis, including elevated shots.
+        radius, x1, y1, z1, x2, y2, z2 = struct.unpack_from("<7f", row, 12)
+        if (x1, y1, x2, y2) != (0., 0., 0., 0.):
+            raise ValueError("Unexpected off-axis type 38 endpoint")
+        geometry.extend(struct.pack("<7f", radius, *(z * axis for z in (z1, z2) for axis in forward)))
     output.write_bytes(geometry)
+    # 81908A32 uses these frame/angle pairs for motions 1404 and 1482.
+    output.with_name("reload_hinges.bin").write_bytes(read(0x825B4318, 15 * 8) + read(0x825B4398, 12 * 8))
 
 
 def package(dat, romfs):

@@ -42,16 +42,24 @@ pub unsafe fn artillery_expert(actor: u32) -> bool {
         .any(|id| unsafe { hunter::has_skill(actor, id) })
 }
 
+// GU skillData entries 268 and 286 include Recoil Down +2 (Stonefist).
+pub(super) unsafe fn reduced_recoil(actor: u32, include_first_tier: bool) -> bool {
+    unsafe {
+        (include_first_tier && hunter::has_skill(actor, 104))
+            || [102, 103, 268, 286].into_iter().any(|id| hunter::has_skill(actor, id))
+    }
+}
+
 pub(super) unsafe fn set_wyvern_cooldown(actor: u32, duration: f32) {
     unsafe {
-        let artillery = if artillery_expert(actor) {
-            program::WYVERN_COOLDOWN_STRONG_REDUCTION
-        } else if hunter::has_skill(actor, 176) {
-            program::WYVERN_COOLDOWN_WEAK_REDUCTION
-        } else {
-            1.
-        };
-        let ticks = (duration * 0.5 * artillery) as u16;
+        // 81206C9A truncates after each independent modifier.
+        let mut ticks = (duration * 0.5) as u16;
+        if artillery_expert(actor) {
+            ticks = (f32::from(ticks) * program::WYVERN_COOLDOWN_STRONG_REDUCTION) as u16;
+        }
+        if hunter::has_skill(actor, 176) {
+            ticks = (f32::from(ticks) * program::WYVERN_COOLDOWN_WEAK_REDUCTION) as u16;
+        }
         write(actor, COOLDOWN, 2. * f32::from(ticks));
     }
 }

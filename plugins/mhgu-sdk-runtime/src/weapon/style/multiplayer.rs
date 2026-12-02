@@ -35,7 +35,7 @@ impl Bindings {
         }
     }
 
-    fn playback(&self) -> Option<&'static remote::Playback> {
+    pub(super) fn playback(&self) -> Option<&'static remote::Playback> {
         // bind_playback publishes a descriptor that stays loaded until exit.
         unsafe { self.playback.load(Ordering::Acquire).as_ref() }
     }

@@ -281,6 +281,12 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
         };
         (strike.power, strike.reaction, strike.tag)
     } else {
+        let impact = entry.world_impact.load(Ordering::Acquire);
+        if !impact.is_null() {
+            let impact: mhgu_sdk::weapon::style::world_contact::Impact =
+                unsafe { core::mem::transmute(impact) };
+            unsafe { impact(actor, hit, &read(hit, 32)) };
+        }
         let lookup = entry.world_strike_power.load(Ordering::Acquire);
         if (callback.is_null() && observer.is_none()) || lookup.is_null() {
             return;

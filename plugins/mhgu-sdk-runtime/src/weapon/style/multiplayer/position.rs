@@ -1,4 +1,4 @@
-//! Optional expanded-weapon state on GU's native periodic position packet.
+//! Optional style state on GU's native periodic position packet.
 use super::{Entry, local_entry, local_hunter, packet_action, peer_entry, registered_entry};
 use crate::weapon::{gu, read, set};
 use core::{ptr, sync::atomic::Ordering};
@@ -19,6 +19,8 @@ const POSITION_SERIAL_SHIFT: u32 = 8;
 const ACTION_SERIAL_SHIFT: u32 = 26; // Above all netPlAction state and sheathe bits.
 const MAX_SERIAL: u8 = 63;
 const MAX_VALUE: u8 = 7;
+// Without a weapon snapshot, its low revision nibble is free for action bits.
+const MAX_ACTION_ONLY: u8 = 127;
 const WEAPON_STATE_SHIFT: u32 = 28;
 const WEAPON_PRESENT: u32 = 1 << 30;
 const MAX_WEAPON_VALUE: u8 = 3;
@@ -69,7 +71,7 @@ fn event_receiver(entry: &Entry) -> Option<remote::ReceivePositionEvent> {
 
 extern "C" fn bind_event(id: u32, receive: remote::ReceivePositionEvent) -> bool {
     let Some(entry) = registered_entry(id)
-        .filter(|entry| entry.kind.is_some() && entry.multiplayer.playback().is_some())
+        .filter(|entry| entry.multiplayer.playback().is_some())
     else {
         return false;
     };
@@ -125,7 +127,7 @@ fn codec(entry: &Entry) -> Option<&'static remote::PositionState> {
 
 extern "C" fn bind(id: u32, state: &'static remote::PositionState) -> bool {
     let Some(entry) = registered_entry(id)
-        .filter(|entry| entry.kind.is_some() && entry.multiplayer.playback().is_some())
+        .filter(|entry| entry.multiplayer.playback().is_some())
     else {
         return false;
     };
@@ -210,7 +212,8 @@ unsafe fn position_extension() -> Option<u32> {
     let state = codec(entry)?;
     let sample = unsafe { (state.encode)(actor) };
     let mut flags = 0;
-    if sample.action <= MAX_VALUE {
+    let action_limit = if sample.weapon == u8::MAX { MAX_ACTION_ONLY } else { MAX_VALUE };
+    if sample.action <= action_limit {
         flags |= unsafe { action_extension(actor, entry, sample.action) }.unwrap_or(0);
     }
     if sample.weapon <= MAX_WEAPON_VALUE {
@@ -228,7 +231,8 @@ unsafe fn action_extension(actor: u32, entry: &Entry, value: u8) -> Option<u32> 
     }
     Some(
         POSITION_PRESENT
-            | (u32::from(value) << POSITION_STATE_SHIFT)
+            | (u32::from(value & MAX_VALUE) << POSITION_STATE_SHIFT)
+            | u32::from(value >> 3)
             | (u32::from(id) << POSITION_ACTION_SHIFT)
             | (u32::from(stamp.serial) << POSITION_SERIAL_SHIFT),
     )
@@ -324,6 +328,9 @@ unsafe fn apply_extension(packet: u32, actor: u32) -> Option<()> {
                 })
         {
             sample.action = (flags >> POSITION_STATE_SHIFT) as u8 & MAX_VALUE;
+            if flags & WEAPON_PRESENT == 0 {
+                sample.action |= ((flags & 15) << 3) as u8;
+            }
         }
         if flags & WEAPON_PRESENT != 0 {
             let revision = ((flags & 15) | ((flags >> WEAPON_SERIAL_HIGH_SHIFT) & 0x30)) as u8;

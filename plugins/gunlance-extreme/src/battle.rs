@@ -26,8 +26,8 @@ use mhgu_sdk::{
 };
 
 const SHEATHE: u8 = 13;
-// Ignition keeps the loaded shells. Its packet can use the spare ammo value.
-const FAST_IGNITION: u8 = 7;
+// Neither ignition nor ordinary Wyvern Fire consumes a chamber. Seven marks its skill variant.
+const SKILL_MOTION: u8 = 7;
 const TERRAIN: CommandSet = CommandSet::new(&[]).retaining_native(1, movement::CLIMBS);
 const TRANSITION_RETRY: f32 = 8.;
 
@@ -61,6 +61,8 @@ struct Battle {
     equipment: u32,
     cursor: Option<Cursor>,
     packed: u16,
+    source_clip: u16,
+    short_recoil: bool,
     motion_fx: MotionClock,
     sound: Clock,
     flick: Flick,
@@ -68,13 +70,21 @@ struct Battle {
     local: bool,
     fx_owner: usize,
     flame: fx::Flame,
+    alternate_blade_sound: bool,
+    ignition_wait: f32,
+    ignition_release: Option<u8>,
+    ignition_blade_started: bool,
     muzzle: fx::Muzzle,
     next_chamber_flame: f32,
     next_vapour: f32,
     steam: f32,
     next_steam: f32,
+    timer_sync_wait: f32,
+    timer_flags: u8,
+    timer_sequence: Option<u8>,
     reload_rounds: u8,
     received_state: Option<(u8, u8)>,
+    received_windup: Option<(u8, u8)>,
     synced_ammo: bool,
     area: u8,
     rounds: u8,
@@ -216,10 +226,12 @@ impl Battle {
                 && if self.local {
                     shell::artillery_expert(a)
                 } else {
-                    received == Some((state, FAST_IGNITION))
+                    received == Some((state, SKILL_MOTION))
                 };
+            self.short_recoil = (state == 59 || program::high_wyvern(state))
+                && if self.local { shell::reduced_recoil(a, false) } else { received == Some((state, SKILL_MOTION)) };
             self.synced_ammo = received.is_some() && !fast_ignition;
-            if let Some((_, value)) = received.filter(|_| !fast_ignition) {
+            if let Some((_, value)) = received.filter(|_| !fast_ignition && !self.short_recoil) {
                 if matches!(state, 48 | 50 | 73 | 74) {
                     self.chambered = value + 1;
                 } else {
@@ -228,7 +240,10 @@ impl Battle {
             }
             write(a, 5, 1u8);
             native!(0x282fd8, a, 0, u32::from(state != program::SPRINT), 0);
+            self.ignition_release = None;
             if state == program::HEAT_BLADE {
+                self.ignition_blade_started = false;
+                self.ignition_wait = if fast_ignition { 54. } else { 82. };
                 // FZ 81207560 sets the rate for both steps of ignition.
                 action::set_motion_rate(a, if fast_ignition { 1.5 } else { 1. });
             }
@@ -306,8 +321,8 @@ impl Battle {
 
     unsafe fn cooldown_steam(&mut self) {
         // 31/6 or 31/8 follows the visible muzzle while Wyvern Fire cools.
-        // Peers get the initial steam without reading an unreplicated timer.
-        self.steam = if self.local {
+        // A marked discharge runs the same cooldown calculation on both peers.
+        self.steam = if self.replay_shells() {
             unsafe { shell::cooldown(self.actor) }.max(0.)
         } else {
             74.
@@ -347,7 +362,8 @@ impl Battle {
             self.windup = program::timer(program::FIRST_CHAMBER);
         }
         let start = start.unwrap_or(step.start);
-        let clip = program::wyvern_motion(cursor.state, step.clip);
+        let (clip, source) = program::wyvern_clips(cursor.state, step.clip, self.short_recoil);
+        self.source_clip = source;
         let Some(packed) = (unsafe { motion::play(self.actor, clip, start, step.blend) })
         else {
             self.finish();
@@ -360,12 +376,12 @@ impl Battle {
         cursor.time.cycles = 0;
         cursor.time.frame = f32::from(start);
         cursor.time.blend = mhfz_sdk::action::blend_ticks(step.blend);
-        self.motion_fx.seek(step.clip, cursor.time.frame);
+        self.motion_fx.seek(self.source_clip, cursor.time.frame);
         unsafe {
             sound::update(
                 &mut self.sound,
                 self.actor,
-                Some(step.clip),
+                Some(self.source_clip),
                 cursor.time.frame,
                 Some(cursor.time.frame),
             )
@@ -387,7 +403,7 @@ impl Battle {
                     chambers: self.chambered,
                     rounds: 1,
                     primed: false,
-                }, self.local);
+                }, self.local, (Element::NONE, 0));
                 let duration = program::fire_cooldown(shell::shell_type(self.actor), self.chambered, over);
                 shell::set_wyvern_cooldown(self.actor, duration);
             }
@@ -404,7 +420,7 @@ impl Battle {
         self.quick_reload = 0.;
     }
 
-    fn native_step(&mut self, state: u8, bits: u32, yaw: Option<u16>, dt: f32) -> bool {
+    fn native_step(&mut self, state: u8, bits: u32, yaw: Option<u16>, stick: u16, dt: f32) -> bool {
         let actor = self.actor;
         let phase = self.cursor.as_ref().unwrap().time.step;
         let load = bits & ((1 << 6) | (1 << 8)) != 0;
@@ -421,13 +437,25 @@ impl Battle {
                     let duration = program::timer(program::WYVERN_WINDUP);
                     let elapsed = dt.min((duration - self.windup).max(0.));
                     self.windup += elapsed;
-                    self.aim_wyvern(state, yaw, elapsed);
+                    // 81206EFE uses 8172C3D4 for horizontal aim, but reads
+                    // the raw stick angle (8172C1A8) for both elevated poses.
+                    let side = if state == 3 {
+                        match movement::attack_turn_yaw(actor) {
+                            Some(0x2001..=0x6000) => 1,
+                            Some(0xa000..=0xdfff) => -1,
+                            _ => 0,
+                        }
+                    } else {
+                        match yaw.map(|_| stick) {
+                            Some(0x2000..=0x6000) => -1,
+                            Some(0xa000..=0xe000) => 1,
+                            _ => 0,
+                        }
+                    };
+                    self.aim_wyvern(state, side, elapsed);
                     if self.windup >= duration {
-                        let turn = (0.5 - 81.92 * f32::from(self.aim)) as i16;
-                        if self.begin(program::wyvern_discharge(state, self.aim)) {
-                            if state == 3 && turn != 0 {
-                                movement::turn(actor, turn as u16);
-                            }
+                        let next = program::wyvern_discharge(state, self.aim);
+                        if self.begin_turned(next, if state == 3 { self.wyvern_turn() } else { 0 }) {
                             return true;
                         }
                     }
@@ -460,15 +488,10 @@ impl Battle {
         false
     }
 
-    fn aim_wyvern(&mut self, state: u8, yaw: Option<u16>, dt: f32) {
+    fn aim_wyvern(&mut self, state: u8, side: i32, dt: f32) {
         // FZ 81206EFE updates its pose weight by five on each 30 Hz tick.
         let elapsed = self.aim_clock + dt;
         self.aim_clock = elapsed % 2.;
-        let side = match yaw {
-            Some(0x2000..=0x6000) => -1,
-            Some(0xa000..=0xe000) => 1,
-            _ => 0,
-        };
         let (min, max) = match state {
             37 => (-100, 0),
             38 => (0, 100),
@@ -476,6 +499,10 @@ impl Battle {
         };
         let aim = (i32::from(self.aim) + side * 5 * ((elapsed / 2.) as i32).min(40))
             .clamp(min, max) as i8;
+        self.hold_wyvern_pose(state, aim);
+    }
+
+    fn hold_wyvern_pose(&mut self, state: u8, aim: i8) {
         if aim == 0 && self.aim == 0 {
             return;
         }
@@ -528,14 +555,15 @@ impl Battle {
                     self.burst = 0;
                     break;
                 }
+                let element = if ignited { ballistics::weapon_element(actor) } else { (Element::NONE, 0) };
                 ballistics::fire(actor, Shot {
                     kind: if ignited { Kind::IgnitedBurst } else { Kind::Burst },
                     angle: if ignited { 2 } else { 0 },
                     chambers: 0,
                     rounds,
                     primed: false,
-                }, self.local);
-                fx::shell_flash(actor, ignited);
+                }, self.local, element);
+                fx::shell_flash(actor, ignited.then_some(element.0));
                 if !simultaneous || !self.fired {
                     if self.local {
                         crate::sound::PAD.play(actor, 1);
@@ -557,16 +585,7 @@ impl Battle {
         if self.fired {
             return;
         }
-        unsafe {
-            ballistics::fire(self.actor, Shot {
-                kind: Kind::Vent,
-                angle: 3,
-                chambers: 0,
-                rounds: 1,
-                primed: false,
-            }, self.local);
-            fx::vent(self.actor);
-        }
+        unsafe { fx::vent(self.actor) };
         self.fired = true;
     }
 
@@ -681,32 +700,36 @@ impl Battle {
                     }
                     17 | 18 => {
                         let charged = kind == 18;
+                        if replay_shells && self.rounds == 0 {
+                            continue;
+                        }
+                        let element = if charged { ballistics::weapon_element(actor) } else { (Element::NONE, 0) };
                         if replay_shells {
-                            if self.rounds == 0 {
-                                continue;
-                            }
                             ballistics::fire(actor, Shot {
                                 kind: if charged { Kind::Charged } else { Kind::Normal },
                                 angle: if charged { 2 } else { 0 },
                                 chambers: 0,
                                 rounds: 1,
                                 primed: self.quick_reload > 0.,
-                            }, self.local);
+                            }, self.local, element);
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
                         self.fired = true;
                         if charged {
-                            fx::shell_flash(actor, true);
+                            fx::shell_flash(actor, Some(element.0));
                         }
                     }
                     19 => self.vent(),
                     20 => self.wyvern_fire(state),
                     21 if self.local => mhfz_sdk::feedback::camera(actor, value),
                     22 if self.local => crate::sound::PAD.play(actor, value),
-                    23 if self.heat_blade > 0. => self.flame.start(actor, self.fx_owner),
+                    23 if self.heat_blade > 0. => {
+                        let row = self.flame.start(actor, self.fx_owner);
+                        sound::blade(actor, row, &mut self.alternate_blade_sound);
+                    }
                     24 if self.fired => fx::shell_smoke(actor, value),
-                    25 if self.fired => fx::shell_flash(actor, false),
+                    25 if self.fired => fx::shell_flash(actor, None),
                     26 => fx::casings(actor, core::mem::take(&mut self.reload_rounds)),
                     27 => self.cooldown_steam(),
                     _ => {}
@@ -785,8 +808,19 @@ impl Battle {
         let phase = cursor.time.step;
         unsafe {
             // 81207560 starts the blade at frame 100 on both cycles of 1427.
+            if let Some(cue) = self.ignition_release {
+                self.ignition_wait -= dt;
+                if self.ignition_wait <= 0. {
+                    sound::blade_release(actor, cue);
+                    self.ignition_release = None;
+                }
+            }
             if step.clip == 1427 && previous < 100. && sample.frame >= 100. {
-                self.flame.start(actor, self.fx_owner);
+                let row = self.flame.start(actor, self.fx_owner);
+                if !self.ignition_blade_started {
+                    self.ignition_blade_started = true;
+                    self.ignition_release = Some(sound::blade(actor, row, &mut self.alternate_blade_sound));
+                }
             }
             match (state, phase) {
                 (3 | 37 | 38, 0) => {
@@ -825,8 +859,8 @@ impl Battle {
                 }
                 _ => {}
             }
-            sound::update(&mut self.sound, actor, Some(step.clip), sample.frame, None);
-            fx::update(&mut self.motion_fx, actor, step.clip, sample);
+            sound::update(&mut self.sound, actor, Some(self.source_clip), sample.frame, None);
+            fx::update(&mut self.motion_fx, actor, self.source_clip, sample);
         }
         // The FZ hop/propulsion handler 81202F38 tests 8.0 before type 38/6.
         if state == 66 && sample.blend <= 0. && sample.frame >= 8. {
@@ -882,9 +916,8 @@ impl Battle {
         }
         let heat_blade = self.heat_blade > 0.;
         let eligible = |condition| {
-            let artillery = matches!(condition, 2 | 3)
-                && unsafe { shell::artillery_expert(actor) || hunter::has_skill(actor, 176) };
-            program::eligible(condition, heat_blade, artillery)
+            let recoil = matches!(condition, 2 | 3) && unsafe { shell::reduced_recoil(actor, true) };
+            program::eligible(condition, heat_blade, recoil)
         };
         if let Some(input) = input {
             if matches!(state, 47 | 49) {
@@ -920,7 +953,7 @@ impl Battle {
                     return;
                 }
             }
-            if self.native_step(state, bits, yaw, dt) {
+            if self.native_step(state, bits, yaw, input.stick_angle, dt) {
                 return;
             }
             // 817DBF74 receives the attack in the last 30 frames and
@@ -1090,6 +1123,28 @@ impl Battle {
         }
     }
 
+    fn wyvern_turn(&self) -> i16 {
+        (0.5 - 81.92 * f32::from(self.aim)) as i16
+    }
+
+    fn begin_turned(&mut self, state: u8, turn: i16) -> bool {
+        if turn == 0 {
+            return self.begin(state);
+        }
+        unsafe {
+            // 1FED90 can sample both headings inside the accepted transition.
+            let facing: u32 = read(self.actor, 4076);
+            let target: u32 = read(self.actor, 5280);
+            movement::turn(self.actor, turn as u16);
+            if self.begin(state) {
+                return true;
+            }
+            write(self.actor, 4076, facing);
+            write(self.actor, 5280, target);
+            false
+        }
+    }
+
     fn transition(&mut self, dest: u16, yaw: Option<u16>) -> bool {
         let actor = self.actor;
         unsafe {
@@ -1123,21 +1178,31 @@ impl Battle {
                     Some(0x8001..=0xffff) => 5461,
                     _ => 0,
                 };
-                if self.begin(state) {
-                    if turn != 0 {
-                        movement::turn(actor, turn as u16);
-                    }
-                    return true;
-                }
-                return false;
+                return self.begin_turned(state, turn);
             }
             // 812063F8 applies the horizontal windup angle on entry to 47.
-            let turn = if dest == 104 { (0.5 - 81.92 * f32::from(self.aim)) as i16 } else { 0 };
-            let started = self.begin(state);
-            if started && state == 47 && turn != 0 {
-                movement::turn(actor, turn as u16);
-            }
-            started
+            let turn = if dest == 104 && state == 47 { self.wyvern_turn() } else { 0 };
+            self.begin_turned(state, turn)
+        }
+    }
+
+    // Position events are independent of private action changes and windup snapshots.
+    // 11 + 10 bits at four GU frames cover the full 120 s flame and 64 s steam.
+    fn sync_timers(&mut self, elapsed: f32) {
+        let flags = u8::from(self.heat_blade > 0.) | (u8::from(self.steam > 0.) << 1);
+        self.timer_sync_wait -= elapsed;
+        if self.timer_flags == flags && (flags == 0 || self.timer_sync_wait > 0.) {
+            return;
+        }
+        self.timer_flags = flags;
+        self.timer_sync_wait = 60.;
+        let sequence = self.timer_sequence.unwrap_or(0).wrapping_add(1) & 63;
+        let units = |frames: f32| (frames.max(0.) as u32).div_ceil(4);
+        let payload = (u32::from(sequence) << 21)
+            | (units(self.steam).min(1023) << 11)
+            | units(self.heat_blade).min(2047);
+        if remote::send_position_event(crate::STYLE_ID, self.actor, payload) {
+            self.timer_sequence = Some(sequence);
         }
     }
 
@@ -1170,6 +1235,7 @@ impl Battle {
             self.poise = (self.poise - dt).max(0.);
             let sprint = self.flick.update(input, dt);
             let current = action::current(actor);
+            if current == (32, 0) { motion::finish_guard_raise(actor); }
             let (group, slot) = current;
             let state = action::custom_id(group, slot);
             let guarding = matches!(current, (32, 0 | 1 | 6 | 9));
@@ -1499,7 +1565,10 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                         ..Battle::default()
                     });
                 }
-                saved.as_mut().unwrap().tick(input)
+                let battle = saved.as_mut().unwrap();
+                let handled = battle.tick(input);
+                battle.sync_timers(read::<f32>(actor, 28));
+                handled
             } else if let Some(old) = saved.take() {
                 heat::unlock(actor, false);
                 if old.actor == actor && actor != 0 {
@@ -1558,7 +1627,9 @@ pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
 unsafe extern "C" fn encode_state(actor: u32) -> u8 {
     let (group, slot) = unsafe { action::current(actor) };
     match action::custom_id(group, slot) {
-        Some(program::HEAT_BLADE) if unsafe { shell::artillery_expert(actor) } => FAST_IGNITION,
+        Some(program::HEAT_BLADE) if unsafe { shell::artillery_expert(actor) } => SKILL_MOTION,
+        Some(state) if (state == 59 || program::high_wyvern(state))
+            && unsafe { shell::reduced_recoil(actor, false) } => SKILL_MOTION,
         Some(state @ (48 | 50 | 73 | 74)) => DISCHARGE.with(|slot| {
             slot.filter(|&(owner, action, _)| owner == actor && action == state)
                 .map_or(u8::MAX, |(_, _, count)| count.saturating_sub(1))
@@ -1587,6 +1658,67 @@ unsafe extern "C" fn decode_state(actor: u32, value: u8) {
                 ..Battle::default()
             });
             battle.received_state = (value != u8::MAX).then_some((state, value));
+            battle.received_windup = None;
+        });
+    }
+}
+
+pub(super) extern "C" fn receive_timers(event: &remote::PositionEvent) {
+    let actor = event.actor;
+    let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else { return };
+    let sequence = (event.payload >> 21) as u8;
+    PEERS.update(index, actor, |saved, _| {
+        let battle = saved.get_or_insert_with(|| Battle { actor, fx_owner: index + 1, ..Battle::default() });
+        if battle.timer_sync_wait > 0. && battle.timer_sequence.is_some_and(|last| {
+            !matches!(sequence.wrapping_sub(last) & 63, 1..=31)
+        }) { return; }
+        battle.timer_sequence = Some(sequence);
+        battle.timer_sync_wait = 240.;
+        let heat = 4. * (event.payload & 2047) as f32;
+        let steam = 4. * ((event.payload >> 11) & 1023) as f32;
+        if battle.heat_blade > 0. && heat == 0. { battle.flame.stop(); }
+        if battle.steam > 0. && steam == 0. { battle.muzzle.stop(); }
+        battle.heat_blade = heat;
+        battle.steam = steam;
+    });
+}
+
+pub(super) static POSITION: remote::PositionState = remote::PositionState {
+    encode: encode_windup,
+    decode: decode_windup,
+};
+
+unsafe extern "C" fn encode_windup(actor: u32) -> remote::PositionSample {
+    let value = LOCAL.try_with(|saved| {
+        let battle = saved.as_ref().filter(|b| b.actor == actor)?;
+        let cursor = battle.cursor.as_ref()?;
+        if cursor.time.step != 1 {
+            return None;
+        }
+        match cursor.state {
+            3 | 37 | 38 => Some((20 + battle.aim / 5) as u8),
+            47 | 49 => battle.chambered.checked_sub(1),
+            _ => None,
+        }
+    }).flatten();
+    remote::PositionSample { action: value.unwrap_or(u8::MAX), weapon: u8::MAX }
+}
+
+unsafe extern "C" fn decode_windup(actor: u32, sample: remote::PositionSample) {
+    let (group, slot) = unsafe { action::current(actor) };
+    let Some(state) = action::custom_id(group, slot) else { return };
+    let valid = match state {
+        3 => sample.action <= 40,
+        37 => sample.action <= 20,
+        38 => (20..=40).contains(&sample.action),
+        47 | 49 => sample.action <= 7,
+        _ => false,
+    };
+    if valid && let Some(index) = unsafe { Roster::current() }.and_then(|r| r.peer_index(actor)) {
+        PEERS.update(index, actor, |saved, _| {
+            if let Some(battle) = saved {
+                battle.received_windup = Some((state, sample.action));
+            }
         });
     }
 }
@@ -1618,16 +1750,26 @@ unsafe extern "C" fn peer(actor: u32, state: u8) {
                 fx_owner: index + 1,
                 ..Battle::default()
             });
-            if battle
-                .cursor
-                .as_ref()
-                .is_none_or(|cursor| cursor.state != state)
-                || read::<u8>(actor, 5) == 0
-            {
+            if action::waiting_to_start(actor) {
                 battle.start(state);
-            } else if read::<u16>(actor, 1204) == battle.packed {
+            } else if battle.cursor.as_ref().is_some_and(|cursor| cursor.state == state)
+                && read::<u16>(actor, 1204) == battle.packed
+            {
                 let dt = read::<f32>(actor, 28).max(0.);
                 battle.advance(None, 0, None, dt);
+                if let Some((_, value)) = battle.received_windup.filter(|&(id, _)| id == state)
+                    && battle.cursor.as_ref().is_some_and(|c| c.time.step == 1)
+                {
+                    if matches!(state, 3 | 37 | 38) {
+                        battle.hold_wyvern_pose(state, (value as i8 - 20) * 5);
+                    } else if battle.synced_ammo && value + 1 > battle.chambered {
+                        let added = value + 1 - battle.chambered;
+                        shell::consume(actor, added);
+                        battle.chambered += added;
+                        fx::chamber(actor, true);
+                        fx::casings(actor, added);
+                    }
+                }
             }
         });
     }
@@ -1637,9 +1779,11 @@ unsafe extern "C" fn observe(local: u32) {
     unsafe {
         PEERS.visit_live(crate::WEAPON, |_, actor, battle| {
             let elapsed = read::<f32>(actor, 28).max(0.);
+            battle.timer_sync_wait -= elapsed;
             battle.tick_ignition(elapsed);
             battle.quick_reload = (battle.quick_reload - elapsed).max(0.);
             let (group, slot) = action::current(actor);
+            if (group, slot) == (32, 0) { motion::finish_guard_raise(actor); }
             let state = action::custom_id(group, slot);
             let same_area = read::<u8>(actor, 4180) == read::<u8>(local, 4180);
             battle.update_muzzle(

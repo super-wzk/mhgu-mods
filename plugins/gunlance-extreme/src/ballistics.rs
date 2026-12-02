@@ -38,7 +38,6 @@ pub enum Kind {
     IgnitedBurst,
     Wyvern,
     Overload,
-    Vent,
 }
 
 #[derive(Clone, Copy)]
@@ -63,11 +62,13 @@ struct Profile {
 
 struct ShotContact {
     owner: u32,
+    motion: u16,
     area: u8,
     peer: Option<usize>,
     pose: [f32; 16],
     shape: usize,
     expands: bool,
+    impact: bool,
     age: f32,
     duration: f32,
     repeat: u8,
@@ -86,9 +87,10 @@ fn number(data: &[u8], at: usize) -> f32 {
 pub(super) unsafe fn weapon_element(actor: u32) -> (Element, u16) {
     unsafe {
         // GU 2ACFB8's two weapon channels, in Frontier 81E47E3C's selection order.
+        let channels = [(native!(0x27c708, actor, 17), 2), (native!(0x27c708, actor, 18), 3)];
         for element in [Element::FIRE, Element::WATER, Element::THUNDER, Element::DRAGON, Element::ICE] {
-            for (attribute, value) in [(17, 2), (18, 3)] {
-                if native!(0x27c708, actor, attribute) == u32::from(element.id()) {
+            for (attribute, value) in channels {
+                if attribute == u32::from(element.id()) {
                     let amount = native!(0x27c708, actor, value) as i32;
                     if amount > 0 {
                         return (element, amount as u16);
@@ -115,7 +117,6 @@ fn profile(
     let row = &PARAMETERS[16 * model..][..16];
     let attack_scale = number(PARAMETERS, ATTACK_SCALE + family * 4);
     let (attack_row, mut raw, mut elemental, attribute, mut stun) = match shot.kind {
-        Kind::Vent => (6, 0, 0, Element::NONE, 0),
         Kind::Wyvern | Kind::Overload => {
             let gain = attack * attack_scale * number(PARAMETERS, ATTACK_SCALE + 12);
             let row_id = if shot.kind == Kind::Overload {
@@ -254,7 +255,7 @@ fn cost(shot: Shot, family: usize) -> u32 {
     ))
 }
 
-pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
+pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool, element: (Element, u16)) {
     unsafe {
         let family = shell::shell_type(actor) as usize;
         if local {
@@ -280,9 +281,7 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
             u32::from(hunter::has_skill(actor, 176))
         };
         let bombardier = hunter::has_food_skill(actor, 42);
-        let element = weapon_element(actor);
         let directions: &[u8] = match shot.angle {
-            3 => &[3],
             2 => &[2, 3],
             1 => &[1],
             _ => &[0],
@@ -302,11 +301,13 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
                     .unwrap_or_else(|| {
                         contacts.push(ShotContact {
                             owner: 0,
+                            motion: 0,
                             area,
                             peer,
                             pose,
                             shape: 0,
                             expands: false,
+                            impact: false,
                             age: 0.,
                             duration: 0.,
                             repeat: 0,
@@ -317,10 +318,12 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool) {
                     });
                 let hit = &mut contacts[index];
                 hit.owner = actor;
+                hit.motion = read(actor, 1204);
                 hit.area = area;
                 hit.peer = peer;
                 hit.pose = pose;
                 hit.shape = p.shape;
+                hit.impact = p.stun != 0;
                 hit.expands = p.shape <= 4 && (shot.kind as u8) <= Kind::IgnitedBurst as u8;
                 hit.age = 0.;
                 hit.duration = p.duration;
@@ -347,26 +350,30 @@ unsafe extern "C" fn pass(manager: u32) {
     if frames == 0. {
         return;
     }
-    let local = unsafe { hunter::local() };
-    let area = local.map(|actor| unsafe { hunter::area(actor) });
     let roster = unsafe { Roster::current() };
+    let local = roster.as_ref().map(Roster::local);
+    let area = local.map(|actor| unsafe { hunter::area(actor) });
+    unsafe { crate::sound::advance(frames, roster.as_ref(), area) };
     CONTACTS.with(|contacts| {
+        let mut local_active = None;
         for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
             let contact = hit.contact.iter().next().unwrap();
             let live = if let Some(peer) = hit.peer {
                 roster
                     .as_ref()
                     .and_then(|roster| roster.peer_index(hit.owner))
-                    == Some(peer)
+                    == Some(peer) && unsafe {
+                        hunter::area(hit.owner) == hit.area && hunter::equipped_weapon(hit.owner) == Some(WEAPON)
+                    }
             } else {
-                local == Some(hit.owner) && unsafe { crate::active(hit.owner) }
+                local == Some(hit.owner) && *local_active.get_or_insert_with(|| unsafe {
+                    hunter::equipped_weapon(hit.owner) == Some(WEAPON)
+                        && mhgu_sdk::weapon::style::selected(WEAPON) == Some(crate::STYLE_ID)
+                })
             };
             if !live
                 || area != Some(hit.area)
-                || unsafe {
-                    hunter::area(hit.owner) != hit.area
-                        || hunter::equipped_weapon(hit.owner) != Some(WEAPON)
-                }
+                || unsafe { read::<u16>(hit.owner, 1204) } != hit.motion
                 || hit.age >= hit.duration
                 || !contact.enabled()
             {
@@ -433,5 +440,15 @@ pub(super) fn bind() -> bool {
     unsafe {
         world_contact::bind(crate::STYLE_ID, expand)
             && world_contact::bind_pass(crate::STYLE_ID, pass)
+            && world_contact::bind_impact(crate::STYLE_ID, impact)
+    }
+}
+
+unsafe extern "C" fn impact(owner: u32, address: u32, position: &[f32; 3]) {
+    let matched = CONTACTS.with(|contacts| contacts.iter().any(|hit| {
+        hit.impact && hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
+    }));
+    if matched {
+        unsafe { crate::fx::impact(*position) };
     }
 }

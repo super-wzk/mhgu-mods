@@ -81,9 +81,9 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
         return banks[name]
 
     def bind(owner, resource, bank, _):
-        assert owner == actor and 8 <= bank < 16
+        assert 8 <= bank < 16
         binds.append((resource, bank))
-        g.put(actor + 3844 + bank * 4, resource)
+        g.put(owner + 3844 + bank * 4, resource)
 
     def finish(*_):
         finishes.append(g.half(actor + 9482))
@@ -153,7 +153,65 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
         assert g.half(equip + 34) == 2640
         print(f"{name}: GU carrier {carrier[0]}, equip, skill effects/status and native switchback passed")
     else:
+        if name == "tonfa":
+            verify_peer_motions(g, manager, vtable, banks)
         print(f"{name}: preload, missing clip, occupied banks, native common/art and both safe exits passed")
+
+
+def verify_peer_motions(g, manager, vtable, banks):
+    # Supply ordinary GU room records and replay a tagged and a stock hunter
+    # with the same native carrier. Each hunter binds its own LMT slots.
+    packet, process, peer = (g.alloc(n) for n in (1472, 128, 14000))
+    g.put(0x18843F0, g.alloc(0x16280))
+    g.put(manager + 32, peer)
+    g.put(peer, vtable)
+    g.put(peer + 5060, manager + 7004 + 1376)
+    g.cpu.mem_write(peer + 4177, bytes([1]))
+    for pc in (0x26E580, 0x4D31E8, 0x4D399C, 0x26FC24, 0xE174C, 0x561F44, 0x2861C4):
+        g.stub(pc, lambda *_: 0)
+    g.stub(0x22D8B4, lambda _, slot, *__: int(slot == 1))
+    g.stub(0x26E600, lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1376))))
+    g.stub(0x26FDE8, lambda eq, ready, *_: g.put(eq + 1288, ready))
+    g.stub(0x26FDDC, lambda eq, *_: g.get(eq + 1288))
+    g.stub(0x13EFE3C, lambda dst, src, n, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    for group, slots in ((0, (1, 4, 5, 6, 7)), (4, (50, 51))):
+        table = g.get(banks[rf"player\mot\frontier_tf\{group}"] + 100)
+        for slot in slots:
+            g.put(table + 8 + slot * 4, g.alloc(64))
+    for tagged in (False, True, False):
+        g.put(packet + 1400, 0x98000000 | (0x1101 << 1) if tagged else 0)
+        g.run(0x202894, process, packet, 1)
+        for group, state, request, clip in (
+            (1, 0, 5001, 1001), (2, 0, 5004, 1004), (2, 16, 5024, 1004),
+            (2, 30, 5034, 1004), (2, 30, 5042, 1004), (2, 30, 5043, 1004),
+            (32, 0, 5005, 1005), (32, 1, 5006, 1006),
+            (32, 2, 5007, 1007), (32, 3, 5211, 1450), (32, 4, 5212, 1451),
+        ):
+            g.cpu.mem_write(peer + 9478, struct.pack("<H2xH", group, state))
+            packed = g.run(ENCODE, peer, request)
+            if tagged:
+                assert packed >= 0x800 and packed & 127 == clip % 100, (group, state, hex(packed))
+                decoded = g.run(0x27C6D4, peer, packed)
+                assert decoded == (4000 + clip if clip < 1400 else PRIVATE | clip)
+            else:
+                assert packed == g.run(g.originals[ENCODE], peer, request)
+        for group, state, request in ((32, 6, 5011), (2, 1, 5034)):
+            g.cpu.mem_write(peer + 9478, struct.pack("<H2xH", group, state))
+            assert g.run(ENCODE, peer, request) == g.run(g.originals[ENCODE], peer, request)
+    g.stub(g.get(vtable + 376), lambda *_: 1)  # drawn
+    g.stub(g.get(vtable + 440), lambda *_: 0)
+    g.stub(g.get(vtable + 860), lambda *_: 0)
+    for kind, request, setter in ((0, 5004, 0x281D08), (4, 5042, 0x281D08),
+                                  (6, 5034, 0x281D08), (14, 5024, 0x281C30)):
+        g.cpu.mem_write(packet + 1244, bytes([kind]))
+        g.put(packet + 1400, 0x98000000 | (0x1101 << 1))
+        g.run(0x202894, process, packet, 1)
+        g.cpu.mem_write(peer + 9478, struct.pack("<H2xH", 2, 30))
+        g.cpu.mem_write(peer + 5, bytes(1))
+        assert g.run(0x2E5810, peer, until=setter) == peer
+        assert g.cpu.reg_read(UC_ARM_REG_R1) == request
+        assert g.run(ENCODE, peer, request) == g.run(ENCODE, peer, PRIVATE | 1004)
+    print("Tonfa peer walk variants, guard entry/hold/release and recoil; stock switchback passed")
 
 
 def equip_from_box(g, actor, equipment, kind):

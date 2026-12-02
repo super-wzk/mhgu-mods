@@ -110,7 +110,10 @@ mod entry {
         unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
         rules::bind(STYLE_ID, &RULES);
         mhgu_sdk::weapon::style::guard::own_private_guard_entry(STYLE_ID);
-        if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
+        if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) }
+            || !remote::bind_position_state(STYLE_ID, &battle::POSITION)
+            || !remote::bind_position_events(STYLE_ID, battle::receive_timers)
+        {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
         }
         if !ballistics::bind() {

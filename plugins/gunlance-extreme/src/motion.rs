@@ -19,11 +19,13 @@ static BANKS: MotionBanks = MotionBanks::new([
 ]);
 
 const GROUND: &[(u32, u16)] = &[(5001, 1001), (5002, 1002), (5003, 1003), (5004, 1004)];
-const THRUST_GUARD_POSE: u16 = 1006;
+const RAISE_SHIELD: u16 = 1005;
+const GUARD_POSE: u16 = 1006;
 
 pub unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
         BANKS.preload_for_hunt(1405);
+        RELOAD.preload(0, 0);
         crate::ballistics::preload();
         crate::sound::preload();
         crate::fx::preload();
@@ -57,8 +59,8 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
     if clip == SPRINT_SHEATHE {
         return 5003;
     }
-    if clip == THRUST_GUARD_POSE {
-        return 5006;
+    if matches!(clip, RAISE_SHIELD | GUARD_POSE) {
+        return u32::from(clip) + 4000;
     }
     GROUND
         .iter()
@@ -88,27 +90,58 @@ pub(super) unsafe fn ground_draw(actor: u32) -> u8 {
     }
 }
 
-unsafe fn reload_open(actor: u32) -> bool {
+static RELOAD: action::MotionBanks<1> = action::MotionBanks::new([cr"player\mot\frontier_gl\reload"]);
+const HINGES: &[u8; 216] = include_bytes!("../target/assets/reload_hinges.bin");
+
+unsafe fn reload_fold(actor: u32) -> Option<f32> {
     unsafe {
         let (group, slot) = action::current(actor);
         let clip = match action::custom_id(group, slot) {
             Some(5 | 27) => 1404,
             Some(67) => 1482,
-            _ => return false,
+            _ => return None,
         };
         if action::waiting_to_start(actor) || hunter::equipped_weapon(actor) != Some(crate::WEAPON)
             || source(actor, crate::read(actor, 1204)) != Some(clip)
         {
-            return false;
+            return None;
         }
         let sample = action::MotionFrame::sample(actor);
-        // 81908A32 and 81908F68 select mirrored hinge angles. Both are
-        // zero during blend. The 1404 curve briefly settles at 92, then
-        // rebounds at 94 before settling again at 96.
-        sample.blend <= 0. && match clip {
-            1404 => sample.frame > 24. && sample.frame < 96. && sample.frame != 92.,
-            _ => sample.frame > 38. && sample.frame < 88.,
+        if sample.blend > 0. { return None; }
+        let keys = if clip == 1404 { &HINGES[..120] } else { &HINGES[120..] };
+        let (mut start, mut from) = (0., 0.);
+        for key in keys.chunks_exact(8).skip(1) {
+            let end = f32::from_le_bytes(key[..4].try_into().unwrap());
+            let to = -f32::from_le_bytes(key[4..].try_into().unwrap());
+            if sample.frame <= end {
+                let angle = from + (to - from) * (sample.frame - start) / (end - start);
+                return (angle > 0.).then_some(angle);
+            }
+            (start, from) = (end, to);
         }
+        None
+    }
+}
+
+unsafe fn fold_model(model: u32, actor: u32, layer: u32, degrees: f32) -> Option<u32> {
+    unsafe {
+        let drawn = native!(0x953b10, model, 1);
+        if drawn == 0 { return None; }
+        let tracks: u32 = crate::read(drawn, 0);
+        // Identify the mechanism from the equipped primary bank's drawn
+        // track. The overlay bank can independently supply clips 230/240.
+        let slot = (0..crate::read::<u32>(drawn, 4)).find_map(|i| {
+            let t = tracks + 36 * i;
+            match (crate::read::<u8>(t, 1), crate::read::<u8>(t, 3)) {
+                (0, 1) => Some(0), (1, 3) => Some(1), (2, 4) => Some(2), _ => None,
+            }
+        })?;
+        let packed = u32::from(RELOAD.encode_model(model, 0, slot)?);
+        let result = native!(0x308210, model, actor, layer, packed >> 8, packed & 255, 0);
+        let offset = 320 * layer;
+        crate::write(model, 1276 + offset, degrees);
+        crate::write(model, 1212 + offset, crate::read::<u32>(model, 1212 + offset) | 0x10);
+        Some(result)
     }
 }
 
@@ -116,13 +149,18 @@ unsafe fn reload_open(actor: u32) -> bool {
 unsafe fn guard_entry(actor: u32, variant: u32) -> u32 {
     unsafe {
         let (group, slot) = action::previous(actor);
-        if variant == 0
-            && action::current(actor) == (32, 0)
-            && matches!(action::custom_id(group, slot), Some(2 | 15 | 16 | 21 | 22))
-            && crate::active(actor)
-            // Vita 81206A08 returns to 2:12 even after R is released.
-            // 81808C2A blends straight into the guard pose from 1416.
-            && play(actor, THRUST_GUARD_POSE, 0, 2).is_some()
+        // 8180A596 dispatches 2:12 to 81808C2A(mode 1), 2:38 to mode 2.
+        // The latter raises the shield from frame 4 before entering the held pose.
+        let entry = match action::custom_id(group, slot) {
+            Some(2 | 15 | 16 | 21 | 22) => Some((GUARD_POSE, 0, 2)),
+            Some(0 | 4 | 6 | 9..=11 | 17..=20 | 29 | 46 | 51 | 52 | 62 | 66 | 68..=70 | 75 | 80) =>
+                Some((RAISE_SHIELD, 4, 4)),
+            _ => None,
+        };
+        if variant == 0 && action::current(actor) == (32, 0)
+            && let Some((clip, start, blend)) = entry
+            && (crate::active(actor) || mhgu_sdk::weapon::style::remote::is_position_event_peer(crate::STYLE_ID, actor))
+            && play(actor, clip, start, blend).is_some()
         {
             let vtable = crate::read(actor, 0);
             let set_guard: unsafe extern "C" fn(u32, u32) -> u32 = crate::read(vtable, 1592);
@@ -130,6 +168,16 @@ unsafe fn guard_entry(actor: u32, variant: u32) -> u32 {
         }
     }
     original!(actor, variant)
+}
+
+pub(super) unsafe fn finish_guard_raise(actor: u32) {
+    unsafe {
+        if action::MotionFrame::sample(actor).complete()
+            && source(actor, crate::read(actor, 1204)) == Some(RAISE_SHIELD)
+        {
+            play(actor, GUARD_POSE, 0, 2);
+        }
+    }
 }
 
 #[forge::hook(offset = 0x312ab4)]
@@ -141,9 +189,12 @@ unsafe fn weapon_parts(
     let result = original!(model, kind, actor, grip, resting, heated, normal,
         open, closed, heated_rest, heated_grip);
     unsafe {
-        if model == crate::read::<u32>(actor, 9120) && reload_open(actor) {
+        if model == crate::read::<u32>(actor, 9120) && let Some(angle) = reload_fold(actor) {
             open.write(1);
             closed.write(0);
+            if crate::read::<u32>(model, 5104) == 11 || native!(0x953b10, model, 256 + 240) != 0 {
+                fold_model(model, actor, 0, angle);
+            }
         }
     }
     result
@@ -154,11 +205,14 @@ unsafe fn clear_part_layer(model: u32, actor: u32, layer: u32) -> u32 {
     unsafe {
         if layer == 3 && actor != 0 && actor == crate::read::<u32>(model, 48)
             && model == crate::read::<u32>(actor, 9120)
-            && crate::read::<u32>(model, 5104) != 11 && reload_open(actor)
+            && crate::read::<u32>(model, 5104) != 11 && let Some(angle) = reload_fold(actor)
         {
             // GU 312728 pairs the open mesh with weapon-layer clip 240.
             // It normally clears the layer when the hunter plays a private clip.
-            return native!(0x308210, model, actor, layer, 1, 240, 0);
+            if native!(0x953b10, model, 256 + 240) != 0 {
+                return native!(0x308210, model, actor, layer, 1, 240, 0);
+            }
+            if let Some(result) = fold_model(model, actor, layer, angle) { return result; }
         }
     }
     original!(model, actor, layer)

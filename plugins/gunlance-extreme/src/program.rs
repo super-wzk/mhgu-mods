@@ -151,11 +151,20 @@ pub fn wyvern_discharge(state: u8, aim: i8) -> u8 {
     }
 }
 
-pub fn wyvern_motion(state: u8, source: u16) -> u16 {
-    match state {
-        AIMED_WYVERN_FIRST..=AIMED_WYVERN_LAST => 1219 + u16::from(state - AIMED_WYVERN_FIRST),
-        _ => source,
-    }
+pub fn wyvern_clips(state: u8, clip: u16, short: bool) -> (u16, u16) {
+    let source = match (short, clip) {
+        (true, 1408) => 1468,
+        (true, 1452) => 1472,
+        (true, 1451) => 1471,
+        _ => clip,
+    };
+    let motion = if (AIMED_WYVERN_FIRST..=AIMED_WYVERN_LAST).contains(&state) {
+        let first = if short { 1238 } else { 1219 };
+        first + u16::from(state - AIMED_WYVERN_FIRST)
+    } else {
+        source
+    };
+    (motion, source)
 }
 
 pub fn wyvern_pose(state: u8, aim: i8) -> (u16, u16) {
@@ -274,12 +283,12 @@ pub fn strike(id: u16) -> Option<Strike> {
     })
 }
 
-// FZ 81206314 selects opposite branch rows with and without Artillery.
-pub fn eligible(condition: u16, heat_blade: bool, artillery: bool) -> bool {
+// FZ 81206314 selects opposite branch rows with and without Recoil Reduction.
+pub fn eligible(condition: u16, heat_blade: bool, reduced_recoil: bool) -> bool {
     match condition {
         0 | 1 | 4 | 6 => true,
-        2 => !artillery,
-        3 => artillery,
+        2 => !reduced_recoil,
+        3 => reduced_recoil,
         7 => heat_blade,
         _ => false,
     }
