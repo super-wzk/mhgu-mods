@@ -633,6 +633,30 @@ def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
     for slot, clip in ((59, 1468), (60, 1472), (61, 1471), (96, 1247)):
         start(slot)
         assert g.half(sender + 1204) == g.half(peer + 1204) == clip
+    # Accept the controller's queued action, as GU would after evaluating the
+    # input table. The packet encoder and both motion dispatchers run natively.
+    def accept_release(actor, *_):
+        entry = g.get(g.get(g.get(actor + 9384) + 20))
+        command = g.get(entry + 8) + 100
+        action(g, actor, g.half(command + 2))
+        g.cpu.mem_write(actor + 5, bytes(1))
+        return 1
+    g.stub(0x2E9D54, accept_release)
+    for loading, release, clip in ((47, 107, 1468), (49, 108, 1469)):
+        start(loading)
+        frame(sender, 4, command=1 << 2)
+        frame(sender, 4)
+        number(g, sender + 28, 600)
+        frame(sender, 6)
+        number(g, sender + 28, 2)
+        assert g.half(sender + 9482) == 0x8000 + release, (loading, g.half(sender + 9482))
+        g.run(0x1FED90, packet, sender, 0)
+        assert (g.get(packet + 16) >> 16) & 15 == 9  # two chambers, plus presence bit
+        g.put(manager + 28, local)
+        g.run(0x1FF308, packet, peer)
+        frame(peer, 0)
+        assert g.half(sender + 1204) == g.half(peer + 1204) == clip
+    g.cpu.hook_del(g.traps.pop(0x2E9D54))
     g.cpu.hook_del(g.traps.pop(0x2864C4))
     g.stub(0x2864C4, lambda *_: 0)
 
@@ -667,6 +691,9 @@ def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
     assert not thrust_feedback()
     receive(active)
     assert thrust_feedback()
+    verify_ignited_reach(g, peer)
+    local_action(0)
+    verify_ignited_reach(g, sender)
     number(g, sender + 28, 7200)
     frame(sender, 4)
     number(g, sender + 28, 2)
@@ -681,6 +708,37 @@ def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
     flags = g.get(position + 44)
     assert flags >> 31 and (((flags & 0x7fffff00) >> 4) >> 11 & 1023) == 600
     print("GL: windup, recoil skills, chamber snapshots, missed ignition, stale timers and cooling steam passed")
+
+
+def verify_ignited_reach(g, actor):
+    collision = g.get(0x1857830)
+    # GU melee reads the evaluated hunter skeleton directly.
+    saved = bytes(g.cpu.mem_read(actor + 1172, 8))
+    joints, mapping = g.alloc(160), g.alloc(256)
+    g.put(actor + 1172, joints)
+    g.put(actor + 1176, mapping)
+    g.cpu.mem_write(mapping, bytes(256))
+    axis = (0.50583149, 0.11088559, 0.85547592)
+    probe, point = g.alloc(16), g.alloc(16)
+    volumes = [g.alloc(36), g.alloc(36)]
+    for sin, cos, origin in ((0., 1., (0., 0., 0.)), (1., 0., (25., 80., -16.))):
+        pose = (cos, 0., -sin, 0., 0., 1., 0., 0., sin, 0., cos, 0., *origin, 1.)
+        g.cpu.mem_write(joints + 16, struct.pack("<16f", *pose))
+        for hand, volume in zip((12320, 12504), volumes):
+            g.put(collision + 10288, 0)
+            assert g.run(g.hooks[0x1696FC], actor + hand) == 1
+            kind, radius, *points = struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
+            assert (kind, radius) == (2, 40.)
+            g.cpu.mem_write(volume, struct.pack("<9f", *points[:3], 0., *points[3:], 0., radius))
+        # A 5-unit target on the wrist axis meets the extended tip at 420 + 40 + 5.
+        direction = (cos * axis[0] + sin * axis[2], axis[1], cos * axis[2] - sin * axis[0])
+        for distance, expected in ((100., [True, False]), (350., [False, True]),
+                                   (464., [False, True]), (466., [False, False])):
+            center = [p + v * distance for p, v in zip(origin, direction)]
+            g.cpu.mem_write(probe, struct.pack("<4f", *center, 5.))
+            hits = [bool(g.run(0x167F64, volume, probe, point)) for volume in volumes]
+            assert hits == expected, (actor, origin, distance, hits)
+    g.cpu.mem_write(actor + 1172, saved)
 
 
 if __name__ == "__main__":

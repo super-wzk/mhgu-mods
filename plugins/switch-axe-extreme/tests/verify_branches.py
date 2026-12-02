@@ -159,6 +159,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     skill = 0
     stub(0x2864C4, lambda _, candidate, *__: int(skill == candidate))
     evades = []
+    stub(0x2A645C, lambda owner, kind, *_: evades.append(("blight", owner, kind)) or 0)
     stub(0x2DF834, lambda owner, kind, *_: evades.append(("fire", owner, kind)) or 0)
     stub(0x2DF9D0, lambda owner, kind, *_: evades.append(("scale", owner, kind)) or 0)
     for state in (36, 37, 58, 106, 107, 108, 119, 120, 152, 153, 154, 167):
@@ -167,7 +168,9 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
         num(actor + 11072, 0)
         enter(state)
         frame(0)
-        expected = [] if state in (58, 167) else [("fire", actor, 2), ("scale", actor, 0)]
+        expected = [] if state in (58, 167) else [
+            ("blight", actor, 1), ("fire", actor, 2), ("scale", actor, 0),
+        ]
         assert evades == expected, (state, evades)
         timer, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
         assert timer == (60. if state == 167 else 14.), state

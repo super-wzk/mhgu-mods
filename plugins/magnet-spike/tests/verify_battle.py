@@ -453,11 +453,77 @@ def replay(*, inputs_only=False):
                     g.run(update_part, part, actor, WEAPON)
                     assert g.get(part + 5068) == expected, (sex, clip, frame)
     g.cpu.mem_write(equipment + 1240, saved_sex)
-    verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources)
+    verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources, tracks)
     loop_frames(g, actor, part, ENCODE, update_part)
     verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motions, sounds,
                  verify_meter_visibility)
     verify_effect_tracks(g, sounds, actor, set_action, tick)
+    verify_sprint_turn(g, actor, set_action, tick)
+
+
+def verify_sprint_turn(g, actor, set_action, tick):
+    from verify_assets import Machine, MEM
+
+    source = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    hunter = MEM + 0x1000
+    source.c.mem_write(hunter, b"\1")
+    source.trap(0x817C7966, lambda *_: 1)
+    source.trap(0x817C5810, lambda *_: target)
+    source.trap(0x8122A4EC, lambda *_: 0)
+    source.trap(0x823D20A0, lambda value, *_: abs((value ^ 0x80000000) - 0x80000000))
+    for address, callback in ((0x27E608, lambda *_: int(target is not None)),
+                              (0x27F5D0, lambda *_: target or 0),
+                              (0x27F678, lambda *_: target or 0)):
+        if address in g.traps:
+            g.cpu.hook_del(g.traps.pop(address))
+        g.stub(address, callback)
+
+    def angle_gap(start, end):
+        return (end - start + 0x8000) % 0x10000 - 0x8000
+
+    def update(elapsed):
+        g.cpu.mem_write(actor + 28, struct.pack("<f", elapsed))
+        tick(frame=12.)
+        facing = g.half(actor + 4076)
+        assert g.half(actor + 5280) == facing
+        return facing
+
+    blob = (ROOT / "target/assets/magnet_spike.fmsa").read_bytes()
+    for state in (40, 41, 44, 45):
+        limit, delay, degrees = struct.unpack_from(
+            "<3H", blob, blob.rindex(b"MSPR") + 4 + 2 * (3 if state < 44 else 6))
+        deadzone = round(degrees * 65536 / 360)
+        for samples in ((2.,), (1., 1.), (0.5,) * 4, (0.75, 1.25)):
+            start = target = 65_000
+            g.put(actor + 4076, start)
+            g.put(actor + 5280, start)
+            g.put(actor + 10057, 1)
+            g.cpu.mem_write(actor + 5088, struct.pack("<2f", 1000., 1000.))
+            set_action(16, 0x8000 | state)
+            tick()
+            target = 16_000
+            for _ in range(delay - 1):
+                assert update(2.) == start
+            source.c.mem_write(hunter + 14, struct.pack("<H", start))
+            for gap in (16_536, -16_000, 2001, -2011, 900, -909, 911, -912, 32768):
+                target = (start + gap) & 0xffff
+                source.c.reg_write(UC_ARM_REG_S0, 0)
+                source.call(0x81817620, hunter, limit, deadzone)
+                end, = struct.unpack("<H", source.c.mem_read(hunter + 14, 2))
+                delta = angle_gap(start, end)
+                passed = 0.
+                for dt in samples:
+                    passed += dt
+                    advance = math.copysign(math.floor(abs(delta * passed / 2) + 0.5), delta)
+                    expected = (start + int(advance)) & 0xffff
+                    assert update(dt) == expected, (state, samples, gap, passed, expected)
+                start = end
+            target = None
+            update(2.)
+            assert g.half(actor + 9482) == 0x8000 | (42 if state < 44 else 46)
+            set_action(1, 0)
+            tick()
+    print("Magnet Spike sprint turns match Vita tick endpoints and interpolate at 30/60/120 Hz")
 
 
 def motion_events(lmt, slot, group_index=0):
@@ -473,7 +539,7 @@ def motion_events(lmt, slot, group_index=0):
     return timeline
 
 
-def verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources):
+def verify_public_part_poses(g, actor, part, set_action, tick, update_part, resources, tracks):
     set_action(1, 0)
     tick()
     g.cpu.hook_del(g.traps.pop(0x2A2444))  # Use the hunter's actual drawn flag.
@@ -518,6 +584,21 @@ def verify_public_part_poses(g, actor, part, set_action, tick, update_part, reso
     select(1)
     assert render(0, timeline[21]) == (2, 0)  # Interrupt before event 30 is cleared.
 
+    # FZ 8121E57E seeds the new w13w grip before the body blends into draw.
+    set_action(1, 1)
+    g.cpu.mem_write(actor + 10057, b"\x01")
+    select(5002)
+    g.cpu.mem_write(actor + 1268, struct.pack("<f", 4.))
+    assert render(0, ()) == (8, 2)
+    assert tracks[-1] == (0, 2, 0., 0.)
+    assert struct.unpack("<f", g.cpu.mem_read(actor + 1268, 4)) == (4.,)
+    g.put(actor + 1268, 0)
+    set_action(1, 6)
+    select(28)
+    assert render(0, ()) == (8, 1)  # plcom 28 takes its grip from w13w 101.
+    verify_roll_tail(g, actor, set_action, resources)
+    set_action(1, 0)
+
     # A roar can interrupt the whetstone or a drawn weapon. All four GU common
     # clips carry equipment event 2 even when the combat flag remains drawn.
     bank = assets(quest_arc("com.arc"))[r"player\mot\co\co_1", 0x76820D81]
@@ -557,6 +638,49 @@ def verify_public_part_poses(g, actor, part, set_action, tick, update_part, reso
     g.put(actor + 5340, 0)
 
 
+def verify_roll_tail(g, actor, set_action, resources):
+    bank = resources[r"player\mot\frontier_ms\0", 0x76820D81]
+    exits = []
+    g.stub(0x2B6E94, lambda who, group, blend, start: exits.append((who, group, blend, start)))
+    saved = bytes(g.cpu.mem_read(actor + 1200, 320))
+    delta = g.get(actor + 28)
+    layers = g.get(actor + 1188)
+    try:
+        g.put(actor + 1188, 1)
+        for clip in (1006, 1007, 1010, 1011, 1021, 1084):
+            offset, = struct.unpack_from("<I", bank, 8 + 4 * (clip - 1000))
+            frames, restart = struct.unpack_from("<Ii", bank, offset + 8)
+            assert restart == -1
+            last = frames - 3
+            packed = g.run(ENCODE, actor, PRIVATE | clip)
+            for step in (1, 2):
+                exits.clear()
+                set_action(1, 6)
+                g.cpu.mem_write(actor + 5, b"\x02")
+                g.put(actor + 28, struct.unpack("<I", struct.pack("<f", step))[0])
+                g.put(actor + 1204, packed)
+                g.put(actor + 1212, 4)
+                tail = last - 6.
+                g.cpu.mem_write(actor + 1268, struct.pack("<7f", 0., 1., tail, tail, frames - 1., 0., 1.))
+                for _ in range(10):
+                    g.run(0x951A80, actor)
+                    g.run(DISPATCH, actor)  # Publish stopped motion to GU.
+                    g.run(0x2CF8A4, actor, 0)
+                    if exits:
+                        break
+                assert exits == [(actor, 0, 8, 0)], (
+                    clip, step, exits, g.half(actor + 1204), g.half(actor + 1206),
+                    struct.unpack("<7f", g.cpu.mem_read(actor + 1268, 28)),
+                )
+                displayed, = struct.unpack("<f", g.cpu.mem_read(actor + 1280, 4))
+                assert displayed == last + 2 - step, (clip, step, displayed, last)
+    finally:
+        g.put(actor + 28, delta)
+        g.put(actor + 1188, layers)
+        g.cpu.mem_write(actor + 1200, saved)
+        g.cpu.hook_del(g.traps.pop(0x2B6E94))
+
+
 def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_world_refill):
     g.stub(0x65F93C, lambda *_: R)
     yaw = None
@@ -571,7 +695,7 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
     g.cpu.hook_del(g.traps.pop(0x2864C4))
     g.stub(0x2864C4, lambda _, candidate, *__: int(candidate == distance_skill))
     evades = []
-    for address, label in ((0x2DF834, "fire"), (0x2DF9D0, "scale")):
+    for address, label in ((0x2A645C, "blight"), (0x2DF834, "fire"), (0x2DF9D0, "scale")):
         if address in g.traps:
             g.cpu.hook_del(g.traps.pop(address))
         g.stub(address, lambda owner, kind, *_, label=label: evades.append((label, owner, kind)) or 0)
@@ -681,7 +805,7 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
                     tick(frame=frame)
                     recover_stamina()
                     assert at(5088) == 940., (state, delay, frame, at(5088))
-                assert evades == [("fire", actor, 2), ("scale", actor, 0)], (state, evades)
+                assert evades == [("blight", actor, 1), ("fire", actor, 2), ("scale", actor, 0)], (state, evades)
                 tick(frame=110., ended=True)
                 assert g.half(actor + 9478) == 1
                 for _ in range(3):
@@ -796,13 +920,15 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
         set_action(16, 0x8000 + state)
         tick()
         tick(frame=2.)
-        expected = [] if state in (0, 114, 115) else [("fire", actor, 2), ("scale", actor, 0)]
+        expected = [] if state in (0, 114, 115) else [
+            ("blight", actor, 1), ("fire", actor, 2), ("scale", actor, 0),
+        ]
         assert evades == expected, (state, evades)
 
     # Cancel a custom attack through native 1:6 and ask GU to encode the
     # public roll, then buffer a roll attack before frame 40.
     for impact in (False, True):
-        for angle, clip in ((0x4000, 1007), (0xc000, 1006), (0x7000, 1006), (0x9000, 1007), (0, 28)):
+        for angle, clip in ((0x4000, 1007), (0xc000, 1006), (0x7000, 1006), (0x9000, 1007), (0, 1084)):
             reset()
             if impact:
                 tick(SPECIAL, native_pad=True)
@@ -813,9 +939,8 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
                 tick(frame=100., ended=True)
             tick(B, frame=62., native_pad=True)
             assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 6), (impact, angle, g.half(actor + 9482))
-            if clip != 28 or impact:
-                wanted = (1021 if clip == 28 else clip + 4) if impact else clip
-                assert g.run(ENCODE, actor, 28) == g.run(ENCODE, actor, PRIVATE | wanted)
+            wanted = (1021 if clip == 1084 else clip + 4) if impact else clip
+            assert g.run(ENCODE, actor, 28) == g.run(ENCODE, actor, PRIVATE | wanted)
             tick(X, frame=20.)
             assert g.half(actor + 9482) == 6
             tick(frame=40.)

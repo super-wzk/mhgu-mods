@@ -341,7 +341,7 @@ pub unsafe fn ground_evade_terrain(actor: u32) {
     unsafe { flags.write((flags.read() & !0x8000_0000) | 0x1000) };
 }
 
-/// Apply GU's ground evade terrain flags and entry effects, including Bladescale Hone (2DF9D0).
+/// Apply GU's ground evade terrain flags, blight recovery and Bladescale Hone.
 /// # Safety
 /// Call once per accepted local ground evade that bypasses GU's evade action.
 pub unsafe fn record_drawn_evade(actor: u32, evade: DrawnEvade) {
@@ -349,26 +349,27 @@ pub unsafe fn record_drawn_evade(actor: u32, evade: DrawnEvade) {
     unsafe { record_airborne_evade(actor, evade) };
 }
 
-/// Apply GU's drawn evade entry effects (fireblight recovery and Bladescale Hone)
+/// Apply GU's drawn evade entry effects (blight recovery and Bladescale Hone)
 /// without modifying ground terrain flags.
 /// # Safety
 /// Call once per accepted local airborne evade for the live quest hunter.
 pub unsafe fn record_airborne_evade(actor: u32, evade: DrawnEvade) {
-    let kind = match evade {
-        DrawnEvade::Roll => 0,
-        DrawnEvade::Step => {
-            unsafe { recover_fireblight_with_step(actor) };
-            0
-        }
-        DrawnEvade::LanceHop => {
-            unsafe { recover_fireblight(actor, 1) };
-            3
-        }
-        DrawnEvade::DemonStep => 6,
+    // GU uses separate categories for fireblight, blast and Bladescale.
+    let (fireblight, blights, bladescale) = match evade {
+        DrawnEvade::Roll => (0, 0, 0),
+        DrawnEvade::Step => (2, 1, 0),
+        DrawnEvade::LanceHop => (1, 1, 3),
+        DrawnEvade::DemonStep => (3, 1, 6),
     };
+    let recover_blights: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0x2a645c)) };
     let apply: unsafe extern "C" fn(u32, u32) -> u32 =
         unsafe { core::mem::transmute(entry(0x2df9d0)) };
-    unsafe { apply(actor, kind) };
+    unsafe {
+        recover_blights(actor, blights);
+        recover_fireblight(actor, fireblight);
+        apply(actor, bladescale);
+    }
 }
 
 /// Advance GU's fireblight recovery for an accepted custom step (2DF834).

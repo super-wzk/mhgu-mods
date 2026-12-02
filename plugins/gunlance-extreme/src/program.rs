@@ -14,6 +14,27 @@ const AIMED_WYVERN_LAST: u8 = AIMED_WYVERN_FIRST + 18;
 
 pub const LONG_BACK_HOP: u8 = AIMED_WYVERN_LAST + 1;
 
+// Keep all three action-packet bits for the chamber count.
+pub const SHORT_CHAMBER_LEVEL: u8 = LONG_BACK_HOP + 1;
+pub const SHORT_CHAMBER_RAISED: u8 = LONG_BACK_HOP + 2;
+pub const STRONG_GUARD: u8 = SHORT_CHAMBER_RAISED + 1;
+pub const STRONG_GUARD_RELEASE: u8 = STRONG_GUARD + 1;
+pub const STRONG_GUARD_IMPACT: u8 = STRONG_GUARD + 2;
+pub const STRONG_GUARD_RESUME: u8 = STRONG_GUARD + 3;
+pub const STRONG_GUARD_WALK: u8 = STRONG_GUARD + 4;
+pub const STRONG_GUARD_REAR: u8 = STRONG_GUARD + 5;
+// FZ 817CD6A8 and 818046B2 test the authored playhead.
+pub const STRONG_GUARD_ACTIVE: f32 = 40.;
+pub const STRONG_GUARD_EXIT: f32 = 108.;
+
+pub const fn source_state(slot: u8) -> u8 {
+    match slot {
+        SHORT_CHAMBER_LEVEL => 48,
+        SHORT_CHAMBER_RAISED => 50,
+        _ => slot,
+    }
+}
+
 pub fn common_hop(state: u8) -> bool {
     matches!(state, BACK_HOP..=RIGHT_HOP | LONG_BACK_HOP)
 }
@@ -117,7 +138,11 @@ pub const ACTIONS: Actions = {
     assert!(word(0) == u32::from_le_bytes(*b"FGLA") && half(4) == 2 && half(6) == STATES as u16);
     assert!(word(PARAMS) == u32::from_le_bytes(*b"GLP1"));
     let mut actions = Actions::new(0)
-        .with(SPRINT).with(BRAKE).with(BACK_HOP).with(LEFT_HOP).with(RIGHT_HOP).with(LONG_BACK_HOP);
+        .with(SPRINT).with(BRAKE).with(BACK_HOP).with(LEFT_HOP).with(RIGHT_HOP).with(LONG_BACK_HOP)
+        .with(SHORT_CHAMBER_LEVEL).with(SHORT_CHAMBER_RAISED)
+        .with(STRONG_GUARD).with(STRONG_GUARD_RELEASE)
+        .with(STRONG_GUARD_IMPACT).with(STRONG_GUARD_RESUME)
+        .with(STRONG_GUARD_WALK).with(STRONG_GUARD_REAR);
     let mut state = 0;
     while state < STATES {
         if word(16 + 24 * state as usize) != 0 || native_motion(state, 0).is_some() {
@@ -153,7 +178,8 @@ pub fn wyvern_discharge(state: u8, aim: i8) -> u8 {
 
 pub fn wyvern_clips(state: u8, clip: u16, short: bool) -> (u16, u16) {
     let source = match (short, clip) {
-        (true, 1408) => 1468,
+        (true, 1408 | 1440) => 1468,
+        (true, 1463) => 1469,
         (true, 1452) => 1472,
         (true, 1451) => 1471,
         _ => clip,
@@ -224,7 +250,14 @@ const fn native_motion(state: u8, index: u8) -> Option<(u16, u16, u16)> {
         (48, 0) => Some((1440, 0, 3)),
         (50, 0) => Some((1463, 0, 3)),
         (SPRINT, 0) => Some((1030, 2, 5)),
-        (BRAKE, 0) => Some((1031, 4, 3)),
+        // Vita 817E67EC starts the w09 brake with blend parameter 2.
+        (BRAKE, 0) => Some((1031, 2, 3)),
+        // FZ 2:95–99 and weapon 9's row at 825904FC.
+        (STRONG_GUARD | STRONG_GUARD_RESUME, 0) => Some((1447, 4, 5)),
+        (STRONG_GUARD_RELEASE, 0) => Some((1448, 0, 5)),
+        (STRONG_GUARD_IMPACT, 0) => Some((1449, 0, 5)),
+        (STRONG_GUARD_WALK, 0) => Some((1450, 0, 5)), // FZ 0:185.
+        (STRONG_GUARD_REAR, 0) => Some((1099, 0, 5)), // FZ 2:6, common clip 204.
         (BACK_HOP | LONG_BACK_HOP, 0) => Some((1016, 4, 3)),
         (LEFT_HOP, 0) => Some((1014, 4, 3)),
         (RIGHT_HOP, 0) => Some((1015, 4, 3)),
@@ -237,7 +270,7 @@ pub fn step(state: u8, index: u8) -> Option<Step> {
         Some(Step {
             op,
             clip,
-            start: 0,
+            start: if state == STRONG_GUARD_RESUME { 90 } else { 0 },
             blend,
             until: 0,
             loops: 1,

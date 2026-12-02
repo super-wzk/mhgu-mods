@@ -37,7 +37,7 @@ def package(dat, romfs):
         assets.mkdir(parents=True, exist_ok=True)
         for table in ("tonfa.ftfa", "frontier_tf_sound.flse", "dragon.bin"):
             shutil.copy2(stage / table, assets)
-        for table in ("routes.bin", "motion_fx.bin", "trail_spans.bin"):
+        for table in ("routes.bin", "motion_fx.bin", "trail_spans.bin", "pierce_offsets.bin"):
             shutil.copy2(stage / "effects" / table, assets)
         subprocess.run(["cargo", "forge", "build", "--release"], cwd=ROOT, check=True)
         for source, dest in [

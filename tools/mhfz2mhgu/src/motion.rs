@@ -4,6 +4,42 @@ use mhf_resource::motion::{Channel, KeyEncoding, Keyframe, Motion, MotionArchive
 use mhf_resource::rig::{Rig, rotation};
 use mhgu_resource::lmt::{Track, Usage, Writer};
 
+// 8173208A wraps after the last inclusive 30 Hz pose. GU evaluates the
+// intervening half tick too. Keep the original poses at both ends.
+pub(super) fn finish_loop(tracks: &mut [Track], restart: u32, frames: u32) -> Result<()> {
+    ensure!(frames >= 3 && restart <= frames - 3, "loop point exceeds the source motion");
+    let last = frames as usize - 3;
+    let restart = restart as usize;
+    for track in tracks.iter_mut().filter(|t| t.samples.len() > 1) {
+        let keys = &mut track.samples;
+        ensure!(keys.len() == frames as usize, "incomplete motion loop track");
+        let end = keys[last];
+        let mut next = keys[restart];
+        let middle = match track.usage {
+            Usage::Rotation => {
+                if end.dot(next) < 0. {
+                    next = -next;
+                }
+                (end + next).normalize()
+            }
+            Usage::RootTranslation => {
+                // FZ 81732754/81007BCE and GU 53A5BC subtract the previous
+                // sample at the current rate, even on the restarted frame.
+                // Supply the portion GU will not take on its next half tick.
+                let to = restart.max(2).min(last);
+                let full = keys[to] - keys[restart.saturating_sub(2)];
+                let half = keys[restart.max(1).min(last)] - keys[restart.saturating_sub(1)];
+                next = end + full;
+                next - half
+            }
+            _ => (end + next) * 0.5,
+        };
+        keys[last + 1] = middle;
+        keys[last + 2] = next;
+    }
+    Ok(())
+}
+
 struct Key {
     t: f32,
     y: f32,

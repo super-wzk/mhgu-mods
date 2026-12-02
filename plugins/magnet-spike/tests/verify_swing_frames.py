@@ -57,7 +57,7 @@ def socket_frames(fz, hunter, lengths):
     for clip, (length, _) in lengths.items():
         if clip < 1000:
             continue
-        fz.c.mem_write(hunter + 812, struct.pack("<H", 413 if clip == 1018 else clip))
+        fz.c.mem_write(hunter + 812, struct.pack("<H", {1018: 413, 1084: 28}.get(clip, clip)))
         if clip == 1018:
             assert fz.call(0x8121e3ea, hunter) == 18
         for drawn in (0, 1):
@@ -78,7 +78,7 @@ def socket_frames(fz, hunter, lengths):
                     expected = source_table[grip]
                     assert all(abs(a - b) < 1e-4 for a, b in zip(observed, expected)), (
                         clip, f, drawn, blending, grip, observed, expected)
-                    assert g.cpu.mem_read(result + 36, 1)[0] == (grip in (0, 1))
+                    assert g.cpu.mem_read(result + 36, 1)[0] == (grip in (0, 1) and clip != 1002)
                     samples += 1
     print(f"{samples} packaged socket samples matched the Vita selector", flush=True)
 

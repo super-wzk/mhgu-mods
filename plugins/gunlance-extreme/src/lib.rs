@@ -78,7 +78,12 @@ mod entry {
         commands: Some(battle::commands),
     };
 
+    extern "C" fn skill_applicable(skill: u32) -> i8 {
+        if matches!(skill, 102..=104) { 1 } else { -1 }
+    }
+
     static RULES: rules::Rules = rules::Rules {
+        skill_applicable: Some(skill_applicable),
         deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(motion::finish_ground),
         guard_half_angle: 0x4000,
@@ -110,6 +115,7 @@ mod entry {
         unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
         rules::bind(STYLE_ID, &RULES);
         mhgu_sdk::weapon::style::guard::own_private_guard_entry(STYLE_ID);
+        mhgu_sdk::weapon::style::guard::bind_in_place(STYLE_ID, battle::strong_guard);
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) }
             || !remote::bind_position_state(STYLE_ID, &battle::POSITION)
             || !remote::bind_position_events(STYLE_ID, battle::receive_timers)

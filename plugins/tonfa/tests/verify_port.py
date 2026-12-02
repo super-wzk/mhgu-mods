@@ -35,6 +35,8 @@ PLUGIN = NX / "plugins/tonfa.nro"
 
 def verify_mesh_binding(g, actor):
     requests, meshes = {}, []
+    archive = r"arc\frontier\tonfa"
+    primary, secondary = [rf"weapon\frontier\tonfa\{model}" for model in ("wi010", "wi010_off")]
     manager, table, lookup = (g.alloc(n) for n in (4, 56, 4))
     g.put(0x2126A64, manager)
     g.put(manager, table)
@@ -44,12 +46,12 @@ def verify_mesh_binding(g, actor):
         key = g.string(path)
         if key not in requests:
             obj = g.alloc(560)
-            g.put(obj + 80, 1)
             requests[key] = obj
         return requests[key]
 
     g.stub(lookup, load)
     vt, bind = g.alloc(96), g.alloc(4)
+    g.put(vt + 20, g.get(0x1752088 + 20))
     g.put(vt + 88, bind)
     g.stub(
         bind,
@@ -102,21 +104,65 @@ def verify_mesh_binding(g, actor):
 
     g.stub(0xC0838C, contains)
     g.stub(0xC067EC, enqueue)
-    args = g.alloc(40)
+    references = []
+    for pc in (0x887648, 0x887660):
+        g.stub(pc, lambda resource, *_, pc=pc: references.append((pc, resource)))
+    queued_native = []
+    queue = g.originals[0x2875C0]
+    g.stub(queue, lambda owner, slot, model, *_: queued_native.append((owner, slot, model)))
+    native_prepare = g.originals[0x288D10]
     stock = g.alloc(560)
-    g.put(args + 16, stock)
-    # A single-model fallback (w00) never calls 307F18 for its secondary
-    # slot. Run GU's actual primary bind with both initially empty parts.
-    g.run(g.hooks[0x307F18], hands[0], args)
-    expected = [
-        requests[rf"weapon\frontier\tonfa\{model}"] for model in ("wi010", "wi010_off")
-    ]
+
+    def prepare_stock(_, slot, part, _arg):
+        assert slot == 7
+        g.put(part + 4996, stock)
+        g.put(part + 4984, 4)
+
+    g.stub(native_prepare, prepare_stock)
+    body = g.alloc(5152)
+    g.put(actor + 9092, body)
+    g.put(body + 4984, 1)
+    # The Great Sword template requests only slot 7. The native part loader
+    # must wait through archive, primary and offhand readiness in order.
+    g.put(hands[0] + 4984, 1)
+    g.put(hands[0] + 4992, 0xffffffff)
+    assert g.run(0x2899FC, actor, 7, 0) == 1
+    assert queued_native == [(actor, 7, 0)]
+    g.run(0x288954, actor)
+    for path in (archive, primary, secondary):
+        g.run(0x288954, actor)
+        assert g.get(hands[0] + 4984) == 3 and not meshes and not attached
+        g.put(requests[path] + 80, 1)
+    expected = [requests[primary], requests[secondary]]
+    for stage in (4, 5, 7):
+        if stage == 7:
+            g.thread += 4
+        g.run(0x288954, actor)
+        if stage == 7:
+            g.thread -= 4
+        assert g.get(hands[0] + 4984) == stage
+    assert references == [(0x887648, expected[0]), (0x887660, expected[0])]
     assert queued == attached == hands[1:] and g.get(actor + 9124) == hands[1]
-    assert g.get(hands[1] + 4980) == 8 and g.get(hands[1] + 4984) == 7
+    assert g.get(hands[1] + 4980) == 8 and g.get(hands[1] + 4984) == 8
     assert g.get(hands[1] + 5072) == 25
     assert all(g.get(part + 1188) >= 2 for part in hands)
     assert meshes == list(zip(hands, expected)), meshes
-    assert [g.get(p + 240) for p in hands] == expected and g.get(args + 16) == stock
+    assert [g.get(p + 240) for p in hands] == expected
+    # The native HTS lookup must resolve each weapon joint to its own part.
+    dti = g.run(g.get(g.get(actor) + 20))
+    parent = g.get(dti + 16)
+    g.put(dti + 16, 0x1886BB8)
+    poses = {part: g.alloc(64) for part in hands}
+    for part, pose in poses.items():
+        g.put(part + 1172, pose)
+        g.put(part + 1176, pose)
+    g.stub(0xC1628, lambda part, joint, *_: poses.get(part, 0) if joint == 4 else 0)
+    for index, part in enumerate(hands):
+        assert g.run(g.hooks[0x53AAD8], actor, 0x4004 + index * 0x100) == poses[part]
+        g.put(part + 1172, 0)
+        g.put(part + 1176, 0)
+    g.cpu.hook_del(g.traps.pop(0xC1628))
+    g.put(dti + 16, parent)
     # A primary equipment refresh detaches both parts in native 289670.
     # The GU hunter retains both objects and can bind the next model.
     detached = []
@@ -126,7 +172,25 @@ def verify_mesh_binding(g, actor):
     g.run(0x289670, actor, 7, hands[0])
     assert detached == hands and [g.get(p + 240) for p in hands] == [0, 0]
     assert g.get(actor + 9124) == hands[1]
+    # With no registered equipment, let GU prepare the native mesh.
+    equipped = g.get(actor + 5060)
+    g.put(actor + 5060, g.alloc(1376))
+    g.put(hands[0] + 4984, 1)
+    assert g.run(0x2899FC, actor, 7, 0) == 1
+    for stage in (3, 4):
+        g.run(0x288954, actor)
+        assert g.get(hands[0] + 4984) == stage
+    assert g.get(hands[0] + 4996) == stock
+    g.put(actor + 5060, equipped)
+    g.put(hands[0] + 4996, 0)
+    g.put(hands[0] + 4984, 7)
+    g.put(hands[0] + 4988, 0xffffffff)
+    g.put(hands[1] + 4984, 7)
+    for pc in (queue, native_prepare, 0x887648, 0x887660):
+        g.cpu.hook_del(g.traps.pop(pc))
+    g.put(actor + 9092, 0)
     g.put(0x2126A64, 0)
+    print("GU quest model preparation: delayed archive, both hands, hit joints and stock fallback passed")
 
 
 def evade_scene(g, actor):
@@ -511,6 +575,7 @@ def replay():
 
     g.stub(0x53A06C, play)
     g.stub(0x2B6E5C, lambda *_: set_action(1, 0))
+    g.stub(0x2B6E94, lambda *_: set_action(1, 0))
     g.put(0x188C670, g.alloc(27704))
     for address in (0x27D5C4, 0x3A5ED0, 0x5584A0, 0x27FE18, 0x27DB78):
         g.stub(address, lambda *_: 0)
@@ -991,13 +1056,13 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
             g.cpu.hook_del(g.traps.pop(address))
         g.stub(address, callback)
 
-    def pos(frame, end=200.):
+    def pos(frame, end=200., delta=2.):
         g.cpu.mem_write(actor + 1268, struct.pack("<f", 0.))
-        g.cpu.mem_write(actor + 1276, struct.pack("<3f", frame + 2., frame, end))
+        g.cpu.mem_write(actor + 1276, struct.pack("<3f", frame + delta, frame, end))
         g.cpu.mem_write(actor + 1206, bytes(1))
 
-    def buttons(value, frame):
-        pos(frame)
+    def buttons(value, frame, delta=2.):
+        pos(frame, delta=delta)
         pad.poll(value)
         pad.dispatch()
 
@@ -1100,7 +1165,16 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         emits.append((g.get(g.cpu.reg_read(UC_ARM_REG_SP)), unit))
         return 1
     stub(0x3268D8, lambda *_: handle)
-    stub(0x3288C4, lambda size, *_: g.alloc(size))
+    # Keep recorded units alive for assertions without consuming the hunter fixture heap.
+    particle_next, particle_end = 0x7C00000, 0x7E00000
+    g.cpu.mem_map(particle_next, particle_end - particle_next)
+    def allocate_particle(size, *_):
+        nonlocal particle_next
+        unit = particle_next
+        particle_next += (size + 15) & ~15
+        assert particle_next <= particle_end
+        return unit
+    stub(0x3288C4, allocate_particle)
     stub(0x328900, lambda *_: 0)
     stub(0x3267D0, emit)
     stub(0x326C78, lambda *_: 0)
@@ -1110,19 +1184,21 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         first, count = routes[route]
         return list(range(first, first + count))
 
-    # Replay the packaged flash with the wrist well above the ground.
-    rows = (ROOT / "target/assets/motion_fx.bin").read_bytes()
-    event, = [row for row in struct.iter_unpack("<5H2B3h", rows) if row[0] == 1210]
-    assert event[:4] == (1210, 274, 4, 21)
-    flash = layers(event[4])
+    # The four strokes and the finish use the converted wrist pose.
+    sparks, flash = layers(-26), layers(-25)
+    assert len(sparks) == 3
     assert len(flash) == 6
-    for selector, delay, width_at_birth in zip(flash, (0, 0, 0, 0, 0, 2), (1.5, 2., 3., 7.5, 1., 0.)):
+    for selector, delay, width_at_birth in zip(flash, (0, 0, 0, 0, 0, 2), (1.5, 2., 3., 7.5, 1., 2.)):
         efl = archive[(rf"effect\frontier_tf\e{selector}", 0x6D5AE854)]
         model = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+        joint_params = 48 + struct.unpack_from("<I", efl, 64)[0]
+        assert struct.unpack_from("<I", efl, joint_params)[0] & 0xF000 == 0
+        assert struct.unpack_from("<I", efl, joint_params + 100)[0] == delay
+        assert struct.unpack_from("<f", efl, model + 272)[0] == 30.
         rot, scale = struct.unpack_from("<HH", efl, model + 304)
         angle_frame, _, _, _, _, angle, width = struct.unpack_from("<I6f", efl, model + rot + 4)
-        assert angle_frame == delay and width == 0
-        assert abs(angle - math.radians(delay)) < 1e-6
+        assert angle_frame == 0 and width == 0
+        assert abs(angle - delay * 182 * math.tau / 65536) < 1e-6
         assert struct.unpack_from("<f", efl, model + scale + 8)[0] == width_at_birth
     stub(0x957400, lambda owner, resource, slot, _: g.put(owner + 3844 + 4 * slot, resource))
     packed = g.run(ENCODE, actor, 5255)
@@ -1142,21 +1218,16 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0xC1628, wrist)
     set_action(12, 0)
     g.put(actor + 1204, packed)
-    # GU 2D6634 uses this virtual cue on a successful sharpening stroke.
-    original_effect = g.get(actor + 9780)
-    effect, effect_vtable, spark = (g.alloc(size) for size in (4, 340, 4))
-    g.put(effect, effect_vtable)
-    g.put(effect_vtable + 336, spark)
-    g.put(actor + 9780, effect)
-    sparks = []
-    stub(spark, lambda owner, index, *_: sparks.append((owner, index)) or 1)
-    assert g.run(0x282624, actor, 5, actor + 9552, 1) == 1
-    assert sparks == [(effect, 5)]
-    g.put(actor + 9780, original_effect)
-    for frame in (272., 274., 274., 276.):
+    particle_rng = g.get(0x2126554)
+    g.put(0x2126554, g.alloc(4))
+    stub(0xB91E68, lambda *_: 0x2000)
+    for frame in (98., 100., 100., 146., 192., 240., 272., 274., 274., 276.):
         buttons(0, frame)
-    assert sampled == [(actor, 8)], sampled
-    assert [selector for selector, _ in emits] == flash
+    g.put(0x2126554, particle_rng)
+    assert sampled == [(actor, 8)] * 5, sampled
+    assert [selector for selector, _ in emits] == sparks * 4 + flash
+    assert all(struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12)) == (0., 0., 45.)
+               for _, unit in emits[-6:])
     assert all(struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12)) == (34., 115., -27.)
                for _, unit in emits)
     emits.clear()
@@ -1368,6 +1439,86 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     assert sorted((row, shape, data[2]) for row, _, shape, data in strikes) == [(12, 2, 0), (14, 1, 0)]
     stub(0xC1628, lambda *_: joint)
 
+    # Family 101 emits one world wave, independent of a hit or the two MOT rings.
+    wave, descent, delayed = layers(-24), layers(-23), layers(-22)
+    pierce_layers = wave + descent + delayed
+    offsets = list(struct.iter_unpack("<3f", (ROOT / "target/assets/pierce_offsets.bin").read_bytes()))
+    assert len(offsets) == len(wave)
+    assert set(offsets) == {(0., 25., -150.), (-20., 30., -150.),
+                            (0., 0., -150.), (40., 0., -150.)}
+    for selector in wave:
+        efl = archive[rf"effect\frontier_tf\e{selector}", 0x6D5AE854]
+        joint_at = 48 + struct.unpack_from("<I", efl, 64)[0]
+        assert struct.unpack_from("<3f", efl, joint_at + 32) == (0., 0., 0.)
+    for state_id, at, reach, facing in ((5, 42, 250., 0x4000), (9, 30, 100., 0x8000)):
+        private(state_id, 0)
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 10., 10000., 20.))
+        g.put(actor + 4072, 0x0800)
+        g.put(actor + 4076, facing)
+        emits.clear()
+        buttons(0, at - 2)
+        assert not any(selector in pierce_layers for selector, _ in emits)
+        x0, y0, z0 = struct.unpack("<3f", g.cpu.mem_read(actor + 64, 12))
+        buttons(0, at)
+        fired = [(selector, unit) for selector, unit in emits if selector in wave]
+        assert [selector for selector, _ in fired] == wave
+        pitch = 0x1555 if state_id == 9 else 0x800
+        for (_, unit), (dx, dy, dz) in zip(fired, offsets):
+            point = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+            expected = ((x0 + reach + dz, y0 + 75. + dy, z0 - dx) if facing == 0x4000
+                        else (x0 - dx, y0 + 75. + dy, z0 - reach - dz))
+            assert math.dist(point, expected) < 0.01, (point, expected)
+            angles = struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12))
+            assert angles == (pitch * 360. / 65536., facing * 360. / 65536., 0.), angles
+        emits.clear()
+        buttons(0, at)
+        assert not any(selector in pierce_layers for selector, _ in emits)
+        if state_id == 9:
+            side = math.sqrt(3) / 2
+            g.cpu.mem_write(joint, struct.pack("<16f", 0, 0, -1, 0, -0.5, side, 0, 0,
+                                               side, 0.5, 0, 0, 34, 115, -27, 1))
+            g.put(clock + 104, 0x3F000000)
+            g.put(actor + 4080, 0x0800)
+            for frame in (31.75, 33.75):
+                emits.clear()
+                buttons(0, frame, delta=0.5)
+                part = [(n, unit) for n, unit in emits if n in descent]
+                assert [n for n, _ in part] == descent
+                assert not any(n in delayed for n, _ in emits)
+                for f in (frame, frame + 0.5, frame + 1, frame + 1.5):
+                    emits.clear()
+                    buttons(0, f, delta=0.5)
+                    assert not any(n in descent for n, _ in emits)
+                    if f < frame + 1.5:
+                        assert not any(n in delayed for n, _ in emits)
+                follow = [(n, unit) for n, unit in emits if n in delayed]
+                assert [n for n, _ in follow] == delayed
+                assert all(struct.unpack("<3f", g.cpu.mem_read(unit + 144, 12)) == (0., 100., 0.)
+                           for _, unit in part + follow)
+                assert all(struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12))
+                           == (11.25, 180., 11.25) for _, unit in part)
+                assert all(math.dist(struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12)),
+                                     (30., 90., 11.25)) < 0.006 for _, unit in follow)
+                assert all(g.get(unit + 320) == actor + 600 and g.half(unit + 194) == 1
+                           for _, unit in part + follow)
+            for route, expected_delay in ((descent, {0}), (delayed, {0, 2})):
+                native_delays = set()
+                for selector in route:
+                    efl = archive[rf"effect\frontier_tf\e{selector}", 0x6D5AE854]
+                    joint_at = 48 + struct.unpack_from("<I", efl, 64)[0]
+                    native_delays.add(struct.unpack_from("<I", efl, joint_at + 100)[0])
+                assert native_delays == expected_delay, native_delays
+            g.put(clock + 104, 0x40000000)
+            g.put(actor + 4080, 0)
+            private(9, 0)
+            buttons(0, 28)
+            private(5, 0)
+            emits.clear()
+            buttons(0, 34)
+            assert not any(n in pierce_layers for n, _ in emits)
+    g.cpu.mem_write(joint, saved_joint)
+    g.put(actor + 4072, 0)
+
     # The aerial EX dodge uses the scene root, independent of the animated hips.
     # FZ 817BD6FC emits mode 3 at the hunter yaw, including nonzero facing.
     rows = struct.iter_unpack("<5H2B3h", (ROOT / "target/assets/motion_fx.bin").read_bytes())
@@ -1376,6 +1527,13 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         if 1028 <= clip <= 1031 and bank == 4012 and node == 0:
             rings[clip, frame] = (route, mode, dx, dy, dz)
     saved_root = bytes(g.cpu.mem_read(actor + 176, 64))
+    # 4031:4 starts three weapon layers at bank frames 0, 2 and 4.
+    panel_delays = []
+    for selector in layers(49):
+        efl = archive[(rf"effect\frontier_tf\e{selector}", 0x6D5AE854)]
+        joint_params = 48 + struct.unpack_from("<I", efl, 64)[0]
+        panel_delays.append(struct.unpack_from("<I", efl, joint_params + 100)[0])
+    assert panel_delays == [0, 2, 4], panel_delays
     root_pose = struct.pack("<16f", 0, 0, -1, 0, 0, 1, 0, 0,
                             1, 0, 0, 0, 13, 231, 29, 1)
     for state_id, clip in zip(range(145, 149), range(1028, 1032)):
@@ -1720,6 +1878,54 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         buttons(0, 50)
         assert state() == (16, 0x8000 | expected), (button, state())
 
+    # The body must display the last authored pose before GU starts idle.
+    # Keep the actual 2B6E94 wrapper and capture its virtual idle call.
+    lmt = archive[r"player\mot\frontier_tf\0", 0x76820D81]
+    slot = g.get(actor) + 1676
+    idle = g.get(slot)
+    replacement = g.alloc(4)
+    exits = []
+
+    def idle_entry(who, group, blend, start):
+        exits.append((who, group, blend, start))
+        set_action(1, 0)
+
+    g.cpu.hook_del(g.traps.pop(0x2B6E94))
+    g.stub(replacement, idle_entry)
+    g.put(slot, replacement)
+    tracks = g.get(actor + 1188)
+    delta = g.get(actor + 28)
+    try:
+        g.put(actor + 1188, 1)
+        for index, (clip, last) in enumerate(((1011, 48), (1013, 46), (1014, 60), (1012, 46))):
+            header, = struct.unpack_from("<I", lmt, 8 + 4 * (clip - 1000))
+            frames, restart = struct.unpack_from("<Ii", lmt, header + 8)
+            assert (frames, restart) == (last + 3, -1), clip
+            first, second = 202 + index, 206 + index
+            for step, hop in ((1, first), (2, first), (1, second), (2, second)):
+                private(hop, 0)
+                pad.poll(0)
+                exits.clear()
+                g.cpu.mem_write(clock + 104, struct.pack("<f", step))
+                g.cpu.mem_write(actor + 28, struct.pack("<f", step))
+                g.put(actor + 1212, 4)
+                tail = last - 6.
+                g.cpu.mem_write(actor + 1268, struct.pack("<7f", 0., 1., tail, tail, frames - 1., 0., 1.))
+                for _ in range(10):
+                    g.run(0x951A80, actor)
+                    pad.dispatch()
+                    if exits:
+                        break
+                assert exits == [(actor, 0, 8, 0)] and state() == (1, 0), (hop, exits)
+                displayed, = struct.unpack("<f", g.cpu.mem_read(actor + 1280, 4))
+                assert displayed == last + 2 - step, (hop, step, displayed, last)
+    finally:
+        g.put(slot, idle)
+        g.put(actor + 1188, tracks)
+        g.put(actor + 28, delta)
+        g.put(clock + 104, 0x40000000)
+        g.stub(0x2B6E94, lambda *_: set_action(1, 0))
+
     stub(0x539F4C, lambda *_: 0)
     stub(0x2A84D8, lambda *_: 1)
     for level, extra in ((0, 0), (1, 6), (2, 10)):
@@ -1881,19 +2087,29 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
             starts += 1
     assert starts == 146
 
-    # Run GU's 2DF834 recovery and verify a single native evade entry for
-    # Bladescale Hone. Supply the active-ailment and environment queries.
+    # Run GU's blight recovery with the native equipped status bits.
+    # Supply the environment query and capture the Bladescale entry.
     bladescale = []
     stub(0x2DF9D0, lambda owner, kind, *_: bladescale.append((owner, kind)) or 0)
-    active, terrain = True, 0
+    terrain = 0
     vtable = g.get(actor)
     old_query = g.get(vtable + 436)
     query = g.alloc(4)
     g.put(vtable + 436, query)
     stub(query, lambda _actor, flag, *_: int(flag == terrain))
-    stub(0x2864C4, lambda _actor, status, *_: int(active and status == 167))
-    g.put(actor + 10592, 0x3f800000)
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    eq = g.get(actor + 5060)
+    old_status = g.get(eq + 396)
+    status = g.alloc(1100)
+    g.put(eq + 396, status)
+    blight = status + 988 + 4 * (167 // 32)
+    fire = 1 << (167 % 32)
+    g.put(blight, fire)
+    assert g.run(0x2864C4, actor, 167) == 1
+    g.put(actor + 10592, 1)
     g.put(actor + 10600, 0)
+    g.put(actor + 10464, 1)
+    g.put(actor + 10472, 6)
     for count, expected in enumerate((30, 60, 90, 0), 1):
         set_action(1, 0)
         g.put(actor + 10057, 1)
@@ -1901,33 +2117,44 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         buttons(b, 2)
         buttons(0, 4)
         assert state() == (16, 0x8000 | 202)
-        assert g.get(actor + 10600) == expected, count
+        assert g.get(actor + 10600) == expected, (count, g.get(actor + 10600))
+        assert g.get(actor + 10472) == 6 - count
         buttons(0, 6)
         assert g.get(actor + 10600) == expected
+        assert g.get(actor + 10472) == 6 - count
         assert (g.get(actor + 10592) == 0) == (count == 4)
     assert bladescale == [(actor, 0)] * 4
-    for id in (6, 7, 11, 77, 80, 84, 85, *range(100, 114), 203, 204, 205, 206):
+    for id in (
+        6, 7, 11, 12, 23, 26, *range(40, 44), 77, 80, 84, 85,
+        *range(100, 118), *range(145, 153), 203, 204, 205, 206,
+    ):
         bladescale.clear()
+        g.put(actor + 10472, 6)
         private(id, 0)
-        assert g.get(actor + 10600) == 30
+        assert g.get(actor + 10600) == 30, id
+        assert g.get(actor + 10472) == 5, id
         pad.poll(0)
         pad.dispatch()
         assert bladescale == [(actor, 0)], id
         g.put(actor + 10600, 0)
+    g.put(actor + 10464, 0)
+    g.put(actor + 10472, 0)
     terrain = 0x4000
     private(202, 0)
     assert g.get(actor + 10600) == 0
-    terrain, active = 0, False
+    terrain = 0
+    g.put(blight, 0)
     private(202, 0)
     assert g.get(actor + 10600) == 0
-    active = True
+    g.put(blight, fire)
     bladescale.clear()
     private(14, 0)
     assert g.get(actor + 10600) == 0
     assert not bladescale
+    g.put(eq + 396, old_status)
     g.put(vtable + 436, old_query)
     stub(0x2864C4, lambda *_: 0)
-    print("GU native invulnerability, fireblight and Bladescale entry passed for Tonfa evasions")
+    print("GU native invulnerability, fireblight, blastblight and Bladescale entry passed for Tonfa evasions")
     print("Running draw, late EX charge, native particle layers, four hops, hop follow-ups and aerial piercing landings passed")
     for _ in range(32):
         hit(36)
@@ -2405,6 +2632,7 @@ def verify_air_recovery(g, actor, pad, set_action, tick, motions):
 
 def verify_guard_points(g, actor, pad, set_action, clock):
     skills = set()
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
     g.stub(0x2864C4, lambda owner, skill, *_: int(skill in skills))
     g.stub(g.originals[0x2F2BA0], lambda *_: 0)
     g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))

@@ -1,6 +1,6 @@
-//! Choose the saved hunter's weapon before GU queues the preview parts.
+//! Supply registered meshes at GU's weapon-part preparation stage.
 use super::inventory::RegisteredEquipment;
-use super::{gu, read, records, request_mesh, resource, set};
+use super::{equipment, gu, read, records, request_mesh, resource, set};
 use mhgu_sdk::sync::Shared;
 use resource::Load;
 
@@ -76,10 +76,39 @@ unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
 
 #[forge::hook(offset = 0x288d10)]
 unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
-    if !(7..=8).contains(&slot) || unsafe { read(actor + 5064) } != 2 {
+    if !(7..=8).contains(&slot) {
         return original!(actor, slot, part);
     }
     let index = (slot - 7) as usize;
+    let role = unsafe { read(actor + 5064) };
+    if role == 0 {
+        let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
+        if manager != 0 && unsafe { read(part + 4988) } != u32::MAX
+            && let Some(weapon) = unsafe { equipment(manager, actor) }
+            && let Some(model) = weapon.part_model(index)
+        {
+            let mesh = match request_mesh(model) {
+                Load::Ready(mesh) => mesh,
+                Load::Pending => return 0,
+                Load::Missing => return original!(actor, slot, part),
+            };
+            // The Great Sword template requests only its primary slot. Wait
+            // for both models before 289670 binds the primary and adds the
+            // registered offhand. The original resource request stays intact
+            // so GU can still fall back if the custom mesh is unavailable.
+            if index == 0 && let Some(offhand) = weapon.part_model(1)
+                && matches!(request_mesh(offhand), Load::Pending)
+            {
+                return 0;
+            }
+            unsafe { supply(part, mesh) };
+            return 0;
+        }
+        return original!(actor, slot, part);
+    }
+    if role != 2 {
+        return original!(actor, slot, part);
+    }
     if REQUESTS.with(|jobs| jobs[index]) != Some((actor, part)) {
         return original!(actor, slot, part);
     }

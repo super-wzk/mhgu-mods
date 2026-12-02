@@ -74,6 +74,8 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 私有招式进入地面动作时，`action::start_weapon_state` 按 GU 地面动作的规则清除空中标志。可在动作更新中通过 [movement](src/weapon/style/movement.rs) 叠加本帧的有符号世界距离。`displace_forward` 沿猎人当前朝向移动，`displace_vertical` 可在起手尚未切入空中模式时叠加竖直位移。GU 随后继续结算原有动作根轨和地形接触。
 
+私有地面招式收招可用 `action::finish_weapon_state` 接回 GU 原生待机。需要指定混合时长时，`action::finish_weapon_state_with_blend` 通过 GU `2B6E94` 提交参数。正值经原生层播放多计两个 60 Hz 帧。
+
 独立近战和世界判定可用 [bind_strike_contact](src/weapon/style/action/melee.rs) 订阅本地命中。GU 的伤害入口确认对应武器判定后，回调提供动作值、会心倍率和可选的怪物出生标识。SDK 检查怪物存活且和猎人在同一区域后，才提供怪物类型、配置 ID 和复活序号，可复制后用于按出生实例记录积蓄。用 [bind_monster_strikes](src/weapon/style/action/melee.rs) 可订阅当前客户端所控制怪物的本地与队友命中。按出招者的风格匹配回调，本地猎人可以装备任意武器。本地任务猎人初始化时收到清理回调，可重置上一场任务的累计数据。
 
 [HurtScene](src/combat/collision/hurt.rs) 在碰撞回调中提供当前任务等级和按 GU 怪物表顺序迭代的同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
@@ -126,7 +128,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 独立武器可用 [melee::bind_strike_contact](src/weapon/style/action/melee.rs) 监听本地命中。运行时在 GU 结算会心后按猎人、碰撞槽和原生命中编号匹配近战。场景命中可登记 `bind_world_strike_power`，在自己的接触池中核对当前有效的接触对象并返回其动作值。两者通过同一回调提供原始动作值、生成时的加成及该次命中的实际会心倍率。独立近战的 `Strike::reaction` 可声明 `MonsterReaction::Topple`，用于在 GU 结算伤害后请求可倒地的地面怪物进入 GU 地面倒地动作。控制端用 `MonsterStrikes::restrained_contact` 指定出招者当前束缚的目标部位，其他怪物沿用原生几何判定。
 
-[rules](src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和镜头回调。[particle](src/weapon/style/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。
+[rules](src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和镜头回调。[particle](src/weapon/style/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
 
 需要跟随独立场景对象的特效可使用世界坐标发射。持有单位句柄时，通过 `on_release` 在原生释放前移除记录，在游戏线程用 `move_world_unit` 更新已提交单位的位置，保留其播放进度。对象结束时，先移除记录再调用 `stop_unit`。[磁力弹与部位标记示例](../../plugins/magnet-spike/src/fx.rs)
 
@@ -152,6 +154,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `Style::commands` 可在 GU 装载命令表时追加一组有序的武器派生，由 GU 缓冲先接收的输入并在指定帧切换动作。`action::enter` 走 GU 的公共动作切换。已判定的单条派生可通过 `action::transition` 提交，狩技使用 `Transition::HUNTER_ART`。`action::play_motion` 使用猎人的原生动作编码。`Attack::submit` 把动作值和形状交给 GU 的攻击构造器及武器修正。注册器在大剑的首个有效攻击事件处理兽魂附身。`guard::Policy` 提供一次格挡结果，注册器负责把结果交给 GU 的受击、斩味和回正流程，内容插件可以用 `guard::take` 进入后续招式。
 
+`guard::bind_in_place` 让私有防御姿势在生效时提供格挡半角和确认格挡后的结算回调。回调收到相对正面的来袭角、GU 有效防御威力及命中伤害，返回剩余的削血。攻击排除和防御强化资格由 GU 运行时检查。
+
 
 扩展装备可通过 `part_motion::bind_offhand` 指定副手模型与动作库，并为两手分别选择附加层。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
 
@@ -163,7 +167,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `Monster::hurt_part_joints` 遍历当前有效碰撞行的硬直部位与关节。`drop_material` 在指定世界坐标请求这只怪物的原版掉落物，由 GU 的 rHagi 表、剩余掉落次数和地面检测决定结果。
 
-绕开 GU 原生回避动作的持刀回避，可在动作被接受后调用一次 `movement::record_drawn_evade`（空中回避不改写地面地形标志时调用 `movement::record_airborne_evade`）。它经 `2DF9D0` 登记刃鳞研磨等原生效果。`Step` 按普通回避累计刃鳞并调用跳步的火异常恢复。`LanceHop` 使用 GU 长枪系普通跳步的刃鳞计数类别 3 和火异常恢复类别 1。`Roll` 和 `DemonStep` 只登记各自的回避类别。回避登记和无敌计时可在各自的事件帧独立调用。
+绕开 GU 原生回避动作的持刀回避，在动作被接受后调用一次 `movement::record_drawn_evade`。空中回避调用 `movement::record_airborne_evade` 以保留飞行地形标志。两个入口共用 GU 的异常恢复 `2A645C`（包括爆破）、火属性异常恢复 `2DF834` 和刃鳞研磨 `2DF9D0`。按这个顺序，`Roll` 使用类别 0／0／0，`Step` 使用 1／2／0，`LanceHop` 使用 1／1／3，`DemonStep` 使用 1／3／6。各状态、地形和消除阈值由 GU 处理。回避登记和无敌计时可在各自的事件帧独立调用。
 
 `weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 

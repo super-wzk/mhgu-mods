@@ -5,45 +5,9 @@ use mhf_resource::{motion::MotionArchive, pac, rig::Rig};
 use mhgu_resource::{
     arc::{self, Asset},
     hts::ShapeGroups,
-    lmt::{Track, Usage, Writer},
+    lmt::Writer,
 };
 use std::{fs, path::Path};
-
-// 8173208A wraps after the last inclusive 30 Hz pose. GU evaluates the
-// intervening half tick too. Keep the original poses at both ends.
-pub(super) fn finish_loop(tracks: &mut [Track], restart: u32, frames: u32) -> Result<()> {
-    ensure!(frames >= 3 && restart <= frames - 3, "w11 loop point exceeds the source motion");
-    let last = frames as usize - 3;
-    let restart = restart as usize;
-    for track in tracks.iter_mut().filter(|t| t.samples.len() > 1) {
-        let keys = &mut track.samples;
-        ensure!(keys.len() == frames as usize, "incomplete w11 loop track");
-        let end = keys[last];
-        let mut next = keys[restart];
-        let middle = match track.usage {
-            Usage::Rotation => {
-                if end.dot(next) < 0. {
-                    next = -next;
-                }
-                (end + next).normalize()
-            }
-            Usage::RootTranslation => {
-                // FZ 81732754/81007BCE and GU 53A5BC subtract the previous
-                // sample at the current rate, even on the restarted frame.
-                // Supply the portion GU will not take on its next half tick.
-                let to = restart.max(2).min(last);
-                let full = keys[to] - keys[restart.saturating_sub(2)];
-                let half = keys[restart.max(1).min(last)] - keys[restart.saturating_sub(1)];
-                next = end + full;
-                next - half
-            }
-            _ => (end + next) * 0.5,
-        };
-        keys[last + 1] = middle;
-        keys[last + 2] = next;
-    }
-    Ok(())
-}
 
 fn weapon_parts(dat: &Path, material: &Path, archive: &str, name: &str) -> Result<(Vec<Asset>, Rig)> {
     let archive = read(&dat.join("extend").join(archive))?;
@@ -133,7 +97,7 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
                         .resize(frames as usize, *track.samples.last().unwrap());
                 }
                 if let Some(restart) = loop_frame {
-                    finish_loop(&mut tracks, restart, frames)?;
+                    motion::finish_loop(&mut tracks, restart, frames)?;
                 }
                 writer.clip_with_loop(slot, frames, &tracks, loop_frame)?;
             }

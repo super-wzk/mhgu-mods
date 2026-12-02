@@ -14,6 +14,7 @@ from verify_style import (
     CHANGE_ACTION, DISPATCH, ENCODE, INIT_HUNTER, MANAGER,
     boot, character_save, select_character, setup_controller,
 )
+from verify_climbing import create_expanded_hunter
 
 PRIVATE = 0x10000
 NO_MOTION = 0xFFFF
@@ -54,7 +55,11 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
 
     if carrier:
         equip_from_box(g, actor, equip, carrier[0])
-        verify_skills(g, actor, equip, vtable)
+        original_weapon = bytes(g.cpu.mem_read(equip + 24, 40))
+        task_equip = create_expanded_hunter(g, manager, 0, actor, equip)
+        g.cpu.hook_del(g.traps.pop(0x26FC24))
+        g.cpu.mem_write(vtable, bytes(g.cpu.mem_read(0x1749A88, 2224)))
+        verify_skills(g, actor, task_equip, vtable)
 
     resource_manager, resource_vtable, loader, archive = (g.alloc(n) for n in (16, 52, 4, 176))
     g.put(0x2126A64, resource_manager)
@@ -144,6 +149,19 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
     if carrier:
         # Pass through the stock confirmation and verify the old decorations,
         # native classification and skill display rules take effect again.
+        g.run(0x26E600, equip, task_equip)
+        assert bytes(g.cpu.mem_read(equip + 24, 40)) == original_weapon
+        assert g.cpu.mem_read(equip + 1236, 1) == bytes([carrier[0]])
+        g.stub(g.originals[0x27697C], lambda _, owner, source, __:
+               int(owner == actor and source == equip))
+        assert g.run(0x27697C, manager, actor, task_equip) == 1
+        g.stub(g.originals[0x27A858], lambda *_: 0)
+        freed = []
+        g.stub(0x26E50C, lambda address, *_: freed.append(address))
+        g.run(0x27A858, actor)
+        assert freed == [task_equip]
+        g.put(actor + 5060, equip)
+        g.cpu.mem_write(vtable, bytes(g.cpu.mem_read(source_vtable, 2224)))
         native_box = g.get(0x1856FE8)
         category = g.half(equip + 28)
         g.cpu.mem_write(native_box + 32, struct.pack("<H", category))
@@ -170,7 +188,8 @@ def verify_peer_motions(g, manager, vtable, banks):
     for pc in (0x26E580, 0x4D31E8, 0x4D399C, 0x26FC24, 0xE174C, 0x561F44, 0x2861C4):
         g.stub(pc, lambda *_: 0)
     g.stub(0x22D8B4, lambda _, slot, *__: int(slot == 1))
-    g.stub(0x26E600, lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1376))))
+    g.stub(g.originals[0x26E600],
+           lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1376))))
     g.stub(0x26FDE8, lambda eq, ready, *_: g.put(eq + 1288, ready))
     g.stub(0x26FDDC, lambda eq, *_: g.get(eq + 1288))
     g.stub(0x13EFE3C, lambda dst, src, n, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
@@ -211,7 +230,24 @@ def verify_peer_motions(g, manager, vtable, banks):
         assert g.run(0x2E5810, peer, until=setter) == peer
         assert g.cpu.reg_read(UC_ARM_REG_R1) == request
         assert g.run(ENCODE, peer, request) == g.run(ENCODE, peer, PRIVATE | 1004)
-    print("Tonfa peer walk variants, guard entry/hold/release and recoil; stock switchback passed")
+    room = manager + 7004 + 1376
+    quest = manager + 1500 + 1376
+    g.run(0x26E600, quest, room)
+    gear = create_expanded_hunter(g, manager, 1, peer, quest)
+    g.cpu.mem_write(peer + 9478, struct.pack("<H2xH", 2, 30))
+    assert g.run(ENCODE, peer, 5004) == g.run(ENCODE, peer, PRIVATE | 1004)
+    assert g.cpu.mem_read(room + 1236, 1) == bytes([14])
+    g.stub(g.originals[0x27A858], lambda *_: 0)
+    g.stub(0x26E50C, lambda address, *_: int(address == gear))
+    g.run(0x27A858, peer)
+    g.put(manager + 32, 0)
+    g.put(packet + 1400, 0)
+    g.cpu.mem_write(packet + 1244, bytes(1))
+    g.run(0x202894, process, packet, 1)
+    g.run(0x26E600, quest, room)
+    assert g.run(0x275A68, manager, 1, 0, quest) == peer
+    assert g.get(peer + 5060) == quest
+    print("Tonfa peer actions, quest equipment and untagged replacement in the same slot passed")
 
 
 def equip_from_box(g, actor, equipment, kind):
@@ -299,7 +335,7 @@ def verify_skills(g, actor, equipment, vtable):
     g.run(0x4D0720, skill_manager, 0, equipment)
     assert g.cpu.mem_read(skill_data + 968, 1) == b"\x01"
 
-    # Run GU's quest initializer with the genuine ranged vtable. Isolate
+    # Run GU's quest initializer with the template's Great Sword vtable. Isolate
     # model reset, sound and scene initialization from the stat/sharpness path.
     noop = g.alloc(4)
     g.stub(noop, lambda *_: 0)
@@ -329,15 +365,15 @@ def verify_skills(g, actor, equipment, vtable):
     step = g.get(0x1628EF0)
     assert 0 < step <= expected_count < 1000
     for _ in range((expected_count - 1) // step):
-        g.run(g.hooks[0x2DF9D0], actor, 0)
+        g.run(0x2DF9D0, actor, 0)
         assert g.get(actor + 10100) == start
-    g.run(g.hooks[0x2DF9D0], actor, 0)
+    g.run(0x2DF9D0, actor, 0)
     assert g.get(actor + 10100) == start + 5
     assert g.get(actor + 10704) == 0
 
     enabled.clear()
     enabled.add(94)
-    g.run(g.hooks[0x2AC990], actor)
+    g.run(0x2AC990, actor)
     assert g.get(actor + 10100) == start + 5 + g.half(0x162882C)
     assert g.cpu.mem_read(equipment + 1236, 1)[0] == kind_before
 

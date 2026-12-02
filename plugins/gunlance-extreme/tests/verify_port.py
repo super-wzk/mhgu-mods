@@ -128,6 +128,37 @@ def equip_blade(g, actor):
     return weapon, joints + 160 * bone + 16, pivot, hi[2]
 
 
+def verify_recoil_display():
+    raw = (quest_arc("w09.arc").parents[3] / "table/skillData.skd").read_bytes()
+    elf = (REPO / "mhgu/main.elf").read_bytes()
+    for mode in ("sdk", "stock", "extreme"):
+        if mode == "sdk":
+            g = boot(elf, None, ("registry",))
+            _, eq, remote = hunters(g)
+            g.cpu.mem_write(eq + 1236, bytes([9]))
+        else:
+            g, _, eq, remote, _ = scene(selected=mode == "extreme")
+        manager, table, rows = g.alloc(324), g.alloc(112), g.alloc(328 * 24)
+        g.put(0x1896C20, manager)
+        g.put(manager + 320, table)
+        g.put(table + 100, 328)
+        g.put(table + 108, rows)
+        for skill in (102, 103, 104, 105, 175):
+            g.cpu.mem_write(rows + 24*skill + 4, raw[8+18*skill:8+18*(skill+1)])
+        other = g.alloc(1500)
+        g.put(remote + 5060, other)
+        g.cpu.mem_write(other + 1236, bytes([9]))
+        copy = g.alloc(1500)
+        g.cpu.mem_write(copy + 1236, bytes([9]))
+        # The aggregate copy hook retains style provenance when the UI rebuilds skill rows.
+        g.stub(g.originals[0xE175C], lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1372))) or dst)
+        g.run(0xE175C, copy + 4, eq + 4)
+        for equipment in (eq, copy, other):
+            for skill in (102, 103, 104, 105, 175):
+                expected = skill == 175 or mode == "extreme" and equipment != other and skill in (102, 103, 104)
+                assert g.run(0x4D0788, manager, 0, equipment, skill) == expected, (mode, equipment, skill)
+
+
 def verify_heat():
     g, a, eq, remote, _ = scene()
     native_add, timers = [], []
@@ -620,6 +651,25 @@ def verify_thrust_recovery():
         g.cpu.mem_write(actor + 1206, bytes([4]))
         g.run(tick, actor, inputs)
         assert starts[-1] == (1006, real(0)), starts
+    row, = struct.unpack_from("<I", bank, 8 + 4 * 5)
+    assert struct.unpack_from("<Ii", bank, row + 8) == (25, -1)
+    for delta in (1, 2):
+        set_action(32, 0)
+        g.cpu.mem_write(actor + 9480, struct.pack("<H2xH", 1, 0))
+        g.run(GUARD_ENTRY, actor, 0)
+        assert starts[-1] == (1005, real(0))
+        assert memory_float(g, actor + 4340) == 4.
+        g.put(actor + 28, real(delta))
+        g.cpu.mem_write(actor + 1206, bytes(2))
+        g.put(actor + 1212, 4)
+        floats(g, actor + 1268, (0., 1., 16., 16., 24., 0., 1.))
+        for _ in range(10):
+            g.run(0x951A80, actor)
+            g.run(tick, actor, inputs)
+            if starts[-1] == (1006, real(0)):
+                break
+        assert starts[-1] == (1006, real(0))
+        assert memory_float(g, actor + 1280) == 24 - delta
     print("Gunlance rising slash and upward thrust present their last pose at 30 and 60 Hz")
 
 
@@ -657,7 +707,7 @@ def verify_wyvern_guard_point():
     g.put(actor + 12828, 0xFFFF)
     assert g.run(settle, actor, 0, damage, special) == 0
     assert len(native_settlements) == 1
-    for state in sorted(set(range(107)) - {8}):
+    for state in sorted(set(range(109)) - {8}):
         set_action(16, 0x8000 + state)
         for guard_slot in range(15):
             assert g.run(CHANGE_ACTION, actor, 32, guard_slot, 0) == 0, (state, guard_slot)
@@ -688,6 +738,261 @@ def verify_wyvern_guard_point():
     g.run(g.hooks[WEAPON_DISPATCH], actor)
     assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 0)
     print("Gunlance: Wyvern Fire GP retains its private action and ordinary guard retains GU recoil")
+
+
+def verify_sprint_and_strong_guard():
+    g, actor, _, _, desc = scene()
+    set_action = setup_controller(g, actor)
+    g.stub(0x53A058, lambda *_: 5001)
+    power = 20
+    g.stub(0x2F4A2C, lambda *_: power)
+    g.stub(g.originals[0x2F2BA0], lambda *_: 0)
+    g.stub(g.originals[0x2F0670], lambda *_: 0)
+    g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
+    g.put(actor + 240, g.alloc(128))
+    g.put(actor + 1188, 1)
+    g.put(actor + 5068, 1)
+    g.put(actor + 5088, real(900.))
+    stick = 1
+    g.cpu.hook_del(g.traps.pop(0x27E608))
+    g.stub(0x27E608, lambda *_: stick)
+    heading = 0
+    g.cpu.hook_del(g.traps.pop(0x27F5D0))
+    g.stub(0x27F5D0, lambda *_: heading)
+    g.stub(0x27F678, lambda *_: 0)
+    drain = []
+    g.cpu.hook_del(g.traps.pop(0x2A5CE4))
+    g.stub(0x2A5CE4, lambda *_: drain.append(g.cpu.reg_read(UC_ARM_REG_S0)))
+    guard_up = False
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    g.stub(0x2864C4, lambda _, skill, *__: int(guard_up and skill == 171))
+    tick = g.get(desc + 20)
+    inputs, damage, special = (g.alloc(size) for size in (40, 4, 4))
+    shield, settle = g.hooks[0x2F2BA0], g.hooks[0x2F0670]
+    guard = 1 << 27
+    starts = []
+
+    def play(owner, _, request, __):
+        clip = request & 0xffff
+        start = g.cpu.reg_read(UC_ARM_REG_S1)
+        blend = g.cpu.reg_read(UC_ARM_REG_S0)
+        starts.append((clip, start, blend))
+        g.cpu.mem_write(owner + 1204, struct.pack("<H", clip))
+        return 1
+
+    g.cpu.hook_del(g.traps.pop(0x53A06C))
+    g.stub(0x53A06C, play)
+
+    def state():
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    def step(frame, buttons=guard, held=0, ended=False):
+        floats(g, actor + 1276, (frame, frame))
+        g.put(actor + 5116, held)
+        g.cpu.mem_write(actor + 1206, bytes([4 if ended else 0]))
+        g.put(inputs, buttons)
+        g.run(tick, actor, inputs)
+
+    bank = (NX / "player/mot/frontier_gl/0.lmt").read_bytes()
+    row, = struct.unpack_from("<I", bank, 8 + 4 * 31)
+    assert struct.unpack_from("<Ii", bank, row + 8) == (95, -1)
+    g.stub(0x2B6E5C, lambda *_: set_action(1, 0))
+    for rate in (1, 2):
+        g.put(actor + 28, real(rate))
+        for buttons in (guard, 0):
+            stick = 1
+            set_action(16, 0x8052)
+            step(0, buttons=0)
+            for frame in range(30, 43, rate):
+                step(frame, buttons=buttons)
+                assert state() == (16, 0x8052)
+            assert g.run(g.hooks[CHANGE_ACTION], actor, 32, 0, 0) == 0
+            stick = 0
+            step(44, buttons=buttons)
+            assert state() == (16, 0x8053) and g.half(actor + 1204) == 1031
+            assert memory_float(g, actor + 4340) == 4.
+            assert g.run(g.hooks[CHANGE_ACTION], actor, 32, 0, 0) == 0
+            g.put(inputs, buttons)
+            g.put(actor + 1212, 4)
+            floats(g, actor + 1268, (0., 1., 86., 86., 94., 0., 1.))
+            for _ in range(10):
+                g.run(0x951A80, actor)
+                g.run(tick, actor, inputs)
+                if state() != (16, 0x8053):
+                    break
+            assert state() == (1, 0)
+            assert memory_float(g, actor + 1280) == 94 - rate
+            assert g.run(g.hooks[CHANGE_ACTION], actor, 32, 0, 0) == 1
+            assert state() == (32, 0)
+
+    stick = 0
+    for held in (0x1000, 0x4000):
+        set_action(32, 0)
+        g.cpu.mem_write(actor + 5, b"\1")
+        step(0, held=held)
+        assert state() == (16, 0x806D) and g.half(actor + 1204) == 1447
+        before = len(drain)
+        step(39, held=held)
+        assert len(drain) == before and g.run(shield, actor, 0) == 0
+        step(40, held=held)
+        assert drain[before:] == [real(-1.)] and g.run(shield, actor, 0x8000) == 1
+        g.put(actor + 12820, 0x100)
+        assert g.run(shield, actor, 0) == 0
+        g.put(actor + 12820, 0x20)
+        assert g.run(shield, actor, 0) == 0
+        guard_up = True
+        assert g.run(shield, actor, 0) == 1
+        guard_up = False
+        g.put(actor + 12820, 0)
+        assert g.run(shield, actor, 0) == 1
+        g.put(damage, 80)
+        g.put(special, 1)
+        assert g.run(settle, actor, 0, damage, special) == 1
+        assert state() == (16, 0x806D) and g.get(damage) == 0
+        step(108)
+        assert state() == (16, 0x806D)  # Releasing the special key leaves R in charge.
+
+    power = 50
+    g.put(damage, 80)
+    assert g.run(settle, actor, 0, damage, special) == 1
+    assert state() == (16, 0x806F) and g.get(damage) == 20
+    step(0, held=0x1000)
+    assert g.half(actor + 1204) == 1449
+    step(20, held=0x1000, ended=True)
+    assert state() == (16, 0x8070) and g.half(actor + 1204) == 1447
+    assert starts[-1] == (1447, real(90.), real(6.))
+    g.put(actor + 12824, 0x8000)
+    assert g.run(settle, actor, 0, damage, special) == 1
+    assert state() == (16, 0x8072)
+    step(0)
+    assert g.half(actor + 1204) == 1099
+    step(20, ended=True)
+    assert state() == (32, 0)
+
+    g.cpu.mem_write(actor + 5, b"\1")
+    step(0, held=0x1000)
+    step(60, buttons=0)
+    step(108)
+    assert state() == (16, 0x806E) and g.half(actor + 1204) == 1448
+    idle_blends = []
+
+    def ground_exit(_, mode, blend, __):
+        idle_blends.append((mode, blend))
+        set_action(1, 0)
+
+    g.stub(0x2B6F68, ground_exit)
+    step(41, ended=True)
+    assert state() == (1, 0) and idle_blends == [(0, 2)]
+    set_action(32, 0)
+    g.cpu.mem_write(actor + 5, b"\1")
+    step(0, held=0x1000)
+    stick = 1
+    step(108)
+    assert state() == (16, 0x8071) and g.half(actor + 1204) == 1450
+    for offset in (4076, 5280):
+        g.put(actor + offset, 0xF000)
+    g.put(actor + 28, real(1.))
+    heading = 0x1000
+    step(58)
+    assert g.get(actor + 4076) == g.get(actor + 5280) == 0
+    # A half-tick neutral sample must not interrupt the current Frontier turn.
+    stick = 0
+    step(59, buttons=0)
+    assert state() == (16, 0x8071)
+    assert g.get(actor + 4076) == g.get(actor + 5280) == 0x1000
+    stick = 1
+    g.put(actor + 28, real(2.))
+    heading = 0xF000
+    step(60)
+    assert g.get(actor + 4076) == g.get(actor + 5280) == 0xF000
+    stick = 0
+    step(0)
+    assert state() == (16, 0x8070)
+    assert starts[-1] == (1447, real(90.), real(6.))
+    assert g.get(actor + 4076) == g.get(actor + 5280) == 0xF000
+
+    bank = (NX / "player/mot/frontier_gl/4.lmt").read_bytes()
+    for clip, expected in ((1447, (273, 72)), (1448, (43, -1)), (1449, (23, -1))):
+        slot = clip - 1400
+        motion, = struct.unpack_from("<I", bank, 8 + 4 * slot)
+        assert struct.unpack_from("<Ii", bank, motion + 8) == expected
+
+    def clock(frame, end, restart, blend=0.):
+        g.cpu.mem_write(actor + 1206, bytes([2, int(blend > 0)]))
+        g.put(actor + 1212, 4 if restart < 0 else 0)
+        floats(g, actor + 1264, (blend, blend, 1., frame, frame, end, max(restart, 0), 1.))
+
+    for rate in (1, 2):
+        g.put(actor + 28, real(rate))
+        for slot, end, dest in ((0x806F, 22, (16, 0x8070)), (0x806E, 42, (1, 0))):
+            set_action(16, slot)
+            step(0)  # Hold R through the exit.
+            clock(end - 6, end, -1)
+            for _ in range(6 // rate):
+                g.run(0x951A80, actor)
+                g.run(tick, actor, inputs)
+                if state() != (16, slot):
+                    break
+            assert state() == dest
+            assert memory_float(g, actor + 1280) == end - rate
+        assert starts[-2] == (1447, real(90.), real(6.))
+        assert idle_blends[-1] == (0, 2)
+
+        set_action(16, 0x8070)
+        stick = 1
+        step(0)
+        clock(90., 272., 72., 6.)
+        for _ in range(4 // rate):
+            g.run(g.hooks[0x951A80], actor)
+            g.run(tick, actor, inputs)
+            assert memory_float(g, actor + 1276) == 90.
+            assert state() == (16, 0x8070)
+        for _ in range(18 // rate):
+            g.run(g.hooks[0x951A80], actor)
+            g.run(tick, actor, inputs)
+            if state() != (16, 0x8070):
+                break
+        assert state() == (16, 0x8071)
+        assert memory_float(g, actor + 1276) == 108.
+        assert memory_float(g, actor + 1280) == 108. - rate
+
+    for slot in (50, 178):
+        motion, = struct.unpack_from("<I", bank, 8 + 4 * slot)
+        if slot == 178 and motion == 0:
+            continue  # Both sexes can use the same tracks.
+        table, count, frames, restart = struct.unpack_from("<4I", bank, motion)
+        assert (frames, restart) == (63, 0)
+        root = next(pos for pos in range(table, table + 36 * count, 36)
+                    if bank[pos + 1] == 4)
+        assert bank[root] == 4  # Dense three-axis position keys.
+        keys, = struct.unpack_from("<I", bank, root + 12)
+        bounds, = struct.unpack_from("<I", bank, root + 32)
+        widths = struct.unpack_from("<3f", bank, bounds)
+
+        def delta(first, end):
+            a, b = (struct.unpack_from("<3H", bank, keys + frame * 8) for frame in (first, end))
+            return tuple((y - x) * scale / 65535 for x, y, scale in zip(a, b, widths))
+
+        assert math.dist(delta(60, 61), delta(1, 2)) < .01
+        assert math.dist(delta(60, 62), delta(0, 2)) < .01
+    for rate, expected in ((1, [58, 59, 60, 61, 0, 1, 2]), (2, [58, 60, 0, 2])):
+        g.put(actor + 28, real(rate))
+        g.put(actor + 1212, 0)
+        floats(g, actor + 1268, (0., 1., 58., 58., frames - 1., restart, 1.))
+        for frame in expected:
+            g.run(0x951A80, actor)
+            assert memory_float(g, actor + 1280) == frame
+
+    native = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    hunter, _, _ = hunters(native)
+    received = []
+    native.stub(native.originals[0x2F2BA0], lambda _, angle, *__: received.append(angle) or 1)
+    native.stub(native.originals[0x2F0670], lambda _, kind, *__: received.append(kind) or 1)
+    native.cpu.mem_write(hunter + 9478, struct.pack("<H2xH", 32, 0))
+    assert native.run(native.hooks[0x2F2BA0], hunter, 0x1234) == 1
+    assert native.run(native.hooks[0x2F0670], hunter, 7, 0, 0) == 1
+    assert received == [0x1234, 7]
+    print("Gunlance: sprint/brake, strong-guard turn, stride and recovery at 30/60 Hz, and SDK-only guard passed")
 
 
 def verify_actions():
@@ -773,6 +1078,11 @@ def verify_actions():
     vita.trap(0x8182D1EE, lambda _, group, slot, flags: destinations.append((group, slot)) or 1)
     vita.c.mem_write(owner + 812, struct.pack("<H", 1006))
     vita.c.mem_write(owner + 28, bytes([2, 5]))
+    vita.trap(0x81F046E6, lambda *_: 0)
+    vita.call(0x81207FE8, owner)
+    assert destinations == []
+    vita.call(0x81207FB0, owner)
+    assert destinations == [(2, 3)]
     for handler, key, slot in ((0x812080F4, 153, 2), (0x812080F4, 19, 66),
                                (0x81207FE8, 19, 66), (0x81207FE8, 155, 78),
                                (0x81207FE8, 160, 67)):
@@ -814,6 +1124,7 @@ def verify_actions():
             assert memory_float(g, a + 10296) == (16 if slot in (47, 49) else 0)
     print("GU impact resistance covers loading, short discharge and both overcharged releases through expiry")
     evades = []
+    g.stub(0x2A645C, lambda owner, kind, *_: evades.append(("blight", owner, kind)) or 0)
     g.stub(0x2DF834, lambda owner, kind, *_: evades.append(("fire", owner, kind)) or 0)
     g.stub(0x2DF9D0, lambda owner, kind, *_: evades.append(("scale", owner, kind)) or 0)
     for slot in (63, 64, 65, 66, 68, 69):
@@ -821,7 +1132,7 @@ def verify_actions():
         g.put(a + 11072, 0)
         start(slot)
         tick(0)
-        expected = [("fire", a, 1), ("scale", a, 3)] if slot <= 66 else []
+        expected = [("blight", a, 1), ("fire", a, 1), ("scale", a, 3)] if slot <= 66 else []
         assert evades == expected, (slot, evades)
         assert g.get(a + 11072) == real(14. if slot <= 66 else 100.), slot
 
@@ -869,24 +1180,29 @@ def verify_actions():
         pad(0x20, 0)
         assert state() == expected, strength
 
-    # Rows 0x35/0x1e2 are Recoil Reduction +2/+3 in mhfpac. 0xcb is Gunnery.
-    for skill, fast in ((175, False), (104, False), (103, True), (102, True), (268, True), (286, True)):
-        g.cpu.hook_del(g.traps.pop(0x2864C4))
-        g.stub(0x2864C4, lambda _, wanted, *__: int(wanted == skill))
+    # Build GU's real active skill bitset from the equipment skill list.
+    from unicorn.arm_const import UC_ARM_REG_R4
+    skill_data = g.alloc(1100)
+    g.put(equipment + 396, skill_data)
+    g.cpu.hook_del(g.traps.pop(0x2864C4))
+    for skill in (0, 175, 104, 103, 102, 268, 286):
+        g.cpu.mem_write(skill_data + 928, struct.pack("<H", skill))
+        g.cpu.mem_write(skill_data + 988, bytes(44))
+        g.cpu.reg_write(UC_ARM_REG_R4, skill_data)
+        g.run(0xE0ADC, until=0xE0B1C)
+        fast = skill in (103, 102, 268, 286)
         for slot, regular, reduced in ((59, 1408, 1468), (60, 1452, 1472),
-                                       (61, 1451, 1471), (96, 1228, 1247)):
+                                       (61, 1451, 1471), (96, 1228, 1247),
+                                       (48, 1440, 1468), (50, 1463, 1469)):
             start(slot)
-            assert g.half(a + 1204) == (reduced if fast else regular)
-    # FZ 81206314 enables the B cancel with Recoil Reduction +1 or higher.
-    g.cpu.hook_del(g.traps.pop(0x2864C4))
-    g.stub(0x2864C4, lambda _, skill, *__: int(skill == 104))
-    start(5)
-    start(1)
-    clear_shots()
-    g.put(a + 5188, 0)
-    tick(40, common=1 << 3)
-    assert state() == 84 and g.half(a + 1204) == 1016, (state(), g.half(a + 1204))
-    g.cpu.hook_del(g.traps.pop(0x2864C4))
+            assert g.half(a + 1204) == (reduced if fast else regular), (skill, slot)
+        start(5)
+        start(1)
+        clear_shots()
+        g.put(a + 5188, 0)
+        tick(40, common=1 << 3)
+        assert state() == (84 if fast or skill == 104 else 1), (skill, state())
+    g.put(equipment + 396, 0)
     g.stub(0x2864C4, lambda *_: 0)
     g.put(a + 5136, 64)
     for yaw, hop, clip in ((0x4000, 86, 1015), (0x6000, 86, 1015),
@@ -981,14 +1297,32 @@ def verify_actions():
         g.cpu.mem_write(settings + 17518, bytes([layout]))
         for delta in (1, 2):
             g.put(a + 28, real(delta))
+            pad(0, 0)
+            start(82)
+            g.cpu.mem_write(a + 5188, bytes(16))
+            for frame in range(30, 43, delta):
+                pad(shoulder, shoulder if frame == 30 else 0, frame=frame)
+                assert state() == 82
+            g.put(a + 5136, 0)
+            pad(shoulder, 0, frame=44)
+            assert state() == 83 and g.half(a + 1204) == 1031, (layout, delta, state())
+            pad(shoulder, 0, frame=42)
+            assert state() == 83
+            g.cpu.mem_write(a + 1206, b"\x04")
+            g.stub(0x2B6E5C, lambda *_: set_action(1, 0) or 0)
+            pad(shoulder, 0, frame=94 - delta)
+            assert (g.half(a + 9478), g.half(a + 9482)) == (1, 0)
+            g.cpu.hook_del(g.traps.pop(0x2B6E5C))
+            g.put(a + 5136, 64)
+            pad(0, 0)
             start(82)
             g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
             g.cpu.mem_write(a + 5188, bytes(16))
             pad(shoulder, shoulder, frame=30)
-            for frame in range(30 + delta, 40, delta):
+            for frame in range(30 + delta, 34, delta):
                 pad(shoulder, 0, frame=frame)
                 assert state() == 82, (layout, delta, frame, state())
-            pad(shoulder | 0x100, 0x100, frame=40)
+            pad(shoulder | 0x100, 0x100, frame=34)
             assert (state(), ammo()) == (67, 5), (layout, delta, state(), ammo())
         g.put(a + 28, real(2))
         for first in (shoulder, 0x100, shoulder | 0x100):
@@ -1602,6 +1936,7 @@ def verify_actions():
     visuals.clear()
     start(0)
     ordinary, additional = attacks[-2:]
+    assert ordinary[5] == 0 and additional[5] == shape
     assert ordinary[0:2] == (1, 33) and ordinary[-1] == 1, (state(), attacks)
     assert additional[0:2] == (1, 9) and additional[4] == (1 << 31) | 5 and additional[-1] == 1
     assert [(s, j, p) for s, j, p, _ in visuals] == [
@@ -1778,7 +2113,7 @@ def verify_actions():
     g.put(weapon + 48, a)
     joint_poses[weapon] = blade_matrix
     floats(g, blade_matrix, (1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 70, 90, 30, 1))
-    x, y, z = (point - bind for point, bind in zip((7, -5, 72), pivot))
+    # Barrel and wrist intentionally disagree. 31/0 and 31/1 snapshot node 14.
     for family, trail, layers in ((0, 67, 3), (1, 66, 6), (2, 68, 9)):
         g.cpu.mem_write(family_at, struct.pack("<H", family))
         start(5)
@@ -1798,14 +2133,14 @@ def verify_actions():
                 # Both groups reuse the same three positions from 81FC250A.
                 paired = selector_ids(trail)[index % 3]
                 assert origin == struct.unpack_from("<3f", proofs[paired], 176)
-                dx, dz, dy = (a-b for a,b in zip(origin, (70.+x, 90.+z, 30.-y)))
+                dx, dy, dz = (a-b for a,b in zip(origin, (105., 15., 167.)))
                 theta = .546288073
-                source = (dx*math.cos(theta)-dz*math.sin(theta), -dy,
+                source = (dx*math.cos(theta)-dz*math.sin(theta), dy,
                           dx*math.sin(theta)+dz*math.cos(theta))
                 assert all(-150.01 <= value <= 50.01 for value in source), source
             else:
-                assert math.dist(origin, (70. + x, 90. + z, 30. - y)) < .01, origin
-            assert math.isclose(pitch, 270.), pitch
+                assert origin == (105., 15., 167.), origin
+            assert pitch == 0., pitch
     g.cpu.mem_write(family_at, struct.pack("<H", original_family))
     g.put(weapon + 48, 0)
     del joint_poses[weapon]
@@ -1826,9 +2161,13 @@ def verify_actions():
         tick(firing)
         tick(firing + 1)
         assert [entry[0] for entry in emitted(route)] == selector_ids(route), (slot, visuals)
-        assert all(joint == 1 and owner == weapon_parent and
-                   math.dist(offset, tuple(x-y for x, y in zip((7, -5, 72), pivot))) < .001
-                   for _, joint, owner, offset in emitted(route))
+        if route in (55, 56):
+            for selector, _, owner, _ in emitted(route):
+                assert owner == 0 and struct.unpack_from("<3f", proofs[selector], 176) == (105., 15., 167.)
+        else:
+            assert all(joint == 1 and owner == weapon_parent and
+                       math.dist(offset, tuple(x-y for x, y in zip((7, -5, 72), pivot))) < .001
+                       for _, joint, owner, offset in emitted(route))
         assert shots() == (2 if slot >= 34 else 1) and ammo() == 4
         for smoke in (69, 70):
             assert len(emitted(smoke)) == (5 if (slot, smoke) in ((12, 69), (13, 70)) else 0)
@@ -2028,12 +2367,9 @@ def verify_actions():
         tick(frame)
         assert sounds.count((weapon_bank, 14)) == 1, (slot, sounds)
         if slot == 60:
-            x, y, z = (point - bind for point, bind in zip(blade_point(tip, 1., True), pivot))
             for selector in selector_ids(57) + selector_ids(58):
                 origin = struct.unpack_from("<3f", proofs[selector], 176)
-                assert math.dist(origin, (70. + x, 90. + z, 30. - y)) < .01, (
-                    origin, (70. + x, 90. + z, 30. - y), g.get(a + 9120), weapon,
-                )
+                assert origin == (117., 191., 33.), (slot, origin)
             g.put(weapon + 48, 0)
             del joint_poses[weapon]
             floats(g, parent, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
@@ -2132,7 +2468,7 @@ def verify_actions():
     floats(g, peer + 1276, (2., 2.))
     g.run(g.hooks[WEAPON_DISPATCH], peer)
     assert len(emitted(70)) == 5
-    assert [(s, j, p) for s, j, p, _ in emitted(55)] == [(s, 1, peer_barrel) for s in selector_ids(55)]
+    assert [s for s, _, owner, _ in emitted(55) if owner == 0] == selector_ids(55)
     assert g.cpu.mem_read(peer + 13100, 3) == bytes(3)
     visuals.clear()
     g.cpu.mem_write(peer + 9478, struct.pack("<H2xH", 16, 0x8000 + 59))
@@ -2535,6 +2871,18 @@ def verify_particles():
         x, y, z = struct.unpack_from("<3f", data, joint + 32)
         assert abs(x - distance * math.sin(.5462880730628967)) < 1e-4 and y == 0.
         assert abs(z - distance * math.cos(.5462880730628967)) < 1e-4
+    # World submissions from Vita 81FC250A with the wrist rotated up at
+    # (12, 24, 48). Use the non-scattered flash layers to compare draw positions.
+    blast_pose = (1.,0.,0.,0., 0.,0.,-1.,0., 0.,1.,0.,0., 117.,191.,33.,1.)
+    for route, index, frame, expected in (
+        (68, 6, 2, (158.5615, 259.3567, 33.)),
+        (58, 10, 3, (200.1231, 327.7134, 33.)),
+        (58, 8, 12, (449.4922, 737.8536, 33.)),
+    ):
+        selector = routes[route][0] + index
+        data = (folder / f"e{selector}.efl").read_bytes()
+        packets = draw(emit_model_layer(g, load, data, frame, blast_pose))
+        assert any(p.alpha and math.dist(p.position, expected) < .002 for p in packets), (route, index)
     # Native GU draw for the delayed blast, smoke, chambered explosion and charge.
     for route, frames in ((58, (5, 15, 22)), (59, (64, 72)), (60, (2, 8, 16)),
                           (51, (6, 12, 19))):
@@ -2794,6 +3142,33 @@ def verify_source_tables(path):
         expected[12 + i] -= expected[8 + i] * 50.
     assert math.dist(expected, struct.unpack_from("<16f", vent[0])) < .0001
     # Execute the source update, including its local rotation and motion invalidation.
+    # Run the original live melee update for special anchor 126 up to the
+    # point where it has written both endpoints. Compare the shipped GU HTS.
+    from unicorn.arm_const import UC_ARM_REG_R0
+    shape_dir, = struct.unpack_from("<I", source, 216)
+    program = (ROOT / "target/assets/gunlance.fgla").read_bytes()
+    rows, = struct.unpack_from("<I", program, 12)
+    for followup in (124, 125, 126, 127, 128, 129, 171, 172, 173, 210, 269):
+        assert struct.unpack_from("<H", program, rows + followup * 40 + 16) == (21,)
+    entry, = struct.unpack_from("<I", source, shape_dir + 21 * 32)
+    original_row = source[entry:entry + 40]
+    shape = (NX / "player/hit/frontier_gl/ignition.hts").read_bytes()
+    assert struct.unpack_from("<3H", shape, 24) == (8, 0, 1)
+    assert shape[36:40] == original_row[12:16]
+    offsets = [struct.unpack_from("<3f", shape, p) for p in (40, 56)]
+    contact, row = MEM + 0x38000, MEM + 0x38200
+    vita.put(contact + 160, row)
+    vita.c.mem_write(row, original_row)
+    for pose in (floats_vita, (0., 1., 0., 0., 0., 0., 1., 0., 1., 0., 0., 0., 12., -8., 43., 1.)):
+        vita.c.mem_write(MEM + 0x4000, struct.pack("<16f", *pose))
+        vita.c.reg_write(UC_ARM_REG_SP, MEM + 0x3ff000)
+        vita.c.reg_write(UC_ARM_REG_R0, contact)
+        vita.c.emu_start(0x81DBE559, 0x81DBE6F0, count=10000)
+        for pos, offset in zip((68, 56), offsets):
+            native = struct.unpack("<3f", vita.c.mem_read(contact + pos, 12))
+            world = [pose[12+i] + sum(pose[4*j+i] * offset[j] for j in range(3)) for i in range(3)]
+            assert math.dist(native, world) < .002, (native, world)
+    vita.c.mem_write(MEM + 0x4000, struct.pack("<16f", *floats_vita))
     shape_data = (ROOT / "target/assets/shell_geometry.bin").read_bytes()
     hunter, shot, work = 0x83A28E70, MEM + 0x35000, MEM + 0x36000
     for matrix in (floats_vita, (0., 0., -1., 0., 0., 1., 0., 0., 1., 0., 0., 0., 21., -4., 9., 1.)):
@@ -2859,7 +3234,8 @@ def verify_assets():
         47: (1437, 1438), 48: (1440,), 49: (1460, 1461), 50: (1463,),
         59: (1408,), 60: (1452,), 61: (1451,),
     }
-    motions = {1014, 1015, 1016, 1030, 1031, 1468, 1471, 1472, *range(1215, 1257)}
+    motions = {1014, 1015, 1016, 1030, 1031, 1099, 1447, 1448, 1449, 1450,
+               1468, 1471, 1472, *range(1215, 1257)}
     empty = set()
     for state in range(82):
         count, offset = struct.unpack_from("<II", data, 16 + 24 * state)
@@ -2917,22 +3293,25 @@ def verify_assets():
                     assert cue == 255 or cue in banks[bank], (1000 + slot, frame, bank, cue)
 
     fx = list(struct.iter_unpack("<5H2B3h", (tracks / "effects/motion_fx.bin").read_bytes()))
-    assert len(fx) == 433 and {row[2] for row in fx} == {1, 3, 5, 6, 7}
+    assert len(fx) == 434 and {row[2] for row in fx} == {1, 3, 5, 6, 7}
+    assert (1447, 40, 3, 4006, 3, 14, 0, 0, 75, 10) in fx
     routes = (tracks / "effects/routes.bin").read_bytes()
-    assert len(routes) == 73 * 4 and all(count for _, count in struct.iter_unpack("<2H", routes))
+    assert len(routes) == 74 * 4 and all(count for _, count in struct.iter_unpack("<2H", routes))
     assert struct.unpack_from("<2H", routes, 72*4)[1] == 11
     assert {133, 134, 135} <= banks[1]
-    print(f"71 authored states, 10 native states, {len(motions)} clips per sex and 73 particle routes, 433 FX rows and motion sound requests passed")
+    print(f"71 authored states, 10 native states, {len(motions)} clips per sex, 74 particle routes, 434 FX rows and motion sound requests passed")
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         verify_source_tables(Path(sys.argv[1]))
     verify_assets()
+    verify_recoil_display()
     verify_heat()
     verify_ignition_hud()
     verify_thrust_recovery()
     verify_wyvern_guard_point()
+    verify_sprint_and_strong_guard()
     blade_replay = verify_actions()
     verify_native_arts()
     verify_aa_flare()

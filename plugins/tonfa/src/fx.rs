@@ -1,4 +1,5 @@
 use mhfz_sdk::effects::{self, MotionClock};
+use mhgu_sdk::geometry::Angle;
 use mhgu_sdk::weapon::style::{
     action::MotionFrame,
     particle::{self, Anchor, Bank},
@@ -7,6 +8,9 @@ use mhgu_sdk::weapon::style::{
 const ROUTES: &[u8] = include_bytes!("../target/assets/routes.bin");
 pub(crate) static FX: Bank = Bank::new(cr"effect\frontier_tf\particles", ROUTES);
 const ROWS: &[[u8; 18]] = include_bytes!("../target/assets/motion_fx.bin")
+    .as_chunks()
+    .0;
+const PIERCE_OFFSETS: &[[u8; 12]] = include_bytes!("../target/assets/pierce_offsets.bin")
     .as_chunks()
     .0;
 const JOINTS: [u8; 19] = [
@@ -20,17 +24,29 @@ pub unsafe fn preload() {
 pub struct Timeline {
     pub clock: MotionClock,
     pub trails: crate::trail::Trails,
+    descent_delay: Option<(f32, u16)>,
 }
 pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: MotionFrame, from: f32) {
+    if let Some((delay, roll)) = &mut track.descent_delay {
+        *delay -= mhgu_sdk::combat::collision::scene_frames();
+        if *delay <= 0. {
+            let roll = *roll;
+            track.descent_delay = None;
+            unsafe { pierce_descent(actor, PIERCE_DESCENT_DELAYED, roll) };
+        }
+    }
     let dt = track.trails.time(clip, sample.frame);
-    for event in track.clock.advance(
-        ROWS,
+    let window = track.clock.window(
         clip,
         MotionFrame {
             frame: from,
             ..sample
         },
-    ) {
+    );
+    if clip == 1210 {
+        unsafe { effects::sharpen(&FX, actor, &window, SHARPEN_SPARKS) };
+    }
+    for event in effects::motion_events(ROWS, clip, window.start, window.end) {
         if event.kind == 0 {
             track.trails.enter(actor, event.bank, event.selector);
             continue;
@@ -122,14 +138,85 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
                 };
                 Anchor::World(point, yaw)
             }
-            // Type 4 samples a world pose once (817BD524). All w11 rows
-            // use mode 5, which leaves the rotation callback unset.
+            // Type 4 samples a world pose once (817BD524).
             4 => Anchor::World(point, 0),
+            6 if event.mode == 0 => Anchor::ScaledWorld {
+                position: point,
+                angles,
+                scale: 1.,
+            },
             _ => Anchor::RotatedWorld(point, angles),
         };
         unsafe { FX.emit(route, anchor) };
     }
+    if matches!(clip, 1418 | 1463) && !window.is_empty() {
+        unsafe { dragon_pierce(actor, clip, &window) };
+        // 817C06F6 starts a provider on each original update from pose 32.
+        if clip == 1463
+            && libm::ceilf(window.start.max(sample.frame).max(32.) * 0.5) * 2. < window.end
+            && track.descent_delay.is_none()
+        {
+            let roll = unsafe { *((actor + 4080) as *const u16) };
+            unsafe { pierce_descent(actor, PIERCE_DESCENT, roll) };
+            track.descent_delay = Some((2., roll));
+        }
+    }
     unsafe { track.trails.draw(actor, dt) };
+}
+
+unsafe fn dragon_pierce(actor: u32, clip: u16, window: &core::ops::Range<f32>) {
+    let air = clip == 1463;
+    let (at, reach) = if air { (30., 100.) } else { (42., 250.) };
+    if window.contains(&at) {
+        // FZ 81DE2C28 submits the family-101 angle separately from the
+        // local emitter rotation. 81F47FFE yaws the source offsets without pitch.
+        let ([px, py, pz], yaw) = unsafe { particle::world_offset(actor, [0., 75., reach]) };
+        let pitch = if air {
+            0x1555
+        } else {
+            unsafe { *((actor + 4072) as *const u16) }
+        };
+        let (sin, cos) = Angle::from_units(yaw).sin_cos();
+        unsafe {
+            FX.emit_with_anchors(PIERCE_WAVE, |layer| {
+                let words = PIERCE_OFFSETS[layer].as_chunks::<4>().0;
+                let [x, y, z] = [words[0], words[1], words[2]].map(f32::from_le_bytes);
+                let origin = [px + cos * x + sin * z, py + y, pz - sin * x + cos * z];
+                Anchor::RotatedWorld(origin, [pitch, yaw, 0])
+            })
+        };
+    }
+}
+
+unsafe fn pierce_descent(actor: u32, route: usize, roll: u16) {
+    const JOINT: u8 = JOINTS[9 - 2];
+    let Some(parent) = (unsafe { particle::parent(actor) }) else {
+        return;
+    };
+    let [pitch, yaw] = if route == PIERCE_DESCENT {
+        // 81E6FD80 seeds the provider angles from the hunter.
+        unsafe { ((actor + 4072) as *const [u32; 2]).read().map(|angle| angle as u16) }
+    } else {
+        let Some(joint) = (unsafe { particle::joint_matrix(actor, u32::from(JOINT)) }) else {
+            return;
+        };
+        // 81E70430 takes pitch and yaw from the joint's Z axis on its first
+        // update. The provider keeps those angles while the joint position follows.
+        let [x, y, z] = unsafe { ((joint + 32) as *const [f32; 3]).read_unaligned() };
+        [libm::atan2f(y, libm::hypotf(x, z)), libm::atan2f(x, z)]
+            .map(|angle| (angle * (65536. / core::f32::consts::TAU) + 0.5) as i32 as u16)
+    };
+    unsafe {
+        FX.emit(
+            route,
+            Anchor::JointAngles {
+                parent,
+                joint: i16::from(JOINT),
+                offset: Some([0., 100., 0.]),
+                angles: [pitch, yaw, roll],
+            },
+        )
+    };
 }
 
 const RELEASE_ROUTE: usize = 35;
@@ -221,6 +308,10 @@ pub const ARMED_HALO: usize = FULL_HALO + 1;
 const PISTON_ROUTE: usize = FULL_HALO - 5;
 const FIST_PROGRESS: usize = PISTON_ROUTE - 4;
 const PAIR_ROUTE: usize = TAIL_BLEED - 4;
+const PIERCE_WAVE: usize = PAIR_ROUTE - 3;
+const PIERCE_DESCENT: usize = PAIR_ROUTE - 2;
+const PIERCE_DESCENT_DELAYED: usize = PAIR_ROUTE - 1;
+const SHARPEN_SPARKS: usize = PIERCE_WAVE - 2;
 
 fn wrist_pair(actor: u32, route: usize) {
     if let Some(parent) = unsafe { particle::parent(actor) } {

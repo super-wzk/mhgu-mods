@@ -43,6 +43,7 @@ pub(super) struct Entry {
     native_command_filter: AtomicPtr<()>,
     private_guard_entry: AtomicBool,
     stance_angle: AtomicU32,
+    in_place_guard: AtomicPtr<()>,
     sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
     world_contact: AtomicPtr<()>,
@@ -131,6 +132,7 @@ pub(super) unsafe fn register_entry(
             native_command_filter: AtomicPtr::new(ptr::null_mut()),
             private_guard_entry: AtomicBool::new(false),
             stance_angle: AtomicU32::new(0),
+            in_place_guard: AtomicPtr::new(ptr::null_mut()),
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
             world_contact: AtomicPtr::new(ptr::null_mut()),
@@ -176,16 +178,6 @@ pub(super) fn registered_entries() -> impl Iterator<Item = &'static Entry> {
 
 pub(super) fn registered_entry(id: u32) -> Option<&'static Entry> {
     registered_entries().find(|entry| entry.style.id == id)
-}
-
-pub(in crate::weapon) fn skill_applicable_override(
-    weapon: mhgu_sdk::weapon::WeaponId,
-    skill: u32,
-) -> Option<bool> {
-    let entry = registered_entries().find(|entry| entry.kind.is_some_and(|kind| kind.id == weapon))?;
-    let check = entry.rules()?.skill_applicable?;
-    let decision = check(skill);
-    (decision >= 0).then_some(decision > 0)
 }
 
 struct Subscription {
@@ -296,6 +288,10 @@ unsafe fn local_style(actor: u32) -> Option<&'static Style> {
 }
 
 impl Entry {
+    pub(super) fn skill_rule(&self) -> Option<rules::SkillApplicable> {
+        self.rules()?.skill_applicable
+    }
+
     fn rules(&self) -> Option<&'static rules::Rules> {
         // Only process-lifetime descriptors are bound during style init.
         unsafe { self.rules.load(Ordering::Acquire).as_ref() }
@@ -361,21 +357,6 @@ unsafe extern "C" fn bind_preload(id: u32, prepare: preload::Prepare) -> bool {
     };
     entry.prepare.store(prepare as *mut (), Ordering::Release);
     true
-}
-
-// Mount expanded weapons on GU's neutral Guild Great Sword (weapon = 0)
-// cPlayer base so carrier gunner/kinsect/phial/style vtable logic never runs.
-#[forge::hook(offset = 0x275a68)]
-unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, equipment: u32) -> u32 {
-    if equipment != 0 && unsafe { crate::weapon::records::display(equipment) }.is_some() {
-        let field = (equipment + 1236) as *mut u8;
-        let native = unsafe { field.read() };
-        unsafe { field.write(0) };
-        let actor = original!(manager, slot, kind, equipment);
-        unsafe { field.write(native) };
-        return actor;
-    }
-    original!(manager, slot, kind, equipment)
 }
 
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.
@@ -599,6 +580,10 @@ unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
 #[forge::hook(offset = 0x282da8)]
 unsafe fn dispatch(actor: u32) -> u32 {
     unsafe { multiplayer::observe_peers(actor) };
+    let (group, slot) = unsafe { action::current(actor) };
+    if routes::climbing(group, slot) && unsafe { hunter::is_quest(actor) } {
+        return original!(actor);
+    }
     let result = unsafe { crate::weapon::style::controller_frame(actor, None) };
     if result != mhgu_sdk::weapon::style::PASS {
         return result;
@@ -843,7 +828,6 @@ pub(super) fn install(base: u32) -> bool {
     forge::install_hook!(base, weapon_dispatch);
     forge::install_hook!(base, change_action);
     if unsafe { preload::publish(&PRELOAD) } {
-        forge::install_hook!(base, create_hunter);
         forge::install_hook!(base, init_hunter);
     }
     multiplayer::install(base);

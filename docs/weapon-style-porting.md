@@ -30,6 +30,8 @@
 3. 用私有路径加载资源，例如 `player/mot/frontier_db`。通过 mhfz-sdk 的 [MotionBanks](../crates/mhfz-sdk/src/motion.rs) 或武器自己的编码器，将源片段映射到 GU 空闲的运行时 bank 和槽。GU 的资源载入和绑定由 mhgu-sdk 提供。播放通过 `action::play_motion` 进入 GU 的层播放函数。
 4. 分别标记动作播放帧、逻辑刻和实际经过时间。一刻 FZ 30 Hz 逻辑时间对应两个 GU 60 Hz 时钟单位。表内片段通过 `mhfz_sdk::motion::play_step` 播放。FZ 的非零混合多计最后一个插值刻，混合期间猎人停在起播姿势，最后一刻开始推进。动作游标按 FZ 逻辑刻读取混合倒计时。当前循环的事件和派生帧门槛在混合结束后检查。半速动作要分别验证片段事件帧和独立计时，例如大剑纵斩的蓄力升段。表驱动的特效使用 `MotionClock`，按 FZ `817BD900` 在混合结束后扫描 `[当前姿势帧, 下一播放帧)`。跳入新片段时按起播帧重置游标，循环在取到回绕后的姿势时重新扫描，重复采样跳过已处理的区间。见[动作特效游标](../crates/mhfz-sdk/src/effects.rs)。
 
+   调整动作衔接时，从起手状态追到最终状态，查清每段的武器表回调、接收窗口、起播帧、末帧和混合参数。共用状态的派生门槛还需要对应武器的回调存在。空回调沿用原版退出流程，例如铳枪持刀冲刺经刹停回待机，待机时按普通防御规则举盾。用成品在 30 和 60 Hz 回放按住、松开与竞争组合键，记录实际片段顺序、切换前最后一次采样和下一段的混合时长。见[铳枪衔接案例](weapon-style-troubleshooting.md#动作方向和地形)。
+
 5. 分别追踪镜头和手柄事件、动作表以外的条件分支，以及调用 GU 原生招式时已有的反馈。镜头使用 [mhfz-sdk 的预设映射](../crates/mhfz-sdk/src/feedback.rs)，手柄事件提交给 GU 的 `PadBank`。用成品资源回放正常的控制器更新直到请求到期。核对本地与队友归属、重复采样和游戏关闭手柄震动时的镜头表现。
 
    移植补充的手柄反馈写在武器插件的格挡确认、首次命中或状态生效处。记录对应触发条件，回放空挥、未成功和重复接触，并与已有 FZ 手柄事件核对，避免同一时机叠加播放。
@@ -44,6 +46,7 @@
 - 从 `Input::command`、`Input::weapon_command` 与原生 `ActionRequest` 取用 GU 已解析的输入。逐项核对按下、持续、松开和组合键优先级。附加肩键读取 `Input::auxiliary_pressed`，由 GU 原生键位查询处理默认 ZR 和交换布局。收刀冲刺的原生过滤可能只保留冲刺键，注册器从 GU 的过滤前按键中恢复附加肩键。`request` 返回已注册的动作 ID 可接手请求。普通武器切招中 `NATIVE_ACTION` 放行原生槽，`PASS` 拒绝本次请求。拔刀路由中的 `PASS` 保留 GU 选中的路由。见[请求解析](../plugins/mhgu-sdk-runtime/src/weapon/style/mod.rs)和[武器路由](../plugins/mhgu-sdk-runtime/src/weapon/style/routes.rs)。
 - 固定的输入窗口优先用 `Style::commands` 绑定到 GU 命令表，分别声明接收起点、可执行帧和停止接收帧。GU 正等待 `X+A` 时，`WeaponAfterCombo` 可暂缓单键，`AttackChord` 可接收 GU 的肩键加 `X+A` 组合。发现原版命令抢占时，查清表号及冲突的目标槽，只调整冲突行并保留需透传的地形或狩技行。动态派生由风格选定后交给 GU，一个输入由对应的命令表或风格分支消费一次。见[命令表接口](../crates/mhgu-sdk/src/weapon/style/action/command.rs)。
 - 扩展武器在本地角色装备记录上生效时，GU `282DA8` 派发其注册风格。注册器共用 `2E9B7C` 命令表和 `2AB670` 切招的动作归属判断，覆盖 `2CBFCC` 中由 GU 武器虚表处理的跳步、滑步和风格专属动作。扩展武器需要 GU 的举盾动作时登记 `guard::bind_stance`。用[扩展武器控制回放](../plugins/great-sword-extreme/tests/verify_menu.py)核对输入派发、命令表和固定配装，用[联机动作回放](../plugins/magnet-spike/tests/verify_peer.py)核对带扩展装备标签的队友。
+- 扩展近战在 `275A68` 创建任务猎人时使用 SDK 的 GU 公会大剑装备模板。原版记录行、猎人类、类别和命令表来自同一模板。GU 从起爬到台面恢复移动完整派发，内容插件负责独立动作。回归应检查不同原版底层装备得到同一任务类型，并覆盖离场、原版装备回拷、队友换人及连续台阶。[任务装备回放](../plugins/mhgu-sdk-runtime/tests/verify_expanded_motion.py) · [台阶回放](../plugins/mhgu-sdk-runtime/tests/verify_climbing.py)
 - 攻击中防御点按招式规则返回 `Decision::InPlace` 或 `Decision::Precise`。原地格挡由 SDK 在 GU 伤害结算入口确认，维持当前动作，武器在 `on_block` 或当前控制器中接续派生。需要 GU 精准格挡结算的招式通过 `guard::take` 或 `guard::take_for_followup` 消费确认结果。验收时从格挡角度查询走到结算及后续派生，并另测普通举盾与原生受击恢复。
 - 转向通过 GU 的方向判定和 `movement::set_facing`、`movement::turn` 更新当前与目标朝向。前后左右派生用 `command_stick_yaw` 读取 GU 的「指定方向类型」和摇杆死区。攻击执行帧的转向用 `attack_turn_yaw`，类型 1 跟随实时相机，类型 2 以猎人自身为基准。持刀冲刺等世界移动继续用 `live_relative_stick_yaw`。若派生有输入缓冲，按该招的源规则保存方向或到执行帧再取方向。见[移动接口](../crates/mhgu-sdk/src/weapon/style/movement.rs)。
 - 按键方向负责选招时，可通过 `DeferredAttack` 保留 GU 确认 X 或 A 前的采样。风格自己延后确认的输入可把方向存入同一个按键缓冲。回放应分别覆盖持续推杆、按下后先回中、从回中起手，以及追加另一键成立组合。见[输入接口](../crates/mhgu-sdk/src/weapon/style/input.rs)。

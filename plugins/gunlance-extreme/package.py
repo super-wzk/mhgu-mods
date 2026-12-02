@@ -122,6 +122,7 @@ def package(dat, romfs):
     # GU retains one shape row for each submitted world contact.
     hit = nx / "player/hit/frontier_gl/shell.hts"
     hit.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(assets / "ignition.hts", hit.with_name("ignition.hts"))
     hit.write_bytes(struct.pack("<4s5I", b"HTS\0", 0x20131015, 1, 0, 1, 24)
                     + struct.pack("<4H10f", 255, 0, 1, 0, *([0.] * 10)))
     for emitter in (nx / "effect/frontier_gl").glob("e*.efl"):

@@ -27,6 +27,7 @@ pub unsafe extern "C" fn preload(_actor: u32) {
         BANKS.preload_for_hunt(1405);
         RELOAD.preload(0, 0);
         crate::ballistics::preload();
+        crate::battle::IGNITION_SHAPE.preload();
         crate::sound::preload();
         crate::fx::preload();
     }
@@ -152,9 +153,12 @@ unsafe fn guard_entry(actor: u32, variant: u32) -> u32 {
         // 8180A596 dispatches 2:12 to 81808C2A(mode 1), 2:38 to mode 2.
         // The latter raises the shield from frame 4 before entering the held pose.
         let entry = match action::custom_id(group, slot) {
-            Some(2 | 15 | 16 | 21 | 22) => Some((GUARD_POSE, 0, 2)),
+            Some(2 | 15 | 16 | 21 | 22) =>
+                Some((GUARD_POSE, 0, 2)),
             Some(0 | 4 | 6 | 9..=11 | 17..=20 | 29 | 46 | 51 | 52 | 62 | 66 | 68..=70 | 75 | 80) =>
                 Some((RAISE_SHIELD, 4, 4)),
+            // 81207FB0 requests 2:3 from ordinary drawn movement or idle.
+            _ if matches!((group, slot), (1, 0 | 46)) => Some((RAISE_SHIELD, 0, 2)),
             _ => None,
         };
         if variant == 0 && action::current(actor) == (32, 0)

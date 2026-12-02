@@ -49,8 +49,12 @@ pub(super) fn selection_changed() {
 
 pub(super) unsafe fn status_entry(equipment: u32) -> Option<&'static Entry> {
     if let Some(w) = unsafe { records::display(equipment) } {
-        return inventory::definition(w.definition.equipment.id.get()).map(|(entry, _)| entry);
+        return Some(w.definition.entry);
     }
+    unsafe { native_status_entry(equipment) }
+}
+
+pub(super) unsafe fn native_status_entry(equipment: u32) -> Option<&'static Entry> {
     unsafe {
         if equipment != 0
             && (inventory::is_native_local(equipment)
@@ -112,6 +116,7 @@ fn resolved(peer: PeerStyle) -> Option<&'static Entry> {
 
 // A tagged but unresolved style must suppress the fallback for untagged packets.
 unsafe fn peer_in_slot(slot: usize, equipment: u32) -> Option<PeerStyle> {
+    let equipment = super::quest_equipment::source(equipment);
     if equipment == 0 {
         return None;
     }
@@ -129,6 +134,16 @@ pub(super) unsafe fn peer_style(slot: usize, equipment: u32) -> Option<Option<&'
 
 pub(super) unsafe fn peer_display_in_slot(slot: usize, equipment: u32) -> Option<DisplayEquipment> {
     peer_display(unsafe { peer_in_slot(slot, equipment) }?)
+}
+
+pub(super) unsafe fn quest_display(manager: u32, slot: u32, equipment: u32) -> Option<DisplayEquipment> {
+    // GU copies the room equipment to its quest array before creating a peer.
+    if equipment != manager + 1500 + 1376 * slot {
+        return None;
+    }
+    let mut weapon = unsafe { peer_display_in_slot(slot as usize, equipment) }?;
+    weapon.jewels = unsafe { read(equipment + 34) };
+    Some(weapon)
 }
 
 pub(super) unsafe fn peer_model(actor: u32, equipment: u32) -> Option<DisplayEquipment> {

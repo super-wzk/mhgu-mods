@@ -151,8 +151,7 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
             g.cpu.hook_del(g.traps.pop(addr))
         g.stub(addr, fn)
     g.cpu.mem_write(joint, struct.pack("<16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1))
-    # The public whetstone uses a finish flash at the common cue and
-    # never plays the attack effect from the overlapping w13 slot.
+    # The public whetstone plays the four strokes and the family 21 finish.
     from verify_style import ENCODE
     set_action(1, 0)
     g.put(hunter + 1204, g.run(ENCODE, hunter, 5255))
@@ -160,19 +159,24 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
     for offset in (1172, 1176):
         g.put(hunter + offset, joint)
     first_sound = len(sounds)
-    for frame in (0, 2, 6, 10, 18, 24, 30, 36, 42, 100, 146, 192, 240, 273):
+    for frame in (0, 2, 6, 10, 18, 24, 30, 36, 42):
         tick(frame=frame, next_frame=frame + 1)
     assert not layers, ("w13 attack particles during sharpening", layers)
+    for frame in (100, 100, 146, 192, 240, 273):
+        tick(frame=frame, next_frame=frame + 1)
+    first, count = routes[-3]
+    strokes = list(range(first, first + count)) * 4
+    assert count == 3 and layers == strokes, layers
     for frame in (274, 274, 346):
         tick(frame=frame, next_frame=frame + 1)
     first, count = routes[-2]
-    assert count == 6 and layers == list(range(first, first + count)), layers
+    assert count == 6 and layers == strokes + list(range(first, first + count)), layers
     sharpening_sounds = [sound[1:3] for sound in sounds[first_sound:]]
     assert sharpening_sounds.count(("common", 54)) == 1, sharpening_sounds
     assert ("blade", 13) not in sharpening_sounds, sharpening_sounds
     for offset, saved in zip((1172, 1176), saved_joints):
         g.put(hunter + offset, saved)
-    print("Magnet Spike whetstone: one finish flash and sound cue, no attack effects")
+    print("Magnet Spike whetstone: four stroke emissions and one finish flash with its sound cue")
 
     for wet in (False, True):
         for clip, frames in rows.items():

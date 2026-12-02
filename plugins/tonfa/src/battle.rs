@@ -616,7 +616,7 @@ impl Battle {
                 )
             {
                 unsafe { movement::record_drawn_evade(actor, movement::DrawnEvade::Step) };
-            } else if matches!(id, 40..=43 | 114..=117 | 149..=152) {
+            } else if matches!(id, 40..=43 | 114..=117 | 145..=152) {
                 unsafe { movement::record_airborne_evade(actor, movement::DrawnEvade::Step) };
             }
         }
@@ -891,7 +891,12 @@ impl Battle {
                 return;
             }
             if local {
-                unsafe { action::finish_weapon_state(actor) };
+                if program::hop_clip(id).is_some() {
+                    // 817DBCF4 hands all eight common hops to 8182BA5C with blend 8.
+                    unsafe { action::finish_weapon_state_with_blend(actor, 8) };
+                } else {
+                    unsafe { action::finish_weapon_state(actor) };
+                }
             } else {
                 self.cursor = Some(cursor);
             }

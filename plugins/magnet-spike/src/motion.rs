@@ -16,6 +16,8 @@ const PRIVATE: u32 = 0x10000;
 // GU whetstone request, and the paired plcom 413 / w13w 18 in our motion banks.
 const WHETSTONE: u32 = 5255;
 pub(super) const SHARPEN: u16 = 1018;
+// plcom 28 uses a common body clip and the w13w slash grip (101).
+const SLASH_FORWARD_ROLL: u16 = 1084;
 static BANKS: MotionBanks = MotionBanks::new([
     c"player\\mot\\frontier_ms\\0",
     c"player\\mot\\frontier_ms\\2",
@@ -106,11 +108,15 @@ fn common_clip(actor: u32, request: u32) -> Option<u16> {
     let impact = local_pose(actor)
         .or_else(|| unsafe { crate::peer::pose(actor) })
         .is_some_and(|pose| pose.mode == Mode::Impact);
-    // FZ 8121E112, 8121E1B2 and 8121E1F6.
+    // FZ 8121E112, 8121E1B2, 8121E1F6 and 817E4840.
     match request {
-        28 => unsafe { ROLL.clip(actor, || None) }
-            .map(|clip| clip + if impact { 4 } else { 0 })
-            .or_else(|| (impact && unsafe { action::current(actor) } == (1, 6)).then_some(1021)),
+        28 if unsafe { action::weapon_drawn(actor) && action::current(actor) == (1, 6) } => {
+            Some(
+                unsafe { ROLL.clip(actor, || None) }
+                    .map(|clip| clip + if impact { 4 } else { 0 })
+                    .unwrap_or(if impact { 1021 } else { SLASH_FORWARD_ROLL }),
+            )
+        }
         5012 => Some(if impact { 1010 } else { 1006 }),
         5013 => Some(if impact { 1011 } else { 1007 }),
         5002 => Some(1002),
@@ -132,7 +138,7 @@ fn common_clip(actor: u32, request: u32) -> Option<u16> {
 pub extern "C" fn finish_ground_motion(slot: u16, phase: u8, motion: u32) -> bool {
     matches!(
         (slot, phase, motion),
-        (1, 1, 5002) | (2, 1, 5003) | (3, 1, 5009)
+        (1, 1, 5002) | (2, 1, 5003) | (3, 1, 5009) | (6, 2, 28)
     )
 }
 
@@ -145,7 +151,8 @@ extern "C" fn socket(pose: Pose, frame: f32, blend: f32) -> Socket {
     let default = if pose.drawn { 1 } else { 2 };
     // FZ 8121DB38 starts with the drawn flag and overrides it only on the
     // branches that explicitly select a wrist or the unadjusted chest socket.
-    let grip = match source_motion(pose) {
+    let source = source_motion(pose);
+    let grip = match source {
         // GU 5255 plays the FZ common 413 weapon track. Its chest keys carry
         // their own transform, and its wrist keys start at 21 and end at 339.
         Some(SHARPEN) => chest(!(21.0..340.0).contains(&frame)),
@@ -196,7 +203,9 @@ extern "C" fn socket(pose: Pose, frame: f32, blend: f32) -> Socket {
             offset: [0.; 3],
             rotation: [0., 0., 0., 1.],
             scale: 1.,
-            blend_motion: grip != 3,
+            // 8121E57E seeds the outgoing w13w channel with clip 2
+            // before blending. Both poses are therefore already in wrist space.
+            blend_motion: grip != 3 && source != Some(1002),
         }
     }
 }
@@ -233,6 +242,9 @@ extern "C" fn part_clip(pose: Pose) -> Clip {
     // FZ 8121E3EA normally selects hunter clip - 1000. For a common
     // motion, it selects pose 100 (sheathed), 101 (slash) or 102 (impact).
     if let Some(source) = source_motion(pose) {
+        if source == SLASH_FORWARD_ROLL {
+            return Clip { bank: 1, slot: 1 };
+        }
         let bank = match source / 100 {
             10 => 0,
             12 => 2,
@@ -294,7 +306,7 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
             1002 => 5002,
             1003 | 1005 | 1462 | 1463 => 5003,
             1008 | 1009 => 5009,
-            1021 => 28,
+            1021 | SLASH_FORWARD_ROLL => 28,
             1006 | 1007 | 1010 | 1011 if unsafe { action::current(actor) } == (1, 6) => 28,
             1006 | 1010 => 5012,
             1007 | 1011 => 5013,

@@ -43,7 +43,7 @@ SET_STYLE_HOOKS |= {0x26E964, 0x5B90A8, 0x143390, 0x1437E0, 0x143A14, 0x14426C, 
 SET_STYLE_HOOKS |= {0x62A408, 0x62A7DC}
 
 PROFILE_HOOKS = {0x202640, 0x202764, 0x202894, 0x274400, 0x2776D4, 0x273BE0}
-PROFILE_HOOKS |= {0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2875C0, 0x288D10, 0x3077F0, 0x11E3D04, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
+PROFILE_HOOKS |= {0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2875C0, 0x288D10, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
                   0x1623B4, 0x5A41A0, 0x15FADC, 0x2744BC, 0x388AB4, 0x38EAE4,
                   0x162758, 0x5A7B00, 0x59EAA0, 0x59F560, 0x5A6CB4}
 HIT_ROW = 0x2A8A88
@@ -220,6 +220,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         g.put(g.run(g.get(vtable + 20)) + 16, 0x1886BB8)
     g.stub(0x13EFDAC, lambda p, size, *_: g.cpu.mem_write(p, bytes(size)))
     g.inline_hooks = g.inline_hooks | {
+        0x275A68, 0x26FD90, 0x27A858, 0x26E600, 0x27697C,
         STATUS_STYLE, STATUS_STYLE_SMALL, MENU_OPEN, MENU_UPDATE,
         ENCODE,
         DECODE,
@@ -303,6 +304,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             DISPATCH,
             INIT_HUNTER,
             0x275A68,  # Neutral Guild Great Sword cPlayer base for expanded weapons.
+            0x26FD90, 0x27A858,  # Bind and destroy quest-owned native equipment.
+            0x26E600, 0x27697C,  # Copy back and recreate using the original equipment.
             0x3078B8,  # Registered weapon part tracks after native attachment.
             0x951A80,  # Hold the incoming pose during registered Frontier blends.
             0x53AAD8,  # Registered weapon part joints in native HTS.
@@ -331,7 +334,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             BLOCK,
             SETTLE_GUARD,
             SHARPNESS,
-            0x27C7EC, 0xDD4C4, 0xDEE34, 0x4D0788, 0x2AC990, 0x2DF9D0,
+            0x27C7EC, 0xDD4C4, 0xDEE34, 0x4D0788,
             GUARD_REACTION,
             DRAW_MODEL,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.

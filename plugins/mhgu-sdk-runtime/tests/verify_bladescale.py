@@ -1,4 +1,4 @@
-"""Replay Frontier evade slashes against GU's native Bladescale counter."""
+"""Replay Frontier evades against GU's native Bladescale and blight counters."""
 import os
 import struct
 from pathlib import Path
@@ -70,6 +70,7 @@ def replay(weapon, name, vtable, states, ordinary, weight):
         assert g.get(actor + 10704) == weight, (name, state, g.get(actor + 10704))
     start(ordinary)
     assert g.get(actor + 10704) == weight
+    scene.stub(g.get(vtable + 436), lambda *_: 0)
     for address in (0x1897F78, 0x188C670):
         if not g.get(address):
             g.put(address, g.alloc(30000))
@@ -157,7 +158,24 @@ def replay(weapon, name, vtable, states, ordinary, weight):
         for i in range(count):
             dodge(i, phase, plain_b)
         assert g.get(actor + 10704) == 0 and 129 not in notifications
+        g.put(buffs + 988 + 4 * (167 // 32), 1 << (167 % 32))
+        for i in range(5 if weapon == 1 and plain_b else 4):
+            # Starting at 70 makes every accepted evade extinguish a blight.
+            g.put(actor + 10600, 70)
+            g.put(actor + 10592, 1)
+            g.put(actor + 10596, 0)
+            g.put(actor + 10464, 1)
+            g.put(actor + 10472, 6)
+            dodge(i, phase, plain_b)
+            assert g.get(actor + 10600) == g.get(actor + 10592) == 0, (name, phase, i)
+            assert g.get(actor + 10596) == float_bits(5400.), (name, phase, i)
+            assert g.get(actor + 10472) == (5 if weapon == 11 and phase != 1
+                                          or plain_b and i < 2 else 4), (name, phase, i)
+        g.put(actor + 10464, 0)
+        g.put(actor + 10472, 0)
+        g.put(buffs + 988 + 4 * (167 // 32), 0)
     print(f"{name}: native evade progress, skill, innate weapon effect and stacking passed")
+    print(f"{name}: native and custom evasions recover fireblight and blastblight")
 
 
 if __name__ == "__main__":

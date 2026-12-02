@@ -357,12 +357,11 @@ fn every_motion_frame() -> Result<()> {
         let body = Skeleton::model(bodies.values().next().context("missing GU body")?);
         for group in [0, 2, 4] {
             let bank = &packed[&format!(r"player\mot\frontier_ms\{group}")];
-            let weapon_bank = &packed[&format!(r"weapon\frontier\magnet_spike\mot\{group}")];
             for slot in 0..mot.groups[group].motion_offsets.len() {
-                let (source, body_group, body_slot) = if (group, slot) == (0, 18) {
-                    (&common, 4, 13) // Whetstone uses plcom 413 with w13w 18.
-                } else {
-                    (&mot, group, slot)
+                let (source, body_group, body_slot) = match (group, slot) {
+                    (0, 18) => (&common, 4, 13), // Whetstone uses plcom 413.
+                    (0, 84) => (&common, 0, 28), // Slash forward roll uses plcom 28.
+                    _ => (&mot, group, slot),
                 };
                 let Some(lo) = source.motion(body_group, body_slot)? else {
                     continue;
@@ -380,17 +379,25 @@ fn every_motion_frame() -> Result<()> {
                 assert_eq!(word(clip.bank, clip.directory + 12) as i32, loop_point);
                 assert_eq!(
                     clip.frames(),
-                    original.frames + 2 * usize::from(loop_point >= 0)
+                    original.frames + 2 * usize::from(
+                        loop_point >= 0 || group == 0 && matches!(slot, 6 | 7 | 10 | 11 | 21 | 84)
+                    )
                 );
-                let source_part = part.motion(group, slot)?.context("missing w13w motion")?;
+                let (part_group, part_slot) = if (group, slot) == (0, 84) {
+                    (1, 1) // Common slash grip, w13w 101.
+                } else {
+                    (group, slot)
+                };
+                let source_part = part.motion(part_group, part_slot)?.context("missing w13w motion")?;
                 let part_loop = if source_part.metadata_present == 1 {
                     f32::from_bits(source_part.metadata) as i32
                 } else {
                     -1
                 };
                 let weapon = Original::new(&rig, &[(source_part, 0)])?;
+                let weapon_bank = &packed[&format!(r"weapon\frontier\magnet_spike\mot\{part_group}")];
                 let part_clip =
-                    Clip::at(weapon_bank, slot).context("missing packaged w13w clip")?;
+                    Clip::at(weapon_bank, part_slot).context("missing packaged w13w clip")?;
                 assert_eq!(
                     word(part_clip.bank, part_clip.directory + 12) as i32,
                     part_loop

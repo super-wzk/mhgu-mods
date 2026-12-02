@@ -201,3 +201,44 @@ mod private_entry {
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub use private_entry::{PrivateGuardEntry, own_private_guard_entry, publish_private_guard_entry};
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod in_place {
+    use crate::service;
+
+    const NAME: &core::ffi::CStr = c"mhgu::InPlaceGuardV1";
+    const MAGIC: u32 = u32::from_le_bytes(*b"IPG1");
+
+    #[repr(C)]
+    pub struct InPlaceGuard {
+        /// Zero leaves this action to the existing guard policy.
+        pub half_angle: u16,
+        /// Called on settlement with the absolute angle from the hunter's front,
+        /// effective GU guard power and incoming damage. Returns chip damage.
+        pub settle: unsafe extern "C" fn(u32, u16, u32, i32) -> i32,
+    }
+
+    pub type InPlacePolicy = unsafe extern "C" fn(u32) -> *const InPlaceGuard;
+
+    #[doc(hidden)]
+    #[repr(transparent)]
+    pub struct InPlaceService(pub extern "C" fn(u32, InPlacePolicy) -> bool);
+
+    /// Register a private stance that owns its recoil, chip damage and costs.
+    /// The policy returns null or a static configuration for the current action.
+    /// GU still applies its attack exclusions and Guard Up requirements.
+    pub fn bind_in_place(style: u32, policy: InPlacePolicy) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<InPlaceService>(NAME, MAGIC) }
+                .is_some_and(|api| (api.0)(style, policy))
+    }
+
+    /// # Safety
+    /// Publish on the game thread during registry initialization.
+    #[doc(hidden)]
+    pub unsafe fn publish_in_place(api: &'static InPlaceService) -> bool {
+        unsafe { service::publish(NAME, MAGIC, api) }
+    }
+}
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use in_place::{InPlaceGuard, InPlacePolicy, InPlaceService, bind_in_place, publish_in_place};

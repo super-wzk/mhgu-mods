@@ -1,6 +1,6 @@
 use crate::program::Mode;
 use alloc::vec::Vec;
-use mhfz_sdk::effects::MotionClock;
+use mhfz_sdk::effects::{self, MotionClock};
 use mhgu_sdk::{
     combat::collision::hurt::Monster,
     geometry::{Angle, Bearing},
@@ -14,8 +14,8 @@ use mhgu_sdk::{
 
 const ROUTES: &[u8] = include_bytes!("../target/assets/frontier_ms_routes.bin");
 static BANK: Bank = Bank::new(c"effect\\frontier_ms\\particles", ROUTES);
-// The converter puts the finish flash immediately before the movement dust.
-const SHARPEN_FLASH: usize = ROUTES.len() / 4 - 2;
+// The converter puts the whetstone routes immediately before movement dust.
+const SHARPEN_SPARKS: usize = ROUTES.len() / 4 - 3;
 const MOTION_ROWS: &[[u8; 18]] = include_bytes!("../target/assets/frontier_ms_motion_fx.bin")
     .as_chunks::<18>()
     .0;
@@ -234,12 +234,8 @@ pub(super) unsafe fn motion(
     sample: MotionFrame,
 ) {
     if clip == crate::motion::SHARPEN {
-        if clock.window(clip, sample).contains(&274.)
-            && let Some(point) = unsafe { particle::joint_position(actor, 8) }
-        {
-            // The sound cue marks the contact with the whetstone in plcom 413.
-            unsafe { BANK.emit(SHARPEN_FLASH, Anchor::World(point, 0)) };
-        }
+        let window = clock.window(clip, sample);
+        unsafe { effects::sharpen(&BANK, actor, &window, SHARPEN_SPARKS) };
         return;
     }
     for event in clock.advance(MOTION_ROWS, clip, sample) {

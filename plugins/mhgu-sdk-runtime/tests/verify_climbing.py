@@ -1,16 +1,18 @@
-"""Replay GU wall movement, its command tables and shared knife actions."""
+"""Replay GU ledge entry, wall movement and shared knife actions."""
 import json
 import re
 import struct
 import sys
 import zlib
 from pathlib import Path
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_S0, UC_ARM_REG_SP
 
 PLUGINS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 from verify_style import (
     CHANGE_ACTION, COMMAND_BIND, COMMAND_UPDATE, DECODE, DISPATCH, ENCODE, MANAGER, STYLE_IDS,
-    boot, character_save, hunters, load_registered_style, quest_entries, select_character,
+    api_for, boot, character_save, hunters, load_registered_style, quest_entries, select_character,
 )
 
 WEAPONS = (
@@ -38,6 +40,63 @@ def motion_lengths(weapon):
     return clips
 
 
+def command_rows(arc, tables):
+    resources = {name: zlib.decompress(raw) for name, kind, raw in quest_entries(arc)
+                 if kind in (0x4B4C2BD3, 0x5139901D)}
+    guild = next(raw for name, raw in resources.items() if name.endswith(b"_guild"))
+    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", guild))
+    rows = {}
+    for table_id, first in tables:
+        count, = struct.unpack_from("<I", guild, refs[first].start() - 22)
+        rows[table_id] = [
+            (resources[ref[1]], struct.unpack_from("<IfIfIf", guild, ref.end())[1::2])
+            for ref in refs[first:first + count]
+        ]
+    return rows
+
+
+def install_commands(g, actor, field, first, rows):
+    count = max(rows) - first + 1
+    directory, tables = g.alloc(120), g.alloc(count * 4)
+    g.put(directory + 104, count)
+    g.put(directory + 116, tables)
+    g.put(actor + field, directory)
+    for table_id, commands in rows.items():
+        table, entries = g.alloc(24), g.alloc(4 * len(commands))
+        g.cpu.mem_write(table, struct.pack("<6I", 0, 0, len(commands), len(commands), 0, entries))
+        g.put(tables + (table_id - first) * 4, table)
+        for index, (row, times) in enumerate(commands):
+            entry, resource = g.alloc(24), g.alloc(124)
+            g.put(entries + index * 4, entry)
+            g.cpu.mem_write(entry, struct.pack("<3I3f", 0, 1, resource, *times))
+            fields = [struct.unpack_from("<H", row, i)[0] for i in (504, 510, 516, 522)]
+            args = [struct.unpack_from("<I", row, i)[0] for i in (528, 536, 544, 552)]
+            g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *args))
+
+def create_expanded_hunter(g, manager, slot, actor, source):
+    # Run the native factory, equipment binding and base-record constructor.
+    # Supply the scene allocator, model builder and computed-stat buffers.
+    g.put(manager + 28 + slot * 4, 0)
+    g.stub(0x3F8398, lambda *_: 0)
+    g.stub(0x22D8B4, lambda _, member, *__: int(member == slot))
+    g.stub(0x26FDDC, lambda *_: 1)
+    g.stub(0x13EFD7C, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))
+    g.stub(0x13EFDD0, lambda dst, src, size, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, size))))
+    g.stub(0x2B33B4, lambda *_: actor)
+    for address in (0x2B33F0, 0x288248, 0x27ACD8, 0x26E580, 0x26FC24):
+        g.stub(address, lambda *_: 0)
+    applied = []
+    g.stub(0x276478, lambda kind, owner, equipment, _: applied.append((kind, owner, equipment)))
+    assert g.run(0x275A68, manager, slot, 0, source) == actor
+    equipment = g.get(actor + 5060)
+    assert equipment != source and g.get(equipment + 1292) == actor
+    assert applied == [(0, actor, equipment)]
+    assert g.half(equipment + 28) == 7 and g.half(equipment + 30) == 0
+    assert g.cpu.mem_read(equipment + 1236, 1) == bytes(1)
+    assert g.cpu.mem_read(equipment + 1241, 1) == bytes(1)
+    return equipment
+
+
 def replay(elf, rows, plugin, weapon, vtable):
     equipment_id = {"magnet-spike": 0x1001, "tonfa": 0x1101}.get(plugin)
     saved = json.loads(character_save({weapon: STYLE_IDS[plugin]} if plugin and not equipment_id else {}))
@@ -49,18 +108,31 @@ def replay(elf, rows, plugin, weapon, vtable):
     if plugin:
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")
         if equipment_id:
+            register = g.get(api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7"))
+            descriptors = []
+            hook = g.cpu.hook_add(
+                UC_HOOK_CODE, lambda cpu, *_: descriptors.append(cpu.reg_read(UC_ARM_REG_R1)),
+                begin=register, end=register,
+            )
             exports = g.load(nro, 0x9200000)
             for callback in ("forge_onLoad", "forge_onInit"):
                 g.run(exports[callback], MANAGER)
+            g.cpu.hook_del(hook)
+            descriptor, = descriptors
         else:
-            load_registered_style(g, nro)
+            descriptor = load_registered_style(g, nro)
     select_character(g, 0)
     actor, eq, _ = hunters(g)
-    if equipment_id:
-        eq = g.get(0x1885B58) + 124
-        g.put(actor + 5060, eq)
     g.cpu.mem_write(eq + 1236, bytes([weapon]))
+    g.cpu.mem_write(eq + 1241, bytes(1))
     g.put(actor, vtable)
+    if equipment_id:
+        manager = g.get(0x1885B58)
+        backing = manager + 124
+        g.put(backing + 28, 0x00130108)
+        g.cpu.mem_write(backing + 1236, b"\x01")
+        g.cpu.mem_write(backing + 1241, b"\x05")
+        eq = create_expanded_hunter(g, manager, 0, actor, backing)
     g.put(actor + 5068, 1)
     g.put(actor + 240, g.alloc(128))
     g.put(actor + 1188, 1)
@@ -73,6 +145,22 @@ def replay(elf, rows, plugin, weapon, vtable):
     def set_action(group, slot):
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", group, slot))
         g.put(actor + 4, 0)
+
+    def phase():
+        return g.cpu.mem_read(actor + 5, 1)[0]
+
+    def enter_climb():
+        count = len(style_ticks)
+        g.run(DISPATCH, actor)
+        assert len(style_ticks) == count, (plugin, style_ticks[count:])
+
+    style_ticks = []
+    if plugin:
+        controller = g.get(descriptor + 20)
+        g.cpu.hook_add(
+            UC_HOOK_CODE, lambda *_: style_ticks.append((state(), phase())),
+            begin=controller, end=controller,
+        )
 
     # Leave binding, condition evaluation, action routing, and dispatch live.
     # Supply scene probes, playback and the final write of a successful change.
@@ -91,16 +179,18 @@ def replay(elf, rows, plugin, weapon, vtable):
     g.put(0x2126504, g.alloc(128))  # Neutral quest camera.
     lengths = motion_lengths(weapon)
 
-    def sample(frame):
+    def sample(frame, step=2, *, signal_end=True):
         clip = motions[-1]
         length, loop = lengths[clip]
         packed = g.run(ENCODE, actor, clip)
         assert g.run(DECODE, actor, packed) == clip, (plugin, clip, packed)
         assert packed == (clip // 1000) * 256 + clip % 1000, (plugin, clip, packed)
         end = length - 1
-        g.cpu.mem_write(actor + 1204, struct.pack("<HB", packed, 4 * (loop < 0 and frame >= end)))
-        g.cpu.mem_write(actor + 1276, struct.pack("<3f", max(0, frame - 2), min(frame, end), end))
-        g.cpu.mem_write(actor + 5328, struct.pack("<2f", frame, 2))
+        ended = loop < 0 and frame >= end
+        g.cpu.mem_write(actor + 1204, struct.pack("<HB", packed, 4 * (ended and signal_end)))
+        previous = min(max(0, frame - step), end)
+        g.cpu.mem_write(actor + 1276, struct.pack("<3f", previous, min(frame, end), end))
+        g.cpu.mem_write(actor + 5328, struct.pack("<2f", frame, step))
 
     top = False
     g.stub(0x2A8384, lambda *_: int(top))
@@ -114,7 +204,7 @@ def replay(elf, rows, plugin, weapon, vtable):
             g.cpu.mem_write(actor + 10057, b"\1")
             g.put(actor + 5116, 0x40)
             g.put(actor + 5140, 0x80000001)
-            g.run(DISPATCH, actor)
+            enter_climb()
             shoulder = g.get(actor + 5140)
             sample(lengths[motions[-1]][0] - 1)
             g.run(DISPATCH, actor)
@@ -135,20 +225,16 @@ def replay(elf, rows, plugin, weapon, vtable):
     g.stub(0x2E8C24, lambda _, out, *__: g.put(out, g.get(actor + 68)) or 1)
     # Drive the native height-interpolation phases to the top, then let the
     # original action choose its own grounded exit from the stick sample.
-    for slot, height, clips, walk in (
-        (4, 70, [70], 12), (5, 170, [71], 18), (29, 250, [72, 71], 18),
-        (137, 70, [5061], 30), (138, 170, [121], 30), (139, 250, [122, 121], 30),
-        (140, 170, [73, 71], 18),
-    ):
+    for slot, height, clips, walk in ((140, 170, [73, 71], 18),):
         for moving in (False, True):
             set_action(1, slot)
             motions.clear()
-            g.cpu.mem_write(actor + 10057, bytes([137 <= slot <= 139]))
+            g.cpu.mem_write(actor + 10057, bytes(1))
             g.cpu.mem_write(actor + 5136, struct.pack("<h", 120 if moving else 0))
             g.put(actor + 5140, 0)
             g.put(actor + 68, 0)
             g.cpu.mem_write(actor + 11972, struct.pack("<f", height))
-            g.run(DISPATCH, actor)
+            enter_climb()
             start = 0
             for frame in range(0, 240, 2):
                 sample(frame - start)
@@ -161,22 +247,8 @@ def replay(elf, rows, plugin, weapon, vtable):
             assert state() == ((2, walk) if moving else (1, 0)), (plugin, slot, moving, state())
             assert motions == clips, (plugin, slot, motions)
 
-    # Materialize the complete retail tables so GU evaluates competing rows in order.
-    directory, tables = g.alloc(120), g.alloc(51 * 4)
-    g.put(directory + 104, 51)
-    g.put(directory + 116, tables)
-    g.stub(0x285F1C, lambda *_: directory)
-    for table_id, commands in rows.items():
-        table, entries = g.alloc(24), g.alloc(4 * len(commands))
-        g.cpu.mem_write(table, struct.pack("<6I", 0, 0, len(commands), len(commands), 0, entries))
-        g.put(tables + (table_id - 1000) * 4, table)
-        for index, (row, times) in enumerate(commands):
-            entry, resource = g.alloc(24), g.alloc(124)
-            g.put(entries + index * 4, entry)
-            g.cpu.mem_write(entry, struct.pack("<3I3f", 0, 1, resource, *times))
-            fields = [struct.unpack_from("<H", row, i)[0] for i in (504, 510, 516, 522)]
-            args = [struct.unpack_from("<I", row, i)[0] for i in (528, 536, 544, 552)]
-            g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *args))
+    # Install complete retail tables so GU evaluates competing rows in order.
+    install_commands(g, actor, 9452, 1000, rows)
 
     def bind(table_id, frame):
         g.run(COMMAND_BIND, actor, table_id, 0)
@@ -213,21 +285,188 @@ def replay(elf, rows, plugin, weapon, vtable):
         g.run(DISPATCH, actor)
         assert state() == ((1, 115) if slot == 807 else (1, 9)), (plugin, slot, state())
 
-    print(f"{plugin or 'SDK only'}: wall replay passed", flush=True)
+    tables = ((2000, 0), (2018, 89), (2019, 90)) if weapon == 0 else ((2000, 0),)
+    install_commands(g, actor, 9456, 2000, command_rows(f"w{weapon:02}_m0.arc", tables))
+    # GU reloads these directories after hunter creation. Keep the backing
+    # equipment intact and let 29B514 select the actual directory by category.
+    common, weapon_dir = g.get(actor + 9452), g.get(actor + 9456)
+    for address in (0x887648, 0x887660):
+        g.stub(address, lambda *_: 0)
+    lookups = []
+
+    def directory(_, key, *__):
+        lookups.append(key)
+        return {21: common, 27 + 6 * weapon: weapon_dir}.get(key, 0)
+
+    g.stub(0x152960, directory)
+    g.run(0x29B514, actor)
+    assert lookups == [21, 27 + 6 * weapon], (plugin, lookups)
+    assert (g.get(actor + 9452), g.get(actor + 9456)) == (common, weapon_dir)
+    assert g.cpu.mem_read(eq + 1236, 1) == bytes([weapon])
+    g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
+    g.stub(0x53B55C, lambda *_: 0)  # Scene effect lookup during native action cleanup.
+    for address in (0x2A8384, 0x2E8C24, 0x2A0624):
+        g.cpu.hook_del(g.traps.pop(address))
+    # Keep the GU height checks live. Supply a scene ray ahead of the hunter
+    # and a separate floor ray underfoot.
+    ahead = floor = None
+
+    def ledge_ray(*_):
+        contact = g.get(g.cpu.reg_read(UC_ARM_REG_SP) + 4)
+        g.cpu.mem_write(contact, bytes([ahead is not None]))
+        if ahead is not None:
+            g.cpu.reg_write(UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", ahead))[0])
+
+    def floor_ray(*_):
+        if floor is None:
+            return 0
+        out = g.get(g.cpu.reg_read(UC_ARM_REG_SP) + 4)
+        g.cpu.mem_write(out, struct.pack("<f", floor))
+        return 1
+
+    g.stub(0x1813BC, ledge_ray)
+    g.stub(0x18192C, floor_ray)
+    g.stub(0x181EF0, lambda *_: 0)
+    g.stub(0x182374, lambda *_: 0)
+    g.stub(0x13EFDE8, lambda *_: g.cpu.reg_write(UC_ARM_REG_S0, 0))
+    g.stub(0x13EFDF4, lambda *_: g.cpu.reg_write(UC_ARM_REG_S0, 0x3F800000))
+    g.stub(0x281B4C, lambda _, clip, *__: motions.append(clip))
+    g.stub(g.get(vtable + 652), lambda *_: 0)
+    ray_contact = g.alloc(1)
+    # Walk requests depend on the carrier and form. The terrain motions and
+    # transitions originate from the GU command and action dispatchers.
+    ledges = (
+        (True, None, None, [], 30), (True, 320, None, [], 30),
+        (True, 100, 137, [5061], 30), (True, 210, 138, [121], 30),
+        (True, 290, 139, [122, 121], 30),
+        (False, None, None, [], 1), (False, 320, None, [], 1),
+        (False, 100, 4, [70], 12), (False, 210, 5, [71], 18),
+        (False, 290, 29, [72, 71], 18),
+    )
+    for drawn, ahead, slot, clips, exit_walk in ledges:
+        for walk, delta, moving in ((0, 2., False), (30, 0.5, True)):
+            walk = 3 * int(walk != 0) if not drawn else walk
+            set_action(2, walk)
+            motions.clear()
+            g.cpu.mem_write(actor + 28, struct.pack("<f", delta))
+            g.put(actor + 68, 0)
+            g.put(actor + 4100, 0)
+            g.put(actor + 4076, 0)
+            g.put(actor + 5280, 0)
+            g.cpu.mem_write(actor + 5108, bytes(24))
+            g.cpu.mem_write(actor + 5140, bytes(32))
+            g.put(actor + 10096, 0)
+            g.put(actor + 11956, 0)
+            g.cpu.mem_write(actor + 11984, bytes(1))
+            g.cpu.mem_write(actor + 10057, bytes([drawn]))
+            g.cpu.mem_write(actor + 5132, struct.pack("<H2xh", 0x4000, 120))
+            floor = 0
+            g.run(DISPATCH, actor)
+            table_id = 2000 if drawn else 1001 if walk == 3 else 1000
+            assert g.get(actor + 9388) == table_id, (plugin, state(), g.get(actor + 9388))
+            g.cpu.mem_write(actor + 1276, struct.pack("<3f", 0, 2, 100))
+            g.cpu.mem_write(actor + 5328, struct.pack("<2f", 2, 2))
+            if ahead is None:
+                # Populate GU's forward-ray cache, then turn toward a place with no ledge.
+                g.put(actor + 4076, 0x4000)
+                ahead = 210
+                g.run(0x2A81DC, actor, ray_contact, 0)
+                assert g.cpu.mem_read(ray_contact, 1) == b"\1"
+                ahead = None
+                g.put(actor + 4076, 0)
+            g.run(COMMAND_UPDATE, actor)
+            if slot is None:
+                if ahead is None:
+                    # GU can choose an old hit. Its entry probe must reject
+                    # the ledge without starting the rise.
+                    assert state() == ((1, 138) if drawn else (1, 5)), state()
+                    enter_climb()
+                    assert state() == (1, 0), state()
+                    assert g.get(actor + 68) == 0
+                else:
+                    assert state() in ((2, 0), (2, walk), (2, exit_walk)), (plugin, ahead, state())
+                continue
+            assert state() == (1, slot), (plugin, ahead, state())
+            motions.clear()
+            enter_climb()
+            assert motions == clips[:1] and phase() == 1
+            g.cpu.mem_write(actor + 5136, struct.pack("<h", 120 if moving else 0))
+
+            def start_layer(clip):
+                # Supply the clip header and initial blend. GU advances the
+                # layer with 951A80 and writes the end flag itself.
+                packed = g.run(ENCODE, actor, clip)
+                assert g.run(DECODE, actor, packed) == clip
+                assert packed == (clip // 1000) * 256 + clip % 1000
+                length, loop = lengths[clip]
+                assert loop < 0
+                g.put(actor + 1204, packed | 0x01020000)
+                g.put(actor + 1212, 4)
+                g.cpu.mem_write(actor + 1264, struct.pack("<8f", 4., 4., 1., 0., 0.,
+                                                         length - 1, 0., 1.))
+
+            start_layer(motions[-1])
+            top_height = struct.pack("<f", ahead)
+            saw_rise = False
+            for _ in range(int(220 / delta)):
+                g.put(actor + 4100, g.get(actor + 68))
+                previous, _, _, _, speed = struct.unpack("<5f", g.cpu.mem_read(actor + 1276, 20))
+                # 27B9C8 copies the next playhead and the expected delta for
+                # 2DF06C before the actor dispatches its current action.
+                g.cpu.mem_write(actor + 5328, struct.pack("<2f", previous, speed * delta + 0.0001))
+                if g.cpu.mem_read(actor + 68, 4) == top_height:
+                    floor = ahead
+                if weapon == 0:
+                    g.run(COMMAND_UPDATE, actor)
+                count = len(motions)
+                enter_climb()
+                if state() != (1, slot):
+                    break
+                if len(motions) != count:
+                    start_layer(motions[-1])
+                y, = struct.unpack("<f", g.cpu.mem_read(actor + 68, 4))
+                saw_rise |= 0. < y < ahead
+                g.put(actor + 1292, g.get(actor + 5296))
+                g.run(0x2E7AA0, actor, 1)
+                g.run(0x2E846C, actor)
+                g.run(0x951A80, actor)
+            exit_state = (2, exit_walk) if moving else (1, 0)
+            assert saw_rise and state() == exit_state, (plugin, ahead, moving, state(), motions)
+            assert g.cpu.mem_read(actor + 68, 4) == top_height, (plugin, ahead, state())
+            assert motions == clips, (plugin, ahead, motions)
+            assert g.cpu.mem_read(eq + 1236, 1) == bytes([weapon])
+            if equipment_id and slot == 5:
+                # Keep the action GU chose at the crest. Its next movement
+                # table must accept the next step even if the stick was released.
+                first_ledge = ahead
+                ahead = first_ledge + 100
+                g.cpu.mem_write(actor + 5136, struct.pack("<h", 120))
+                for _ in range(6):
+                    # 29B8E8 resets both scene probe caches per hunter update.
+                    g.put(actor + 11956, 0)
+                    g.cpu.mem_write(actor + 11984, bytes(1))
+                    g.run(DISPATCH, actor)
+                    g.run(0x951A80, actor)
+                    g.run(COMMAND_UPDATE, actor)
+                    if state() == (1, 4):
+                        break
+                assert state() == (1, 4), (plugin, moving, state(), g.get(actor + 9388))
+                enter_climb()
+                assert phase() == 1 and motions[-1] == 70, (plugin, state(), motions[-1])
+                ahead = first_ledge
+
+    if equipment_id:
+        assert g.get(backing + 28) == 0x00130108
+        assert g.cpu.mem_read(backing + 1236, 1) == b"\x01"
+        assert g.cpu.mem_read(backing + 1241, 1) == b"\x05"
+    print(f"{plugin or 'SDK only'}: ledge entry, wall movement and recovery passed", flush=True)
 
 
 if __name__ == "__main__":
     elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
-    resources = {name: zlib.decompress(raw) for name, kind, raw in quest_entries("com_m0.arc")
-                 if kind in (0x4B4C2BD3, 0x5139901D)}
-    guild = next(raw for name, raw in resources.items() if name.endswith(b"_guild"))
-    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", guild))
-    rows = {}
-    for table_id, first in ((1015, 106), (1018, 131), (1030, 194), (1031, 199), (1050, 255)):
-        count, = struct.unpack_from("<I", guild, refs[first].start() - 22)
-        rows[table_id] = [
-            (resources[ref[1]], struct.unpack_from("<IfIfIf", guild, ref.end())[1::2])
-            for ref in refs[first:first + count]
-        ]
+    rows = command_rows(
+        "com_m0.arc", ((1000, 0), (1001, 30), (1015, 106), (1018, 131),
+                       (1030, 194), (1031, 199), (1050, 255)),
+    )
     for selection in WEAPONS:
         replay(elf, rows, *selection)

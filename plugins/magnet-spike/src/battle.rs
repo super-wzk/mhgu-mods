@@ -245,6 +245,7 @@ struct StateTimers {
     charge: Charge,
     guard_stop: u8,
     sprint_frames: f32,
+    sprint_turn: Option<i16>,
     finisher_frame: Option<f32>,
     finisher_media_until: f32,
 }
@@ -256,9 +257,50 @@ impl StateTimers {
             charge: Charge::NEW,
             guard_stop: 0,
             sprint_frames: 0.,
+            sprint_turn: None,
             finisher_frame: None,
             finisher_media_until: 12.,
         }
+    }
+
+    unsafe fn turn_sprint(
+        &mut self,
+        actor: u32,
+        mut elapsed: f32,
+        target: u16,
+        limit: i32,
+        deadzone: i32,
+    ) {
+        let mut facing = unsafe { movement::yaw(actor) };
+        // 81817620 picks one signed turn per FZ tick. Sample that same
+        // turn across the two GU frames so the end of the tick still matches.
+        while elapsed < self.sprint_frames {
+            let tick_start = ((elapsed * 0.5) as u32) as f32 * 2.;
+            let tick_end = tick_start + 2.;
+            let next = self.sprint_frames.min(tick_end);
+            let turn = *self.sprint_turn.get_or_insert_with(|| {
+                let mut gap = i32::from(target) - i32::from(facing);
+                if gap.abs() >= 0x8000 {
+                    gap -= gap.signum() * 0xffff;
+                }
+                if gap.abs() < deadzone {
+                    0
+                } else if gap.abs() <= limit {
+                    target.wrapping_sub(facing) as i16
+                } else {
+                    gap.clamp(-limit, limit) as i16
+                }
+            });
+            let rate = f32::from(turn) * 0.5;
+            let from = libm::roundf(rate * (elapsed - tick_start)) as i32;
+            let to = libm::roundf(rate * (next - tick_start)) as i32;
+            facing = facing.wrapping_add((to - from) as u16);
+            if next == tick_end {
+                self.sprint_turn = None;
+            }
+            elapsed = next;
+        }
+        unsafe { movement::set_facing(actor, facing) };
     }
 
     unsafe fn update(&mut self, actor: u32, state: u8, sample: action::MotionFrame) -> Option<u16> {
@@ -272,30 +314,24 @@ impl StateTimers {
         }
         if matches!(state, 40 | 41 | 44 | 45) {
             let base = if state < 44 { 3 } else { 6 };
-            let previous = (self.sprint_frames * 0.5) as u32;
+            let previous = self.sprint_frames;
             self.sprint_frames += elapsed;
-            let until = (self.sprint_frames * 0.5) as u32;
             if sample.blend <= 0. && sample.frame >= 16. {
                 unsafe { movement::drain_running_stamina(actor) };
             }
-            let delay = u32::from(program::parameter(base + 1));
-            if until >= delay {
+            let delay = f32::from(program::parameter(base + 1)) * 2.;
+            let first_turn = delay - 2.;
+            if self.sprint_frames > first_turn {
                 let direction = unsafe { movement::live_relative_stick_yaw(actor) };
                 let Some(yaw) = direction.filter(|_| unsafe { movement::has_stamina(actor) })
                 else {
-                    return Some(if state < 44 { 42 } else { 46 });
+                    self.sprint_turn = None;
+                    return (self.sprint_frames >= delay).then_some(if state < 44 { 42 } else { 46 });
                 };
-                let mut delta = i32::from(yaw.wrapping_neg() as i16);
+                let target = unsafe { movement::yaw(actor) }.wrapping_sub(yaw);
                 let limit = i32::from(program::parameter(base));
                 let deadzone = (i32::from(program::parameter(base + 2)) * 65536 + 180) / 360;
-                for _ in previous.max(delay - 1)..until {
-                    if delta.abs() < deadzone {
-                        break;
-                    }
-                    let step = delta.clamp(-limit, limit);
-                    unsafe { movement::turn(actor, step as u16) };
-                    delta -= step;
-                }
+                unsafe { self.turn_sprint(actor, previous.max(first_turn), target, limit, deadzone) };
             }
         }
         None

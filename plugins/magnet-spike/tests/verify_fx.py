@@ -19,7 +19,7 @@ def verify():
                 path.write_bytes(data)
         # Each batch has its own native allocator and particle state.
         count = sum(kind == 0x6D5AE854 for _, kind in resources)
-        assert count == 1353
+        assert count == 1356
         for start in range(0, count, 200):
             verify_layers(Path(staging), resources, range(start, min(start + 200, count)))
     print("Magnet Spike: native shot, mark, guard, repel, boost, evade, impact and bind effects draw")
@@ -72,6 +72,17 @@ def verify_layers(staging, resources, layers):
                 assert struct.unpack_from("<3f", efl, joint + 32) == (
                     x + (-30. if second else 30.), 0., z,
                 ), name
+            if layer == 1022:  # Sprint A, clip 1051, bank 4038:5, mesh 290.
+                # Source curve 7 sweeps -65..65 over 16 frames at rate 1.2.
+                z = math.radians(185.)
+                for age in range(5):
+                    tick(100.)
+                    packet, = draw(generator)
+                    axis = tuple(v / math.hypot(*packet.basis_x) for v in packet.basis_x)
+                    y = math.radians(-65. + 130. * (age // 2 * 2) / (16. * 1.2))
+                    expected = (math.cos(z) * math.cos(y), math.sin(z) * math.cos(y), -math.sin(y))
+                    assert math.dist(axis, expected) < 0.001, (age, axis)
+                continue
             visible = False
             for age in range(delay + frames):
                 tick(100.)

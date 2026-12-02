@@ -7,6 +7,7 @@ mod inventory;
 mod menu;
 mod model;
 mod profile;
+mod quest_equipment;
 mod records;
 mod resource;
 mod sets;
@@ -98,6 +99,7 @@ pub(super) fn install(base: u32) {
         model::install(base);
         stats::install(base);
         records::install(base);
+        quest_equipment::install(base);
         profile::install(base);
         sets::install(base);
         trade::install(base);

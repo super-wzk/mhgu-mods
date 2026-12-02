@@ -61,6 +61,24 @@ extern "C" fn bind_stance(style: u32, angle: u16) -> bool {
     true
 }
 
+static IN_PLACE: guard::InPlaceService = guard::InPlaceService(bind_in_place);
+extern "C" fn bind_in_place(style: u32, policy: guard::InPlacePolicy) -> bool {
+    let Some(entry) = super::registered_entry(style) else { return false };
+    entry.in_place_guard.store(policy as *mut (), Release);
+    true
+}
+
+unsafe fn in_place(entry: &super::Entry, actor: u32) -> Option<&'static guard::InPlaceGuard> {
+    let policy = entry.in_place_guard.load(Acquire);
+    if policy.is_null() {
+        return None;
+    }
+    unsafe {
+        let policy: guard::InPlacePolicy = core::mem::transmute(policy);
+        policy(actor).as_ref().filter(|rule| (1..=0x8000).contains(&rule.half_angle))
+    }
+}
+
 #[forge::hook(offset = 0x16bb38)]
 unsafe fn hunter_collision(manager: u32, hit: u32, actor: u32) -> u32 {
     let mut context = IncomingHit { actor, hit };
@@ -129,9 +147,13 @@ unsafe fn guardable(actor: u32, angle: u16, half_angle: u16) -> bool {
         if flags & 0x20 != 0 && !has_guard_up(actor) {
             return false;
         }
-        let facing = *((actor + 5280) as *const u16);
-        flags & 0x40 != 0 || (facing.wrapping_sub(angle) as i16).unsigned_abs() <= half_angle
+        flags & 0x40 != 0 || angle_from_front(actor, angle) <= half_angle
     }
+}
+
+unsafe fn angle_from_front(actor: u32, angle: u16) -> u16 {
+    let facing = unsafe { ((actor + 5280) as *const u16).read() };
+    (facing.wrapping_sub(angle) as i16).unsigned_abs()
 }
 
 unsafe fn guard_below_stamina_limit(actor: u32) -> bool {
@@ -158,6 +180,9 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
             // A later collision probe can reject before the policy runs.
             // Only the current probe may authorize a new precise recoil.
             clear(actor);
+        }
+        if custom && let Some(rule) = in_place(entry, actor) {
+            return u32::from(guardable(actor, angle as u16, rule.half_angle));
         }
         let stance = entry.stance_angle.load(Relaxed) as u16;
         if stance != 0 && matches!((group, slot), (GROUP, 0 | 1 | 9)) {
@@ -210,6 +235,17 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
             return original!(actor, kind, damage, special);
         };
         clear(actor);
+        if let Some(rule) = in_place(entry, actor) {
+            let angle = ((actor + 12824) as *const u16).read();
+            if !guardable(actor, angle, rule.half_angle) {
+                return 0;
+            }
+            let power: unsafe extern "C" fn(u32) -> u32 =
+                core::mem::transmute(forge::mem::text_addr() + 0x2f4a2c);
+            damage.write((rule.settle)(actor, angle_from_front(actor, angle), power(actor), damage.read()));
+            special.write(0);
+            return 1;
+        }
         if let Some(policy) = entry.style.guard
             && let Some(rules) = entry.rules().filter(|rules| rules.guard_half_angle != 0)
             && guardable(
@@ -325,6 +361,7 @@ pub(super) fn install(base: u32) {
     unsafe { guard::publish_followup(&FOLLOWUP) };
     unsafe { guard::publish_private_guard_entry(&PRIVATE_ENTRY) };
     unsafe { guard::publish_stance(&STANCE) };
+    unsafe { guard::publish_in_place(&IN_PLACE) };
     unsafe { guard::publish_sharpness(&SHARPNESS) };
     if unsafe { guard::publish_impact(&IMPACT) } {
         forge::install_hook!(base, hunter_collision);

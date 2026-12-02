@@ -223,6 +223,20 @@ pub unsafe fn finish_weapon_state(actor: u32) {
     }
 }
 
+/// Return to ground idle through GU with an explicit blend duration.
+/// The native layer setter adds two frames to a positive duration.
+///
+/// # Safety
+/// The live quest hunter must be ending a private ground weapon action.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn finish_weapon_state_with_blend(actor: u32, blend: u16) {
+    unsafe {
+        let finish: unsafe extern "C" fn(u32, u32, u32, u32, u32) =
+            core::mem::transmute(crate::memory::entry(0x2b6e94));
+        finish(actor, 0, u32::from(blend), 0, 0);
+    }
+}
+
 // Forge uses the soft-float ABI. GU's layer setter reads s0..s2 and uses the
 // actor's motion encoder, so plugged-in motions enter through the same path.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

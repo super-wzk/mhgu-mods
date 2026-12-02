@@ -8,6 +8,11 @@ fn great_sword_art(slot: u16) -> bool {
     matches!(slot, 51..=57 | 62..=65 | 90 | 91)
 }
 
+pub(super) fn climbing(group: u16, slot: u16) -> bool {
+    // 2CBFCC's sheathed and drawn ledges, wall entry/movement, and wall mantle.
+    group == 1 && matches!(slot, 4 | 5 | 8..=11 | 29 | 32 | 33 | 122..=140)
+}
+
 pub(super) unsafe fn finish_ground_motion(
     actor: u32,
     style: &Style,

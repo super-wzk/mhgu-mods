@@ -1,6 +1,6 @@
 //! GU 1.4 weapon stat readers used by equipment details and DEE34's
 //! transient hunter stat calculation. Never edit the 44-byte save record.
-use super::{gu, inventory, profile, read};
+use super::{gu, inventory, profile};
 use crate::weapon::records;
 
 // DDD48 writes the points through record+40. It skips jewels on an empty
@@ -122,14 +122,18 @@ unsafe fn base_stats(stats: u32) -> u32 {
 // bitset. GU 4D0788 indexes the table by the physical equipment category.
 #[forge::hook(offset = 0x4d0788)]
 unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32) -> u32 {
-    if equipment != 0
-        && let Some(weapon) = unsafe { records::display(equipment) }
-    {
-        if let Some(applicable) =
-            crate::weapon::style::skill_applicable_override(weapon.definition.kind.id, skill)
-        {
-            return u32::from(applicable);
+    let weapon = unsafe { records::display(equipment) };
+    let entry = weapon.map(|w| w.definition.entry).or_else(|| match records::copied(equipment) {
+        Some(records::Identity::Style(entry)) => Some(entry),
+        _ => unsafe { profile::native_status_entry(equipment) },
+    });
+    if let Some(check) = entry.and_then(|entry| entry.skill_rule()) {
+        let decision = check(skill);
+        if decision >= 0 {
+            return u32::from(decision > 0);
         }
+    }
+    if let Some(weapon) = weapon {
         if !weapon.definition.kind.ranged
             && ranged_kind(unsafe { profile::equipment_weapon(equipment) })
         {
@@ -140,37 +144,6 @@ unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32
         }
     }
     original!(manager, member, equipment, skill)
-}
-
-// Both native sharpness skills select their melee/ranged behavior through
-// the physical category. Keep the original callbacks, including eligibility,
-// counters, randomness, and feedback, with the ordinary melee table row.
-unsafe fn with_melee_skill_kind(actor: u32, run: impl FnOnce() -> u32) -> u32 {
-    unsafe {
-        let equipment = inventory::actor_equipment(actor);
-        if equipment == 0 || !extended_melee(equipment) {
-            return run();
-        }
-        let field = (equipment + 1236) as *mut u8;
-        let kind = field.read();
-        if !ranged_kind(u32::from(kind)) {
-            return run();
-        }
-        field.write(0);
-        let out = run();
-        field.write(kind);
-        out
-    }
-}
-
-#[forge::hook(offset = 0x2ac990)]
-unsafe fn sheathe_sharpness(actor: u32) -> u32 {
-    unsafe { with_melee_skill_kind(actor, || original!(actor)) }
-}
-
-#[forge::hook(offset = 0x2df9d0)]
-unsafe fn bladescale(actor: u32, kind: u32) -> u32 {
-    unsafe { with_melee_skill_kind(actor, || original!(actor, kind)) }
 }
 
 /// F4724 reads the seven cumulative boundaries of the selected kireajiData row.
@@ -221,31 +194,16 @@ unsafe fn sharpness_grade(actor: u32, remaining: u32) -> u32 {
     original!(actor, remaining)
 }
 
-// Quest14's sharpness virtual reads equipment stat 30 instead of the grade
-// cached by 29B7D4 and 2AD288. HUD, wear and melee all use this virtual.
-#[forge::hook(offset = 0x11e3d04)]
-unsafe fn quest14_sharpness(actor: u32) -> u32 {
-    if unsafe { records::display(inventory::actor_equipment(actor)) }
-        .is_some_and(|weapon| !weapon.definition.kind.ranged)
-    {
-        return unsafe { read(actor, 5104) };
-    }
-    original!(actor)
-}
-
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, upgrade_level);
     forge::install_hook!(base, skill_points);
     forge::install_hook!(base, base_stats);
     forge::install_hook!(base, skill_applicable);
-    forge::install_hook!(base, sheathe_sharpness);
-    forge::install_hook!(base, bladescale);
     forge::install_hook!(base, has_effect);
     forge::install_hook!(base, special);
     forge::install_hook!(base, frenzy_affinity);
     forge::install_hook!(base, ranged_weapon);
     forge::install_hook!(base, sharpness_grade);
-    forge::install_hook!(base, quest14_sharpness);
     forge::install_hook!(base, attack);
     forge::install_hook!(base, affinity);
     forge::install_hook!(base, sharpness_level);

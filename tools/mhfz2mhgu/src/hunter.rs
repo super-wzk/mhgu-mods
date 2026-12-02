@@ -1,6 +1,9 @@
 //! Frontier great sword w00: paired lower/upper MOT directories. Keep the three
 //! namespaces separate; a source slot is not a GU action or hit-data number.
-use super::{motion::bake, read};
+use super::{
+    motion::{bake, finish_loop},
+    read,
+};
 use anyhow::{Context, Result, ensure};
 use glam::{Quat, Vec4};
 use mhf_resource::{motion::MotionArchive, pac, rig::Rig};
@@ -139,9 +142,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
     let rigs = [hunter_rig(dat, "m")?, hunter_rig(dat, "f")?];
     let b = pac::decode(read(&dat.join(format!("motion/{source}.mot")))?)?;
     let mot = MotionArchive::from_directory(&b)?;
-    // The Magnet Spike sharpens with common hunter motion 413 and weapon
-    // motion 18. The corresponding hunter slot in w13 itself is empty.
-    let plcom = (weapon == Weapon::MagnetSpike)
+    let plcom = matches!(weapon, Weapon::MagnetSpike | Weapon::Gunlance)
         .then(|| pac::decode(read(&dat.join("motion/plcom.mot"))?))
         .transpose()?;
     let common = plcom
@@ -194,13 +195,20 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
         let mut w = Writer::new(FEMALE_SLOT + slots + extra)?;
         for slot in 0..slots {
             let mut pair = (mot.motion(group, slot)?, mot.motion(group + 1, slot)?);
-            if let (Some(common), 0, 18) = (&common, group, slot) {
+            let common_clip = match (weapon, group, slot) {
+                // Shared Frontier clips used by the weapon-specific action.
+                (Weapon::MagnetSpike, 0, 18) => Some((4, 13)),
+                (Weapon::MagnetSpike, 0, 84) => Some((0, 28)),
+                (Weapon::Gunlance, 0, 99) => Some((2, 4)),
+                _ => None,
+            };
+            if let (Some(common), Some((bank, index))) = (&common, common_clip) {
                 ensure!(
                     matches!(pair, (None, None)),
-                    "w13 hunter slot 18 already in use"
+                    "{source} hunter slot {group}:{slot} already in use"
                 );
-                pair = (common.motion(4, 13)?, common.motion(5, 13)?);
-                ensure!(matches!(pair, (Some(_), Some(_))), "missing plcom 413");
+                pair = (common.motion(bank, index)?, common.motion(bank + 1, index)?);
+                ensure!(matches!(pair, (Some(_), Some(_))), "missing plcom {bank}:{index}");
             }
             let (lower, upper) = match pair {
                 (None, None) => continue,
@@ -245,17 +253,24 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
             };
             // 8173208A presents the inclusive last pose for one FZ tick.
             // GU 951A80 wraps on reaching the end; its boundary is exclusive.
+            let interpolate_loop = weapon == Weapon::Tonfa
+                || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 47 | 50));
             let hold_last = (weapon == Weapon::GreatSword && group == 4 && slot == 65)
-                || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 6 | 16))
-                || (matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike) && loop_frame.is_some());
+                || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 6 | 16 | 48 | 49))
+                || (weapon == Weapon::Gunlance && group == 0 && matches!(slot, 5 | 31))
+                || (weapon == Weapon::Tonfa && group == 0 && matches!(slot, 11..=14))
+                || (weapon == Weapon::MagnetSpike
+                    && group == 0
+                    && matches!(slot, 6 | 7 | 10 | 11 | 21 | 84))
+                || ((interpolate_loop || weapon == Weapon::MagnetSpike) && loop_frame.is_some());
             let frames = frames + 2 * u32::from(hold_last);
             let male = merge(&rigs[0], male, frames as usize)?;
             let female = merge(&rigs[1], female, frames as usize)?;
             let variant = (!same_tracks(&male, &female)).then_some((FEMALE_SLOT, female));
             for (model_offset, mut tracks) in std::iter::once((0, male)).chain(variant) {
                 let gu_slot = model_offset + slot;
-                if weapon == Weapon::Tonfa && let Some(restart) = loop_frame {
-                    super::tonfa::finish_loop(&mut tracks, restart, frames)?;
+                if interpolate_loop && let Some(restart) = loop_frame {
+                    finish_loop(&mut tracks, restart, frames)?;
                 }
                 if weapon == Weapon::LongSword && group == 4 && slot == 51 {
                     // FZ 811F9916 scales the horizontal root delta on 30 Hz ticks
@@ -1011,7 +1026,7 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub fn gunlance_shell_parameters(dat: &Path) -> Result<Vec<u8>> {
+pub fn gunlance_combat_resources(dat: &Path, output: &Path) -> Result<()> {
     let data = pac::decode(read(&dat.join("mhfdat.bin"))?)?;
     let mut out = Vec::new();
     // 81E482A0, 81202A96, and 81E468DA, respectively.
@@ -1035,7 +1050,35 @@ pub fn gunlance_shell_parameters(dat: &Path) -> Result<Vec<u8>> {
     let rotation = glam::Mat4::from_euler(glam::EulerRot::ZYX, roll, yaw, pitch);
     let placement = rotation * glam::Mat4::from_translation(glam::Vec3::new(-x, -y, 200. - z));
     out.extend(placement.to_cols_array().into_iter().flat_map(f32::to_le_bytes));
-    Ok(out)
+    super::save(&output.join("shell_parameters.bin"), out)?;
+
+    // 816D815C uses column zero for standard reach. 81DBE558 rotates both
+    // offsets of node 126 before applying the current hunter joint 14 pose.
+    let dir = word(&data, 216)?;
+    let at = word(&data, dir + 21 * 32)?;
+    let row = data.get(at..at + 42).context("short w09 ignition shape")?;
+    ensure!(row[..4] == [126, 0, 0, 0] && row[40..] == [255, 255], "unexpected w09 ignition shape");
+    let basis = glam::Mat3::from_euler(
+        glam::EulerRot::ZYX,
+        f32::from_bits(0xc04307b3),
+        f32::from_bits(0xbf0a8264),
+        f32::from_bits(0x3d80adfc),
+    );
+    let mut shape = [0; 48];
+    shape[0] = BONES[14 - 2];
+    shape[4] = 1; // GU capsule; the two offsets are its live endpoints.
+    shape[12..16].copy_from_slice(&row[12..16]);
+    for (source, dest) in [(16, 16), (28, 32)] {
+        let offset = glam::Vec3::from_array(core::array::from_fn(|i| {
+            let at = source + 4 * i;
+            f32::from_le_bytes(row[at..at + 4].try_into().unwrap())
+        }));
+        for (field, value) in shape[dest..dest + 12].chunks_exact_mut(4).zip((basis * offset).to_array()) {
+            field.copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let hts = mhgu_resource::hts::ShapeGroups::new(vec![vec![shape]]);
+    super::save(&output.join("ignition.hts"), hts.encode()?)
 }
 
 fn append_magnet_spike_parameters(data: &[u8], states: usize, out: &mut Vec<u8>) -> Result<()> {

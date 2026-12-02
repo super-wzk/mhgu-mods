@@ -133,7 +133,7 @@ impl Battle {
         if id == BACKSTEP && self.index == 0 && self.cursor.is_some() {
             unsafe {
                 movement::stamina(a, -150., false);
-                movement::record_drawn_evade(a, movement::DrawnEvade::Roll);
+                movement::record_drawn_evade(a, movement::DrawnEvade::Step);
                 movement::set_evade_invulnerability(a, 14. + evade_bonus_frames(a));
             }
         }

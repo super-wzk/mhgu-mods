@@ -25,6 +25,9 @@ use mhgu_sdk::{
     },
 };
 
+pub(super) static IGNITION_SHAPE: mhgu_sdk::combat::collision::CachedHitShape =
+    mhgu_sdk::combat::collision::CachedHitShape::new(cr"player\hit\frontier_gl\ignition");
+
 const SHEATHE: u8 = 13;
 // Neither ignition nor ordinary Wyvern Fire consumes a chamber. Seven marks its skill variant.
 const SKILL_MOTION: u8 = 7;
@@ -107,6 +110,8 @@ struct Battle {
     sprint_reload: bool,
     sprint_shot: bool,
     sprint_shot_elapsed: f32,
+    release_strong_guard: bool,
+    strong_guard_turn: Option<(u16, f32)>,
     windup: f32,
     aim: i8,
     aim_clock: f32,
@@ -161,16 +166,21 @@ impl Battle {
             return false;
         }
         let discharge = matches!(state, 48 | 50 | 73 | 74);
+        let slot = if self.local && matches!(state, 48 | 50) && unsafe { shell::reduced_recoil(self.actor, false) } {
+            if state == 48 { program::SHORT_CHAMBER_LEVEL } else { program::SHORT_CHAMBER_RAISED }
+        } else {
+            state
+        };
         if discharge {
             DISCHARGE.with(|slot| *slot = Some((self.actor, state, self.chambered)));
         }
-        if !unsafe { action::accept_custom_start(self.actor, state) } {
+        if !unsafe { action::accept_custom_start(self.actor, slot) } {
             if discharge {
                 DISCHARGE.with(|slot| *slot = None);
             }
             return false;
         }
-        self.start(state);
+        self.start(slot);
         true
     }
 
@@ -182,7 +192,8 @@ impl Battle {
         }
     }
 
-    fn start(&mut self, state: u8) {
+    fn start(&mut self, slot: u8) {
+        let state = program::source_state(slot);
         self.cursor = Some(program::cursor(state));
         self.guard_pair = None;
         self.attack_press = None;
@@ -190,6 +201,8 @@ impl Battle {
         self.sprint_reload = false;
         self.sprint_shot = false;
         self.sprint_shot_elapsed = 0.;
+        self.release_strong_guard = false;
+        self.strong_guard_turn = None;
         self.hop_attack = None;
         let resumed = state == program::SPRINT && self.resume.pending();
         self.resume.set(false);
@@ -228,13 +241,17 @@ impl Battle {
                 } else {
                     received == Some((state, SKILL_MOTION))
                 };
-            self.short_recoil = (state == 59 || program::high_wyvern(state))
-                && if self.local { shell::reduced_recoil(a, false) } else { received == Some((state, SKILL_MOTION)) };
+            self.short_recoil = if matches!(state, 48 | 50) {
+                slot != state || self.local && shell::reduced_recoil(a, false)
+            } else {
+                (state == 59 || program::high_wyvern(state))
+                    && if self.local { shell::reduced_recoil(a, false) } else { received == Some((state, SKILL_MOTION)) }
+            };
             self.synced_ammo = received.is_some() && !fast_ignition;
-            if let Some((_, value)) = received.filter(|_| !fast_ignition && !self.short_recoil) {
+            if let Some((_, value)) = received {
                 if matches!(state, 48 | 50 | 73 | 74) {
                     self.chambered = value + 1;
-                } else {
+                } else if !fast_ignition && !self.short_recoil {
                     shell::sync_ammo(a, value);
                 }
             }
@@ -753,6 +770,18 @@ impl Battle {
             return;
         }
         let sample = unsafe { MotionFrame::sample(actor) };
+        if matches!(state, program::STRONG_GUARD..=program::STRONG_GUARD_REAR) {
+            unsafe {
+                sound::update(&mut self.sound, actor, Some(step.clip), sample.frame, None);
+                fx::update(&mut self.motion_fx, actor, step.clip, sample);
+                if let Some(input) = input {
+                    let guard = guard_held(actor, input.command(27))
+                        || read::<u16>(actor, 5116) & guard_shoulder() != 0;
+                    self.advance_strong_guard(state, sample, guard, yaw, dt);
+                }
+            }
+            return;
+        }
         if input.is_some() {
             use mhfz_sdk::combat::{EvadeClock, EvadeDistance as Travel};
             // 817DBF18/817DC0AC apply translation in addition to the clip root,
@@ -1074,6 +1103,89 @@ impl Battle {
         }
     }
 
+    unsafe fn advance_strong_guard(
+        &mut self, state: u8, sample: MotionFrame, guard: bool, yaw: Option<u16>, dt: f32,
+    ) {
+        let actor = self.actor;
+        if state == program::STRONG_GUARD_RELEASE {
+            if sample.complete() {
+                // FZ 2:96 exits through 8182BA5C with blend parameter 2.
+                unsafe { action::finish_weapon_state_with_blend(actor, 2) };
+            }
+            return;
+        }
+        if state == program::STRONG_GUARD_REAR {
+            if sample.complete() {
+                unsafe { action::transition_to(actor, if guard { 32 } else { 1 }, 0) };
+            }
+            return;
+        }
+        let hold = guard && unsafe { strong_guard_stamina(actor) };
+        self.release_strong_guard |= !hold;
+        if dt > 0. && (state != program::STRONG_GUARD || sample.frame >= program::STRONG_GUARD_ACTIVE) {
+            unsafe {
+                movement::stamina(actor, -1., true);
+                movement::defer_stamina_recovery(actor);
+            }
+        }
+        match state {
+            program::STRONG_GUARD_IMPACT if sample.complete() => {
+                self.begin(program::STRONG_GUARD_RESUME);
+            }
+            program::STRONG_GUARD_WALK if dt > 0. => {
+                unsafe { self.walk_strong_guard(hold, dt) };
+            }
+            program::STRONG_GUARD | program::STRONG_GUARD_RESUME
+                // 817332B0 reads the playhead after advancing the pose.
+                if sample.blend <= 0. && sample.next >= program::STRONG_GUARD_EXIT =>
+            {
+                if self.release_strong_guard {
+                    self.begin(program::STRONG_GUARD_RELEASE);
+                } else if yaw.is_some() {
+                    self.begin(program::STRONG_GUARD_WALK);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    unsafe fn walk_strong_guard(&mut self, hold: bool, mut dt: f32) {
+        let actor = self.actor;
+        let facing = unsafe { movement::yaw(actor) };
+        let mut next = facing;
+        let mut stopped = false;
+        // Vita 0:185 resolves one absolute heading per 30 Hz tick.
+        // Carry its shortest turn across GU's intermediate frames.
+        while dt > 0. {
+            let (target, remaining) = match self.strong_guard_turn {
+                Some(turn) => turn,
+                None => {
+                    let relative = if hold { unsafe { movement::relative_stick_yaw(actor) } } else { None };
+                    let Some(relative) = relative else {
+                        stopped = true;
+                        break;
+                    };
+                    (facing.wrapping_sub(relative), 2.)
+                }
+            };
+            let elapsed = dt.min(remaining);
+            let turn = target.wrapping_sub(next) as i16;
+            let delta = (f32::from(turn) * (elapsed / remaining)) as i16;
+            next = next.wrapping_add_signed(delta);
+            self.strong_guard_turn = (elapsed < remaining).then_some((target, remaining - elapsed));
+            dt -= elapsed;
+        }
+        if !stopped || next != facing {
+            if unsafe { movement::step_off_ledge(actor, next.wrapping_sub(facing)) } {
+                return;
+            }
+            unsafe { movement::set_facing(actor, next) };
+        }
+        if stopped {
+            self.begin(program::STRONG_GUARD_RESUME);
+        }
+    }
+
     fn hop_followup(&mut self, bits: u32, yaw: Option<u16>) -> bool {
         if bits & 2 != 0 {
             return self.begin(66);
@@ -1283,7 +1395,7 @@ impl Battle {
             self.area = area;
             self.update_muzzle(state, dt, same_area && read::<u8>(actor, 10057) & 1 != 0);
             if let Some(state) = state {
-                if self.cursor.as_ref().is_none_or(|c| c.state != state)
+                if self.cursor.as_ref().is_none_or(|c| c.state != program::source_state(state))
                     || read::<u8>(actor, 5) == 0
                 {
                     self.start(state);
@@ -1343,6 +1455,14 @@ impl Battle {
             if action::activate_hunter_art(actor) {
                 return true;
             }
+            if buttons & (1 << 13) != 0 {
+                if matches!(current, (32, 0 | 1 | 9))
+                    && !action::waiting_to_start(actor) && strong_guard_stamina(actor)
+                {
+                    return self.begin(program::STRONG_GUARD);
+                }
+                return false;
+            }
             if buttons & 2 != 0 {
                 return self.begin(66);
             }
@@ -1400,6 +1520,7 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
         return;
     };
     unsafe {
+        let Some(shape) = IGNITION_SHAPE.load() else { return };
         let attribute = match ballistics::weapon_element(actor).0 {
             Element::FIRE => 0x10,
             Element::WATER => 0x20,
@@ -1416,7 +1537,7 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
             delay: window.delay,
             duration: window.duration,
             flags: Attack::SECONDARY | (Attack::WEAPON_MODIFIERS & !(1 << 1)),
-            shape: 0,
+            shape: shape.as_raw(),
             no_sharpness_cost: 1,
         };
         if followup.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
@@ -1441,6 +1562,10 @@ fn guard_shoulder() -> u16 {
 
 fn guard_held(actor: u32, guard_command: bool) -> bool {
     guard_command || unsafe { read::<u16>(actor, 5108) & guard_shoulder() != 0 }
+}
+
+unsafe fn strong_guard_stamina(actor: u32) -> bool {
+    unsafe { read::<f32>(actor, 5088) > 150. }
 }
 
 fn commands_pressed(
@@ -1508,10 +1633,68 @@ fn commands_pressed(
     if r && !wyvern_fire && !guard_thrust && !guard_shot && !propulsion {
         bits |= 1 << 9;
     }
-    if input.command(8) {
+    let strong_guard = r && bits & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 8)) == 0
+        && unsafe {
+            let mask = mhgu_sdk::weapon::style::input::special_attack_mask() | 0x1000;
+            (read::<u16>(actor, 5108) | read::<u16>(actor, 5116)) & mask != 0
+        };
+    // Command 8 is an edge. Strong guard needs the held special input.
+    if strong_guard {
+        bits |= 1 << 13;
+    } else if input.command(8) {
         bits |= 1 << 12;
     }
     bits
+}
+
+pub(super) unsafe extern "C" fn strong_guard(
+    actor: u32,
+) -> *const mhgu_sdk::weapon::style::guard::InPlaceGuard {
+    use mhgu_sdk::weapon::style::guard::InPlaceGuard;
+    static RULE: InPlaceGuard = InPlaceGuard {
+        half_angle: 0x8000,
+        settle: settle_strong_guard,
+    };
+    let (group, slot) = unsafe { action::current(actor) };
+    let active = match action::custom_id(group, slot) {
+        Some(program::STRONG_GUARD) => {
+            let sample = unsafe { MotionFrame::sample(actor) };
+            sample.blend <= 0. && sample.frame >= program::STRONG_GUARD_ACTIVE
+        }
+        Some(program::STRONG_GUARD_IMPACT | program::STRONG_GUARD_RESUME | program::STRONG_GUARD_WALK) =>
+            true,
+        _ => false,
+    };
+    if active && unsafe { !action::waiting_to_start(actor) && strong_guard_stamina(actor) } {
+        &RULE
+    } else {
+        core::ptr::null()
+    }
+}
+
+unsafe extern "C" fn settle_strong_guard(actor: u32, angle: u16, power: u32, damage: i32) -> i32 {
+    // FZ 81742486 adds a guard tier up to the higher Guard skill's cap.
+    // 81744DA0 uses 2:97 for strong frontal hits and 2:6 for rear hits.
+    unsafe {
+        let guard_two = [168, 279, 297].into_iter().any(|skill| hunter::has_skill(actor, skill));
+        let heavy = (if guard_two { power } else { power.saturating_sub(10) }) >= 40;
+        if angle > 0x4000 {
+            action::enter(actor, program::STRONG_GUARD_REAR);
+        } else if heavy {
+            action::enter(actor, program::STRONG_GUARD_IMPACT);
+        }
+        if heavy || angle > 0x4000 {
+            if guard_two {
+                damage / 8
+            } else if hunter::has_skill(actor, 169) {
+                damage.saturating_mul(3) / 16
+            } else {
+                damage / 4
+            }
+        } else {
+            0
+        }
+    }
 }
 
 pub(super) unsafe extern "C" fn guard_policy(
@@ -1626,7 +1809,7 @@ pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
 // GU sends its action before the first animation event consumes or reloads shells.
 unsafe extern "C" fn encode_state(actor: u32) -> u8 {
     let (group, slot) = unsafe { action::current(actor) };
-    match action::custom_id(group, slot) {
+    match action::custom_id(group, slot).map(program::source_state) {
         Some(program::HEAT_BLADE) if unsafe { shell::artillery_expert(actor) } => SKILL_MOTION,
         Some(state) if (state == 59 || program::high_wyvern(state))
             && unsafe { shell::reduced_recoil(actor, false) } => SKILL_MOTION,
@@ -1657,7 +1840,7 @@ unsafe extern "C" fn decode_state(actor: u32, value: u8) {
                 fx_owner: index + 1,
                 ..Battle::default()
             });
-            battle.received_state = (value != u8::MAX).then_some((state, value));
+            battle.received_state = (value != u8::MAX).then_some((program::source_state(state), value));
             battle.received_windup = None;
         });
     }
@@ -1752,7 +1935,7 @@ unsafe extern "C" fn peer(actor: u32, state: u8) {
             });
             if action::waiting_to_start(actor) {
                 battle.start(state);
-            } else if battle.cursor.as_ref().is_some_and(|cursor| cursor.state == state)
+            } else if battle.cursor.as_ref().is_some_and(|cursor| cursor.state == program::source_state(state))
                 && read::<u16>(actor, 1204) == battle.packed
             {
                 let dt = read::<f32>(actor, 28).max(0.);

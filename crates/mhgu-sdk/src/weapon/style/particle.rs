@@ -214,6 +214,13 @@ pub enum Anchor {
         offset: Option<[f32; 3]>,
         yaw: u16,
     },
+    /// Follow the live joint position with a fixed world rotation.
+    JointAngles {
+        parent: u32,
+        joint: i16,
+        offset: Option<[f32; 3]>,
+        angles: [u16; 3],
+    },
 }
 
 /// # Safety
@@ -281,7 +288,26 @@ impl Bank {
         let Some((first, count)) = self.route(route) else {
             return;
         };
-        unsafe { self.emit_selectors(anchor, first..first + count, |_, unit| accepted(unit)) };
+        unsafe {
+            self.emit_selectors(first..first + count, |_| anchor, |_, unit| accepted(unit))
+        };
+    }
+
+    /// Submit a route with a separate anchor for each layer, indexed from zero.
+    /// Layers share the same native particle resource handle.
+    /// # Safety
+    /// The same game thread and attachment requirements as `emit` apply.
+    pub unsafe fn emit_with_anchors(&self, route: usize, mut anchor: impl FnMut(usize) -> Anchor) {
+        let Some((first, count)) = self.route(route) else {
+            return;
+        };
+        unsafe {
+            self.emit_selectors(
+                first..first + count,
+                |selector| anchor(usize::from(selector - first)),
+                |_, _| {},
+            )
+        };
     }
 
     fn route(&self, route: usize) -> Option<(u16, u16)> {
@@ -322,7 +348,7 @@ impl Bank {
             .filter(|&i| pending & (1 << i) != 0)
             .map(|i| first + i);
         unsafe {
-            self.emit_selectors(anchor, requested, |selector, unit| {
+            self.emit_selectors(requested, |_| anchor, |selector, unit| {
                 let layer = usize::from(selector - first);
                 remaining &= !(1 << layer);
                 accepted(layer, unit);
@@ -333,8 +359,8 @@ impl Bank {
 
     unsafe fn emit_selectors(
         &self,
-        anchor: Anchor,
         selectors: impl Iterator<Item = u16>,
+        mut anchor: impl FnMut(u16) -> Anchor,
         mut accepted: impl FnMut(u16, u32),
     ) {
         unsafe {
@@ -378,6 +404,7 @@ impl Bank {
                         angles.map(|angle| f32::from(angle) * 360. / 65536.),
                     );
                 };
+                let anchor = anchor(selector);
                 match anchor {
                     Anchor::World(position, yaw) => world(position, [0, yaw, 0]),
                     Anchor::RotatedWorld(position, angles) => world(position, angles),
@@ -408,23 +435,31 @@ impl Bank {
                         joint,
                         offset,
                         ..
+                    }
+                    | Anchor::JointAngles {
+                        parent,
+                        joint,
+                        offset,
+                        ..
                     } => {
                         if let Some(offset) = offset {
                             proof.set(Field::at(16), offset);
                         }
                         let mut properties = 0x28u32 | u32::from(offset.is_some());
-                        match anchor {
-                            Anchor::JointPose { .. } => {
-                                // GU 31CC6C keeps explicitly supplied PEL property 7.
-                                properties |= 1 << 7;
-                                proof.set(Field::at(72), 0u8);
-                            }
-                            Anchor::JointYaw { yaw, .. } => {
-                                properties |= (1 << 1) | (1 << 7);
-                                proof.set(Field::at(32), [0., f32::from(yaw) * 360. / 65536., 0.]);
-                                proof.set(Field::at(72), 2u8);
-                            }
-                            _ => {}
+                        if matches!(anchor, Anchor::JointPose { .. }) {
+                            // GU 31CC6C keeps explicitly supplied PEL property 7.
+                            properties |= 1 << 7;
+                            proof.set(Field::at(72), 0u8);
+                        }
+                        let angles = match anchor {
+                            Anchor::JointYaw { yaw, .. } => Some([0, yaw, 0]),
+                            Anchor::JointAngles { angles, .. } => Some(angles),
+                            _ => None,
+                        };
+                        if let Some(angles) = angles {
+                            properties |= (1 << 1) | (1 << 7);
+                            proof.set(Field::at(32), angles.map(|a| f32::from(a) * 360. / 65536.));
+                            proof.set(Field::at(72), 2u8);
                         }
                         proof.set(Field::at(4), properties);
                         proof.set(Field::at(12), 2u32);

@@ -34,6 +34,7 @@ impl DisplayEquipment {
 // weapon record alone so replacing armour retains it and replacing the weapon drops it.
 #[derive(Clone, Copy)]
 pub(super) enum Identity {
+    Style(&'static super::style::Entry),
     Display(DisplayEquipment),
     Title(crate::save::OwnedWeapon, super::decorations::Jewels),
 }
@@ -41,6 +42,7 @@ pub(super) enum Identity {
 impl Identity {
     fn resolve(self) -> Option<DisplayEquipment> {
         match self {
+            Self::Style(_) => None,
             Self::Display(display) => Some(display),
             Self::Title(item, jewels) => {
                 let mut display = DisplayEquipment::registered(item.equipment, item.upgrade)?;
@@ -53,7 +55,7 @@ impl Identity {
     pub(super) fn title_equipment(self) -> Option<super::inventory::RegisteredEquipment> {
         match self {
             Self::Title(..) => Some(self.resolve()?.definition),
-            Self::Display(_) => None,
+            Self::Style(_) | Self::Display(_) => None,
         }
     }
 }
@@ -99,7 +101,13 @@ unsafe fn read_slot(manager: u32, slot: u32, dest: u32) -> u32 {
 #[forge::hook(offset = 0xe175c)]
 unsafe fn copy_stats(dest: u32, src: u32) -> u32 {
     let target = dest - 4;
-    let weapon = unsafe { identity(src - 4) };
+    let weapon = unsafe {
+        identity(src - 4).or_else(|| {
+            profile::native_status_entry(src - 4)
+                .filter(|entry| entry.skill_rule().is_some())
+                .map(Identity::Style)
+        })
+    };
     let manager: u32 = unsafe { read(forge::mem::text_addr(), 0x1885b58) };
     let refresh = manager != 0
         && target == manager + 12508

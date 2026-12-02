@@ -6,7 +6,7 @@ use mhgu_sdk::weapon::EquipmentModel;
 use mhgu_sdk::weapon::style::hunter;
 
 mod part_motion;
-mod title;
+mod parts;
 
 static PREVIEW: AtomicU16 = AtomicU16::new(0);
 
@@ -66,10 +66,10 @@ unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
         if manager == 0 || source != manager + 12508 || actor != read(manager + 44) {
             return original!(kind, actor, source);
         }
-        let Some(weapon) = records::copied(source) else {
+        let Some(weapon @ (records::Identity::Title(..) | records::Identity::Display(_))) = records::copied(source) else {
             return original!(kind, actor, source);
         };
-        let result = title::during_apply(actor, weapon.title_equipment(), || {
+        let result = parts::during_apply(actor, weapon.title_equipment(), || {
             original!(kind, actor, source)
         });
         // An unavailable retail row is replaced from a temporary record by
@@ -161,7 +161,12 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
     unsafe {
         let manager = read(forge::mem::text_addr() + 0x1885b58);
         let actor = read(part + 48);
-        if manager == 0 || actor == 0 || args.is_null() || !mhgu_sdk::service::on_game_thread() {
+        if manager == 0 || actor == 0 || args.is_null() {
+            return original!(part, args);
+        }
+        // The task hunter's parts are bound by its native update pass.
+        // Other viewers may bind while their main-thread selection changes.
+        if read(actor + 5064) != 0 && !mhgu_sdk::service::on_game_thread() {
             return original!(part, args);
         }
         let Some(definition) = equipment(manager, actor) else {
@@ -255,6 +260,6 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, apply_preview_equipment);
     forge::install_hook!(base, update_preview_weapon);
     forge::install_hook!(base, hit_joint);
-    title::install(base);
+    parts::install(base);
     part_motion::install(base);
 }

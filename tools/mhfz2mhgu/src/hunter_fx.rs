@@ -259,23 +259,30 @@ fn convert_assets(
                     let route = match routes.entry((bank, selector)) {
                         Entry::Occupied(e) => *e.get(),
                         Entry::Vacant(e) => {
-                            playback.bank(&load_bank(bank)?, bank, &[selector])
-                                .with_context(|| format!("w11 particle {bank}:{selector}"))?;
+                            let source = load_bank(bank)?;
+                            if matches!((bank, selector), (4031, 0..=4) | (4012, 32..=39)) {
+                                playback.delayed_bank(&source, bank, &[selector])?;
+                            } else {
+                                playback.bank(&source, bank, &[selector])?;
+                            }
                             *e.insert(next)
                         }
                     };
                     row[8..10].copy_from_slice(&route.to_le_bytes());
                 }
             }
-            // FZ 81F96C06 samples family 21 at the hunter joint. The
-            // existing type-4 path emits a world snapshot at that position.
-            let flash = playback.sharpen_flash()?;
-            for row in motion.chunks_exact_mut(18) {
-                if (half(row, 0)?, half(row, 4)?, half(row, 6)?) == (1210, 1, 21) {
-                    row[4..6].copy_from_slice(&4u16.to_le_bytes());
-                    row[8..10].copy_from_slice(&flash.to_le_bytes());
-                }
-            }
+            // The shared whetstone player handles w11's family 21 event.
+            motion = motion.chunks_exact(18)
+                .filter(|row| row[..2] != 1210u16.to_le_bytes())
+                .flatten().copied().collect();
+            playback.sharpen()?;
+            // Family 101 discharge and the aerial follow-up from 817C069C.
+            let pierce = load_bank(4010)?;
+            save(
+                &out.join("pierce_offsets.bin"),
+                playback.delayed_bank_with_offsets(&pierce, 4010, 10)?,
+            )?;
+            playback.split_delayed_bank(&pierce, 4010, 38, 2)?;
             // 81ED0690 applies the three stages to both wrists; 81ECD974
             // uses the same paired effect callbacks for the evade bonus.
             playback.bank(&load_bank(4012)?, 4012, &[17, 18, 19, 30])?;
@@ -295,6 +302,7 @@ fn convert_assets(
             playback.gunlance_blade()?;
             playback.gunlance_shell_feedback()?;
             playback.wyvern_blast(&load_bank(4004)?)?;
+            playback.bank(&load_bank(4006)?, 4006, &[3])?;
             Some(9)
         }
         WeaponEffect::SwordShield => {
@@ -430,9 +438,8 @@ fn convert_assets(
                     next += 1;
                 }
             }
-            // The common sharpening animation has no executable motion FX.
-            // Reuse the finish flash at the whetstone contact cue (frame 274).
-            playback.sharpen_flash()?;
+            // Common 413 submits family 21 from 817BEDEC at frame 274.
+            playback.sharpen()?;
             playback.contact_dust(3, 0.)?;
             let mut index = Vec::new();
             for ((bank, selector), route) in routes {
@@ -658,6 +665,15 @@ fn motion_fx(data: &[u8], weapon_id: usize) -> Result<Vec<u8>> {
         }
     }
     ensure!(!rows.is_empty(), "missing weapon {weapon_id} motion FX");
+    // 818046B2 submits bank 4006/3 on joint 14 at FZ frame 40.
+    let mut guard_flash = [0; 16];
+    if weapon_id == 9 {
+        for (at, value) in [(0, 40u16), (2, 3), (4, 4006), (6, 3), (12, 75), (14, 10)] {
+            guard_flash[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        guard_flash[8] = 14;
+        rows.push((1447, &guard_flash));
+    }
     rows.sort_by_key(|&(clip, _)| clip);
     let mut output = Vec::with_capacity(rows.len() * 18);
     for (clip, row) in rows {

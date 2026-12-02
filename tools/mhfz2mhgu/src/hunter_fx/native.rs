@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 const EFL: u32 = 0x6d5ae854;
 const PEL: u32 = 0x5a525c16;
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
+const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 type V3 = [f32; 3];
 type Keys = Vec<(u32, V3)>;
 
@@ -272,8 +273,9 @@ struct Layer {
     rotation_order: EulerOrder,
     facing: Facing,
     inherit_joint_rotation: bool,
+    local_draw_basis: bool,
     camera_depth: Keys,
-    mirror_axes: u8,
+    draw_flags: u8,
     soft_particle: f32,
 }
 
@@ -304,8 +306,9 @@ impl Layer {
             rotation_order: EulerOrder::Legacy,
             facing: Facing::World,
             inherit_joint_rotation: false,
+            local_draw_basis: false,
             camera_depth: Vec::new(),
-            mirror_axes: 0,
+            draw_flags: 0,
             soft_particle: 0.,
         }
     }
@@ -418,9 +421,9 @@ impl Compiler {
         };
         model[80..80 + mesh.len()].copy_from_slice(mesh.as_bytes());
         let (native_facing, draw_flags) = match layer.facing {
-            Facing::CameraWithLocalTravel => (Facing::Camera, layer.mirror_axes),
-            Facing::CameraAlongZ => (Facing::World, layer.mirror_axes | FACE_CAMERA_ALONG_Z),
-            facing => (facing, layer.mirror_axes),
+            Facing::CameraWithLocalTravel => (Facing::Camera, layer.draw_flags),
+            Facing::CameraAlongZ => (Facing::World, layer.draw_flags | FACE_CAMERA_ALONG_Z),
+            facing => (facing, layer.draw_flags),
         };
         if draw_flags != 0 || layer.soft_particle > 0. {
             // Private fields after the NUL-terminated model path and FZD1 data.
@@ -438,8 +441,12 @@ impl Compiler {
         let depth = &layer.camera_depth;
         if depth.iter().any(|&(_, v)| v[2] != 0.) {
             // A956D8 moves the final model origin along the camera-to-particle ray.
-            put(&mut model, 268, 1 << 28);
-            float(&mut model, 272, -depth[0].1[2]);
+            if draw_flags & CAMERA_DEPTH_ALONG_VIEW != 0 {
+                float(&mut model, 272, depth[0].1[2]);
+            } else {
+                put(&mut model, 268, 1 << 28);
+                float(&mut model, 272, -depth[0].1[2]);
+            }
             if depth.len() > 1 {
                 // The native model name ends at its NUL. The private suffix
                 // locates the depth keys without altering the model path.
@@ -567,7 +574,10 @@ impl Compiler {
             // AEB390 loads the initial wait and A5ABC4 counts it before birth.
             put(&mut joint, 100, u32::from(layer.delay));
         }
-        if matches!(layer.facing, Facing::Camera | Facing::CameraYaw) {
+        if layer.local_draw_basis
+            || matches!(layer.facing, Facing::Camera | Facing::CameraYaw)
+                && draw_flags & CAMERA_DEPTH_ALONG_VIEW == 0
+        {
             // GU joint mode 2 transforms the origin by the parent but keeps
             // the local basis. Inheriting yaw here would turn billboards edge-on.
             put(&mut joint, 0, (word(&self.joint, 0) & !0xf000) | 0x2000);
@@ -659,8 +669,41 @@ impl Compiler {
         self.moving_bank(data, bank, selectors, 0.)
     }
 
+    pub fn delayed_bank(&mut self, data: &[u8], bank: u16, selectors: &[u16]) -> Result<()> {
+        let previous = self.native_delay;
+        self.native_delay = true;
+        let result = self.bank(data, bank, selectors);
+        self.native_delay = previous;
+        result
+    }
+
+    /// Schedule the second route separately so it can sample its own anchor.
+    pub fn split_delayed_bank(&mut self, data: &[u8], bank: u16, selector: u16, lead: u16) -> Result<()> {
+        let previous = self.native_delay;
+        self.native_delay = true;
+        let result = self.bank_layers(data, bank, &[selector], 0., &[], 0..=lead - 1)
+            .and_then(|()| self.bank_layers(data, bank, &[selector], 0., &[], lead..=u16::MAX));
+        self.native_delay = previous;
+        result
+    }
+
+    pub fn delayed_bank_with_offsets(&mut self, data: &[u8], bank: u16, selector: u16) -> Result<Vec<u8>> {
+        let first = self.assets.len();
+        self.delayed_bank(data, bank, &[selector])?;
+        let mut offsets = Vec::new();
+        for asset in &mut self.assets[first..] {
+            // Separate the EFL joint translation from its inherited orientation.
+            let body = &mut asset.data[48..];
+            let origin = word(body, 16) as usize + 32;
+            let position = &mut body[origin..origin + 12];
+            offsets.extend_from_slice(position);
+            position.fill(0);
+        }
+        Ok(offsets)
+    }
+
     pub fn moving_bank(&mut self, data: &[u8], bank: u16, selectors: &[u16], forward_per_tick: f32) -> Result<()> {
-        self.bank_layers(data, bank, selectors, forward_per_tick, &[])
+        self.bank_layers(data, bank, selectors, forward_per_tick, &[], 0..=u16::MAX)
     }
 
     // Combine repeated emissions on the same joint into one native route.
@@ -671,7 +714,7 @@ impl Compiler {
         selector: u16,
         emissions: &[(u16, V3)],
     ) -> Result<()> {
-        self.bank_layers(data, bank, &[selector], 0., emissions)
+        self.bank_layers(data, bank, &[selector], 0., emissions, 0..=u16::MAX)
     }
 
     fn bank_layers(
@@ -681,6 +724,7 @@ impl Compiler {
         selectors: &[u16],
         forward_per_tick: f32,
         emissions: &[(u16, V3)],
+        delays: core::ops::RangeInclusive<u16>,
     ) -> Result<()> {
         ensure!(half(data, 0)? >= 4, "unsupported Frontier effect bank");
         let mut tail = data.get(28..).context("short effect bank")?;
@@ -706,7 +750,8 @@ impl Compiler {
         for &selector in selectors {
             let first = self.count;
             for (emitter, row) in emitters.chunks_exact(112).enumerate() {
-                if half(row, 80)? != selector {
+                let delay = half(row, 78)?;
+                if half(row, 80)? != selector || !delays.contains(&delay) {
                     continue;
                 }
                 let before = self.count;
@@ -744,7 +789,11 @@ impl Compiler {
                         continue;
                     }
                     let life = ((f32::from(source_life) * time_scale).ceil() as u16).max(1);
-                    let mut rotation = if self.namespace == "frontier_sa" && local_rotation_id != 0 {
+                    // 81F4784A samples the local curve once per Frontier tick. Preserve
+                    // the held pose and fractional key times on the pierce and sprint slash.
+                    let tick_rotation = self.namespace == "frontier_sa"
+                        || matches!((bank, selector), (4010, 10 | 12 | 13 | 38) | (4038, 5));
+                    let mut rotation = if tick_rotation && local_rotation_id != 0 {
                         let keys = vector_curve(rotation_id, [0.; 3], 1.);
                         let looping = vectors.chunks_exact(24)
                             .find(|key| u16::from(key[18]) == rotation_id)
@@ -943,7 +992,7 @@ impl Compiler {
                         // 113CE033 advances two bank frames per 30 Hz simulation tick.
                         frames_per_second: 60.,
                         blend: Blend::from_frontier(def[if wide { 107 } else { 21 }]),
-                        delay: half(row, 78)?,
+                        delay: delay - delays.start(),
                         life,
                         count: half(row, 88)?,
                         position,
@@ -982,9 +1031,12 @@ impl Compiler {
                                 | (4023, 5)
                                 | (4007, 8..=10)
                         ),
+                        // 81F482A4 supplies provider angles for short (position)
+                        // and wide (position and travel) particles separately.
+                        local_draw_basis: !wide && (bank, selector) == (4010, 38),
                         camera_depth,
                         // FZ 81F482A4 samples independent X/Y mirror signs.
-                        mirror_axes: (emitter_flags as u8 >> 2) & 3,
+                        draw_flags: (emitter_flags as u8 >> 2) & 3,
                         // FZ HD 113CEC2B / 113D3354 select the soft-particle draw.
                         soft_particle: f32::from_bits(word(def, if wide { 128 } else { 40 })),
                     };
@@ -995,7 +1047,7 @@ impl Compiler {
                             continue;
                         }
                         let id = word(key, 8) as i32;
-                        if bank != 4023 {
+                        if bank != 4023 && (bank, selector) != (4010, 38) {
                             if let Ok(id) = usize::try_from(id) {
                                 self.meshes.insert(id);
                             }
@@ -1316,7 +1368,23 @@ impl Compiler {
         self.contact_dust(5, soft_particle)
     }
 
-    pub fn sharpen_flash(&mut self) -> Result<u16> {
+    pub fn sharpen(&mut self) -> Result<()> {
+        // The contact cues share Frontier spark meshes at the wrist.
+        let first = self.count;
+        for (mesh, speed, up) in [(32, -8., 9.), (33, 7., 11.), (34, 2., 14.)] {
+            let mut spark = Layer::legacy(mesh, 7);
+            spark.facing = Facing::Camera;
+            spark.rotation_range[2] = core::f32::consts::PI;
+            spark.scale = vec![(0, [0.8; 3]), (7, [0.35; 3])];
+            spark.color = vec![(0, [255, 209, 136, 255]), (7, [255, 143, 44, 0])];
+            spark.movement = (0..=7).map(|tick| {
+                let t = tick as f32;
+                (tick, [t * speed, t * (up - t), t * 5.])
+            }).collect();
+            self.layer(spark, None)?;
+        }
+        self.route(first);
+
         // FZ family 21 in 81F994F8 / 81F9A86C. Six layers use the
         // scale and alpha tables at 82C86650–82C86808.
         let first = self.count;
@@ -1329,6 +1397,8 @@ impl Compiler {
             &[(0, 2., 1.), (4, 20., 0.75), (13, 18., 0.4)],
         ];
         let opacity = [(6, 14, 26), (5, 16, 26), (9, 16, 0), (9, 16, 0), (6, 13, 0), (6, 13, 0)];
+        let previous = self.native_delay;
+        self.native_delay = true;
         for (i, (scale, (hold, end, alpha))) in scales.into_iter().zip(opacity).enumerate() {
             let mut layer = Layer::legacy(if i == 0 { 65 } else { 64 }, end as u16);
             // 81F99FA4 starts the last layer at -2. All six layers share
@@ -1345,15 +1415,19 @@ impl Compiler {
                 (end, [191, 191, 255, alpha]),
             ];
             layer.facing = Facing::Camera;
+            layer.draw_flags = CAMERA_DEPTH_ALONG_VIEW;
             layer.camera_depth = vec![(0, [0., 0., 30.])];
+            let step = 182. * core::f32::consts::TAU / 65536.;
+            // The normal billboard inherits the world pose's shared Z
+            // angle. The first native tick already evaluates age 1.
             let start = f32::from(layer.delay);
-            layer.rotation[0].1[2] = start.to_radians();
-            layer.rotation.push((end, [0., 0., (start + end as f32).to_radians()]));
+            layer.rotation[0].1[2] = start * step;
+            layer.rotation.push((end, [0., 0., (start + end as f32) * step]));
             self.layer(layer, None)?;
         }
-        let route = (self.routes.len() / 4) as u16;
+        self.native_delay = previous;
         self.route(first);
-        Ok(route)
+        Ok(())
     }
 
     pub fn contact_dust(&mut self, count: u16, soft_particle: f32) -> Result<()> {

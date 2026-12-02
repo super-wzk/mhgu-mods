@@ -283,7 +283,7 @@ CASES = (
      ("blade_6", "blade_7", "blade_23", "blade_28", "blade_29", "round_force"), None),
     ("long-sword", 7, 12, 0x174CF64, 1415, "ls", ("weapon", "common", "blade"),
      ("blade_0", "blade_32", "blade_33", "discharge", "instant", "release"), "gauge"),
-    ("gunlance", 9, 15, 0x174E110, 1405, "gl", ("blade", "common", "weapon", "voice_m", "voice_f"), ("shell",), None),
+    ("gunlance", 9, 15, 0x174E110, 1405, "gl", ("blade", "common", "weapon", "voice_m", "voice_f"), ("shell", "ignition"), None),
     ("switch-axe", 8, 13, 0x174D838, 1412, "sa", ("weapon", "blade", "common"),
      tuple(f"hit_{family}_{group}" for family, count in ((106, 7), (107, 4)) for group in range(count)), "gauge"),
 )

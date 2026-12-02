@@ -368,13 +368,15 @@ def draw(g):
     print("GU native X+A command and draw routes: idle, walking, sprinting and isolation passed")
 
 
-def emit_model_layer(g, load, data, frames):
+def emit_model_layer(g, load, data, frames, pose=None):
     unit = g.alloc(528)
     g.run(0x9B8DF8, unit)
     g.put(unit + 244, load(data))
     assert g.run(0x9BDA64, unit) == 1
     gen = g.get(unit + 496)
     g.put(unit + 272, 1)
+    if pose is not None:
+        g.cpu.mem_write(unit + 288, struct.pack("<16f", *pose))
     for _ in range(frames):
         g.run(0x9B9668, unit)
         g.run(0xA5A48C, gen)

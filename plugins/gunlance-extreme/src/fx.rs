@@ -38,6 +38,7 @@ const SHELL_SMOKE: usize = LONG_BURST + 1;
 const HIGH_SHELL_SMOKE: usize = SHELL_SMOKE + 1;
 const VENT: usize = HIGH_SHELL_SMOKE + 1;
 const IMPACT_HIT: usize = VENT + 1;
+const STRONG_GUARD_FLASH: usize = IMPACT_HIT + 1;
 const BARREL_ATTACHMENTS: u32 = 0x188ff10;
 const BARREL_ATTACHMENT_COUNT: u32 = 26;
 // Vita 81FBE17C's [128, 25, 201] and the accessory origin [105, 15, 167],
@@ -164,8 +165,9 @@ impl Flash {
     }
 }
 
-pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
-    unsafe { emit_muzzle(actor, UPWARD_SHELL + flash as usize) };
+// 81FC250A snapshots the wrist once for both 31/0 and 31/1.
+fn blast_origin(pose: &[f32; 16]) -> [f32; 3] {
+    particle::transform_offset(pose, [105., 15., 167.])
 }
 
 pub unsafe fn shell_flash(actor: u32, charge: Option<mhgu_sdk::weapon::Element>) {
@@ -179,17 +181,12 @@ pub unsafe fn shell_flash(actor: u32, charge: Option<mhgu_sdk::weapon::Element>)
     unsafe {
         // 81202C5E reads 824F02FC: normal, wide and long use variants 0, 2 and 1.
         let family = if charged { 0 } else { crate::shell::shell_type(actor) };
-        muzzle_flash(actor, Flash::shell(charged || family != 0));
         let pose = shell_pose(actor);
-        let (point, basis) = Barrel::equipped(actor)
-            .and_then(|barrel| {
-                let muzzle = barrel.muzzle_point()?;
-                let joint = particle::weapon_joint_pose(actor, barrel.joint as u8)?;
-                Some((particle::transform_offset(&joint, barrel.bind_offset(muzzle)), joint))
-            })
-            .unwrap_or_else(|| (particle::transform_offset(&pose, [0., 0., 150.]), pose));
+        let point = blast_origin(&pose);
+        let flash = Flash::shell(charged || family != 0);
+        BANK.emit(UPWARD_SHELL + flash as usize, Anchor::ScaledWorld { position: point, angles: world_pose_angles(&pose), scale: 1. });
         let route = if charged { IMPACT_BURST } else { [NORMAL_BURST, IMPACT_BURST, LONG_BURST][family as usize] };
-        emit_blast(actor, route, point, basis);
+        emit_blast(actor, route, point, pose);
     }
 }
 
@@ -205,11 +202,11 @@ unsafe fn emit_blast(actor: u32, route: usize, point: [f32; 3], mut pose: [f32; 
                 (particle::random_u32() % 201) as f32 - 150.
             })));
             for i in 0..6 {
-                BANK.emit_layers(route, Anchor::RotatedWorld(points[i % 3], angles), 1 << i, |_, _| {});
+                BANK.emit_layers(route, Anchor::ScaledWorld { position: points[i % 3], angles, scale: 1. }, 1 << i, |_, _| {});
             }
             for (ticks, pos) in [4, 8, 13].into_iter().zip(points) { crate::sound::blast(actor, ticks, 134, pos); }
         } else {
-            BANK.emit(route, Anchor::RotatedWorld(point, angles));
+            BANK.emit(route, Anchor::ScaledWorld { position: point, angles, scale: 1. });
             if route == LONG_BURST {
                 crate::sound::blast(actor, 4, 133, world([0., 0., 80.]));
             } else if route == WYVERN_BLAST {
@@ -241,13 +238,8 @@ pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
         if chambered {
             BANK.emit(CHAMBER_BLAST, chamber_anchor(&pose, 0.));
         } else {
-            // FZ 81FC1280 and 81FC250A use the same node 14 origin for
-            // the first flash and explosion train. Fit that point to the
-            // equipped GU gun before taking the world snapshot.
-            let point = Barrel::equipped(actor)
-                .and_then(|barrel| barrel.frontier_world(actor, FZ_ACCESSORY))
-                .unwrap_or_else(|| particle::transform_offset(&pose, [105., 15., 167.]));
-            let origin = Anchor::RotatedWorld(point, angles);
+            let point = blast_origin(&pose);
+            let origin = Anchor::ScaledWorld { position: point, angles, scale: 1. };
             BANK.emit(UPWARD_SHELL + Flash::Wyvern as usize, origin);
             emit_blast(actor, WYVERN_BLAST, point, pose);
         }
@@ -406,11 +398,6 @@ impl Barrel {
         self.anchor(self.frontier_point(point))
     }
 
-    unsafe fn frontier_world(&self, actor: u32, point: [f32; 3]) -> Option<[f32; 3]> {
-        let pose = unsafe { particle::weapon_joint_pose(actor, self.joint as u8) }?;
-        Some(particle::transform_offset(&pose, self.bind_offset(self.frontier_point(point))))
-    }
-
     unsafe fn equipped(actor: u32) -> Option<Self> {
         unsafe {
             let weapon = read(actor, 9120);
@@ -555,6 +542,7 @@ pub unsafe fn preload() {
 
 fn route(bank: u16, selector: u16) -> Option<usize> {
     let (first, ids) = match bank {
+        4006 if selector == 3 => return Some(STRONG_GUARD_FLASH),
         4027 => (0, BARREL),
         4035 => (BARREL.len(), GROUND),
         4036 => (BARREL.len() + GROUND.len(), GROUND),

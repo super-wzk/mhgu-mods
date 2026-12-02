@@ -7,6 +7,7 @@ const SUBMIT: u32 = 0xc90380;
 const MODEL_PATH: u32 = 80;
 const MODEL_DRAW_RETURNS: [u32; 4] = [0xa95d10, 0xa96458, 0xa96b28, 0xa96fa8];
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
+const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 // FZ HD pixel shader 0x37 encodes linear depth as (view_depth - 7) / 4993.
 const FZ_DEPTH_RANGE: f32 = 5000. - 7.;
 static mut GAME_TEXT: u32 = 0;
@@ -184,6 +185,13 @@ unsafe extern "C" fn frontier_model_packet(
             core::mem::transmute(base + 0x885824);
         if draw_flags & FACE_CAMERA_ALONG_Z != 0 && has_view {
             face_camera_along_z(&mut matrix, (*camera(context))[3]);
+        }
+        if draw_flags & CAMERA_DEPTH_ALONG_VIEW != 0 && has_view {
+            let offset: f32 = read(params, 272);
+            let depth = (*camera(context))[2];
+            for (position, direction) in matrix[3][..3].iter_mut().zip(depth) {
+                *position += direction * offset;
+            }
         }
         for (axis, basis) in matrix[..2].iter_mut().enumerate() {
             // C90380 receives the particle at +24. Reuse the fixed scale

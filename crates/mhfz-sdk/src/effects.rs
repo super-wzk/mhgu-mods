@@ -75,7 +75,7 @@ impl MotionClock {
 }
 
 /// FZ 817BD900 scans [+544, +476) in the clip's authored event order.
-fn motion_events(
+pub fn motion_events(
     rows: &[[u8; 18]],
     clip: u16,
     from: f32,
@@ -105,6 +105,38 @@ fn motion_events(
 
 fn half(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([data[at], data[at + 1]])
+}
+
+/// Play the two whetstone routes compiled for FZ motions 413 and 1210.
+/// # Safety
+/// Call on the game thread with a live hunter and a matching particle bank.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn sharpen(
+    bank: &mhgu_sdk::weapon::style::particle::Bank,
+    actor: u32,
+    window: &core::ops::Range<f32>,
+    sparks: usize,
+) {
+    use mhgu_sdk::weapon::style::particle;
+
+    // Sound 72 marks the four whetstone strokes. FZ emits family 21
+    // at 274 through 817BEDEC (413) or the MOT event (1210).
+    let strokes = [100., 146., 192., 240.];
+    let finish = window.contains(&274.);
+    if !finish && !strokes.iter().any(|frame| window.contains(frame)) {
+        return;
+    }
+    let Some(position) = (unsafe { particle::joint_position(actor, 8) }) else {
+        return;
+    };
+    let yaw = unsafe { mhgu_sdk::weapon::style::movement::yaw(actor) };
+    for _ in strokes.iter().filter(|frame| window.contains(frame)) {
+        unsafe { bank.emit(sparks, Anchor::World(position, yaw)) };
+    }
+    if finish {
+        let roll = unsafe { particle::random_u32() } as u16;
+        unsafe { bank.emit(sparks + 1, Anchor::RotatedWorld(position, [0, 0, roll])) };
+    }
 }
 
 /// FZ 81FC8398 types 0 and 17. The colour variant selects eight consecutive

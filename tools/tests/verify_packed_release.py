@@ -138,7 +138,9 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
                 cues.add(struct.unpack_from("<H", requests, 52 + 132 * i)[0] - 4096)
             assert required <= cues
         motion_keys = [key for key in resources if key[1] == KINDS[".lmt"]]
-        verify_weapon_effects(resources, ordered, "frontier_ms", 1353)
+        routes = (PLUGINS / MAGNET_SPIKE / "target/assets/frontier_ms_routes.bin").read_bytes()
+        last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
+        verify_weapon_effects(resources, ordered, "frontier_ms", last_start + last_count)
         anchors = [(0x4005, 0x4007), (0x4004,), (0x4005, 0x4007), (0x4004,)] + [(255,)] * 4
         for selector, joints in enumerate(anchors, 1):
             hts = resources[rf"player\hit\frontier_ms\melee_{selector}", KINDS[".hts"]]
@@ -179,6 +181,8 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
                 b"HTS\0", 0x20131015, 1, 0, 1, 24, 255, 0, 1, 0,
             )
             assert len(hit) == 72
+            ignition = private[r"player\hit\frontier_gl\ignition", KINDS[".hts"]]
+            assert ignition == (nx / "player/hit/frontier_gl/ignition.hts").read_bytes()
         available = dict(common)
         source = {}
         for file in nx.rglob("*"):
