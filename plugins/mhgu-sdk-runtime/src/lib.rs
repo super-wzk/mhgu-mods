@@ -5,7 +5,7 @@ mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod monster_jit;
+mod monster_native;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod save;
 

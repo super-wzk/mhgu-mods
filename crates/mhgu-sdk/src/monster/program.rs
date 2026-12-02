@@ -1,4 +1,4 @@
-//! Compact register-based bytecode IR and Tier 0 VM for monster behavior rules.
+//! Compact register-based bytecode and interpreter for monster behavior rules.
 //!
 //! Designed for `no_std` execution on Switch ARM32 and host-side testing/compilation.
 //! Each instruction is a fixed 32-bit word `[opcode, dst, a, b]` (little-endian).
@@ -122,7 +122,7 @@ impl Opcode {
     }
 }
 
-/// Readable runtime fields exposed to the VM and JIT.
+/// Readable runtime fields exposed to the interpreter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FieldId {
@@ -384,7 +384,7 @@ fn check_reg(pc: usize, reg: u8) -> Result<(), ProgramError> {
     }
 }
 
-/// Snapshot passed to the Tier 0 VM for a single entry evaluation.
+/// Snapshot passed to the interpreter for a single entry evaluation.
 #[derive(Clone, Copy, Debug)]
 pub struct VmContext {
     pub eval: RuleEvalState,
@@ -392,7 +392,7 @@ pub struct VmContext {
     pub rng_roll: u8,
 }
 
-/// Execute a validated bytecode slice starting at `entry` (Tier 0 VM).
+/// Execute a validated bytecode slice starting at `entry`.
 pub fn execute_entry(
     entry: ProgramEntry,
     code: &[u32],

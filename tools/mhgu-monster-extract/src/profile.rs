@@ -1,16 +1,11 @@
 //! Verified MHGU 1.4 (Switch ARM32) `uEnemy` / `uEmXXX_00` / `uEmsXXX_00` vtable profile.
 
-use crate::{
-    elf::Image,
-    emc::{EmcCombo, EmcThink, extract_emc, read_cmdtbl},
-    lifter::{LiftedRule, LiftedThink, lift_action_remap, lift_think_slot},
-};
+use crate::elf::Image;
 use mhgu_sdk::monster::MonsterKind;
-use std::path::Path;
 
-pub const NAME: &str = "MHGU 1.4 Switch ARM32 uEnemy vtable layout";
 pub const U_ENEMY_VTABLE: u32 = 0x0173_4D44;
-const VTABLE_SCAN_SLOTS: usize = 250;
+// uEnemy address point 0x1734d44 through its final slot 0x17351b8.
+const VTABLE_SCAN_SLOTS: usize = 286;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MonsterDef {
@@ -115,22 +110,7 @@ pub const MONSTERS: &[MonsterDef] = &[
 #[derive(Clone, Copy, Debug)]
 pub struct VtableOverride {
     pub slot: usize,
-    pub base_fn: u32,
     pub override_fn: u32,
-}
-
-#[derive(Debug)]
-pub struct ExtractedMonster {
-    pub kind: MonsterKind,
-    pub is_small: bool,
-    pub class_name: &'static str,
-    pub vtable_va: u32,
-    pub overrides: Vec<VtableOverride>,
-    pub lifted_rules: Vec<LiftedRule>,
-    pub lifted_thinks: Vec<LiftedThink>,
-    pub emc_thinks: Vec<EmcThink>,
-    pub emc_combos: Vec<EmcCombo>,
-    pub warnings: Vec<String>,
 }
 
 pub fn lookup(kind: MonsterKind) -> Result<MonsterDef, String> {
@@ -146,11 +126,7 @@ pub fn lookup(kind: MonsterKind) -> Result<MonsterDef, String> {
         })
 }
 
-pub fn extract_def(
-    image: &Image,
-    def: MonsterDef,
-    romfs: Option<&Path>,
-) -> Result<ExtractedMonster, String> {
+pub fn vtable_overrides(image: &Image, def: MonsterDef) -> Result<Vec<VtableOverride>, String> {
     let mut overrides = Vec::new();
     for slot in 0..VTABLE_SCAN_SLOTS {
         let offset = (slot * 4) as u32;
@@ -162,51 +138,10 @@ pub fn extract_def(
         if override_fn != base_fn {
             overrides.push(VtableOverride {
                 slot,
-                base_fn,
                 override_fn,
             });
         }
     }
 
-    let mut warnings = Vec::new();
-    if overrides.is_empty() {
-        warnings.push("no vtable overrides found relative to uEnemy".to_owned());
-    }
-
-    let lifted_rules = if let Some(slot127) = overrides.iter().find(|ov| ov.slot == 127) {
-        lift_action_remap(image, slot127.override_fn)
-    } else {
-        Vec::new()
-    };
-
-    let mut lifted_thinks = Vec::new();
-    for slot in [130usize, 132usize] {
-        if let Some(ov) = overrides.iter().find(|ov| ov.slot == slot) {
-            lifted_thinks.extend(lift_think_slot(image, ov.override_fn));
-        }
-    }
-    lifted_thinks.sort();
-    lifted_thinks.dedup();
-
-    let (emc_thinks, emc_combos) = if let Some(romfs_dir) = romfs {
-        match read_cmdtbl(romfs_dir, def.class_name)? {
-            Some(emc_bytes) => extract_emc(&emc_bytes),
-            None => (Vec::new(), Vec::new()),
-        }
-    } else {
-        (Vec::new(), Vec::new())
-    };
-
-    Ok(ExtractedMonster {
-        kind: MonsterKind::new(def.kind),
-        is_small: def.is_small,
-        class_name: def.class_name,
-        vtable_va: def.vtable_va,
-        overrides,
-        lifted_rules,
-        lifted_thinks,
-        emc_thinks,
-        emc_combos,
-        warnings,
-    })
+    Ok(overrides)
 }

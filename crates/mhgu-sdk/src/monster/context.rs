@@ -3,7 +3,7 @@
 use super::{ActionId, MonsterKind, TransitionMode, policy::RuleEvalState};
 use crate::{
     combat::collision::hurt::MonsterSpawn,
-    memory::{Field, Object, entry},
+    memory::{Field, Object, entry, singleton},
 };
 
 const POSITION: Field<[f32; 3]> = Field::at(64);
@@ -32,7 +32,6 @@ const TARGET0_Y: Field<f32> = Field::at(468);
 const TARGET0_Z: Field<f32> = Field::at(472);
 const TARGET_KIND: Field<u8> = Field::at(560);
 const TARGET_SLOTS_BASE: usize = 564;
-const QUEST_RANK: Field<u8> = Field::at(704);
 const HEALTH: Field<i32> = Field::at(880);
 const MAX_HEALTH: Field<i32> = Field::at(884);
 const ENRAGED_STATE: Field<u8> = Field::at(1285);
@@ -150,14 +149,14 @@ impl<'a> MonsterContext<'a> {
         (dist.is_finite() && dist >= 0.0).then_some(dist)
     }
 
-    /// Whether the monster is currently enraged (`0x816d0`: `[status + 1285] & 0xfe == 2`).
+    /// Whether the monster is currently enraged (`sub_816F0` for EMC 0x24).
     pub fn is_enraged(&self) -> bool {
-        (self.status.get(ENRAGED_STATE) & 0xfe) == 2
+        self.status.get(FATIGUED_STATE) != 1 && matches!(self.status.get(ENRAGED_STATE), 1..=3)
     }
 
-    /// Whether the monster is currently fatigued (`0x8172c`: `[status + 1304] == 1`).
+    /// Whether the monster is currently fatigued (`sub_81744` for EMC 0x1C).
     pub fn is_fatigued(&self) -> bool {
-        self.status.get(FATIGUED_STATE) == 1
+        self.actor.get::<u8>(Field::at(5129)) & 0x40 == 0 && self.status.get(FATIGUED_STATE) == 1
     }
 
     /// Whether the monster is in ferocious/hyper state (`0x81790`: `[status + 24051] != 0`).
@@ -173,9 +172,14 @@ impl<'a> MonsterContext<'a> {
         self.status.get(Field::at(956 + 12 * usize::from(part)))
     }
 
-    /// Raw quest rank / AI phase byte from the monster status record (`[status + 704]`).
+    /// Quest difficulty with zero-based rank values.
     pub fn quest_rank_raw(&self) -> u8 {
-        self.status.get(QUEST_RANK)
+        let Some(quest) = (unsafe { singleton(0x188ad90) }) else {
+            return 0;
+        };
+        let rank: unsafe extern "C" fn(u32) -> u8 =
+            unsafe { core::mem::transmute(entry(0x3a8bdc)) };
+        unsafe { rank(quest.addr()) }.saturating_sub(1)
     }
 
     /// Active `EMC` table index (`actor+29436`).
@@ -198,8 +202,8 @@ impl<'a> MonsterContext<'a> {
         if fn_addr == 0 {
             return 0;
         }
-        let query: unsafe extern "C" fn(u32) -> i32 = unsafe { core::mem::transmute(fn_addr) };
-        let val = unsafe { query(self.actor.addr()) };
+        let query: unsafe extern "C" fn(u32, u32) -> i32 = unsafe { core::mem::transmute(fn_addr) };
+        let val = unsafe { query(self.actor.addr(), 0) };
         val.clamp(0, 255) as u8
     }
 

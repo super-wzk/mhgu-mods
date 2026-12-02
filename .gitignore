@@ -14,3 +14,5 @@ __pycache__/
 
 /plugins/monster-espinas/dist/
 /plugins/monster-espinas/monster_espinas.nro
+
+monster-export

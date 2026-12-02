@@ -61,11 +61,7 @@ impl Image {
         Ok(Self { bytes, segments })
     }
 
-    pub fn sha256_hex(&self) -> String {
-        sha256_hex(&self.bytes)
-    }
-
-    pub fn va_to_offset(&self, va: u32, len: usize) -> Result<usize, String> {
+    fn va_to_offset(&self, va: u32, len: usize) -> Result<usize, String> {
         for seg in &self.segments {
             if va >= seg.vaddr {
                 let delta = va - seg.vaddr;

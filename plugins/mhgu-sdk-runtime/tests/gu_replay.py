@@ -137,7 +137,7 @@ class Game:
         self.cpu.mem_write(ret, bytes(24))
         return ret
 
-    def run(self, pc, *args, until=STOP):
+    def run(self, pc, *args, until=STOP, count=4500000):
         c = self.cpu
         c.reg_write(arm.UC_ARM_REG_SP, STACK)
         c.reg_write(arm.UC_ARM_REG_LR, STOP)
@@ -146,7 +146,7 @@ class Game:
         for i, x in enumerate(args[4:]):
             self.put(STACK + 4 * i, x)
         try:
-            c.emu_start(pc, until, count=4500000)
+            c.emu_start(pc, until, count=count)
         except Exception as e:
             raise RuntimeError(
                 f"guest {pc:#x}, PC={c.reg_read(arm.UC_ARM_REG_PC):#x} LR={c.reg_read(arm.UC_ARM_REG_LR):#x}"

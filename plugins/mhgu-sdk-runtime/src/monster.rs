@@ -1,9 +1,8 @@
+use crate::monster_native::NativeTables;
+use alloc::rc::Rc;
 use alloc::{boxed::Box, collections::BTreeMap, ffi::CString, format, string::String, vec::Vec};
-use core::{
-    cell::UnsafeCell,
-    ffi::{CStr, c_char},
-};
-use mhgu_monster_dsl::{CompiledProgram, compile as compile_mbh, decode_mbhb};
+use core::{cell::UnsafeCell, ffi::c_char};
+use mhgu_monster_dsl::{Error, em};
 use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
@@ -15,13 +14,11 @@ use mhgu_sdk::{
             validate_rules,
         },
         program::{
-            BehaviorProgram, ProgramEntry, TriggerKind, VmContext, execute_entry,
-            validate_program,
+            BehaviorProgram, ProgramEntry, TriggerKind, VmContext, execute_entry, validate_program,
         },
     },
     service::on_game_thread,
 };
-use crate::monster_jit::Arm32Emitter;
 
 struct HookEntry {
     selector: &'static MonsterSelector,
@@ -45,88 +42,45 @@ impl ProfileRecord {
     }
 }
 
-struct OwnedProgram {
-    _entries: Box<[ProgramEntry]>,
-    _code: Box<[u32]>,
-    _consts: Box<[u32]>,
+type ActionIndex = BTreeMap<(u8, u8), Vec<ProgramEntry>>;
+
+fn action_index(entries: impl IntoIterator<Item = ProgramEntry>) -> ActionIndex {
+    let mut index = ActionIndex::new();
+    for entry in entries {
+        index
+            .entry((entry.trigger.group, entry.trigger.slot))
+            .or_default()
+            .push(entry);
+    }
+    for bucket in index.values_mut() {
+        bucket.sort_by_key(|entry| core::cmp::Reverse(entry.priority));
+    }
+    index
 }
 
 struct ProgramRecord {
-    program: BehaviorProgram,
-    is_small: Option<bool>,
-    _owned: Option<Box<OwnedProgram>>,
-    on_action: BTreeMap<(u8, u8), Vec<ProgramEntry>>,
-    after_action: BTreeMap<(u8, u8), Vec<ProgramEntry>>,
+    program: &'static BehaviorProgram,
+    on_action: ActionIndex,
+    after_action: ActionIndex,
     think_entries: Vec<ProgramEntry>,
-    jit_candidates: Vec<Option<Vec<u32>>>,
 }
 
 impl ProgramRecord {
     fn build(program: &'static BehaviorProgram) -> Self {
-        Self::from_parts(*program, None, None)
-    }
-
-    fn from_compiled(compiled: CompiledProgram, is_small: Option<bool>) -> Self {
-        let entries = compiled.entries.into_boxed_slice();
-        let code = compiled.code.into_boxed_slice();
-        let consts = compiled.consts.into_boxed_slice();
-        let program = BehaviorProgram {
-            kind: compiled.kind,
-            entries: entries.as_ptr(),
-            entry_count: entries.len(),
-            code: code.as_ptr(),
-            code_len: code.len(),
-            consts: consts.as_ptr(),
-            const_count: consts.len(),
+        let (entries, _, _) = unsafe { program.slices() };
+        let matching = |kind| {
+            entries
+                .iter()
+                .copied()
+                .filter(move |entry| entry.kind == kind)
         };
-        let owned = Box::new(OwnedProgram {
-            _entries: entries,
-            _code: code,
-            _consts: consts,
-        });
-        Self::from_parts(program, is_small, Some(owned))
-    }
-
-    fn from_parts(
-        program: BehaviorProgram,
-        is_small: Option<bool>,
-        owned: Option<Box<OwnedProgram>>,
-    ) -> Self {
-        let (entries, code, consts) = unsafe { program.slices() };
-        let mut on_action: BTreeMap<(u8, u8), Vec<ProgramEntry>> = BTreeMap::new();
-        let mut after_action: BTreeMap<(u8, u8), Vec<ProgramEntry>> = BTreeMap::new();
-        let mut think_entries = Vec::new();
-        for &entry in entries {
-            let key = (entry.trigger.group, entry.trigger.slot);
-            match entry.kind {
-                TriggerKind::ActionRequest => on_action.entry(key).or_default().push(entry),
-                TriggerKind::AfterAction => after_action.entry(key).or_default().push(entry),
-                TriggerKind::Think => think_entries.push(entry),
-            }
-        }
-        let sort_desc = |list: &mut Vec<ProgramEntry>| {
-            list.sort_by(|a, b| b.priority.cmp(&a.priority));
-        };
-        for list in on_action.values_mut() {
-            sort_desc(list);
-        }
-        for list in after_action.values_mut() {
-            sort_desc(list);
-        }
-        sort_desc(&mut think_entries);
-
-        let jit_candidates = entries
-            .iter()
-            .map(|&entry| Arm32Emitter::compile_entry(entry, code, consts))
-            .collect();
+        let mut think_entries: Vec<_> = matching(TriggerKind::Think).collect();
+        think_entries.sort_by_key(|entry| core::cmp::Reverse(entry.priority));
         Self {
             program,
-            is_small,
-            _owned: owned,
-            on_action,
-            after_action,
+            on_action: action_index(matching(TriggerKind::ActionRequest)),
+            after_action: action_index(matching(TriggerKind::AfterAction)),
             think_entries,
-            jit_candidates,
         }
     }
 }
@@ -154,24 +108,56 @@ struct ActorEmcBinding {
     _table_vecs: Vec<Vec<*const u8>>,
 }
 
-struct ResourceSlot {
-    stem: String,
-    hash: Option<u64>,
-    last_check_frame: u32,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BehaviorFormat {
+    Em,
+    Emc,
+}
+
+impl BehaviorFormat {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Em => "em",
+            Self::Emc => "emc",
+        }
+    }
+
+    fn decode(self, kind: u16, bytes: Vec<u8>) -> Result<NativeTables, Error> {
+        let image = match self {
+            Self::Emc => bytes,
+            Self::Em => {
+                let source =
+                    core::str::from_utf8(&bytes).map_err(|_| Error::new("invalid UTF-8"))?;
+                let program = em::compile(source)?;
+                if program.kind != kind {
+                    return Err(Error::new("species ID mismatch"));
+                }
+                program.image
+            }
+        };
+        NativeTables::build(image)
+    }
+}
+
+struct CachedBehavior {
+    kind: u16,
+    format: BehaviorFormat,
+    hash: u64,
+    tables: Rc<NativeTables>,
 }
 
 struct RegistryState {
     hooks: Vec<HookEntry>,
     profiles: Vec<ProfileRecord>,
     programs: Vec<ProgramRecord>,
-    resource_slots: Vec<ResourceSlot>,
+    resources: BTreeMap<String, CachedBehavior>,
+    native_actors: BTreeMap<u32, Rc<NativeTables>>,
     emc_overlays: Vec<&'static EmcOverlay>,
     actor_emc_bindings: Vec<ActorEmcBinding>,
     predicates: Vec<PredicateEntry>,
     effects: Vec<EffectEntry>,
     middlewares: Vec<MiddlewareEntry>,
     seen_actors: Vec<(u32, u8)>,
-    frame_counter: u32,
     rng_state: u32,
 }
 
@@ -181,14 +167,14 @@ impl RegistryState {
             hooks: Vec::new(),
             profiles: Vec::new(),
             programs: Vec::new(),
-            resource_slots: Vec::new(),
+            resources: BTreeMap::new(),
+            native_actors: BTreeMap::new(),
             emc_overlays: Vec::new(),
             actor_emc_bindings: Vec::new(),
             predicates: Vec::new(),
             effects: Vec::new(),
             middlewares: Vec::new(),
             seen_actors: Vec::new(),
-            frame_counter: 0,
             rng_state: 0x1357_9bdf,
         }
     }
@@ -227,10 +213,7 @@ impl RegistryState {
 
     fn match_program(&self, ctx: &MonsterContext<'_>) -> Option<&ProgramRecord> {
         let kind = ctx.kind();
-        let is_small = ctx.is_small();
-        self.programs
-            .iter()
-            .find(|r| r.program.kind == kind && r.is_small.is_none_or(|s| s == is_small))
+        self.programs.iter().find(|r| r.program.kind == kind)
     }
 
     fn match_emc_overlay(&self, kind: MonsterKind) -> Option<&'static EmcOverlay> {
@@ -244,12 +227,7 @@ impl RegistryState {
             .is_some_and(|entry| unsafe { (entry.eval)(ctx, arg) })
     }
 
-    fn apply_effect(
-        &self,
-        ctx: &mut MonsterContext<'_>,
-        id: EffectId,
-        arg: u32,
-    ) -> ActionDecision {
+    fn apply_effect(&self, ctx: &mut MonsterContext<'_>, id: EffectId, arg: u32) -> ActionDecision {
         self.effects
             .iter()
             .find(|entry| entry.id == id)
@@ -320,9 +298,12 @@ unsafe fn set_profile(profile: *const BehaviorProfile, allow_replace: bool) -> u
         return 0;
     }
     state.profiles.push(ProfileRecord::build(profile));
-    state
-        .profiles
-        .sort_by(|a, b| b.profile.selector.specificity().cmp(&a.profile.selector.specificity()));
+    state.profiles.sort_by(|a, b| {
+        b.profile
+            .selector
+            .specificity()
+            .cmp(&a.profile.selector.specificity())
+    });
     0
 }
 
@@ -411,7 +392,11 @@ unsafe extern "C" fn register_program(p: *const BehaviorProgram) -> u32 {
 unsafe extern "C" fn upsert_program(p: *const BehaviorProgram) -> u32 {
     unsafe { set_program(p, true) }
 }
-unsafe extern "C" fn register_predicate(id: PredicateId, name: *const c_char, f: PredicateFn) -> u32 {
+unsafe extern "C" fn register_predicate(
+    id: PredicateId,
+    name: *const c_char,
+    f: PredicateFn,
+) -> u32 {
     unsafe { set_predicate(id, name, f, false) }
 }
 unsafe extern "C" fn upsert_predicate(id: PredicateId, name: *const c_char, f: PredicateFn) -> u32 {
@@ -424,10 +409,7 @@ unsafe extern "C" fn upsert_effect(id: EffectId, name: *const c_char, f: EffectF
     unsafe { set_effect(id, name, f, true) }
 }
 
-unsafe extern "C" fn register_middleware(
-    priority: u8,
-    middleware: *const EngineMiddleware,
-) -> u32 {
+unsafe extern "C" fn register_middleware(priority: u8, middleware: *const EngineMiddleware) -> u32 {
     if !on_game_thread() || middleware.is_null() {
         return 1;
     }
@@ -437,7 +419,9 @@ unsafe extern "C" fn register_middleware(
         priority,
         middleware,
     });
-    state.middlewares.sort_by(|a, b| b.priority.cmp(&a.priority));
+    state
+        .middlewares
+        .sort_by(|a, b| b.priority.cmp(&a.priority));
     0
 }
 
@@ -479,7 +463,11 @@ unsafe fn set_emc_overlay(overlay: *const EmcOverlay, upsert: bool) -> u32 {
     }
     let overlay = unsafe { &*overlay };
     let state = unsafe { state_mut() };
-    if let Some(pos) = state.emc_overlays.iter().position(|o| o.kind == overlay.kind) {
+    if let Some(pos) = state
+        .emc_overlays
+        .iter()
+        .position(|o| o.kind == overlay.kind)
+    {
         if !upsert {
             return 2;
         }
@@ -599,7 +587,6 @@ unsafe fn action_dispatch(actor: u32, group: u32, slot: i32, mode: i32, extra: i
         if decision == ActionDecision::Native && state.match_program(&ctx).is_some() {
             let roll = state.next_roll();
             let record = state.match_program(&ctx).unwrap();
-            let _ = &record.jit_candidates;
             let (_, code, consts) = unsafe { record.program.slices() };
             let vm_ctx = VmContext {
                 eval: ctx.rule_state(),
@@ -614,13 +601,15 @@ unsafe fn action_dispatch(actor: u32, group: u32, slot: i32, mode: i32, extra: i
                 if decision == ActionDecision::Native
                     && let Some(entries) = record.on_action.get(&key)
                 {
-                    decision = eval_program_entries(state, &mut ctx, entries, code, consts, &vm_ctx);
+                    decision =
+                        eval_program_entries(state, &mut ctx, entries, code, consts, &vm_ctx);
                 }
             }
             if decision == ActionDecision::Native
-                && let Some(entries) = record
-                    .after_action
-                    .get(&(vm_ctx.eval.previous_action.group, vm_ctx.eval.previous_action.slot))
+                && let Some(entries) = record.after_action.get(&(
+                    vm_ctx.eval.previous_action.group,
+                    vm_ctx.eval.previous_action.slot,
+                ))
             {
                 decision = eval_program_entries(state, &mut ctx, entries, code, consts, &vm_ctx);
             }
@@ -667,7 +656,6 @@ unsafe fn enemy_update(actor: u32) -> i32 {
         return result;
     }
     let state = unsafe { state_mut() };
-    state.frame_counter = state.frame_counter.wrapping_add(1);
     let Some(mut ctx) = (unsafe { MonsterContext::from_raw(actor) }) else {
         return result;
     };
@@ -688,8 +676,6 @@ unsafe fn enemy_update(actor: u32) -> i32 {
         state.seen_actors.push((actor, area));
         is_new_actor = true;
     }
-
-    maybe_load_or_reload_enemy(state, &ctx, is_new_actor || area_changed_from.is_some());
 
     if let Some(hooks) = state.match_hooks(&ctx) {
         if let Some(from) = area_changed_from {
@@ -728,9 +714,14 @@ unsafe fn enemy_update(actor: u32) -> i32 {
                 current_action: ctx.current_action(),
                 rng_roll: roll,
             };
-            if let ActionDecision::Replace { action, mode } =
-                eval_program_entries(state, &mut ctx, &record.think_entries, code, consts, &vm_ctx)
-            {
+            if let ActionDecision::Replace { action, mode } = eval_program_entries(
+                state,
+                &mut ctx,
+                &record.think_entries,
+                code,
+                consts,
+                &vm_ctx,
+            ) {
                 ctx.request_action(action, mode);
             }
         }
@@ -739,7 +730,6 @@ unsafe fn enemy_update(actor: u32) -> i32 {
     result
 }
 
-const RESOURCE_RECHECK_FRAMES: u32 = 120;
 const MAX_RESOURCE_BYTES: usize = 512 * 1024;
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -751,124 +741,114 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn read_romfs(path: &CStr) -> Option<Vec<u8>> {
-    crate::save::fs::read(path, MAX_RESOURCE_BYTES).ok().flatten()
+fn read_behavior_file(stem: &str) -> Result<Option<(BehaviorFormat, Vec<u8>)>, String> {
+    let mount = forge::fs::romfs::mount_point();
+    for format in [BehaviorFormat::Em, BehaviorFormat::Emc] {
+        let extension = format.extension();
+        let path = CString::new(format!("{mount}:/nativeNX/enemy/{stem}/main.{extension}"))
+            .map_err(|_| format!("invalid class name {stem}"))?;
+        if let Some(bytes) = crate::save::fs::read(
+            &path,
+            if format == BehaviorFormat::Em {
+                2 * 1024 * 1024
+            } else {
+                MAX_RESOURCE_BYTES
+            },
+        )? {
+            return Ok(Some((format, bytes)));
+        }
+    }
+    Ok(None)
 }
 
-fn maybe_load_or_reload_enemy(
+unsafe fn load_behavior(
     state: &mut RegistryState,
-    ctx: &MonsterContext<'_>,
-    force_check: bool,
-) {
-    let Some(class_name) = ctx.class_name() else {
-        return;
+    stem: String,
+    kind: u16,
+    original: u32,
+) -> Option<Rc<NativeTables>> {
+    let covers_original = |tables: &NativeTables| {
+        original != 0 && unsafe { tables.covers(original as *const *const *const u8) }
     };
-    let stem = class_name
-        .strip_prefix('u')
-        .unwrap_or(class_name)
-        .to_ascii_lowercase();
-    let kind = ctx.kind();
-    let is_small = ctx.is_small();
-
-    let slot_idx = if let Some(idx) = state.resource_slots.iter().position(|s| s.stem == stem) {
-        idx
-    } else {
-        state.resource_slots.push(ResourceSlot {
-            stem: stem.clone(),
-            hash: None,
-            last_check_frame: state.frame_counter,
-        });
-        state.resource_slots.len() - 1
-    };
-
-    if !force_check
-        && state
-            .frame_counter
-            .wrapping_sub(state.resource_slots[slot_idx].last_check_frame)
-            < RESOURCE_RECHECK_FRAMES
-    {
-        return;
-    }
-    state.resource_slots[slot_idx].last_check_frame = state.frame_counter;
-
-    let mount = forge::fs::romfs::mount_point();
-    let mbh_path = format!("{mount}:/nativeNX/enemy/{stem}/main.mbh");
-    let mbhb_path = format!("{mount}:/nativeNX/enemy/{stem}/main.mbhb");
-    let mbh_cstr = CString::new(mbh_path).ok();
-    let mbhb_cstr = CString::new(mbhb_path).ok();
-
-    let loaded = mbh_cstr
-        .as_deref()
-        .and_then(read_romfs)
-        .map(|bytes| (true, bytes))
-        .or_else(|| {
-            mbhb_cstr
-                .as_deref()
-                .and_then(read_romfs)
-                .map(|bytes| (false, bytes))
-        });
-
-    let Some((is_source, bytes)) = loaded else {
-        if state.resource_slots[slot_idx].hash.take().is_some() {
-            state.programs.retain(|r| {
-                !(r._owned.is_some() && r.program.kind == kind && r.is_small == Some(is_small))
-            });
-            forge::log::prelude::info!("[mhgu-sdk] unloaded monster behavior for {stem}");
+    let cached = state
+        .resources
+        .get(&stem)
+        .filter(|entry| entry.kind == kind && covers_original(&entry.tables));
+    let (format, bytes) = match read_behavior_file(&stem) {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            state.resources.remove(&stem);
+            return None;
         }
-        return;
+        Err(err) => {
+            forge::log::prelude::error!("[mhgu-sdk] {stem}: {err}");
+            return cached.map(|entry| Rc::clone(&entry.tables));
+        }
     };
-
     let hash = fnv1a64(&bytes);
-    if state.resource_slots[slot_idx].hash == Some(hash) {
-        return;
+    if let Some(entry) = cached
+        && entry.hash == hash
+        && entry.format == format
+    {
+        return Some(Rc::clone(&entry.tables));
     }
-
-    let compiled = if is_source {
-        let Ok(text) = core::str::from_utf8(&bytes) else {
-            forge::log::prelude::error!("[mhgu-sdk] {stem}/main.mbh is not valid UTF-8");
-            return;
-        };
-        match compile_mbh(text) {
-            Ok(prog) => prog,
-            Err(err) => {
-                forge::log::prelude::error!("[mhgu-sdk] failed to compile {stem}/main.mbh: {err}");
-                return;
-            }
+    let tables = match format.decode(kind, bytes) {
+        Ok(native) if covers_original(&native) => Rc::new(native),
+        Ok(_) => {
+            forge::log::prelude::error!("[mhgu-sdk] {stem}: native EMC omits original slots");
+            return cached.map(|entry| Rc::clone(&entry.tables));
         }
-    } else {
-        match decode_mbhb(&bytes) {
-            Ok(prog) => prog,
-            Err(err) => {
-                forge::log::prelude::error!("[mhgu-sdk] failed to decode {stem}/main.mbhb: {err}");
-                return;
-            }
+        Err(err) => {
+            forge::log::prelude::error!("[mhgu-sdk] {stem}: {err}");
+            return cached.map(|entry| Rc::clone(&entry.tables));
         }
     };
-
-    if compiled.kind != kind {
-        forge::log::prelude::error!(
-            "[mhgu-sdk] {stem} monster kind mismatch: expected {}, got {}",
-            kind.get(),
-            compiled.kind.get()
-        );
-        return;
-    }
-
-    let record = ProgramRecord::from_compiled(compiled, Some(is_small));
-    if let Some(existing) = state
-        .programs
-        .iter_mut()
-        .find(|r| r.program.kind == kind && r.is_small == Some(is_small))
-    {
-        *existing = record;
-    } else {
-        state.programs.push(record);
-    }
-    state.resource_slots[slot_idx].hash = Some(hash);
     forge::log::prelude::info!(
         "[mhgu-sdk] loaded monster behavior for {stem} ({})",
-        if is_source { "mbh" } else { "mbhb" }
+        format.extension()
     );
+    state.resources.insert(
+        stem,
+        CachedBehavior {
+            format,
+            hash,
+            kind,
+            tables: Rc::clone(&tables),
+        },
+    );
+    Some(tables)
+}
+
+// sub_826B4 obtains the tables here before it sets the first PC and
+// invokes the species initializer. Keep each image alive through destruction:
+// GU saves script PCs in several continuation stacks.
+#[forge::hook(offset = 0x7109c)]
+unsafe fn enemy_cmd_tables(actor: u32) -> u32 {
+    let original = original!(actor);
+    if !on_game_thread() {
+        return original;
+    }
+    let Some(ctx) = (unsafe { MonsterContext::from_raw(actor) }) else {
+        return original;
+    };
+    if !ctx.locally_owned() {
+        return original;
+    }
+    let state = unsafe { state_mut() };
+    if let Some(tables) = state.native_actors.get(&actor) {
+        return tables.as_ptr();
+    }
+    let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) else {
+        return original;
+    };
+    let Some(tables) =
+        (unsafe { load_behavior(state, stem.to_ascii_lowercase(), ctx.kind().get(), original) })
+    else {
+        return original;
+    };
+    let ptr = tables.as_ptr();
+    state.native_actors.insert(actor, tables);
+    ptr
 }
 
 unsafe fn ensure_actor_emc_bound(state: &mut RegistryState, actor: u32, kind: MonsterKind) {
@@ -986,12 +966,10 @@ unsafe fn emc_interpret(actor: u32, mode: u32, out_status: *mut u32) -> u32 {
                     continue;
                 }
             } else if op == EXT_EFFECT_OP {
-                let eff_id = u32::from_le_bytes(unsafe {
-                    [*pc.add(1), *pc.add(2), *pc.add(3), *pc.add(4)]
-                });
-                let arg = u32::from_le_bytes(unsafe {
-                    [*pc.add(5), *pc.add(6), *pc.add(7), *pc.add(8)]
-                });
+                let eff_id =
+                    u32::from_le_bytes(unsafe { [*pc.add(1), *pc.add(2), *pc.add(3), *pc.add(4)] });
+                let arg =
+                    u32::from_le_bytes(unsafe { [*pc.add(5), *pc.add(6), *pc.add(7), *pc.add(8)] });
                 let _ = state.apply_effect(&mut ctx, EffectId(eff_id), arg);
                 unsafe { *pc_slot = pc.add(9) as u32 };
                 if !out_status.is_null() {
@@ -1020,12 +998,14 @@ unsafe fn emc_interpret(actor: u32, mode: u32, out_status: *mut u32) -> u32 {
 
 #[forge::hook(offset = 0xc9d98)]
 unsafe fn enemy_dtor(actor: u32) -> i32 {
+    let result = original!(actor);
     if on_game_thread() {
         let state = unsafe { state_mut() };
         state.seen_actors.retain(|(seen, _)| *seen != actor);
         state.actor_emc_bindings.retain(|b| b.actor != actor);
+        state.native_actors.remove(&actor);
     }
-    original!(actor)
+    result
 }
 
 static SERVICE: ServiceV1 = ServiceV1 {
@@ -1052,6 +1032,7 @@ pub(super) fn install(base: u32) {
     let _ = unsafe { publish(&SERVICE) };
     forge::install_hook!(base, action_dispatch);
     forge::install_hook!(base, enemy_update);
+    forge::install_hook!(base, enemy_cmd_tables);
     forge::install_hook!(base, emc_interpret);
     forge::install_hook!(base, enemy_dtor);
 }
