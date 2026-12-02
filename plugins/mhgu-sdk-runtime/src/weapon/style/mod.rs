@@ -5,7 +5,7 @@ use alloc::{boxed::Box, ffi::CString, format};
 use core::{
     ffi::{CStr, c_char},
     ptr,
-    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 mod archive;
 mod attack;
@@ -41,6 +41,7 @@ pub(super) struct Entry {
     multiplayer: multiplayer::Bindings,
     input_filter: AtomicPtr<()>,
     native_command_filter: AtomicPtr<()>,
+    private_guard_entry: AtomicBool,
     stance_angle: AtomicU32,
     sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
@@ -127,6 +128,7 @@ pub(super) unsafe fn register_entry(
             multiplayer: multiplayer::Bindings::new(),
             input_filter: AtomicPtr::new(ptr::null_mut()),
             native_command_filter: AtomicPtr::new(ptr::null_mut()),
+            private_guard_entry: AtomicBool::new(false),
             stance_angle: AtomicU32::new(0),
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
@@ -632,7 +634,9 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
         && entry
             .or_else(|| unsafe { multiplayer::advertised_entry(actor) })
             .is_some_and(|entry| {
-                !routes::allows_filtered_shared_action(entry, actor, group as u16, slot as u16)
+                !routes::allows_filtered_shared_action(
+                    entry, actor, group as u16, slot as u16, ground_input::in_controller(actor),
+                )
             })
     {
         return 0;

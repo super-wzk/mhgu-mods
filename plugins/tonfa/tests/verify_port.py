@@ -1142,6 +1142,17 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0xC1628, wrist)
     set_action(12, 0)
     g.put(actor + 1204, packed)
+    # GU 2D6634 uses this virtual cue on a successful sharpening stroke.
+    original_effect = g.get(actor + 9780)
+    effect, effect_vtable, spark = (g.alloc(size) for size in (4, 340, 4))
+    g.put(effect, effect_vtable)
+    g.put(effect_vtable + 336, spark)
+    g.put(actor + 9780, effect)
+    sparks = []
+    stub(spark, lambda owner, index, *_: sparks.append((owner, index)) or 1)
+    assert g.run(0x282624, actor, 5, actor + 9552, 1) == 1
+    assert sparks == [(effect, 5)]
+    g.put(actor + 9780, original_effect)
     for frame in (272., 274., 274., 276.):
         buttons(0, frame)
     assert sampled == [(actor, 8)], sampled
@@ -1332,14 +1343,20 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
 
     # Dragon pierce emits its authored joint layers at frame 2, even
     # before the model supplies a separately queryable world matrix.
-    private(5, 0)
-    emits.clear()
+    stub(0x539F4C, lambda *_: 0)
+    stub(0x2A84D8, lambda *_: 0)
+    stub(0x18192C, lambda *_: 0)
     stub(0xC1628, lambda *_: 0)
-    buttons(0, 4)
-    selectors = [n for n, _ in emits]
-    assert selectors == layers(66) + layers(67) * 2 + layers(66), selectors
-    buttons(0, 4)
-    assert len(emits) == len(selectors)
+    for state_id in (9, 5):
+        private(state_id, 0)
+        emits.clear()
+        buttons(0, 4)
+        selectors = [n for n, _ in emits]
+        assert selectors == layers(66) + layers(67) * 2 + layers(66), selectors
+        assert all(g.get(unit + 132) & 0x80 and g.cpu.mem_read(unit + 200, 1) == b"\0"
+                   for _, unit in emits)
+        buttons(0, 4)
+        assert len(emits) == len(selectors)
     sounds.clear()
     buttons(0, 42)
     assert ("blade", 11) in sounds, sounds
@@ -1351,21 +1368,21 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     assert sorted((row, shape, data[2]) for row, _, shape, data in strikes) == [(12, 2, 0), (14, 1, 0)]
     stub(0xC1628, lambda *_: joint)
 
-    # The aerial EX dodge samples its root ring from the animated model.
+    # The aerial EX dodge uses the scene root, independent of the animated hips.
     # FZ 817BD6FC emits mode 3 at the hunter yaw, including nonzero facing.
-    stub(0x539F4C, lambda *_: 0)
-    stub(0x2A84D8, lambda *_: 0)
-    stub(0x18192C, lambda *_: 0)
     rows = struct.iter_unpack("<5H2B3h", (ROOT / "target/assets/motion_fx.bin").read_bytes())
     rings = {}
     for clip, frame, _, bank, route, node, mode, dx, dy, dz in rows:
         if 1028 <= clip <= 1031 and bank == 4012 and node == 0:
             rings[clip, frame] = (route, mode, dx, dy, dz)
-    g.cpu.mem_write(joint, struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 13, 231, 29, 1))
+    saved_root = bytes(g.cpu.mem_read(actor + 176, 64))
+    root_pose = struct.pack("<16f", 0, 0, -1, 0, 0, 1, 0, 0,
+                            1, 0, 0, 0, 13, 231, 29, 1)
     for state_id, clip in zip(range(145, 149), range(1028, 1032)):
         g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 500., 0.))
         private(state_id, 0)
         g.put(actor + 4076, 0x2000)
+        g.cpu.mem_write(actor + 176, root_pose)
         assert motions[-1] == 0x10000 | clip
         for frame in (6, 12):
             route, mode, dx, dy, dz = rings[clip, frame]
@@ -1376,8 +1393,9 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
             for unit in units:
                 position = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
                 yaw = struct.unpack("<f", g.cpu.mem_read(unit + 164, 4))[0]
-                assert position == (13 + dx, 231 + dy, 29 + dz), (clip, frame, position)
-                assert yaw == (45. if mode == 3 else 0.), (clip, frame, yaw)
+                assert position == (13 + dz, 231 + dy, 29 - dx), (clip, frame, position)
+                assert yaw == (45. if mode == 3 else 90.), (clip, frame, yaw)
+    g.cpu.mem_write(actor + 176, saved_root)
 
     # Enter drawn idle from the retracted pose and sample both piston lamps.
     hands = [g.get(actor + offset) for offset in (9120, 9124)]
@@ -1888,7 +1906,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         assert g.get(actor + 10600) == expected
         assert (g.get(actor + 10592) == 0) == (count == 4)
     assert bladescale == [(actor, 0)] * 4
-    for id in (6, 7, 77, 80, 84, 85, *range(100, 114), 203, 204, 205, 206):
+    for id in (6, 7, 11, 77, 80, 84, 85, *range(100, 114), 203, 204, 205, 206):
         bladescale.clear()
         private(id, 0)
         assert g.get(actor + 10600) == 30
@@ -1903,11 +1921,10 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     private(202, 0)
     assert g.get(actor + 10600) == 0
     active = True
-    for id in (11, 14):
-        bladescale.clear()
-        private(id, 0)
-        assert g.get(actor + 10600) == 0
-        assert not bladescale
+    bladescale.clear()
+    private(14, 0)
+    assert g.get(actor + 10600) == 0
+    assert not bladescale
     g.put(vtable + 436, old_query)
     stub(0x2864C4, lambda *_: 0)
     print("GU native invulnerability, fireblight and Bladescale entry passed for Tonfa evasions")

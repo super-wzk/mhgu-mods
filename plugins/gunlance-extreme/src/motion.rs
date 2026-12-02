@@ -88,14 +88,27 @@ pub(super) unsafe fn ground_draw(actor: u32) -> u8 {
     }
 }
 
-unsafe fn sprint_reload_open(actor: u32) -> bool {
+unsafe fn reload_open(actor: u32) -> bool {
     unsafe {
-        action::current(actor) == (action::GROUP, action::slot(67))
-            && hunter::equipped_weapon(actor) == Some(crate::WEAPON)
-            && {
-                let frame = crate::read::<f32>(actor, 1280);
-                frame > 38. && frame < 88.
-            }
+        let (group, slot) = action::current(actor);
+        let clip = match action::custom_id(group, slot) {
+            Some(5 | 27) => 1404,
+            Some(67) => 1482,
+            _ => return false,
+        };
+        if action::waiting_to_start(actor) || hunter::equipped_weapon(actor) != Some(crate::WEAPON)
+            || source(actor, crate::read(actor, 1204)) != Some(clip)
+        {
+            return false;
+        }
+        let sample = action::MotionFrame::sample(actor);
+        // 81908A32 and 81908F68 select mirrored hinge angles. Both are
+        // zero during blend. The 1404 curve briefly settles at 92, then
+        // rebounds at 94 before settling again at 96.
+        sample.blend <= 0. && match clip {
+            1404 => sample.frame > 24. && sample.frame < 96. && sample.frame != 92.,
+            _ => sample.frame > 38. && sample.frame < 88.,
+        }
     }
 }
 
@@ -128,8 +141,7 @@ unsafe fn weapon_parts(
     let result = original!(model, kind, actor, grip, resting, heated, normal,
         open, closed, heated_rest, heated_grip);
     unsafe {
-        if sprint_reload_open(actor) {
-            // FZ 1482 leaves the closed pose after frame 38 and returns at 88.
+        if model == crate::read::<u32>(actor, 9120) && reload_open(actor) {
             open.write(1);
             closed.write(0);
         }
@@ -142,7 +154,7 @@ unsafe fn clear_part_layer(model: u32, actor: u32, layer: u32) -> u32 {
     unsafe {
         if layer == 3 && actor != 0 && actor == crate::read::<u32>(model, 48)
             && model == crate::read::<u32>(actor, 9120)
-            && crate::read::<u32>(model, 5104) != 11 && sprint_reload_open(actor)
+            && crate::read::<u32>(model, 5104) != 11 && reload_open(actor)
         {
             // GU 312728 pairs the open mesh with weapon-layer clip 240.
             // It normally clears the layer when the hunter plays a private clip.

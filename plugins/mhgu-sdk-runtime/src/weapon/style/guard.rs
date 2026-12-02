@@ -14,6 +14,7 @@ const GROUP: u16 = 32;
 const GUARD_ACTIVE: u32 = 16;
 const MIN_GUARD_STAMINA: f32 = 150.;
 static ACTOR: AtomicU32 = AtomicU32::new(0);
+static SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
 static INVULNERABILITY: AtomicU32 = AtomicU32::new(0);
 static RECOIL_TIER: AtomicU32 = AtomicU32::new(0);
 static SHARPNESS_POWER: AtomicU32 = AtomicU32::new(0);
@@ -37,6 +38,16 @@ struct IncomingHit {
 }
 static INCOMING: AtomicPtr<IncomingHit> = AtomicPtr::new(core::ptr::null_mut());
 static IMPACT: guard::Impact = guard::Impact(impact_position);
+
+static PRIVATE_ENTRY: guard::PrivateGuardEntry = guard::PrivateGuardEntry(own_private_entry);
+extern "C" fn own_private_entry(style: u32) -> bool {
+    let Some(entry) = super::registered_entry(style) else { return false };
+    if !super::routes::owns_weapon_moves(entry) {
+        return false;
+    }
+    entry.private_guard_entry.store(true, Relaxed);
+    true
+}
 
 static STANCE: guard::Stance = guard::Stance(bind_stance);
 extern "C" fn bind_stance(style: u32, angle: u16) -> bool {
@@ -74,6 +85,10 @@ unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
 
 pub(super) fn pending(actor: u32) -> bool {
     actor != 0 && ACTOR.load(Acquire) == actor
+}
+
+pub(super) fn permits_private_recoil(actor: u32) -> bool {
+    SETTLING_ACTOR.load(Relaxed) == actor && pending(actor)
 }
 
 unsafe fn recoil_slot(actor: u32) -> Option<u16> {
@@ -139,6 +154,11 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
         let Some(entry) = local_entry(actor) else {
             return accepted;
         };
+        if recoil_slot(actor).is_none() {
+            // A later collision probe can reject before the policy runs.
+            // Only the current probe may authorize a new precise recoil.
+            clear(actor);
+        }
         let stance = entry.stance_angle.load(Relaxed) as u16;
         if stance != 0 && matches!((group, slot), (GROUP, 0 | 1 | 9)) {
             return u32::from(
@@ -159,14 +179,12 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
                 return 0;
             }
         }
-        clear(actor);
         let mut result = GuardResult::default();
         match policy(actor, &mut result) {
             Decision::Native => accepted,
             Decision::Reject => 0,
             Decision::InPlace => u32::from(
                 custom
-                    && entry.kind.is_some()
                     && half_angle != 0
                     && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
             ),
@@ -185,10 +203,14 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
 unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u32 {
     unsafe {
         let (group, slot) = action::current(actor);
-        if action::custom(group, slot)
-            && ((actor + 5068) as *const u32).read() & 1 != 0
-            && let Some(entry) = local_entry(actor).filter(|entry| entry.kind.is_some())
-            && let Some(policy) = entry.style.guard
+        if !action::custom(group, slot) || ((actor + 5068) as *const u32).read() & 1 == 0 {
+            return original!(actor, kind, damage, special);
+        }
+        let Some(entry) = local_entry(actor) else {
+            return original!(actor, kind, damage, special);
+        };
+        clear(actor);
+        if let Some(policy) = entry.style.guard
             && let Some(rules) = entry.rules().filter(|rules| rules.guard_half_angle != 0)
             && guardable(
                 actor,
@@ -209,8 +231,13 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
                 return 1;
             }
         }
+        // Native settlement rechecks the incoming hit before it can request
+        // recoil. A collision probe alone must not release the private action.
+        let previous = SETTLING_ACTOR.swap(actor, Relaxed);
+        let result = original!(actor, kind, damage, special);
+        SETTLING_ACTOR.store(previous, Relaxed);
+        result
     }
-    original!(actor, kind, damage, special)
 }
 
 #[forge::hook(offset = 0x2f4b20)]
@@ -296,6 +323,7 @@ unsafe fn take_result(actor: u32, play_recoil: bool) -> u32 {
 pub(super) fn install(base: u32) {
     static FOLLOWUP: guard::FollowupService = guard::FollowupService(take_for_followup);
     unsafe { guard::publish_followup(&FOLLOWUP) };
+    unsafe { guard::publish_private_guard_entry(&PRIVATE_ENTRY) };
     unsafe { guard::publish_stance(&STANCE) };
     unsafe { guard::publish_sharpness(&SHARPNESS) };
     if unsafe { guard::publish_impact(&IMPACT) } {

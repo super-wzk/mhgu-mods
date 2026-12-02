@@ -12,10 +12,10 @@ use mhgu_sdk::{
     },
 };
 
-static BANK: Bank = Bank::new(
-    c"effect\\frontier_ms\\particles",
-    include_bytes!("../target/assets/frontier_ms_routes.bin"),
-);
+const ROUTES: &[u8] = include_bytes!("../target/assets/frontier_ms_routes.bin");
+static BANK: Bank = Bank::new(c"effect\\frontier_ms\\particles", ROUTES);
+// The converter puts the finish flash immediately before the movement dust.
+const SHARPEN_FLASH: usize = ROUTES.len() / 4 - 2;
 const MOTION_ROWS: &[[u8; 18]] = include_bytes!("../target/assets/frontier_ms_motion_fx.bin")
     .as_chunks::<18>()
     .0;
@@ -233,6 +233,15 @@ pub(super) unsafe fn motion(
     clip: u16,
     sample: MotionFrame,
 ) {
+    if clip == crate::motion::SHARPEN {
+        if clock.window(clip, sample).contains(&274.)
+            && let Some(point) = unsafe { particle::joint_position(actor, 8) }
+        {
+            // The sound cue marks the contact with the whetstone in plcom 413.
+            unsafe { BANK.emit(SHARPEN_FLASH, Anchor::World(point, 0)) };
+        }
+        return;
+    }
     for event in clock.advance(MOTION_ROWS, clip, sample) {
         // FSKL -> GU logical joints, shared with the hunter motion conversion.
         let joint = match event.node {

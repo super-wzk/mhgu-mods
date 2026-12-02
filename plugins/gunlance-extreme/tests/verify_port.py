@@ -46,6 +46,21 @@ def efl_model_offset(data):
     return 48 + (struct.unpack_from("<I", data, 52)[0] >> 8)
 
 
+def vita_reader():
+    fz = (REPO / "mhfz/eboot.bin.elf").read_bytes()
+    phoff, = struct.unpack_from("<I", fz, 28)
+    entsize, count = struct.unpack_from("<2H", fz, 42)
+    segments = [struct.unpack_from("<8I", fz, phoff + i * entsize) for i in range(count)]
+
+    def read(address, size):
+        offset, base = next((off, base) for kind, off, base, _, length, *_ in segments
+                            if kind == 1 and base <= address <= base + length - size)
+        offset += address - base
+        return fz[offset:offset + size]
+
+    return read
+
+
 def blade_point(tip, multiplier, accessory=False):
     x, y, z = (105, 15, 167) if accessory else (128, 25, 201)
     pitch, yaw = math.radians(-5), .5462880730628967
@@ -245,23 +260,77 @@ def verify_ignition_hud():
     g.stub(0x3090CC, lambda model_arg, part, *_: parts.append(part))
     g.stub(0x13F614, lambda *_: 0)
 
-    # Both retail model callbacks use the open part during the FZ window.
-    # The remote hunter renders the same pose from its replicated state.
+    # Bind the packaged w09 attack bank for each actor so a stale or foreign
+    # clip with the same slot cannot open the gun after an interruption.
+    lmt = (NX / "player/mot/frontier_gl/4.lmt").read_bytes()
+    slots, = struct.unpack_from("<H", lmt, 6)
+    manager, vt, load, resource, header = (g.alloc(n) for n in (16, 52, 4, 176, 8 + 4 * slots))
+    g.put(0x2126A64, manager)
+    g.put(manager, vt)
+    g.put(vt + 48, load)
+    g.put(resource + 80, 1)
+    g.put(resource + 100, header)
+    g.cpu.mem_write(header, lmt[:8 + 4 * slots])
+    g.stub(load, lambda _, kind, path, __: resource if g.string(path) == r"player\mot\frontier_gl\4" else 0)
+    g.stub(0x957400, lambda owner, bank, index, _: g.put(owner + 3844 + 4 * index, bank))
+    from verify_assets import Machine, MEM
+    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    owner = MEM + 0x4000
+    vita.c.mem_write(owner + 18, bytes([1]))
+
+    def source_angle(clip, frame, blend):
+        vita.c.mem_write(owner + 812, struct.pack("<H", clip))
+        vita.c.mem_write(owner + 476, struct.pack("<f", frame))
+        vita.put(owner + 516, blend)
+        angles = []
+        for function in (0x81908A32, 0x81908F68):
+            vita.call(function, owner, 0)
+            angles.append(struct.unpack("<f", struct.pack("<I", vita.c.reg_read(UC_ARM_REG_S0)))[0])
+        assert math.isclose(angles[0], -angles[1], abs_tol=.001), angles
+        return angles[0]
+
     g.cpu.mem_write(g.get(peer + 5060) + 1236, b"\x09")
     for actor in (a, peer):
         g.put(model + 48, actor)
         before = bytes(g.cpu.mem_read(actor + 9478, 6))
-        g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8000 + 67))
-        for frame, opened in ((38, False), (42, True), (82, True), (88, False)):
-            g.put(actor + 1280, real(frame))
-            for callback in (OVERHEAT_MATERIAL, OVERHEAT_PARTS):
-                parts.clear()
-                gun_layers.clear()
-                g.run(callback, model, actor)
-                assert (30 if opened else 31) in parts, (frame, parts)
-                assert (31 if opened else 30) not in parts, (frame, parts)
-                assert gun_layers == ([240] if opened and callback == OVERHEAT_MATERIAL else [])
+        for state, clip in ((5, 1404), (27, 1404), (67, 1482)):
+            packed = g.run(g.get(desc + 8), actor, 0x10000 + clip)
+            assert packed < 4096
+            g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8000 + state))
+            g.cpu.mem_write(actor + 5, bytes([1]))
+            for frame, blend, interrupted in (
+                (24, 0, False), (25, 0, False), (38, 0, False), (42, 0, False),
+                (82, 0, False), (88, 0, False), (92, 0, False), (94, 0, False),
+                (96, 0, False), (42, 1, False), (42, 0, True),
+            ):
+                g.cpu.mem_write(actor + 1204, struct.pack("<H", 500 if interrupted else packed))
+                g.put(actor + 1280, real(frame))
+                g.put(actor + 1268, real(blend))
+                opened = bool(source_angle(clip, frame, blend)) and not interrupted
+                for callback in (OVERHEAT_MATERIAL, OVERHEAT_PARTS):
+                    gun_layers.clear()
+                    parts.clear()
+                    g.run(callback, model, actor)
+                    assert (30 if opened else 31) in parts, (state, frame, parts)
+                    assert (31 if opened else 30) not in parts
+                    assert gun_layers == ([240] if opened and callback == OVERHEAT_MATERIAL else [])
+        # GU gun type 11 has its own grip-driven layer 230. Its model part
+        # mask still follows the same open interval and clears on interruption.
+        g.put(model + 5104, 11)
+        g.cpu.mem_write(actor + 1204, struct.pack("<H", packed))
+        g.put(actor + 1280, real(42.))
+        for phase, opened in ((1, True), (0, False)):
+            g.cpu.mem_write(actor + 5, bytes([phase]))
+            gun_layers.clear()
+            parts.clear()
+            g.run(OVERHEAT_MATERIAL, model, actor)
+            assert (30 if opened else 31) in parts and (31 if opened else 30) not in parts
+            assert gun_layers == ([230] if 1 in parts else [])
+        g.put(model + 5104, 0)
         g.cpu.mem_write(actor + 9478, before)
+        g.put(actor + 1204, 0)
+        g.put(actor + 1268, 0)
+    print("Standing, hop and sprint reload part selection matches both Vita hinge clocks")
     materials.clear()
 
     def barrel(actor, hot):
@@ -472,6 +541,73 @@ def verify_thrust_recovery():
                     assert g.half(actor + 1204) == 1006
                     assert memory_float(g, actor + 4340) == 4
     print("Gunlance rising slash and upward thrust present their last pose at 30 and 60 Hz")
+
+
+def verify_wyvern_guard_point():
+    g, actor, _, _, desc = scene()
+    set_action = setup_controller(g, actor)
+    shield = g.hooks[0x2F2BA0]
+    settle = g.hooks[0x2F0670]
+    tick = g.get(desc + 20)
+    inputs, damage, special = (g.alloc(size) for size in (40, 4, 4))
+    g.put(actor + 5068, 1)
+    g.put(actor + 5088, real(900.))
+    g.put(actor + 28, real(2.))
+    g.put(actor + 240, g.alloc(128))
+    g.stub(0x53A058, lambda *_: 5001)
+    g.stub(g.originals[0x2F2BA0], lambda *_: 0)
+    native_settlements = []
+    g.stub(g.originals[0x2F0670], lambda *_: native_settlements.append(True) or 0)
+    g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
+    set_action(16, 0x8000 + 47)
+    g.run(tick, actor, inputs)
+    floats(g, actor + 1276, (34., 34.))
+    g.cpu.mem_write(actor + 1206, b"\x04")
+    g.run(tick, actor, inputs)
+    g.cpu.mem_write(actor + 1206, b"\0")
+    assert g.run(shield, actor, 0) == 1
+    assert g.run(shield, actor, 0x4001) == 0
+    g.put(damage, 50)
+    g.put(special, 1)
+    assert g.run(settle, actor, 0, damage, special) == 1
+    assert g.get(damage) == 0 and g.get(special) == 0
+    assert not native_settlements
+    assert g.run(CHANGE_ACTION, actor, 32, 3, 0) == 0
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x8000 + 47)
+    g.put(actor + 12828, 0xFFFF)
+    assert g.run(settle, actor, 0, damage, special) == 0
+    assert len(native_settlements) == 1
+    for state in sorted(set(range(107)) - {8}):
+        set_action(16, 0x8000 + state)
+        for guard_slot in range(15):
+            assert g.run(CHANGE_ACTION, actor, 32, guard_slot, 0) == 0, (state, guard_slot)
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x8000 + state)
+    set_action(1, 0)
+    assert g.run(CHANGE_ACTION, actor, 32, 0, 0) == 1
+    assert g.run(CHANGE_ACTION, actor, 32, 3, 0) == 1
+    # Bind the same stock guard row inside a private action and in ground idle.
+    table, entries, row, resource = (g.alloc(size) for size in (24, 4, 24, 124))
+    g.cpu.mem_write(resource + 100, struct.pack("<4H", 32, 0, 0, 6))
+    g.put(row + 8, resource)
+    g.put(entries, row)
+    g.cpu.mem_write(table, struct.pack("<6I", 0, 0, 1, 1, 0, entries))
+    g.stub(g.originals[0x2E9B7C], lambda *_: g.put(actor + 9384, table))
+    for group, slot, count in ((16, 0x8000 + 47, 0), (1, 0, 1)):
+        set_action(group, slot)
+        g.put(actor + 9384, table)
+        g.run(g.hooks[0x2E9B7C], actor, 2000, 0)
+        assert g.get(g.get(actor + 9384) + 8) == count
+    # Let GU evaluate the controller's accepted 88 branch through 2AB670.
+    g.cpu.hook_del(g.traps.pop(0x2E9D54))
+    g.put(actor + 5104, 1)
+    g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
+    set_action(16, 0x8000 + 2)
+    g.run(g.hooks[WEAPON_DISPATCH], actor)
+    floats(g, actor + 1276, (48., 48.))
+    g.cpu.mem_write(actor + 1206, b"\x04")
+    g.run(g.hooks[WEAPON_DISPATCH], actor)
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 0)
+    print("Gunlance: Wyvern Fire GP retains its private action and ordinary guard retains GU recoil")
 
 
 def verify_actions():
@@ -704,6 +840,35 @@ def verify_actions():
     g.put(a + 5132, 0)
     g.put(a + 5136, 0)
     g.put(a + 5280, 0)
+    # Vita 812063F8 uses either side of the forward/back axis for hop attacks.
+    for yaw, turn in ((0, 0), (1, -5461), (0x7fff, -5461), (0x8000, 0),
+                      (0x8001, 5461), (0xffff, 5461)):
+        g.put(a + 9536, 1)
+        g.put(a + 5136, 64)
+        g.put(a + 5132, (0x4000 - yaw) & 0xffff)
+        g.put(a + 4076, 0)
+        start(84)
+        g.put(a + 1284, real(60))
+        tick(50, command=1)
+        assert (state(), g.half(a + 4076)) == (0, turn & 0xffff), (yaw, state(), g.half(a + 4076))
+    g.put(a + 1284, 0)
+    for field in (9536, 5136, 5132, 4076, 5280):
+        g.put(a + field, 0)
+    # Branch 83 is already accepted when the stick returns to neutral.
+    start(0)
+    for frame, strength in ((10, 0), (12, 120), (14, 0), (16, 120), (18, 0)):
+        g.put(a + 5136, strength)
+        tick(frame)
+        assert state() == 0
+    tick(36)
+    assert state() == 82
+    # Transition 90 asks for guard only when command 9 is still held.
+    for held, group in ((0, 1), (0x40, 32)):
+        start(80)
+        g.cpu.mem_write(a + 5108, struct.pack("<H", held))
+        tick(100, end=True)
+        assert (g.half(a + 9478), g.half(a + 9482)) == (group, 0)
+    g.cpu.mem_write(a + 5108, bytes(2))
     # Standing R+A uses the full reload without entering the sprint brake.
     start(5)
     g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
@@ -714,15 +879,7 @@ def verify_actions():
     tick(110, end=True)
     assert (g.half(a + 9478), g.half(a + 9482)) == (1, 0)
     g.cpu.hook_del(g.traps.pop(0x2B6E5C))
-    # Sprinting's raw pad still supplies guard and reload to the controller.
-    start(82)
-    g.put(a + 1280, real(32))
-    g.put(a + 1276, real(32))
-    g.put(a + 5188, 0)
-    pad(0x40, 0x40)
-    for _ in range(2):
-        dispatch()
-    assert (g.half(a + 9478), g.half(a + 9482)) == (32, 0)
+    # FZ 81207FE8 treats R as a reload modifier during the drawn run.
     start(82)
     g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
     g.put(a + 1280, real(32))
@@ -734,6 +891,18 @@ def verify_actions():
     g.put(a + 5136, 64)
     for layout, shoulder in ((0, 0x40), (1, 0x800)):
         g.cpu.mem_write(settings + 17518, bytes([layout]))
+        for delta in (1, 2):
+            g.put(a + 28, real(delta))
+            start(82)
+            g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
+            g.cpu.mem_write(a + 5188, bytes(16))
+            pad(shoulder, shoulder, frame=30)
+            for frame in range(30 + delta, 40, delta):
+                pad(shoulder, 0, frame=frame)
+                assert state() == 82, (layout, delta, frame, state())
+            pad(shoulder | 0x100, 0x100, frame=40)
+            assert (state(), ammo()) == (67, 5), (layout, delta, state(), ammo())
+        g.put(a + 28, real(2))
         for first in (shoulder, 0x100, shoulder | 0x100):
             start(82)
             g.run(0x2AD4F4, a, -2 & 0xFFFFFFFF)
@@ -892,7 +1061,7 @@ def verify_actions():
         elif slot == 70:
             tick(34)
         assert len(attacks) == 1 and bool(attacks[0][4] & (1 << 27)) == expected, (slot, attacks)
-    print("Gunlance sprint reload beats guard, sweep chains survive clip handoff and hitstop, and recoil follows w09 states")
+    print("Gunlance sprint reload survives a held shoulder in both layouts at 30/60 Hz")
 
     g.run(0x2AD4F4, a, 5)
     set_action(1, 0)
@@ -1111,6 +1280,18 @@ def verify_actions():
     tick(26)
     assert state() == 47 and ammo() == 4
 
+    start(5)
+    start(3)
+    tick(40, end=True)
+    g.put(a + 5136, 64)
+    g.put(a + 5280, 0x4000)
+    tick(0)
+    facing = g.half(a + 4076)
+    tick(4, command=1 << 2)
+    assert (state(), g.half(a + 4076)) == (47, (facing + 410) & 0xffff)
+    g.put(a + 4076, 0)
+    g.put(a + 5280, 0)
+    g.put(a + 5136, 0)
     for charge, allowed, blocked, hold, dispatch_state, release in (
         (37, 0x4000, 0xC000, 1217, 88, 1220),
         (38, 0xC000, 0x4000, 1218, 104, 1236),
@@ -1453,11 +1634,51 @@ def verify_actions():
     def emitted(index):
         return [entry for entry in visuals if entry[0] in selector_ids(index)]
 
+    floats(g, parent, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+    for slot in (63, 64, 65, 66):
+        start(slot)
+        visuals.clear()
+        tick(7)
+        assert not emitted(71)
+        tick(8)
+        tick(8)
+        assert len(emitted(71)) == len(selector_ids(71)) and not emitted(55)
+        for selector in selector_ids(71):
+            vent_origin = struct.unpack_from("<3f", proofs[selector], 176)
+            local = struct.unpack("<16f", (ROOT / "target/assets/shell_parameters.bin").read_bytes()[-64:])
+            assert math.dist(vent_origin, [local[12 + i] - 50 * local[8 + i] for i in range(3)]) < .001
+
     set_action(1, 0)
     g.put(a + 28, real(7200))  # Let the earlier ignition expire before testing the plain A routes.
     tick()
     g.put(a + 28, real(2))
-    for slot, firing, route in ((12, 0, 55), (13, 0, 55), (35, 50, 56), (36, 50, 64)):
+    family_at = equipment + 800 + 2 * 27
+    original_family = g.half(family_at)
+    g.put(weapon + 48, a)
+    joint_poses[weapon] = blade_matrix
+    floats(g, blade_matrix, (1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 70, 90, 30, 1))
+    x, y, z = (point - bind for point, bind in zip((7, -5, 72), pivot))
+    for family, trail, layers in ((0, 67, 3), (1, 66, 6), (2, 68, 9)):
+        g.cpu.mem_write(family_at, struct.pack("<H", family))
+        start(5)
+        visuals.clear()
+        start(1)
+        tick(0)
+        assert not emitted(55) and not emitted(56) and not emitted(trail) and not emitted(69)
+        tick(2)
+        assert len(emitted(69)) == 5
+        assert len(emitted(55 if family == 0 else 56)) == 3
+        assert len(emitted(trail)) == layers, (family, visuals)
+        for selector, _, owner, _ in emitted(trail):
+            assert owner == 0
+            origin = struct.unpack_from("<3f", proofs[selector], 176)
+            pitch = struct.unpack_from("<f", proofs[selector], 32)[0]
+            assert math.dist(origin, (70. + x, 90. + z, 30. - y)) < .01, origin
+            assert math.isclose(pitch, 270.), pitch
+    g.cpu.mem_write(family_at, struct.pack("<H", original_family))
+    g.put(weapon + 48, 0)
+    del joint_poses[weapon]
+    for slot, firing, route in ((12, 2, 55), (13, 2, 55), (35, 50, 56), (36, 50, 64)):
         g.cpu.mem_write(equipment + 834, struct.pack("<h", 5 if slot == 36 else 0))
         clear_shots()
         start(5)
@@ -1478,6 +1699,8 @@ def verify_actions():
                    math.dist(offset, tuple(x-y for x, y in zip((7, -5, 72), pivot))) < .001
                    for _, joint, owner, offset in emitted(route))
         assert shots() == (2 if slot >= 34 else 1) and ammo() == 4
+        for smoke in (69, 70):
+            assert len(emitted(smoke)) == (5 if (slot, smoke) in ((12, 69), (13, 70)) else 0)
         impact = emitted(66)
         assert [entry[0] for entry in impact] == (selector_ids(66) if slot == 35 else [])
         assert all(owner == 0 for _, _, owner, _ in impact)
@@ -1513,8 +1736,10 @@ def verify_actions():
     assert ammo() == 5 and len(emitted(50)) == 1
 
     clear_shots()
+    visuals.clear()
     start(30)
     tick(50)
+    assert len(emitted(55)) == 5 * 3 and len(emitted(69)) == 5
     assert shots() == 5 and len(feedback.waves) == 1
     assert sounds.count(shot_sound) == 1
     tick(52)
@@ -1771,6 +1996,10 @@ def verify_actions():
     g.cpu.mem_write(peer + 5, b"\0")
     visuals.clear()
     g.run(g.hooks[WEAPON_DISPATCH], peer)
+    assert not emitted(55)
+    floats(g, peer + 1276, (2., 2.))
+    g.run(g.hooks[WEAPON_DISPATCH], peer)
+    assert len(emitted(70)) == 5
     assert [(s, j, p) for s, j, p, _ in emitted(55)] == [(s, 1, peer_barrel) for s in selector_ids(55)]
     assert g.cpu.mem_read(peer + 13100, 3) == bytes(3)
     visuals.clear()
@@ -1793,7 +2022,8 @@ def verify_actions():
     clear_shots()
     visuals.clear()
     start(1)
-    assert shots() == 1 and ammo() == 4
+    assert shots() == 1 and ammo() == 4 and not emitted(55)
+    tick(2)
     assert [entry[0] for entry in emitted(55)] == selector_ids(55)
     assert all(owner == 0 for _, _, owner, _ in emitted(55))
     clear_shots()
@@ -1974,10 +2204,136 @@ def verify_aa_flare():
     print("AA Flare I–III reach the native Wyvern Fire queue, muzzle feedback and recovery")
 
 
+def verify_shell_particles():
+    g, *_ = scene()
+    load, _, draw = model_renderer(g, NX, depth_scene=True)
+    folder = NX / "effect/frontier_gl"
+
+    routes = list(struct.iter_unpack("<HH", (ROOT / "target/assets/effects/routes.bin").read_bytes()))
+    def layers(route):
+        first, count = routes[route]
+        return [(folder / f"e{selector}.efl").read_bytes() for selector in range(first, first + count)]
+
+    def block(data, offset):
+        return 48 + (struct.unpack_from("<I", data, 48 + offset)[0] >> 8)
+
+    def vector_curve(data, field):
+        model = efl_model_offset(data)
+        offset = model + struct.unpack_from("<H", data, model + field)[0]
+        count = data[offset]
+        return list(struct.iter_unpack("<I6f", data[offset + 4:offset + 4 + count * 28]))
+
+    read_vita = vita_reader()
+
+    def check_curves(data, scale_addr, color_addr, scale_axes, first_age=0):
+        curve = vector_curve(data, 306)
+        for i, (age, x, rx, y, ry, z, rz) in enumerate(curve):
+            time, *src = struct.unpack("<4f", read_vita(scale_addr + 16 * i, 16))
+            assert time + first_age == age and (rx, ry, rz) == (0., 0., 0.)
+            assert all(math.isclose(a, b * multiplier, abs_tol=1e-6, rel_tol=1e-6)
+                       for a, b, multiplier in zip((x, y, z), src, scale_axes))
+        model = efl_model_offset(data)
+        offset = model + struct.unpack_from("<H", data, model + 66)[0]
+        for i in range(data[offset]):
+            age, *color = struct.unpack_from("<I4B", data, offset + 4 + 12 * i)
+            time, b, g_, r, a = struct.unpack("<I4B", read_vita(color_addr + 8 * i, 8))
+            assert (age, *color) == (time + first_age, r, g_, b, a)
+        assert struct.unpack("<f", read_vita(scale_addr + len(curve) * 16, 4))[0] == -1.
+        assert struct.unpack("<i", read_vita(color_addr + data[offset] * 8, 4))[0] == -1
+
+    flash_scales = struct.unpack("<3I", read_vita(0x82C8B138, 12))
+    flash_colors = struct.unpack("<3I", read_vita(0x82C8B144, 12))
+    for route, size in ((55, .8), (56, 1.2), (57, 2.)):
+        flash = layers(route)
+        assert len(flash) == 3
+        for data, scale, color in zip(flash, flash_scales, flash_colors):
+            assert struct.unpack_from("<f", data, 12)[0] == 30.
+            assert struct.unpack_from("<I", data, block(data, 8) + 4)[0] == 6
+            check_curves(data, scale, color, (size,) * 3)
+        # Isolate the native mesh transform before the camera-depth passes.
+        peak = emit_model_layer(g, load, flash[0], 2)
+        params = g.get(peak + 52)
+        g.cpu.mem_write(params + 136, bytes(8))
+        packet, = draw(peak)
+        assert math.isclose(math.sqrt(sum(v * v for v in packet.basis_x)), 6. * size, rel_tol=1e-6)
+
+    for route in range(61, 66):
+        assert all(struct.unpack_from("<f", data, 12)[0] == 60. for data in layers(route))
+
+    blast_delays = struct.unpack("<4I", read_vita(0x82C8B284, 16))
+    blast_sizes = struct.unpack("<4I", read_vita(0x82C8B38C, 16))
+    for variant, (route, parent_life, count) in enumerate(((67, 38, 3), (68, 46, 9), (66, 48, 6), (58, 50, 11))):
+        assert len(layers(route)) == count
+        for i, data in enumerate(layers(route)):
+            scale_index = 4 if i >= 9 else i % 3
+            size, = struct.unpack("<f", read_vita(blast_sizes[variant] + 4 * scale_index, 4))
+            age, = struct.unpack("<i", read_vita(blast_delays[variant] + 4 * i, 4))
+            group = i // 3 if i < 9 else i - 8
+            scale, color, last_frame = ((0x82C8B150, 0x82C8B174, 30),
+                                        (0x82C8B198, 0x82C8B1BC, 25),
+                                        (0x82C8B1D8, 0x82C8B1FC, 3))[group]
+            mesh = (74, 78, 94)[group]
+            assert data[efl_model_offset(data) + 80:].startswith(
+                f"effect\\frontier_gl\\m{mesh}\0".encode())
+            joint = 48 + struct.unpack_from("<I", data, 64)[0]
+            assert struct.unpack_from("<f", data, 12)[0] == 30.
+            assert struct.unpack_from("<I", data, joint + 100)[0] == -age - 1
+            life = min(last_frame + 1, parent_life + age + 1)
+            assert struct.unpack_from("<I", data, block(data, 8) + 4)[0] == life
+            check_curves(data, scale, color, (size, size, 1.), first_age=1)
+            if group == 0:
+                movement = block(data, 12)
+                speed_offset, = struct.unpack_from("<H", data, movement + 58)
+                speed, = struct.unpack_from("<f", data, movement + speed_offset + 8)
+                assert math.isclose(speed, 80 / parent_life, rel_tol=1e-6)
+
+    for route, delay in ((67, 4), (68, 10)):
+        first, _ = routes[route]
+        data = (folder / f"e{first}.efl").read_bytes()
+        joint = 48 + struct.unpack_from("<I", data, 64)[0]
+        assert struct.unpack_from("<I", data, joint + 100)[0] == delay - 1
+        assert not draw(emit_model_layer(g, load, data, delay - 1))
+        assert any(p.alpha > 0 for p in draw(emit_model_layer(g, load, data, delay + 8)))
+
+    # 81FA9078 and 81FA920E select the delay and the three curves for 18/12.
+    delays = read_vita(0x827BB5E8, 4)
+    _, sizes, opacity = struct.unpack("<3I", read_vita(0x82C871E8 + 14 * 4, 12))
+    for variant, route in enumerate((69, 69, 70, 59)):
+        smoke = layers(route)
+        assert len(smoke) == read_vita(0x827BBFA0 + 12 * 4, 1)[0]
+        for index, data in enumerate(smoke):
+            joint = 48 + struct.unpack_from("<I", data, 64)[0]
+            assert struct.unpack_from("<I", data, joint + 100)[0] == delays[variant] + 3 * index
+            for i, (age, x, _, y, _, z, _) in enumerate(vector_curve(data, 306)):
+                t, sx, sy, sz = struct.unpack("<4f", read_vita(sizes + 16 * i, 16))
+                assert (age, x, y, z) == (t, 2 * sx, 2 * sy, 2 * sz)
+            model = efl_model_offset(data)
+            assert data[model + 3] == 1
+            color = model + struct.unpack_from("<H", data, model + 66)[0]
+            for i in range(data[color]):
+                age, _, _, _, alpha = struct.unpack_from("<I4B", data, color + 4 + i * 12)
+                t, source_alpha = struct.unpack("<2f", read_vita(opacity + 8 * i, 8))
+                assert (age, alpha) == (t, int(source_alpha * 255))
+
+    # Verify the rendered birth and last frame, not only the EFL lifetime.
+    short_flash = layers(55)[2]
+    bright_blast = layers(68)[6]
+    late_smoke = layers(66)[2]
+
+    def alpha(data, frame):
+        return sum(p.alpha for p in draw(emit_model_layer(g, load, data, frame)))
+
+    assert [alpha(short_flash, frame) for frame in (3, 6, 7)] == [16, 16, 0]
+    assert [alpha(bright_blast, frame) for frame in (1, 2, 5, 6)] == [0, 255, 16, 0]
+    assert alpha(late_smoke, 48) > 0 and alpha(late_smoke, 49) == 0
+    print("Shell flash and blast match Vita scale, color, emitter delay and cutoff")
+
+
 def verify_particles():
     g, *_ = scene()
     load, _, draw = model_renderer(g, NX, depth_scene=True)
     folder = NX / "effect/frontier_gl"
+    routes = list(struct.iter_unpack("<HH", (ROOT / "target/assets/effects/routes.bin").read_bytes()))
 
     def offsets(model):
         uv, = struct.unpack_from("<H", model, 308)
@@ -2039,16 +2395,6 @@ def verify_particles():
     else:
         raise AssertionError("No active soft atlas layer submitted both GU draw packets")
 
-    routes = list(struct.iter_unpack("<2H", (ROOT / "target/assets/effects/routes.bin").read_bytes()))
-    first, count = routes[66]
-    assert count == 6
-    for selector, (delay, mesh) in enumerate(
-        ((10, 74), (14, 74), (19, 74), (4, 78), (8, 78), (13, 78)), start=first
-    ):
-        data = (folder / f"e{selector}.efl").read_bytes()
-        joint = 48 + struct.unpack_from("<I", data, 64)[0]
-        assert struct.unpack_from("<I", data, joint + 100)[0] == delay
-        assert data[efl_model_offset(data) + 80:].startswith(f"effect\\frontier_gl\\m{mesh}\0".encode())
     first, count = routes[58]
     assert count == 11
     for selector, distance in enumerate([320., 480., 640.] * 3 + [160., 160.], start=first):
@@ -2121,17 +2467,7 @@ def verify_particles():
 
 def verify_blade_pose(replay):
     # Compare the compiled flame/halo with the original Vita table and curves.
-    fz = (REPO / "mhfz/eboot.bin.elf").read_bytes()
-    phoff, = struct.unpack_from("<I", fz, 28)
-    entsize, count = struct.unpack_from("<2H", fz, 42)
-    segments = [struct.unpack_from("<8I", fz, phoff + i * entsize) for i in range(count)]
-
-    def read_vita(address, size):
-        offset, base = next((off, base) for kind, off, base, _, length, *_ in segments
-                            if kind == 1 and base <= address <= base + length - size)
-        offset += address - base
-        return fz[offset:offset + size]
-
+    read_vita = vita_reader()
     scale_pointers = struct.unpack("<2I", read_vita(0x82C8B5D4, 8))
     scale_keys = [list(struct.iter_unpack("<4f", read_vita(ptr, 16 * count)))
                   for ptr, count in zip(scale_pointers, (3, 2))]
@@ -2289,6 +2625,15 @@ def verify_source_tables(path):
     original = struct.unpack("<16f", vita.c.mem_read(MEM + 0xc000, 64))
     packed = (ROOT / "target/assets/shell_parameters.bin").read_bytes()
     assert math.dist(original, struct.unpack("<16f", packed[-64:])) < .0001
+    vent = []
+    vita.trap(0x8183B4F2, lambda *_: 1)
+    vita.trap(0x81FD38F4, lambda args, *_: vent.append(bytes(vita.c.mem_read(args, 88))) or 1)
+    vita.call(0x81202C5E, MEM + 0x20000, 6, 3)
+    assert len(vent) == 1 and struct.unpack_from("<2I", vent[0], 64) == (4004, 7)
+    expected = list(struct.unpack("<16f", packed[-64:]))
+    for i in range(3):
+        expected[12 + i] -= expected[8 + i] * 50.
+    assert math.dist(expected, struct.unpack_from("<16f", vent[0])) < .0001
     data = (ROOT / "target/assets/gunlance.fgla").read_bytes()
     sound = (ROOT / "target/assets/frontier_gl_sound.flse").read_bytes()
     def word(at):
@@ -2396,8 +2741,8 @@ def verify_assets():
     fx = list(struct.iter_unpack("<5H2B3h", (tracks / "effects/motion_fx.bin").read_bytes()))
     assert len(fx) == 433 and {row[2] for row in fx} == {1, 3, 5, 6, 7}
     routes = (tracks / "effects/routes.bin").read_bytes()
-    assert len(routes) == 67 * 4 and all(count for _, count in struct.iter_unpack("<2H", routes))
-    print(f"71 authored states, 10 native states, {len(motions)} clips per sex and 67 particle routes, 433 FX rows and motion sound requests passed")
+    assert len(routes) == 72 * 4 and all(count for _, count in struct.iter_unpack("<2H", routes))
+    print(f"71 authored states, 10 native states, {len(motions)} clips per sex and 72 particle routes, 433 FX rows and motion sound requests passed")
 
 
 if __name__ == "__main__":
@@ -2407,8 +2752,10 @@ if __name__ == "__main__":
     verify_heat()
     verify_ignition_hud()
     verify_thrust_recovery()
+    verify_wyvern_guard_point()
     blade_replay = verify_actions()
     verify_native_arts()
     verify_aa_flare()
+    verify_shell_particles()
     verify_particles()
     verify_blade_pose(blade_replay)

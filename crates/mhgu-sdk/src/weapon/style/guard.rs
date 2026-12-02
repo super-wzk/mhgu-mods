@@ -24,7 +24,7 @@ pub enum Decision {
     Native,
     Reject,
     Precise,
-    /// Block in an extension weapon's private action without GU recoil or costs.
+    /// Block in the registered style's private action without GU recoil or costs.
     InPlace,
 }
 
@@ -172,3 +172,32 @@ mod stance {
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub use stance::{Stance, bind_stance, publish_stance};
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod private_entry {
+    use crate::service;
+
+    const NAME: &core::ffi::CStr = c"mhgu::PrivateGuardEntryV1";
+    const MAGIC: u32 = u32::from_le_bytes(*b"PGE1");
+
+    #[doc(hidden)]
+    #[repr(transparent)]
+    pub struct PrivateGuardEntry(pub extern "C" fn(u32) -> bool);
+
+    /// Reserve transitions from private actions to the ordinary guard stance
+    /// for this style's controller. Native guard reactions are handled separately.
+    pub fn own_private_guard_entry(style: u32) -> bool {
+        service::on_game_thread()
+            && unsafe { service::find::<PrivateGuardEntry>(NAME, MAGIC) }
+                .is_some_and(|api| (api.0)(style))
+    }
+
+    /// # Safety
+    /// Publish on the game thread during registry initialization.
+    #[doc(hidden)]
+    pub unsafe fn publish_private_guard_entry(api: &'static PrivateGuardEntry) -> bool {
+        unsafe { service::publish(NAME, MAGIC, api) }
+    }
+}
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use private_entry::{PrivateGuardEntry, own_private_guard_entry, publish_private_guard_entry};

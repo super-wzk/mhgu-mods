@@ -55,7 +55,7 @@ impl Binding {
                 unsafe { entry.as_ref().and_then(|e| e.resource.as_ref()) }.map(|r| &r.command);
             if let Some(command) = command
                 && routes::filtered_shared_slot(command.group & 0x7fff, command.slot)
-                && !routes::allows_filtered_shared_action(style, actor, command.group & 0x7fff, command.slot)
+                && !routes::allows_filtered_shared_action(style, actor, command.group & 0x7fff, command.slot, false)
             {
                 continue;
             }

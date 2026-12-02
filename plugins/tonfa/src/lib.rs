@@ -112,7 +112,6 @@ fn register() -> Result<(), RegisterError> {
         return Err(RegisterError::Invalid);
     }
     mhfz_sdk::effects::model::install();
-    fx::install();
     trail::install();
     Ok(())
 }

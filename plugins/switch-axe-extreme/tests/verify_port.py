@@ -119,6 +119,15 @@ def main(*, distance_only=False):
     skills.clear()
     set_action(16, 0x8000 + 89)
     frame(0)
+    # A successful collision probe cannot authorize native recoil after a
+    # second probe rejects the hit before invoking the weapon policy.
+    assert g.run(BLOCK, actor, 0) == 1
+    assert g.run(CHANGE_ACTION, actor, 32, 3, 0) == 0
+    g.cpu.mem_write(actor + 12828, struct.pack("<h", -1))
+    assert g.run(BLOCK, actor, 0) == 0
+    assert g.run(CHANGE_ACTION, actor, 32, 3, 0) == 0
+    assert state() == 89
+    g.cpu.mem_write(actor + 12828, bytes(2))
     assert impact(0xffff) == 1
     frame(8)
     assert state() == 58

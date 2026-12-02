@@ -36,7 +36,6 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             continue;
         }
         let (owner, joint) = match event.node {
-            0 if event.kind == 6 => (actor, i16::from(JOINTS[0])),
             0 | 1 => (actor, -1),
             2..=20 => (actor, i16::from(JOINTS[usize::from(event.node - 2)])),
             node => {
@@ -79,14 +78,24 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         }
         let (mut point, yaw) = unsafe { particle::world_offset(actor, event.offset) };
         let mut angles = [0, yaw, 0];
-        if joint >= 0 {
+        if event.kind == 6 && event.node == 0 {
+            // FSKL node 0 is the scene root. GU logical joint 0 carries
+            // animated hip rotation and would turn or bury the dodge ring.
+            let root = unsafe { ((actor + 176) as *const [f32; 16]).read_unaligned() };
+            if root[15] == 1. {
+                point = particle::transform_offset(&root, event.offset);
+                if event.mode == 0 {
+                    angles = effects::world_pose_angles(&root);
+                }
+            }
+        } else if joint >= 0 {
             if let Some(matrix) = unsafe { particle::joint_matrix(owner, joint as u32) } {
                 let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
                 point = particle::transform_offset(&pose, event.offset);
                 if matches!(event.mode, 0 | 2) {
                     angles = effects::world_pose_angles(&pose);
                 }
-            } else if event.kind != 6 || event.node != 0 {
+            } else {
                 continue;
             }
         }
@@ -423,16 +432,4 @@ impl Drop for Charge {
     fn drop(&mut self) {
         self.clear();
     }
-}
-
-#[forge::hook(offset = 0x282624)]
-unsafe fn whetstone_flash(actor: u32, effect: u32, emitter: u32, count: u32) -> u32 {
-    if unsafe { crate::motion::current_clip(actor) } == Some(1210) {
-        return 0;
-    }
-    original!(actor, effect, emitter, count)
-}
-
-pub fn install() {
-    forge::install_hook!(forge::mem::text_addr(), whetstone_flash);
 }

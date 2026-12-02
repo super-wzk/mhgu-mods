@@ -97,7 +97,6 @@ struct Battle {
     sprint_reload: bool,
     sprint_shot: bool,
     sprint_shot_elapsed: f32,
-    sprint_guard_elapsed: f32,
     windup: f32,
     aim: i8,
     aim_clock: f32,
@@ -181,7 +180,6 @@ impl Battle {
         self.sprint_reload = false;
         self.sprint_shot = false;
         self.sprint_shot_elapsed = 0.;
-        self.sprint_guard_elapsed = 0.;
         self.hop_attack = None;
         let resumed = state == program::SPRINT && self.resume.pending();
         self.resume.set(false);
@@ -537,15 +535,18 @@ impl Battle {
                     rounds,
                     primed: false,
                 }, self.local);
+                fx::shell_flash(actor, ignited);
                 if !simultaneous || !self.fired {
                     if self.local {
                         crate::sound::PAD.play(actor, 1);
                     }
-                    fx::shell_flash(actor, ignited, shell::shell_type(actor) != 0);
                     sound::full_burst(actor);
                     self.fired = true;
                 }
                 self.burst -= rounds;
+                if self.burst == 0 {
+                    fx::shell_smoke(actor, 0);
+                }
                 self.burst_groups = self.burst_groups.saturating_sub(1);
                 self.quick_reload = 0.;
             }
@@ -564,7 +565,7 @@ impl Battle {
                 rounds: 1,
                 primed: false,
             }, self.local);
-            fx::muzzle_flash(self.actor, fx::Flash::Shell);
+            fx::vent(self.actor);
         }
         self.fired = true;
     }
@@ -694,13 +695,18 @@ impl Battle {
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
-                        fx::shell_flash(actor, charged, shell::shell_type(actor) != 0);
+                        self.fired = true;
+                        if charged {
+                            fx::shell_flash(actor, true);
+                        }
                     }
                     19 => self.vent(),
                     20 => self.wyvern_fire(state),
                     21 if self.local => mhfz_sdk::feedback::camera(actor, value),
                     22 if self.local => crate::sound::PAD.play(actor, value),
                     23 if self.heat_blade > 0. => self.flame.start(actor, self.fx_owner),
+                    24 if self.fired => fx::shell_smoke(actor, value),
+                    25 if self.fired => fx::shell_flash(actor, false),
                     26 => fx::casings(actor, core::mem::take(&mut self.reload_rounds)),
                     27 => self.cooldown_steam(),
                     _ => {}
@@ -969,9 +975,6 @@ impl Battle {
                     } else {
                         0.
                     };
-                    let guard = bits & (1 << 11) != 0;
-                    let guard_ready = guard && self.sprint_guard_elapsed >= 4.;
-                    self.sprint_guard_elapsed = if guard { self.sprint_guard_elapsed + dt } else { 0. };
                     if movement::step_off_ledge(actor, 0) {
                         self.resume.set(true);
                         return;
@@ -1005,15 +1008,9 @@ impl Battle {
                         {
                             return;
                         }
-                        if !self.sprint_reload && !self.sprint_shot && guard_ready
-                            && !attack_combo_pending(actor)
-                            && action::transition_to(actor, 32, 0)
-                        {
-                            return;
-                        }
                     }
                     if (!movement::steer(actor) || read::<f32>(actor, 5088) <= 0.)
-                        && !guard && !self.sprint_reload && !self.sprint_shot
+                        && !self.sprint_reload && !self.sprint_shot
                         && sprint::can_brake(
                             sample.frame,
                             self.cursor.as_ref().unwrap().time.cycles,
@@ -1098,12 +1095,16 @@ impl Battle {
         unsafe {
             match dest {
                 82 => return self.begin(program::hop(yaw)),
-                83 | 84 => {
+                83 => return self.begin(program::SPRINT),
+                84 => {
                     let run = yaw.is_some() && read::<f32>(actor, 5088) > 0.;
                     return self.begin(if run { program::SPRINT } else { program::BRAKE });
                 }
                 88 | 89 => return action::transition_to(actor, 32, 0),
-                90 => return action::transition_to(actor, 1, 0),
+                90 => {
+                    let guarding = guard_held(actor, read::<u32>(actor, 5140) & (1 << 27) != 0);
+                    return action::transition_to(actor, if guarding { 32 } else { 1 }, 0);
+                }
                 _ => {}
             }
             let sharp = hunter::sharpness_grade(actor) > 0 || self.heat_blade > 0.;
@@ -1118,8 +1119,8 @@ impl Battle {
             );
             if (85..=87).contains(&dest) {
                 let turn: i16 = match yaw {
-                    Some(0x2001..=0x6000) => -5461,
-                    Some(0xa000..=0xdfff) => 5461,
+                    Some(1..=0x7fff) => -5461,
+                    Some(0x8001..=0xffff) => 5461,
                     _ => 0,
                 };
                 if self.begin(state) {
@@ -1130,7 +1131,13 @@ impl Battle {
                 }
                 return false;
             }
-            self.begin(state)
+            // 812063F8 applies the horizontal windup angle on entry to 47.
+            let turn = if dest == 104 { (0.5 - 81.92 * f32::from(self.aim)) as i16 } else { 0 };
+            let started = self.begin(state);
+            if started && state == 47 && turn != 0 {
+                movement::turn(actor, turn as u16);
+            }
+            started
         }
     }
 
@@ -1178,7 +1185,7 @@ impl Battle {
                 if x { PadButton::X as u16 } else { 0 },
                 yaw.is_some(),
             );
-            let guard_down = guard_held(actor, input)
+            let guard_down = guard_held(actor, input.command(27))
                 || state == Some(program::SPRINT)
                     && read::<u16>(actor, 5116) & guard_shoulder() != 0;
             let buttons = commands_pressed(
@@ -1366,8 +1373,8 @@ fn guard_shoulder() -> u16 {
     }
 }
 
-fn guard_held(actor: u32, input: &Input) -> bool {
-    input.command(27) || unsafe { read::<u16>(actor, 5108) & guard_shoulder() != 0 }
+fn guard_held(actor: u32, guard_command: bool) -> bool {
+    guard_command || unsafe { read::<u16>(actor, 5108) & guard_shoulder() != 0 }
 }
 
 fn commands_pressed(
@@ -1433,7 +1440,7 @@ fn commands_pressed(
         }
     }
     if r && !wyvern_fire && !guard_thrust && !guard_shot && !propulsion {
-        bits |= (1 << 9) | (1 << 11);
+        bits |= 1 << 9;
     }
     if input.command(8) {
         bits |= 1 << 12;

@@ -15,7 +15,7 @@ use mhgu_sdk::{
 const PRIVATE: u32 = 0x10000;
 // GU whetstone request, and the paired plcom 413 / w13w 18 in our motion banks.
 const WHETSTONE: u32 = 5255;
-const SHARPEN: u16 = 1018;
+pub(super) const SHARPEN: u16 = 1018;
 static BANKS: MotionBanks = MotionBanks::new([
     c"player\\mot\\frontier_ms\\0",
     c"player\\mot\\frontier_ms\\2",

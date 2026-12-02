@@ -22,6 +22,10 @@ pub(super) fn clear(actor: u32) {
     }
 }
 
+pub(super) fn in_controller(actor: u32) -> bool {
+    actor != 0 && CONTROLLER.load(Relaxed) == actor
+}
+
 pub(super) fn during_controller<T>(actor: u32, f: impl FnOnce() -> T) -> T {
     let previous = CONTROLLER.swap(actor, Relaxed);
     let result = f();

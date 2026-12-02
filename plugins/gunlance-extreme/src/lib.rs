@@ -109,6 +109,7 @@ mod entry {
         mhgu_sdk::weapon::style::manual::bind(STYLE_ID, include_str!("manual.txt"));
         unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
         rules::bind(STYLE_ID, &RULES);
+        mhgu_sdk::weapon::style::guard::own_private_guard_entry(STYLE_ID);
         if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
         }

@@ -30,8 +30,13 @@ const WYVERN_SMOKE: usize = WYVERN_BLAST + 1;
 const CHAMBER_BLAST: usize = WYVERN_SMOKE + 1;
 const ELEMENT_SHELL: usize = CHAMBER_BLAST + 1;
 const IMPACT_BURST: usize = ELEMENT_SHELL + 5;
+const NORMAL_BURST: usize = IMPACT_BURST + 1;
+const LONG_BURST: usize = NORMAL_BURST + 1;
 const CORE_LAYERS: usize = 2;
 const FLAME_LAYERS: usize = CORE_LAYERS + 7;
+const SHELL_SMOKE: usize = LONG_BURST + 1;
+const HIGH_SHELL_SMOKE: usize = SHELL_SMOKE + 1;
+const VENT: usize = HIGH_SHELL_SMOKE + 1;
 const BARREL_ATTACHMENTS: u32 = 0x188ff10;
 const BARREL_ATTACHMENT_COUNT: u32 = 26;
 // Vita 81FBE17C's [128, 25, 201] and the accessory origin [105, 15, 167],
@@ -114,14 +119,7 @@ impl Drop for Muzzle {
 unsafe fn muzzle(actor: u32) -> Option<Anchor> {
     unsafe {
         let barrel = Barrel::equipped(actor)?;
-        // GU 11B0C38 uses the third w09 equipment parameter for the muzzle
-        // position. Convert that model-space point to the live barrel joint.
-        let variant = barrel.variant(2);
-        if variant >= 4 {
-            return None;
-        }
-        let point = read(forge::mem::text_addr(), 0x1890250 + 16 * variant);
-        Some(barrel.anchor(point))
+        Some(barrel.anchor(barrel.muzzle_point()?))
     }
 }
 
@@ -169,7 +167,7 @@ pub unsafe fn muzzle_flash(actor: u32, flash: Flash) {
     unsafe { emit_muzzle(actor, UPWARD_SHELL + flash as usize) };
 }
 
-pub unsafe fn shell_flash(actor: u32, charged: bool, large: bool) {
+pub unsafe fn shell_flash(actor: u32, charged: bool) {
     let element = if charged {
         unsafe { crate::ballistics::weapon_element(actor).0.id() }
     } else {
@@ -178,18 +176,36 @@ pub unsafe fn shell_flash(actor: u32, charged: bool, large: bool) {
     if element != 0 {
         let selector = [0, 1, 2, 4, 3][usize::from(element - 1)];
         unsafe { emit_muzzle(actor, ELEMENT_SHELL + selector) };
-    } else {
-        unsafe { muzzle_flash(actor, Flash::shell(charged || large)) };
-        if charged {
-            unsafe {
-                let pose = shell_pose(actor);
-                let anchor = Anchor::RotatedWorld(
-                    particle::transform_offset(&pose, [105., 15., 167.]),
+        return;
+    }
+    unsafe {
+        // 81202C5E reads 824F02FC: normal, wide and long use variants 0, 2 and 1.
+        let family = crate::shell::shell_type(actor);
+        muzzle_flash(actor, Flash::shell(charged || family != 0));
+        let pose = shell_pose(actor);
+        let (route, point, angles) = if charged {
+            (
+                IMPACT_BURST,
+                particle::transform_offset(&pose, [105., 15., 167.]),
+                world_pose_angles(&pose),
+            )
+        } else {
+            let (point, angles) = Barrel::equipped(actor)
+                .and_then(|barrel| {
+                    let muzzle = barrel.muzzle_point()?;
+                    let joint = particle::weapon_joint_pose(actor, barrel.joint as u8)?;
+                    Some((
+                        particle::transform_offset(&joint, barrel.bind_offset(muzzle)),
+                        world_pose_angles(&joint),
+                    ))
+                })
+                .unwrap_or_else(|| (
+                    particle::transform_offset(&pose, [0., 0., 150.]),
                     world_pose_angles(&pose),
-                );
-                BANK.emit(IMPACT_BURST, anchor);
-            }
-        }
+                ));
+            ([NORMAL_BURST, IMPACT_BURST, LONG_BURST][family as usize], point, angles)
+        };
+        BANK.emit(route, Anchor::RotatedWorld(point, angles));
     }
 }
 
@@ -211,19 +227,7 @@ pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
         let pose = shell_pose(actor);
         let angles = world_pose_angles(&pose);
         if chambered {
-            let local = crate::ballistics::chamber_effect();
-            let world = core::array::from_fn(|i| {
-                let row = i % 4;
-                let col = i / 4 * 4;
-                pose[row] * local[col]
-                    + pose[4 + row] * local[col + 1]
-                    + pose[8 + row] * local[col + 2]
-                    + pose[12 + row] * local[col + 3]
-            });
-            BANK.emit(
-                CHAMBER_BLAST,
-                Anchor::RotatedWorld([world[12], world[13], world[14]], world_pose_angles(&world)),
-            );
+            BANK.emit(CHAMBER_BLAST, chamber_anchor(&pose, 0.));
         } else {
             // FZ 81FC1280 and 81FC250A use the same node 14 origin for
             // the first flash and explosion train. Fit that point to the
@@ -235,11 +239,46 @@ pub unsafe fn wyvern_fire(actor: u32, chambered: bool) {
             BANK.emit(UPWARD_SHELL + Flash::Wyvern as usize, origin);
             BANK.emit(WYVERN_BLAST, origin);
         }
-        let anchor = muzzle(actor).unwrap_or_else(|| {
-            Anchor::RotatedWorld(particle::transform_offset(&pose, [110., 16., 170.]), angles)
-        });
-        BANK.emit(WYVERN_SMOKE, anchor);
+        shell_smoke(actor, 3);
     }
+}
+
+pub unsafe fn shell_smoke(actor: u32, variant: u16) {
+    let route = match variant {
+        0 | 1 => SHELL_SMOKE,
+        2 => HIGH_SHELL_SMOKE,
+        3 => WYVERN_SMOKE,
+        _ => return,
+    };
+    unsafe {
+        let anchor = muzzle(actor).unwrap_or_else(|| {
+            let pose = shell_pose(actor);
+            Anchor::RotatedWorld(
+                particle::transform_offset(&pose, [110., 16., 170.]),
+                world_pose_angles(&pose),
+            )
+        });
+        BANK.emit(route, anchor);
+    }
+}
+
+fn chamber_anchor(pose: &[f32; 16], forward_offset: f32) -> Anchor {
+    let mut local = crate::ballistics::chamber_effect();
+    // 81202C5E uses 150 units along the same local axis as 812025C2's 200.
+    for i in 0..3 {
+        local[12 + i] += local[8 + i] * forward_offset;
+    }
+    let world = core::array::from_fn(|i| {
+        let row = i % 4;
+        let col = i / 4 * 4;
+        pose[row] * local[col] + pose[4 + row] * local[col + 1]
+            + pose[8 + row] * local[col + 2] + pose[12 + row] * local[col + 3]
+    });
+    Anchor::RotatedWorld([world[12], world[13], world[14]], world_pose_angles(&world))
+}
+
+pub unsafe fn vent(actor: u32) {
+    unsafe { BANK.emit(VENT, chamber_anchor(&shell_pose(actor), -50.)) };
 }
 
 pub unsafe fn casings(actor: u32, count: u8) {
@@ -286,6 +325,12 @@ struct Barrel {
 }
 
 impl Barrel {
+    unsafe fn muzzle_point(&self) -> Option<[f32; 3]> {
+        // GU 11B0C38 uses the third w09 equipment parameter.
+        let variant = unsafe { self.variant(2) };
+        (variant < 4).then(|| unsafe { read(forge::mem::text_addr(), 0x1890250 + 16 * variant) })
+    }
+
     unsafe fn variant(&self, field: u32) -> u32 {
         unsafe {
             native!(

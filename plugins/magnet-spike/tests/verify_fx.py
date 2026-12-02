@@ -19,7 +19,7 @@ def verify():
                 path.write_bytes(data)
         # Each batch has its own native allocator and particle state.
         count = sum(kind == 0x6D5AE854 for _, kind in resources)
-        assert count == 1347
+        assert count == 1353
         for start in range(0, count, 200):
             verify_layers(Path(staging), resources, range(start, min(start + 200, count)))
     print("Magnet Spike: native shot, mark, guard, repel, boost, evade, impact and bind effects draw")

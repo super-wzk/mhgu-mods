@@ -430,6 +430,9 @@ fn convert_assets(
                     next += 1;
                 }
             }
+            // The common sharpening animation has no executable motion FX.
+            // Reuse the finish flash at the whetstone contact cue (frame 274).
+            playback.sharpen_flash()?;
             playback.contact_dust(3, 0.)?;
             let mut index = Vec::new();
             for ((bank, selector), route) in routes {

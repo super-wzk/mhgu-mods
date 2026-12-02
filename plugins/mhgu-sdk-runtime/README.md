@@ -167,7 +167,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 攻击者默认沿用 GU 模板的停顿系数和原生分档。显式时长使用 GU 场景帧。风格可以登记按有效肉质返回停顿请求的回调。运行时从 GU `178030` 或 `1748A8` 取得修正后的肉质，经 `16DB68` 消费本次结果，并由原生 `29CEC4` 倒计时。两种停顿均沿用 GU `29BEF4` 的动作播放处理。[停顿接入](src/weapon/style/attack/stop.rs) · [命中回放](../magnet-spike/tests/verify_battle.py)
 
-扩展武器的原地格挡在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 确认命中并回调一次。GU 继续走已防御分支，后续反击由武器控制器按其动作表派发。[格挡转接](src/weapon/style/guard.rs)
+已注册风格的原地格挡在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 确认命中并回调一次。GU 继续走已防御分支，后续反击由武器控制器按其动作表派发。本地独立风格处于私有动作时，`2AB670` 只接受本次精准格挡结算内发出的 GU 防御受击槽 `32:3/4/5/8` 请求。普通举盾的受击和无注册的情况仍走 GU。[格挡转接](src/weapon/style/guard.rs)
 
 ## 怪物行为服务
 
@@ -178,3 +178,5 @@ EM 与 EMC 的动作请求均交给 GU 派发。GU 调用怪物类的虚表槽 1
 使用带 Unicorn 的 Python 运行 `python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py --profile monster-export/emc/enemy/em001_00/em001_00_cmdtbl.emc`，核对首条脚本、各表槽、通过 `run state.follow_target;` 调用带别名的状态并嵌套执行命名函数后回到原状态的下一条语句、自动分配的函数调用固定槽位函数并经 `return;` 返回、计数循环回跳及循环内写入的 `script.local_value` 在循环后的比较、实例脚本变量与状态参数的写入和比较、下一站与最终目的区不同的路线、按种类和主目标查询计数的分支、40%、40.5% 和 41% 血量下的原生阈值分支、种类 1 的查询与变体，以及两个思考状态至动作选择的轨迹、原版资源及替换表下的槽 127 动作改写和源码无效时的资源回退。
 
 [怪物模块](src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 服务，并挂接 GU 怪物动作派发入口 `76154`、基础更新入口 `AD59C` 与析构入口 `C9D98`。在未登记任何行为规则、程序、钩子或引擎中间件、或目标怪物不匹配已登记的 `MonsterSelector` 时，所有钩子直接走 GU 原生路径。登记时对 `BehaviorProfile` 按 `trigger.group` 建桶索引、对 `BehaviorProgram` 按 `(TriggerKind, ActionId)` 建索引，并支持 `upsert_*` 热替换重建索引与 `unregister_*` 卸载。对于本机控制的怪物（`locally_owned`），`76154` 入口依次执行 `EngineMiddleware::before_evaluate`、匹配的 `BehaviorProfile` 组索引规则或 `BehaviorProgram`（`ActionRequest` / `AfterAction`，由 SDK 字节码解释器执行，支持第三方注册的 `Condition::Custom` 谓词与 `RuleOutcome::Custom` 效应器）、`BehaviorHooks::on_action_request` 及 `EngineMiddleware::after_evaluate`；未注册的自定义谓词或效应器安全回退至原生。`AD59C` 入口按实例追踪首次出生与换区事件，并驱动 `on_think`、按 `EMC` 状态槽（`actor+29437`）匹配 `state N` 的 `Think` 字节码入口与 `on_action_tick`；`82F80` 入口为已登记 `EmcOverlay` 的怪物克隆并覆写 `rEnemyCmd` 表指针（`actor+29428`），并在原生 `EMC` 解释循环中无缝分派 `0xA8`（`PredicateId` 条件块）与 `0xA9`（`EffectId` 效应指令）扩展字节码；`C9D98` 负责清理已销毁实例的跟踪与绑定记录。
+
+独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。

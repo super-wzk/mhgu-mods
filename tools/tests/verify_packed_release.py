@@ -138,7 +138,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
                 cues.add(struct.unpack_from("<H", requests, 52 + 132 * i)[0] - 4096)
             assert required <= cues
         motion_keys = [key for key in resources if key[1] == KINDS[".lmt"]]
-        verify_weapon_effects(resources, ordered, "frontier_ms", 1347)
+        verify_weapon_effects(resources, ordered, "frontier_ms", 1353)
         anchors = [(0x4005, 0x4007), (0x4004,), (0x4005, 0x4007), (0x4004,)] + [(255,)] * 4
         for selector, joints in enumerate(anchors, 1):
             hts = resources[rf"player\hit\frontier_ms\melee_{selector}", KINDS[".hts"]]

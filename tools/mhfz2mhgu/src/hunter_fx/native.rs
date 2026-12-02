@@ -972,7 +972,8 @@ impl Compiler {
                         // 81216E36, 81E70430 and 811F5D2E also use joint bases.
                         inherit_joint_rotation: matches!(
                             (bank, selector),
-                            (4014, 2 | 3)
+                            (4010, 12 | 13)
+                                | (4014, 2 | 3)
                                 | (4015, 4 | 13)
                                 | (4022, 9 | 12)
                                 | (4016..=4019, 8)
@@ -1436,7 +1437,8 @@ impl Compiler {
                 (17, Facing::CameraAlongZ, 2, [0.; 3], [3., 1., 2.], [1., 1., 5.]),
                 (81, Facing::Camera, 3, [1.; 3], [6., 6., 1.], [6., 6., 1.]),
             ] {
-                let mut flash = Layer::legacy(mesh, if mesh == 81 { 3 } else { 6 });
+                // 81FC1280 keeps all three layers alive for six source ticks.
+                let mut flash = Layer::legacy(mesh, 6);
                 flash.facing = facing;
                 flash.inherit_joint_rotation = true;
                 flash.soft_particle = 0.01;
@@ -1471,59 +1473,105 @@ impl Compiler {
             (78, 5, 160., 1.2), (94, 3, 160., 1.2),
         ] {
             let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
-            self.wyvern_layer(mesh, delay, [distance * sin, 0., distance * cos], size, spread)?;
+            let layer = Self::gunlance_blast_layer(
+                mesh, delay, [distance * sin, 0., distance * cos], size, spread, 50,
+            );
+            self.layer(layer, None)?;
         }
         self.route(first);
 
-        // 81FA9078(3), type 18/12. Five delayed puffs use mesh 20.
+        self.gunlance_smoke(60)?;
+        // 81E482A0 -> 812025C2 submits 4004:5 at node 14 for chambered fire.
+        // 81E482A0 selects 0–4 from the damaging weapon attribute.
+        self.bank(chamber_bank, 4004, &[5, 0, 1, 2, 3, 4])?;
+        // Type 31/1 variant 2 samples this spread from -150 rather than
+        // centering it at zero, then rotates the sample around the Y axis.
+        let first = self.count;
+        let center = [-50. * (cos + sin), -50., -50. * (cos - sin)];
+        for (mesh, delays) in [(74, [10, 14, 19]), (78, [4, 8, 13])] {
+            for (delay, size) in delays.into_iter().zip([1., 1.2, 1.5]) {
+                let layer = Self::gunlance_blast_layer(mesh, delay, center, size, [100.; 3], 48);
+                self.layer(layer, None)?;
+            }
+        }
+        self.route(first);
+        // 81FC250A type 31/1 variants 0 and 1. The three distances are
+        // shared by each group; the delays and scales differ by layer.
+        for (parent_life, groups) in [
+            (38, &[(74, [4, 6, 8], [0.6, 0.5, 0.4])][..]),
+            (46, &[
+                (74, [10, 13, 16], [0.3, 0.6, 1.]),
+                (78, [4, 7, 10], [0.3, 0.6, 1.]),
+                (94, [2, 5, 8], [0.3, 0.6, 1.]),
+            ]),
+        ] {
+            let first = self.count;
+            for &(mesh, delays, sizes) in groups {
+                for ((delay, size), distance) in delays.into_iter().zip(sizes).zip([80., 160., 240.]) {
+                    let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
+                    let layer = Self::gunlance_blast_layer(
+                        mesh, delay, [distance * sin, 0., distance * cos], size, spread, parent_life,
+                    );
+                    self.layer(layer, None)?;
+                }
+            }
+            self.route(first);
+        }
+        // 81FA9078 uses delays 40, 40, 46 and 60 for arguments 0..3.
+        self.gunlance_smoke(40)?;
+        self.gunlance_smoke(46)?;
+        self.bank(chamber_bank, 4004, &[7])?;
+        self.native_delay = previous;
+        Ok(())
+    }
+
+    fn gunlance_smoke(&mut self, delay: u16) -> Result<()> {
+        // Vita 81FA920E samples curves 15 and 16 at ages 1..20.
+        // 81FAA428 doubles the type 18/12 scale and draws mesh 20.
         let first = self.count;
         for i in 0..5 {
             let mut smoke = Layer::legacy(20, 20);
-            smoke.delay = 60 + 3 * i;
+            smoke.delay = delay + 3 * i;
+            // 81FAA428 uses the default SRC_ALPHA / INV_SRC_ALPHA draw for type 12.
+            smoke.blend = Blend::Alpha;
             smoke.facing = Facing::Camera;
+            smoke.rotation_range[2] = std::f32::consts::PI;
             smoke.scale = vec![(0, [0.5; 3]), (20, [2.; 3])];
             smoke.color = vec![(0, [255; 4]), (10, [255; 4]), (20, [255, 255, 255, 0])];
             smoke.movement.push((20, [0., 10., 0.]));
             self.layer(smoke, None)?;
         }
         self.route(first);
-        // 81E482A0 -> 812025C2 submits 4004:5 at node 14 for chambered fire.
-        // 81E482A0 selects 0–4 from the damaging weapon attribute.
-        self.bank(chamber_bank, 4004, &[5, 0, 1, 2, 3, 4])?;
-        // The impact shell also spawns type 31/1 variant 2 (81FBDFF8).
-        let first = self.count;
-        for (mesh, delays) in [(74, [10, 14, 19]), (78, [4, 8, 13])] {
-            for (delay, size) in delays.into_iter().zip([1., 1.2, 1.5]) {
-                self.wyvern_layer(mesh, delay, [0.; 3], size, [100.; 3])?;
-            }
-        }
-        self.route(first);
-        self.native_delay = previous;
         Ok(())
     }
 
-    fn wyvern_layer(
-        &mut self, mesh: u16, delay: u16, position: V3, size: f32, spread: V3,
-    ) -> Result<()> {
-        let (life, start, end, color) = match mesh {
+    fn gunlance_blast_layer(
+        mesh: u16, delay: u16, position: V3, size: f32, spread: V3, parent_life: u16,
+    ) -> Layer {
+        let (last_frame, start, end, color) = match mesh {
             74 => (30, 10., 12., vec![(0, [192, 96, 0, 0]), (3, [192, 96, 0, 255]),
                                        (10, [0, 0, 0, 255]), (30, [0; 4])]),
             78 => (25, 1., 1.5, vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])]),
             _ => (3, 10., 12., vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])]),
         };
+        // Vita first draws age zero on the delay tick. GU first draws at
+        // particle age one, one tick after its native wait expires.
+        let life = (last_frame + 1).min(parent_life - delay + 1);
         let mut layer = Layer::legacy(mesh, life);
-        layer.delay = delay;
+        layer.delay = delay - 1;
         layer.facing = Facing::Camera;
         layer.position = position;
         layer.spread = spread;
-        layer.color = color;
-        layer.scale = vec![(0, [start * size, start * size, 1.]),
-                           (u32::from(life), [end * size, end * size, 1.])];
+        layer.color = color.into_iter().map(|(age, color)| (age + 1, color)).collect();
+        layer.scale = vec![(1, [start * size, start * size, 1.]),
+                           (u32::from(last_frame + 1), [end * size, end * size, 1.])];
         if mesh == 74 {
             layer.blend = Blend::Alpha;
-            layer.movement.push((30, [0., 48., 0.]));
+            // Mode 2 keeps the billboard basis in world space, so this rise stays vertical.
+            let rise = 80. * f32::from(life) / f32::from(parent_life);
+            layer.movement.push((u32::from(life), [0., rise, 0.]));
         }
-        self.layer(layer, None)
+        layer
     }
 
     fn wyvern_charge(&mut self) -> Result<()> {
