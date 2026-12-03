@@ -21,7 +21,7 @@ pub enum TriggerKind {
     ActionRequest = 0,
     /// Intercepts `0x76154` when `previous_action == trigger`.
     AfterAction = 1,
-    /// Evaluates during `on_think` (`AD59C`).
+    /// Evaluates during `on_think` (`ADB3C`).
     Think = 2,
 }
 

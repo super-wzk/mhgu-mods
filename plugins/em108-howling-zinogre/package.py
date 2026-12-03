@@ -1,0 +1,269 @@
+"""Convert Howling Zinogre, build its species plugin, and package the Hub encounter."""
+
+import argparse
+import os
+import struct
+import subprocess
+import tempfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+# Hub Shagaru quests in the Sanctuary. Each row keeps its tier and access conditions.
+QUESTS = ((10334, 10337, 4, 24), (10701, 10775, 5, 47), (11408, 11491, None, 80))
+EX_QUEST = 41016
+HOWLING = 108
+EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
+TITLES = {
+    "chS": ("极吼雷狼龙", "讨伐一头极吼雷狼龙"),
+    "chT": ("極吼雷狼龍", "討伐一頭極吼雷狼龍"),
+    "eng": ("Howling Zinogre", "Slay a Howling Zinogre"),
+    "fre": ("Zinogre hurlant", "Terrasser un Zinogre hurlant"),
+    "ger": ("Heulender Zinogre", "Erlege einen Heulenden Zinogre"),
+    "ita": ("Zinogre ululante", "Uccidi uno Zinogre ululante"),
+    "spa": ("Zinogre aullador", "Abate a un Zinogre aullador"),
+}
+
+
+def members(raw):
+    magic, version, entries = struct.unpack_from("<4sHH", raw)
+    if (magic, version) != (b"ARC\0", 17) or 12 + 80 * entries > len(raw):
+        raise ValueError("unexpected ARC directory")
+    for i in range(entries):
+        row = 12 + 80 * i
+        name, kind, length, flags, start = struct.unpack_from("<64s4I", raw, row)
+        name = name.split(b"\0", 1)[0].decode("ascii")
+        if start + length > len(raw):
+            raise ValueError(f"invalid ARC entry {name}")
+
+        def unpack(start=start, length=length, flags=flags, name=name):
+            packed = bytes(raw[start : start + length])
+            size = flags & 0x1FFFFFFF
+            data = (
+                zlib.decompress(packed)
+                if len(packed) != size or packed.startswith(b"\x78")
+                else packed
+            )
+            if len(data) != size:
+                raise ValueError(f"invalid unpacked size for {name}")
+            return data
+
+        yield name, kind, flags, memoryview(raw)[start : start + length], unpack
+
+
+def archive(source, transform, *, omit=()):
+    """Keep untouched ARC records and compressed payloads byte-for-byte."""
+    raw = source.read_bytes()
+    records = []
+    for name, kind, flags, packed, unpack in members(raw):
+        if name in omit:
+            continue
+        replacement = transform(name, kind, unpack)
+        if replacement is not None:
+            name, data = replacement
+            packed = zlib.compress(data)
+            flags = flags & 0xE0000000 | len(data)
+        records.append((name, kind, flags, packed))
+    # Rebuild the directory so superseded monster data is absent from the package.
+    out = bytearray(raw[:12])
+    struct.pack_into("<H", out, 6, len(records))
+    out.extend(bytes(80 * len(records)))
+    out.extend(bytes(-len(out) % 0x8000))
+    for i, (name, kind, flags, packed) in enumerate(records):
+        struct.pack_into(
+            "<64s4I",
+            out,
+            12 + 80 * i,
+            name.encode("ascii"),
+            kind,
+            len(packed),
+            flags,
+            len(out),
+        )
+        out.extend(packed)
+    return out
+
+
+def emit(root, relative, contents):
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(contents)
+
+
+def quest_messages(data):
+    count, length, label = struct.unpack_from("<I4xII", data, 24)
+    start = 41 + label
+    fields = data[start:].decode().split("\0")
+    if count != 7 or len(data) != start + length or len(fields) != 8 or fields[-1]:
+        raise ValueError("unexpected quest GMD layout")
+    return start, fields
+
+
+def build_data(native, dest):
+    quest_dir = Path("loc/arc/quest")
+    group_path = Path("loc/arc/village/common.arc")
+    if (native / "arc/enemy/em108_00.arc").exists():
+        raise ValueError("species 108 is already present")
+
+    def extend_group(name, kind, unpack):
+        if (name, kind) != (r"quest\quest_group", 0x61CF79AF):
+            return None
+        data = unpack()
+        version, count = struct.unpack_from("<fI", data)
+        if version != 4 or len(data) != 8 + 7 * count or count + len(QUESTS) > 2048:
+            raise ValueError("unsupported GU quest-group layout")
+        rows = dict(struct.iter_unpack("<I3s", data[8:]))
+        extra = bytearray()
+        for source, target, _, _ in QUESTS:
+            if target in rows or source not in rows:
+                raise ValueError(f"quest-group conflict {source} -> {target}")
+            extra.extend(struct.pack("<I3s", target, rows[source]))
+        return name, struct.pack("<fI", version, count + len(QUESTS)) + data[8:] + extra
+
+    emit(dest, group_path, archive(native / group_path, extend_group))
+    def quest_file(number):
+        return quest_dir / f"q{number:07d}.arc"
+
+    reference = list(members((native / quest_file(EX_QUEST)).read_bytes()))
+    ex = next(unpack() for _, kind, _, _, unpack in reference if kind == EXT)
+    no_sub = {name.split("\\")[0]: quest_messages(unpack())[1][6]
+              for name, kind, _, _, unpack in reference if kind == MESSAGE}
+    extensions = {EXT: ".ext", LINK: ".qdl", MESSAGE: ".gmd"}
+    for source, target, increase, hp_rank in QUESTS:
+        old, new = f"{source:07d}", f"{target:07d}"
+        if (native / quest_file(target)).exists():
+            raise ValueError(f"quest ID {target} already occupied")
+        original = native / quest_file(source)
+        links = next(unpack() for _, k, _, _, unpack in members(original.read_bytes()) if k == LINK)
+        # First two reward lines and the side-objective reward. Keep the template supplies.
+        rewards = {links[8 + 20 * i + 4:8 + 20 * i + 20].split(b"\0")[0].decode():
+                   f"rem_{900000 + target + lane * 20000:06d}" for lane, i in enumerate((8, 9, 10))}
+        overrides = {"b_m16em072_00": "b_m16em108_00", **rewards}
+        seen = set()
+        def encounter(name, kind, unpack):
+            leaf = name.rsplit("\\", 1)[-1]
+            if leaf in overrides:
+                seen.add(leaf)
+                data = struct.pack("<fI", 1., 1) + bytes(176) if leaf in rewards else unpack()
+                return name.replace(leaf, overrides[leaf]), data
+            if old not in name:
+                return None
+            name = name.replace(old, new)
+            data = bytearray(unpack()).replace(old.encode(), new.encode())
+            if kind == EXT:
+                if (struct.unpack_from("<fI", data) != (203., 1) or data[20] != 16
+                    or struct.unpack_from("<I", data, 12)[0] != source or data[32] != 72 or data[100] != 72):
+                    raise ValueError(f"unexpected Shagaru template {source}")
+                struct.pack_into("<I", data, 12, target)
+                for field in (32, 100):
+                    struct.pack_into("<H", data, field, HOWLING)
+                if data[214:219] != bytes((61, 0, 0, 0, 0)):
+                    raise ValueError(f"unexpected Shagaru quest icons {source}")
+                data[214] = 197  # First one-based icon beyond GU's two 98-tile sheets.
+                data[40:46] = ex[40:46]  # no optional Shagaru break or mount objective
+                data[105:108] = (ex[105:108] if increase is None
+                                 else bytes(value + increase for value in data[105:108]))
+                data[105] = hp_rank
+            elif kind == LINK:
+                for src, dst in overrides.items():
+                    if src.encode() not in data:
+                        raise ValueError(f"missing link {src}")
+                    data = data.replace(src.encode(), dst.encode())
+            elif kind == MESSAGE:
+                lang = name.split("\\", 1)[0]
+                start, fields = quest_messages(data)
+                fields[0], fields[4] = TITLES[lang]
+                fields[1], fields[2], fields[6] = "MHF-Z", fields[4], no_sub[lang]
+                data[start:] = "\0".join(fields).encode()
+                struct.pack_into("<I", data, 32, len(data) - start)
+            if kind in extensions:
+                emit(dest, Path(*name.split("\\")).with_suffix(extensions[kind]), data)
+            return name, data
+        emit(dest, quest_file(target), archive(original, encounter))
+        if seen != set(overrides):
+            raise ValueError(f"incomplete quest template {source}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("romfs", type=Path)
+    parser.add_argument("--dat", type=Path, default=os.environ.get("MHFZ_DAT"))
+    parser.add_argument("--python", default=os.environ.get("MHFZ_PYTHON", "python3"))
+    args = parser.parse_args()
+    if not args.dat:
+        parser.error("supply --dat or MHFZ_DAT")
+    env = dict(os.environ)
+    env.pop("RUSTUP_TOOLCHAIN", None)
+    output = ROOT / "dist/em108-howling-zinogre"
+    output.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        package = Path(tmp) / "new"
+        native = package / "romfs/nativeNX"
+        build_data(args.romfs / "nativeNX", native)
+        repo = ROOT.parents[1]
+        icon = native / "GUI/frontier_em108/quest_icon.tex"
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["cargo", "run", "--quiet", "--release", "--manifest-path",
+             str(repo / "tools/mhfz-monster-port/Cargo.toml"), "--bin", "quest-icon", "--",
+             "--dat", str(args.dat.resolve()), "--species", "146", "--output", str(icon)],
+            cwd=repo, env=env, check=True,
+        )
+        enemy = native / "arc/enemy/em108_00.arc"
+        enemy.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--release",
+                "--manifest-path",
+                str(repo / "tools/mhfz-monster-port/Cargo.toml"),
+                "--",
+                "--profile",
+                str(ROOT / "port.toml"),
+                "--dat",
+                str(args.dat.resolve()),
+                "--romfs",
+                str(args.romfs.resolve()),
+                "--vita",
+                str(repo / "mhfz/eboot.bin.elf"),
+                "--python",
+                args.python,
+                "--output",
+                str(enemy),
+            ],
+            cwd=repo,
+            env=env,
+            check=True,
+        )
+        env["MHFZ_MONSTER_BINDINGS"] = str(enemy.with_suffix(".bindings.rs"))
+        subprocess.run(
+            ["cargo", "forge", "build", "--release"], cwd=ROOT, env=env, check=True
+        )
+        enemy.with_suffix(".bindings.rs").unlink()
+
+        def commands(name, kind, unpack):
+            if (name, kind) == (r"enemy\cmd_tbl\em108_00_cmdtbl", 0x3AABBA02):
+                emit(native, Path("enemy/em108_00/main.emc"), unpack())
+
+        archive(enemy, commands)
+        emit(
+            native,
+            "plugins/em108_howling_zinogre.nro",
+            (ROOT / "em108_howling_zinogre.nro").read_bytes(),
+        )
+        backup = Path(tmp) / "previous"
+        if output.exists():
+            output.rename(backup)
+        try:
+            package.rename(output)
+        except OSError:
+            if backup.exists():
+                backup.rename(output)
+            raise
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

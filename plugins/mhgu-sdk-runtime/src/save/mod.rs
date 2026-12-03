@@ -117,12 +117,15 @@ pub(crate) struct CharacterData {
     pub inventory: Inventory,
     #[serde(default)]
     pub guild_card: GuildCard,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub species_records: BTreeMap<u16, [u16; 4]>,
 }
 
 impl CharacterData {
     fn valid(&self) -> bool {
         self.inventory.valid()
             && self.guild_card.valid()
+            && self.species_records.iter().all(|(id, r)| (1..=255).contains(id) && r[2] <= 9999 && r[3] <= 9999)
             && self.weapons.iter().flatten().all(|&id| id >= 10)
             && self.equipment_sets.iter().all(|(&slot, entry)| {
                 u32::from(slot) < SETS && usize::from(entry.weapon) < WEAPONS && entry.id >= 10
@@ -137,6 +140,7 @@ pub(crate) static CHARACTER: mhgu_sdk::sync::Shared<CharacterData> =
         equipment_sets: BTreeMap::new(),
         inventory: Inventory::EMPTY,
         guild_card: GuildCard::EMPTY,
+        species_records: BTreeMap::new(),
     });
 
 #[derive(Debug, Deserialize, Serialize)]

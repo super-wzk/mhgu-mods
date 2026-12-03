@@ -3321,7 +3321,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
         at(26.)
         assert state() == 0x8000 + follow_up and motions[-1] == (1034, 30., 0.)
         assert g.get(actor + 4340) == 0  # The counter immediately continues the same clip.
-        assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4)) == (28.,)
+        assert timers() == (0., 8.)
         assert [cue for _, name, cue, _ in sounds[first_sound:]
                 if name == "blade" and cue in (12, 13)] == [13, 12]
         parent = actor + 600
@@ -3397,6 +3397,13 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
                 elapse(delta)
         at(26.)
         assert state() == 0x8000 + 77
+        assert timers() == (0., 0.)
+        saved_delta = g.get(actor + 28)
+        g.cpu.mem_write(actor + 28, struct.pack("<f", delta))
+        for elapsed in range(delta, 3, delta):
+            at(30. + elapsed)
+            assert timers() == (0., 28. if elapsed == 2 else 0.)
+        g.put(actor + 28, saved_delta)
     feedback.close()
 
     for skill, closes in ((169, 28.), (168, 30.)):
@@ -3431,7 +3438,14 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
     g.cpu.mem_write(actor + 12768, b"\0")
     at(31.)
     assert state() == 0x8000 + 113 and motions[-1] == (1490, 0., 0.)
+    assert timers() == (0., 8.)
     impact_guard = capture_action(g, actor)
+    saved_delta = g.get(actor + 28)
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 2.))
+    elapse(2)
+    at(2.)
+    assert timers() == (0., 14.)
+    g.put(actor + 28, saved_delta)
     at(25., X)
     assert state() == 0x8000 + 113
     at(26., X)

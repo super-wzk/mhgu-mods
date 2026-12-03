@@ -49,17 +49,19 @@ fn downsample(pixels: &[u8], w: usize, h: usize) -> Vec<u8> {
 }
 
 pub fn rgba8(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
-    encode(width, height, rgba, true)
+    rgba8_mip_limit(width, height, rgba, u32::MAX)
 }
 /// Sprite atlases cannot share generated mip levels across neighbouring tiles.
 pub fn rgba8_unmipped(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
-    encode(width, height, rgba, false)
+    rgba8_mip_limit(width, height, rgba, 1)
 }
-fn encode(width: u32, height: u32, rgba: &[u8], mipmaps: bool) -> Result<Vec<u8>> {
+
+pub fn rgba8_mip_limit(width: u32, height: u32, rgba: &[u8], levels: u32) -> Result<Vec<u8>> {
     ensure!(
         (1..=8191).contains(&width) && (1..=8191).contains(&height),
         "dimensions do not fit a 2D TEX"
     );
+    ensure!(levels > 0, "a TEX must have a base level");
     let (mut w, mut h) = (width as usize, height as usize);
     ensure!(rgba.len() == w * h * 4, "wrong RGBA8 image length");
     let mut pixels = std::borrow::Cow::Borrowed(rgba);
@@ -68,7 +70,7 @@ fn encode(width: u32, height: u32, rgba: &[u8], mipmaps: bool) -> Result<Vec<u8>
     loop {
         offsets.push(u32::try_from(data.len())?);
         data.extend(surface(w, h, &pixels));
-        if !mipmaps || (w, h) == (1, 1) {
+        if offsets.len() as u32 == levels || (w, h) == (1, 1) {
             break;
         }
         pixels = downsample(&pixels, w, h).into();

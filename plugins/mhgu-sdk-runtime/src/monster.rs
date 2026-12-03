@@ -649,15 +649,16 @@ unsafe fn action_dispatch(actor: u32, group: u32, slot: i32, mode: i32, extra: i
     }
 }
 
-#[forge::hook(offset = 0xad59c)]
-unsafe fn enemy_update(actor: u32) -> i32 {
-    let result = original!(actor);
+// AD7B4 calls this once per enabled simulation frame after the actor is initialized.
+#[forge::hook(offset = 0xadb3c)]
+unsafe fn enemy_update(actor: u32) {
+    original!(actor);
     if !on_game_thread() {
-        return result;
+        return;
     }
     let state = unsafe { state_mut() };
     let Some(mut ctx) = (unsafe { MonsterContext::from_raw(actor) }) else {
-        return result;
+        return;
     };
 
     let area = ctx.area();
@@ -726,8 +727,6 @@ unsafe fn enemy_update(actor: u32) -> i32 {
             }
         }
     }
-
-    result
 }
 
 const MAX_RESOURCE_BYTES: usize = 512 * 1024;
@@ -838,11 +837,15 @@ unsafe fn enemy_cmd_tables(actor: u32) -> u32 {
     if let Some(tables) = state.native_actors.get(&actor) {
         return tables.as_ptr();
     }
-    let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) else {
+    let stem = if crate::species::registered(ctx.kind()) {
+        format!("em{:03}_00", ctx.kind().get())
+    } else if let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) {
+        stem.to_ascii_lowercase()
+    } else {
         return original;
     };
     let Some(tables) =
-        (unsafe { load_behavior(state, stem.to_ascii_lowercase(), ctx.kind().get(), original) })
+        (unsafe { load_behavior(state, stem, ctx.kind().get(), original) })
     else {
         return original;
     };
@@ -998,6 +1001,9 @@ unsafe fn emc_interpret(actor: u32, mode: u32, out_status: *mut u32) -> u32 {
 
 #[forge::hook(offset = 0xc9d98)]
 unsafe fn enemy_dtor(actor: u32) -> i32 {
+    if on_game_thread() {
+        unsafe { mhgu_sdk::monster::world::retire(actor) };
+    }
     let result = original!(actor);
     if on_game_thread() {
         let state = unsafe { state_mut() };

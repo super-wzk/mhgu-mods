@@ -11,6 +11,12 @@ pub mod program;
 pub mod behavior;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod context;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod direction;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod world;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod species;
 
 /// GU monster species identifier (actor offset `+46576`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

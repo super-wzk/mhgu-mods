@@ -1,0 +1,209 @@
+target = 108
+pac = "emmodel/em146_b.pac"
+model_member = 0
+# Standalone severed tail on joints 48..50; object 16 stays on body joints 30..32.
+detached_objects = [1]
+textures_member = 1
+motion_member = 2
+root_motion = true
+root = 0
+tag = 0
+
+[appearance]
+# 81B41DAA tables in evaluation order. The tail handler owns table 11.
+directory = 0x82c57640
+base = [0, 1]
+by_stagger = [[5, 0], [7, 4], [8, 3]]
+preserve = [11]
+# 81B35DD4 scans exactly four 28-byte rows.
+break_rows = 0x82628bac
+count = 4
+species = 146
+
+[tail]
+object = 1
+attached_object = 16
+# Species 146 descriptor 8258106C[8]; 81F9189E reads joint 30 from 8257F4C4+34.
+rule = 0x8254e808
+joint = 30
+
+[gathering]
+# Frontier → GU inventory IDs. Probabilities come from mhfdat, pointer table +288.
+# Includes both corpse and tail lists.
+items = [[0x2ee7, 1240], [0x2ee8, 1243], [0x2eeb, 1257], [0x2ee4, 1256], [0x2eec, 1251], [0x2ee9, 1249], [0x2eea, 1254]]
+
+[sound]
+# 818DF67A loads the common requests and both monster programs.
+requests = "sound/em999.snd"
+last_request = 99
+# PC mhfdat file offset. The Vita runtime header has this pointer at +0x900.
+motion_timeline = { directory = 0x8fc, species = 146 }
+banks = [
+    { name = "base", snp = "sound/em146.snp", program = 146 },
+    { name = "plus", snp = "sound/em146_plus.snp", program = 243 },
+]
+
+[behavior]
+source = 146
+variant = 11
+selector = 272
+selector_action = [3, 15]
+# Vita 81B4166E initializes level three and 100 charge before requesting the entry.
+initial_actor_bytes = [[3268, 3], [3269, 100]]
+opening = { action = [0, 18], wait_clip = 182 }
+directional_actions = [[3, 18], [3, 19], [3, 21], [3, 22], [3, 39]]
+runtime_actions = [[1, 0]]
+ai_descriptor = 0x82c57510
+distances = 0x82576e14
+# Constructor 81B40C46, selected by species 146.
+actor_vtable = 0x82b1f974
+motion_table = 0x82629d2c
+allow_partial_traces = true
+
+[combat]
+# Family selected by 81E17D54.
+sdt_family = 146
+placement_tables = [{name = "STORM", address = 0x82628c60, count = 20}]
+
+# SDT rows and lifetimes passed by the Vita clip callbacks to 81E17EEC.
+attacks = [
+    { name = "SLAM_151", source_row = 4, duration = 10 }, # 151
+    { name = "SLAM_156", source_row = 4, duration = 13 }, # 156
+    { name = "FOLLOWUP_164", source_row = 4, duration = 12 }, # 164
+    { name = "STEP_FIRST", source_row = 6, duration = 5 },  # 8, first foot
+    { name = "STEP_SECOND", source_row = 5, duration = 5 },  # 8, second foot
+    { name = "BODY_193", source_row = 25, duration = 20 }, # 193
+    { name = "BODY_BURST", source_row = 15, duration = 4 }, # 173 and 195
+    { name = "STEP_BURST", source_row = 14, duration = 4, gu_reaction = 24 },
+    { name = "LIGHTNING", source_row = 11, duration = 4 },
+    { name = "POUNCE_WAVE", source_row = 23, duration = 10, gu_reaction = 1 },
+    { name = "POUNCE_FLASH", source_row = 13, duration = 10 },
+    { name = "AFTERSHOCK", source_row = 13, duration = 4 },
+    { name = "PHASE_SHOCK", source_row = 22, duration = 20, gu_reaction = 2, shell_windup = true },
+    { name = "WALL", source_row = 26, duration = 5, gu_reaction = 2 },
+    { name = "FALLING", source_row = 30, gu_reaction = 2 },
+    { name = "IMPACT", source_row = 31, gu_reaction = 2 },
+    { name = "PUNISH", source_row = 38, gu_reaction = 2 },
+    { name = "RING_27", source_row = 27, gu_reaction = 2 },
+    { name = "RING_28", source_row = 28, gu_reaction = 2 },
+    { name = "RING_29", source_row = 29, gu_reaction = 2 },
+    { name = "FAN_33", source_row = 33, gu_reaction = 2 },
+    { name = "FAN_35", source_row = 35, gu_reaction = 2 },
+    { name = "SPECIAL_BOLT", source_row = 36 },
+    { name = "THUNDERBUG", source_row = 9, duration = 4 },
+    { name = "THUNDERBUG_BOLT", source_row = 8, duration = 8, shell_windup = true },
+    { name = "FLYING_BUG", source_row = 7, duration = 150, shell_turn = true }, # 81E1854A overrides shell lifetime per launch
+    # Zero-power head sphere. 8183F4DE promotes FZ reaction 5 to 38 on this
+    # variant. GU 43 selects its long ground roar reaction in 2EE508.
+    { name = "ROAR_112", source_row = 17, duration = 30, gu_reaction = 43 },
+    { name = "ROAR_183", source_row = 17, duration = 60, gu_reaction = 43 },
+    { name = "RUSH_135", source_row = 4, duration = 90 },
+    { name = "RUSH_136", source_row = 4, duration = 9 },
+    { name = "RUSH_142_145", source_row = 4, duration = 21 },
+    { name = "RUSH_153_175", source_row = 4, duration = 15 },
+    { name = "FOREBODY", source_row = 18, duration = 6 },
+    { name = "TAIL_SWEEP", source_row = 12, duration = 10 },
+    { name = "TAIL_AND_LEGS", source_row = 19, duration = 8 },
+    { name = "RUSH_150", source_row = 4, duration = 27 },
+    { name = "GROUND_BURST", source_row = 13, duration = 6 },
+    { name = "RUSH_178", source_row = 25, duration = 16 },
+    { name = "RADIAL_COLUMN", source_row = 21, duration = 8, shell_windup = true, bake_shell_radius = true },
+    { name = "ROOT_DISCHARGE", source_row = 13, duration = 20, callback_sets_scale = true },
+    { name = "TAIL_FAN", source_row = 24, duration = 15 },
+    { name = "GROUNDED_DISCHARGE", source_row = 13, duration = 8, callback_sets_scale = true },
+]
+
+[combat.defense]
+base_hp = 7200
+part_staggers = true
+hunter_recognition_frames = 60
+# Body geometry returned by 8168ED54.
+sphere_table = 0x8256f418
+# 8168ED54 selects descriptor 8257F4C4 for species 146. Word 3 is
+# the sight table consumed by 81695866. The quest starts on row zero.
+perception_table = 0x82573c20
+species = 146
+rank = 7
+zones = 7
+initial_bank = 2
+alternate_bank = 3
+
+[combat.action_parameters]
+species = 146
+# 81B43338 reads MOT frame, distance and angle from EMD rows 6..24.
+float_tables = [{ name = "RADIAL_COLUMNS", first = 6, count = 19, offsets = [16, 20, 24] }]
+fields = [
+    { name = "BUG_156_DY", row = 156, offset = 20 },
+    { name = "BUG_156_SPEED", row = 156, offset = 24 },
+    { name = "BUG_164_DY", row = 164, offset = 20 },
+    { name = "BUG_164_SPEED", row = 164, offset = 24 },
+    { name = "BUG_193_DY", row = 193, offset = 20 },
+    { name = "BUG_193_SPEED", row = 193, offset = 24 },
+    { name = "BUG_193_INTERVAL", row = 193, offset = 32, kind = "i16" },
+    { name = "FIRST_HP", row = 46, offset = 16 },
+    { name = "SECOND_HP", row = 46, offset = 20 },
+    { name = "THIRD_HP", row = 46, offset = 24 },
+    { name = "BURST_STANDOFF", row = 195, offset = 16 },
+    { name = "BURST_WAIT", row = 195, offset = 32, kind = "i16" },
+    { name = "ENTRY_RADIUS", row = 182, offset = 32, kind = "i16" },
+    { name = "ENTRY_STANDOFF", row = 182, offset = 16 },
+    { name = "CLAW_STANDOFF", row = 190, offset = 16 },
+    { name = "RETURN_STANDOFF", row = 190, offset = 20 },
+    { name = "CLAW_WAIT", row = 190, offset = 32, kind = "i16" },
+    { name = "BURST_START", row = 195, offset = 34, kind = "i16" },
+    { name = "LUNGE_EXTRA", row = 173, offset = 16 },
+    { name = "GUARD_RANGE", row = 182, offset = 20 },
+    { name = "DROP_HEIGHT", row = 192, offset = 16 },
+    { name = "DROP_SPEED", row = 192, offset = 20 },
+    { name = "DROP_ACCEL", row = 192, offset = 24 },
+    { name = "DROP_FRAME", row = 192, offset = 32, kind = "i16" },
+    { name = "FAN_STEP", row = 199, offset = 16 },
+    { name = "FAN_LIFE_A", row = 199, offset = 20 },
+    { name = "FAN_LIFE_B", row = 199, offset = 24 },
+    { name = "FAN_ORIGIN", row = 199, offset = 28 },
+    { name = "FAN_RAYS", row = 199, offset = 32, kind = "i16" },
+    { name = "FAN_INTERVAL", row = 199, offset = 34, kind = "i16" },
+    { name = "FAN_ARC", row = 199, offset = 38, kind = "i16" },
+]
+
+[effects]
+model_member = 3
+textures_member = 4
+banks_member = 5
+object_bank = 1
+shared_object_bank = 0
+joints = [4, 8, 9, 15, 16, 21, 25, 26, 27, 31, 32, 37, 43]
+routes = [
+    { bank = 1230, selector = 16 },
+    { bank = 1231, selector = 23, absolute_ground = true },
+    { bank = 1230, selector = 18 },
+    { bank = 1231, selector = 26 },
+    { bank = 1231, selector = 25 },
+    { bank = 1231, selector = 7 },
+    { bank = 1233, selector = 0 },
+    { bank = 1233, selector = 10 },
+    { bank = 1233, selector = 11 },
+    { bank = 1233, selector = 6 },
+    { bank = 1233, selector = 7 },
+    { bank = 1233, selector = 13 },
+    { bank = 1233, selector = 14 },
+    { bank = 1230, selector = 19 },
+    { bank = 1230, selector = 21 },
+    { bank = 1231, selector = 8 },
+    { bank = 1231, selector = 20 },
+    { bank = 1231, selector = 21 },
+    { bank = 1231, selector = 24 },
+    { bank = 1231, selector = 30, looping_child = true },
+    { bank = 1230, selector = 30 },
+    { bank = 1230, selector = 2 },
+    { bank = 1230, selector = 11 },
+    { bank = 1233, selector = 15 },
+    { bank = 1233, selector = 16 },
+    { bank = 1233, selector = 17 },
+    { bank = 1231, selector = 13, native_delay = true, looping_child = true },  # row 9, 82C79370 entry effect
+    { bank = 1230, selector = 3, looping_child = true, native_depth_test = true },   # shell 7 core and its child
+    { bank = 1230, selector = 4, native_delay = true, stepped_uv_keys = true, isolated_uv_tiles = true, native_depth_test = true },
+    { bank = 1231, selector = 14, native_delay = true, animated_mesh = true }, # shell 9 child
+    { bank = 1231, selector = 31 },  # clip 177, selector 30 child
+    { bank = 1230, selector = 26 }, # 128 delegates to the 149 clip callback
+]

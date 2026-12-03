@@ -251,14 +251,14 @@ impl<'a> Contact<'a> {
         ends.len() as u32
     }
 
-    unsafe fn begin_world_shapes(self) -> Option<Object<'a>> {
+    pub(crate) unsafe fn begin_world_shapes(self) -> Option<Object<'a>> {
         let manager = unsafe { singleton(0x1857830) }?;
         self.0
             .set(Field::at(28), manager.get(Field::<u32>::at(10288)));
         Some(manager)
     }
 
-    unsafe fn submit_world_shape(
+    pub(crate) unsafe fn submit_world_shape(
         manager: Object<'_>,
         kind: u32,
         start: [f32; 3],

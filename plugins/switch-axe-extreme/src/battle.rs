@@ -14,7 +14,10 @@ use core::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
+    combat::{
+        GU_EVADE_BASE_FRAMES, GuardSuccessProtection, HitWindow, PRECISE_GUARD_IMPACT,
+        evade_bonus_frames, knockback_recovery,
+    },
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -215,6 +218,7 @@ struct Battle {
     ground_x_direction: pad::DeferredAttack<bool>,
     roll_followup: Option<u8>,
     landing_followup: Option<landing::Pending>,
+    absorption_protection: Option<GuardSuccessProtection>,
     packed: u16,
     model_motion: u8,
     charge: f32,
@@ -248,6 +252,7 @@ impl Battle {
             ground_x_direction: pad::DeferredAttack::default(),
             roll_followup: None,
             landing_followup: None,
+            absorption_protection: None,
             packed: 0,
             model_motion: program::AXE_IDLE_MOTION,
             charge: 0.,
@@ -342,6 +347,7 @@ impl Battle {
             self.branch_aim = None;
             self.x_press_aim = None;
             self.roll_followup = None;
+            self.absorption_protection = None;
             // The sender can only enter the light-sword unlock with a full meter.
             if self.peer && is_light_unlock_opener(id) {
                 self.gauges.light = program::param(18);
@@ -405,6 +411,7 @@ impl Battle {
     unsafe fn finish(&mut self, actor: u32) {
         self.cursor = None;
         self.poise = false;
+        self.absorption_protection = None;
         if !self.peer {
             unsafe {
                 native!(0x2b6e5c, actor);
@@ -534,17 +541,24 @@ impl Battle {
                         late,
                         in_area,
                     ),
-                    6 => write(actor, 10288, duration),
+                    6 => write(actor, 10288, read::<f32>(actor, 10288).max(duration)),
                     7 => self.poise = true,
-                    8 | 10 => movement::set_evade_invulnerability(actor, duration),
+                    8 if matches!(c.state, 90 | 92) && c.time.step == 0 => {
+                        self.absorption_protection = Some(GuardSuccessProtection::new(
+                            read::<f32>(actor, 28),
+                            duration,
+                        ));
+                    }
+                    8 => movement::grant_evade_invulnerability(actor, duration),
                     9 => {
-                        movement::set_evade_invulnerability(
+                        movement::grant_evade_invulnerability(
                             actor,
                             (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
                         );
                         // The w12 event 9 rows cover side hops and directional evade slashes.
                         movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
                     }
+                    11 => movement::set_evade_invulnerability(actor, duration),
                     12 | 14 => movement::stamina(actor, -EVADE_STAMINA_COST, false),
                     13 => movement::stamina(actor, -AXE_SWING_STAMINA_COST, false),
                     15 | 17 if !resume_entry => {
@@ -574,6 +588,10 @@ impl Battle {
                     _ => {}
                 }
             }
+        }
+        // FZ 812132C4 refreshes event 7 poise on the entry tick as well.
+        if self.poise {
+            unsafe { write(actor, 10288, read::<f32>(actor, 10288).max(4.)) };
         }
     }
 
@@ -655,6 +673,15 @@ impl Battle {
 
     unsafe fn sample(&mut self, actor: u32, clip: u16) -> (MotionFrame, bool) {
         unsafe {
+            let dt = read::<f32>(actor, 28).max(0.);
+            if let Some(frames) = self
+                .absorption_protection
+                .as_mut()
+                .and_then(|protection| protection.advance(dt))
+            {
+                movement::grant_evade_invulnerability(actor, frames);
+                self.absorption_protection = None;
+            }
             let in_area = self.in_visual_area(actor);
             let c = self.cursor.as_mut().unwrap();
             let sample = MotionFrame::sample(actor);
@@ -676,7 +703,6 @@ impl Battle {
             // Apply a wrap's authored phase toggle before its restarted head.
             self.events(actor, in_area);
             self.publish_phial();
-            let dt = read::<f32>(actor, 28).max(0.);
             if !in_area {
                 self.clear_visuals();
                 return (sample, wrapped);
@@ -793,9 +819,6 @@ impl Battle {
                     bits |= self.buffered_slash;
                 }
                 self.buffered_slash = 0;
-            }
-            if self.poise {
-                write(actor, 10288, read::<f32>(actor, 10288).max(4.));
             }
             if let Some(recoil) = take_recoil(actor, state)
                 && self.begin(actor, recoil)
@@ -1485,7 +1508,9 @@ pub unsafe extern "C" fn guard_policy(
     }
     unsafe {
         result.write(guard::GuardResult {
-            invulnerability: 14.,
+            // 81744DA0 grants four FZ ticks at impact. The success action
+            // supplies its own seven-tick event on the following source tick.
+            invulnerability: PRECISE_GUARD_IMPACT,
             recoil: 0,
             sharpness_power: u32::MAX,
             on_block: None,

@@ -2,7 +2,7 @@
 mod decorations;
 mod guild;
 mod hud;
-mod icon;
+pub(crate) mod icon;
 mod inventory;
 mod menu;
 mod model;

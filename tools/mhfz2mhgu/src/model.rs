@@ -8,12 +8,12 @@ use mhgu_resource::model::{self, Bone, MeshGroup, Vertex};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
-pub(crate) enum TextureV {
+pub enum TextureV {
     Source,
     Flip,
 }
 
-pub(super) fn static_mesh(o: &Object<'_>) -> Result<MeshGroup> {
+pub fn static_mesh(o: &Object<'_>) -> Result<MeshGroup> {
     extract_mesh(o, None, TextureV::Flip)
 }
 
@@ -178,7 +178,7 @@ pub fn convert(source: &[u8], rig: &Rig, texture_v: TextureV) -> Result<Vec<u8>>
 }
 
 /// Keep all skeleton IDs so both weapon parts can use the same LMT.
-pub(super) fn convert_part(source: &[u8], rig: &Rig, texture_v: TextureV, root: Option<usize>) -> Result<Vec<u8>> {
+pub fn convert_part(source: &[u8], rig: &Rig, texture_v: TextureV, root: Option<usize>) -> Result<Vec<u8>> {
     let f = Fmod::parse(source)?;
     let names = f
         .materials()

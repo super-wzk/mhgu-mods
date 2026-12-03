@@ -1,10 +1,9 @@
 mod hunter;
 mod hunter_fx;
 mod hunter_hud;
-mod model;
+use mhfz2mhgu::{model, sound};
 mod motion;
 mod package;
-mod sound;
 mod tonfa;
 
 use anyhow::{Context, Result};

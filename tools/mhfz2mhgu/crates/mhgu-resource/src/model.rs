@@ -125,6 +125,18 @@ pub fn encode_with_ids(
     material_names: &[String],
     logical: &[u8],
 ) -> Result<Vec<u8>> {
+    encode_draw_groups(joints, objects, material_names, logical, &BTreeMap::new())
+}
+
+/// Override the GU PartsDisp group for individual (source group, material) draws.
+/// Vertex streams, joint IDs, strip order and material indices keep their original layout.
+pub fn encode_draw_groups(
+    joints: &[Bone],
+    objects: &[MeshGroup],
+    material_names: &[String],
+    logical: &[u8],
+    overrides: &BTreeMap<(usize, u32), u16>,
+) -> Result<Vec<u8>> {
     ensure!(joints.len() == logical.len(), "missing logical joint IDs");
     let mut remap = [255u8; 256];
     for (i, &id) in logical.iter().enumerate() {
@@ -161,6 +173,34 @@ pub fn encode_with_ids(
         bounds.add(b.lo);
         bounds.add(b.hi);
         groups.u32(group as u32);
+        groups.extend([0; 12]);
+        groups.floats(b.sphere());
+    }
+    let mut extra = BTreeMap::<u16, Bounds>::new();
+    for (&(object, material), &group) in overrides {
+        ensure!(
+            usize::from(group) >= objects.len() && group < 512,
+            "invalid additional draw group"
+        );
+        let obj = objects.get(object).context("missing draw object")?;
+        let strips = obj.strips.get(&material).context("missing draw material")?;
+        let b = extra.entry(group).or_default();
+        for &index in strips.iter().filter(|&&index| index != u16::MAX) {
+            b.add(
+                obj.vertices
+                    .get(usize::from(index))
+                    .context("invalid draw index")?
+                    .position,
+            );
+        }
+    }
+    let group_count = objects.len() + extra.len();
+    for (i, (id, b)) in extra.into_iter().enumerate() {
+        ensure!(
+            usize::from(id) == objects.len() + i && b.lo.is_finite(),
+            "missing draw group"
+        );
+        groups.u32(u32::from(id));
         groups.extend([0; 12]);
         groups.floats(b.sphere());
     }
@@ -220,7 +260,14 @@ pub fn encode_with_ids(
             meshes.u16(0xefff);
             meshes.u16(o.vertices.len() as u16);
             for x in [
-                0xff00_0000 | (mat << 12) | group as u32,
+                0xff00_0000
+                    | (mat << 12)
+                    | u32::from(
+                        overrides
+                            .get(&(group, mat))
+                            .copied()
+                            .unwrap_or(group as u16),
+                    ),
                 1 | ((nweights.max(3) as u32) << 3) | (28 << 16) | (4 << 24),
                 0,
                 stream,
@@ -269,7 +316,7 @@ pub fn encode_with_ids(
     out.u16(joints.len() as u16);
     out.u16(u16::try_from(meshes.len() / 48)?);
     out.u16(materials as u16);
-    for n in [vb.len() / 28, ib.len() / 2, 0, vb.len(), 0, objects.len()] {
+    for n in [vb.len() / 28, ib.len() / 2, 0, vb.len(), 0, group_count] {
         out.u32(u32::try_from(n)?);
     }
     let mut pos = 0x84usize;

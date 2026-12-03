@@ -58,6 +58,7 @@ VALOR_HUD = 0x639BD0
 WEAPON_HUD_HOOKS = {0x60DB68, 0x61225C, 0x634124, 0x634314, 0x657338, 0x64571C, 0x544CC8, 0x544DB8}
 FX_RELEASE = 0x32A104
 DRAW_ROUTE = 0x115FCF4
+ROLL_START = 0x2ACFA4
 DB_DRAW_ROUTE = 0x11BA2A0
 LS_DRAW_ROUTE = 0x1198BB4
 SNS_DRAW_ROUTE = 0x1169020
@@ -340,7 +341,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             DRAW_MODEL,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
-            0x7109C, 0x76154, 0x82F80, 0xAD59C, 0xC9D98,  # Monster behavior runtime.
+            0x7109C, 0x76154, 0x82F80, 0xADB3C, 0xC9D98,  # Monster behavior runtime.
             0x3E6434, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8, 0x5C7638, 0x5C82B4, 0xA42430,
             0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
@@ -349,7 +350,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         else set()
     )
     if "registry" in order and "sword" in order:
-        expected.update((EQUIPMENT_GRIP, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL))
+        expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL))
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],
@@ -957,6 +958,71 @@ def verify_radiance_hit_parts(g, player, collision, origin):
     print("GU Shining Sword: native settlement selects the highest in-range cutting hitzone once")
 
 
+def verify_roll_directions(g, p, neutral, action, halfword):
+    common = next(zlib.decompress(raw) for name, kind, raw in quest_entries("com.arc")
+                  if kind == 0x76820D81 and name.endswith(b"\\co_0"))
+    lateral = (NX / "player/mot/frontier_gs/0.lmt").read_bytes()
+    previous_manager = g.get(0x2126504)
+    manager, camera = g.alloc(120), g.alloc(120)
+    g.put(0x2126504, manager)
+    g.put(manager + 84, camera)
+    try:
+        facing = 0x2000
+        for setting in (0, 1):
+            g.put(p + 9536, setting)
+            for camera_yaw, view in ((0, (0., 0., 100.)), (0x4000, (100., 0., 0.))):
+                for relative, slot in ((None, 28), (0, 28), (0x4000, 13), (0x8000, 13), (0x8001, 12), (0xC000, 12)):
+                    # Standing ground_idle must leave GU's native roll direction and motion 28 alone.
+                    neutral()
+                    g.put(p + 4076, facing)
+                    g.put(p + 5280, (facing + 0x4000) & 0xFFFF)
+                    g.cpu.mem_write(camera + 96, struct.pack("<3f", *view))
+                    reference = 0 if setting else (facing - camera_yaw)
+                    stick = (0x4000 + reference - (relative or 0)) & 0xFFFF
+                    halfword(5132, stick)
+                    halfword(5136, 0 if relative is None else 120)
+                    halfword(5112, 0x80)
+                    g.run(g.hooks[0x27EBBC], p)
+                    action(1, 6)
+                    g.run(g.hooks[ROLL_START], p, until=0x281998)
+                    assert g.run(g.hooks[ENCODE], p, 28) & 255 == 28, (setting, camera_yaw, relative)
+                    assert g.half(p + 4076) == facing
+
+                    # Guard / combo evades keep facing and play lateral clips outside the forward cone.
+                    neutral()
+                    action(32, 0)
+                    g.put(p + 4076, facing)
+                    g.put(p + 5280, (facing + 0x4000) & 0xFFFF)
+                    g.cpu.mem_write(camera + 96, struct.pack("<3f", *view))
+                    halfword(5132, stick)
+                    halfword(5136, 0 if relative is None else 120)
+                    halfword(5112, 0x80)
+                    g.run(g.hooks[0x27EBBC], p)
+                    assert g.half(p + 5112) == 0x80
+                    action(1, 6)
+                    halfword(5136, 0)
+                    g.cpu.mem_write(camera + 96, struct.pack("<3f", -100., 0., 0.))
+                    g.run(g.hooks[ROLL_START], p, until=0x281998)
+                    assert g.run(g.hooks[ENCODE], p, 28) & 255 == slot, (setting, camera_yaw, relative)
+                    yaw = g.half(p + 4076)
+                    assert yaw == g.half(p + 5280)
+                    assert yaw == facing, (setting, camera_yaw, relative, yaw)
+                    if relative not in (0x8000, 0x8001):
+                        packed = common if slot == 28 else lateral
+                        offset, = struct.unpack_from("<I", packed, 8 + 4 * slot)
+                        x, _, z = struct.unpack_from("<3f", packed, offset + 16)
+                        delta = (yaw - facing + (relative or 0)) * math.tau / 65536
+                        along = z * math.cos(delta) - x * math.sin(delta)
+                        across = x * math.cos(delta) + z * math.sin(delta)
+                        assert along > 300 and abs(across) < 16, (relative, yaw, along, across)
+    finally:
+        g.put(0x2126504, previous_manager)
+        g.put(p + 9536, 0)
+        g.put(p + 4076, 0)
+        g.put(p + 5280, 0)
+    print("GU great sword roll: four world travel directions, neutral input, both control types and released stick passed")
+
+
 def verify_battle(g, p, remote, resources):
     routes = effect_routes()
 
@@ -1205,23 +1271,14 @@ def verify_battle(g, p, remote, resources):
     # The native command table can change action before 282DA8 gets control.
     # Poll the real style filter, then release the stick before motion 28.
     g.stub(g.originals[0x27EBBC], lambda *_: 0)
+    verify_roll_directions(g, p, neutral, action, h)
     for setting in (0, 1):
         g.put(p + 9536, setting)
-        for stick, slot in ((0, 13), (0x8000, 12), (0x4000, 28)):
-            neutral()
-            g.put(p + 5280, 0)
-            h(5132, stick)
-            h(5136, 120)
-            h(5112, 0x80)
-            g.run(g.hooks[0x27EBBC], p)
-            assert g.half(p + 5112) == 0x80
-            action(1, 6)
-            h(5136, 0)
-            assert g.run(g.hooks[ENCODE], p, 28) & 255 == slot
         for button, frame in ((0x20, 58), (0x100, 72)):
             for stick, slot in ((0, 13), (0x8000, 12)):
                 neutral()
                 tick(0, held=button, pressed=button)
+                g.put(p + 4076, 0)
                 g.put(p + 5280, 0)
                 h(5132, stick)
                 h(5136, 120)
@@ -1236,12 +1293,16 @@ def verify_battle(g, p, remote, resources):
     tick()
 
     def roll(side):
-        action(1, 6)
+        neutral()
+        action(32, 0)
         g.cpu.mem_write(p + 10057, b"\x01")
         g.put(p + 4076, 0)
         g.put(p + 5280, 0)
         h(5132, {0: 0x4000, 9102: 0x8000, 32769: 0}[side])
         h(5136, 120 if side else 0)
+        h(5112, 0x80)
+        g.run(g.hooks[0x27EBBC], p)
+        action(1, 6)
         packed = g.run(g.hooks[ENCODE], p, 28)
         assert packed & 255 == {0: 28, 9102: 12, 32769: 13}[side], (hex(packed), side)
         h(1204, packed)
@@ -1813,9 +1874,12 @@ def verify_battle(g, p, remote, resources):
     damage = g.alloc(4)
 
     def guard(when, accepted, monster=True, cost=None, *,
-              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False):
+              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None):
         action(32, 0)
         f(11072, 0)
+        saved_delta = g.get(p + 28)
+        if delta is not None:
+            f(28, delta)
         tick()
         packed = g.run(g.hooks[ENCODE], p, 5005)
         h(1204, 0x501 if native_clip else packed)
@@ -1854,8 +1918,17 @@ def verify_battle(g, p, remote, resources):
             h(12820, 0)
         tick()
         if result:
-            assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 14
+            assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8
+        if result and delta is not None:
+            delay = 4 - delta
+            for elapsed in range(delta, delay + 1, delta):
+                g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+                g.run(0x53AA84, p, p + 11072)
+                tick(elapsed)
+                expected = 8 - elapsed if elapsed < delay else 14
+                assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == expected
         f(5088, 900)
+        g.put(p + 28, saved_delta)
         return result
 
     assert guard(8, 0) == 0 and clip() != 74
@@ -1870,6 +1943,8 @@ def verify_battle(g, p, remote, resources):
     assert guard(32, 1) == 0
     skills.clear()
     assert guard(8, 1, False) == 1 and clip() == 74
+    for delta in (1, 2):
+        assert guard(8, 1, False, delta=delta) == 1 and clip() == 74
     assert guard(8, 1, False, stamina_value=0, angle=0x4000) == 1
     assert guard(8, 1, False, stamina_value=0, angle=0x4001) == 0
     assert guard(8, 0, False, stamina_value=0) == 0

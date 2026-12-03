@@ -401,20 +401,28 @@ def replay(g, actor, descriptor, set_action, allow_transition):
 
     skills.clear()
     skills.add(171)
-    begin(78)
-    tick(8)
-    g.put(actor + 12820, 0x20)
-    half(actor + 12824, 0)
-    half(actor + 12826, 123)
     damage, absorbed = g.alloc(4), g.alloc(4)
-    g.put(damage, 35)
     stub(0x27BCD0, lambda *_: 1)
     stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
     recoil = []
     stub(0x2C4EEC, lambda *_: recoil.append(True) or 0)
-    assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
-    assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 3)
-    assert tick(0) == 80
+    for delta in (1, 2):
+        begin(78)
+        tick(8)
+        put_float(actor + 28, delta)
+        g.put(actor + 12820, 0x20)
+        half(actor + 12824, 0)
+        half(actor + 12826, 123)
+        g.put(damage, 35)
+        assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 3)
+        assert tick(0) == 80 and number(actor + 11072) == 8.
+        delay = 4 - delta
+        for elapsed in range(delta, delay + 1, delta):
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+            g.run(0x53AA84, actor, actor + 11072)
+            assert tick(elapsed) == 80
+            assert number(actor + 11072) == (8 - elapsed if elapsed < delay else 14)
     assert not recoil
     assert tick(20, weapon=1) == 77
     assert g.run(g.hooks[BLOCK], actor, 0) == 0

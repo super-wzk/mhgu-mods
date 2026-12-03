@@ -7,6 +7,10 @@ cargo run --release --manifest-path tools/mhfz2mhgu/Cargo.toml -- --help
 cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 ```
 
+`effects` 模块也供[怪物转换器](../mhfz-monster-port/README.md)使用，可将 Frontier 发射器、粒子网格及纹理写成 GU PEL、EFL 及其依赖。
+
+`sound::monster` 供怪物转换器复用同一套 GU 单声道 DSP ADPCM、SBKR 和 SRQR 编码。它用共用请求表的音符在指定 SNP 程序中查找音区。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/README.md#怪物音效)。
+
 武器构建使用各插件的打包脚本，输入为 Frontier 的 `dat` 目录及 GU RomFS。见[开发指引](../../docs/development.md#本地输入和构建)和[武器风格移植流程](../../docs/weapon-style-porting.md#2-转换资源并校正时序)。
 
 [mhf-resource](crates/mhf-resource) 读取 Frontier 的 PAC、模型、骨架和动作。[mhgu-resource](crates/mhgu-resource) 读写对应的 GU 资源。工具使用本地游戏输入，生成物由调用方指定输出路径。

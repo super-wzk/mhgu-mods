@@ -130,6 +130,7 @@ pub(super) struct Battle {
     roll_command: Option<u16>,
     deflected: bool,
     guard_follow: Option<(u8, f32)>,
+    guard_protection: Option<mhfz_sdk::combat::GuardSuccessProtection>,
     ground_clock: f32,
     ground_sound_frames: f32,
 }
@@ -320,6 +321,7 @@ impl Battle {
         self.motion_fx.seek(0, 0.);
         self.cursor = None;
         self.guard_follow = None;
+        self.guard_protection = None;
         GUARD_FRAME.store(0, Relaxed);
         self.deflected = false;
         self.thrust_released = false;
@@ -545,6 +547,13 @@ impl Battle {
                         write(actor, 10288, frames);
                     }
                     5 => self.poise = true,
+                    6 if matches!(c.state, 79 | 80) => {
+                        self.guard_protection =
+                            Some(mhfz_sdk::combat::GuardSuccessProtection::new(
+                                read::<f32>(actor, 28),
+                                frames,
+                            ));
+                    }
                     6 => movement::set_evade_invulnerability(actor, frames),
                     7 => movement::set_evade_invulnerability(
                         actor,
@@ -933,6 +942,10 @@ impl Battle {
 
     unsafe fn advance(&mut self, actor: u32, input: &Input, bits: u32, dt: f32) -> bool {
         unsafe {
+            if let Some(frames) = self.guard_protection.as_mut().and_then(|p| p.advance(dt)) {
+                movement::set_evade_invulnerability(actor, frames);
+                self.guard_protection = None;
+            }
             let c = self.cursor.as_ref().unwrap();
             let state = c.state;
             let Some(step) = program::step(state, c.time.step, self.discharge_lead) else {
@@ -1482,7 +1495,7 @@ pub(super) unsafe extern "C" fn guard_policy(
         fx::remember_impact(actor);
         GUARD_FRAME.store(read::<f32>(actor, 1280).to_bits(), Relaxed);
         result.write(guard::GuardResult {
-            invulnerability: 8.,
+            invulnerability: mhfz_sdk::combat::PRECISE_GUARD_IMPACT,
             recoil: 0,
             sharpness_power: 40,
             on_block: None,

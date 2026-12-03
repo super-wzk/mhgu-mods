@@ -162,6 +162,45 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     stub(0x2A645C, lambda owner, kind, *_: evades.append(("blight", owner, kind)) or 0)
     stub(0x2DF834, lambda owner, kind, *_: evades.append(("fire", owner, kind)) or 0)
     stub(0x2DF9D0, lambda owner, kind, *_: evades.append(("scale", owner, kind)) or 0)
+    # Compare the two independent hunter timers to the original w12 handlers.
+    m, hunter = reference.m, reference.actor
+    m.c.mem_write(hunter, b"\x01")
+
+    def check_timers(state):
+        for fz, gu in ((1262, 11072), (1264, 10288)):
+            ticks, = struct.unpack("<H", m.c.mem_read(hunter + fz, 2))
+            frames, = struct.unpack("<f", g.cpu.mem_read(actor + gu, 4))
+            assert frames == ticks * 2, (state, gu, frames, ticks)
+
+    for guard, success in ((89, 90), (91, 92)):
+        for remaining in (0, 23):
+            for offset in (1262, 1264):
+                m.c.mem_write(hunter + offset, struct.pack("<H", remaining))
+            num(actor + 11072, remaining * 2)
+            num(actor + 10288, remaining * 2)
+            enter(guard)
+            m.call(0x8121C830, hunter, 20)
+            m.call(0x8121C8B4, hunter, 0)
+
+            check_timers(guard)
+            num(actor + 11072, remaining * 2)
+            num(actor + 10288, 0)
+            m.c.mem_write(hunter + 1262, struct.pack("<H", remaining))
+            m.c.mem_write(hunter + 1264, bytes(2))
+            num(actor + 28, 2.)
+            enter(success)
+            m.call(0x818173A8, hunter, 2)
+            check_timers(success)
+            frame(2)
+            m.call(0x8121C846, hunter, 7)
+            check_timers(success)
+            # A later recovery sample only renews poise.
+            num(actor + 11072, 0)
+            num(actor + 10288, 0)
+            m.c.mem_write(hunter + 1262, bytes(2))
+            frame(8)
+            check_timers(success)
+
     for state in (36, 37, 58, 106, 107, 108, 119, 120, 152, 153, 154, 167):
         evades.clear()
         num(actor + 5088, 900)

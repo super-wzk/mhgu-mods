@@ -11,13 +11,8 @@ const BLANK: u32 = 46;
 const PRIVATE_DESCRIPTOR: u32 = u32::MAX;
 const SIZE: u32 = 64;
 
-#[derive(Clone, Copy)]
-struct Icon {
-    path: &'static CStr,
-    descriptor: u32,
-}
-
-static ICONS: Shared<BTreeMap<u8, Icon>> = Shared::new(BTreeMap::new());
+static ICONS: Shared<BTreeMap<u8, &'static CStr>> = Shared::new(BTreeMap::new());
+static DESCRIPTORS: Shared<BTreeMap<&'static CStr, u32>> = Shared::new(BTreeMap::new());
 
 pub(super) unsafe fn equipment(
     panel: u32,
@@ -45,13 +40,10 @@ pub(super) unsafe extern "C" fn register(slot: u8, path: *const c_char) -> u32 {
     }
     ICONS.with(|icons| match icons.entry(slot) {
         alloc::collections::btree_map::Entry::Vacant(slot) => {
-            slot.insert(Icon {
-                path,
-                descriptor: 0,
-            });
+            slot.insert(path);
             0
         }
-        alloc::collections::btree_map::Entry::Occupied(slot) if slot.get().path == path => 0,
+        alloc::collections::btree_map::Entry::Occupied(slot) if *slot.get() == path => 0,
         _ => 2,
     })
 }
@@ -60,27 +52,54 @@ unsafe fn read(addr: u32) -> u32 {
     unsafe { (addr as *const u32).read_unaligned() }
 }
 
-fn descriptor(slot: u8, icon: Icon) -> Option<u32> {
-    if icon.descriptor != 0 {
-        return Some(icon.descriptor);
+fn descriptor(path: &'static CStr) -> Option<u32> {
+    if let Some(desc) = DESCRIPTORS.with(|d| d.get(path).copied()) {
+        return Some(desc);
     }
-    let texture = resource::load(0x21255d0, icon.path)?;
-    if unsafe { (read(texture + 220), read(texture + 224)) } != (SIZE, SIZE) {
+    let texture = resource::load(0x21255d0, path)?;
+    let (width, height) = unsafe { (read(texture + 220), read(texture + 224)) };
+    if !(1..=65535).contains(&width) || !(1..=65535).contains(&height) {
         return None;
     }
-    // The GUI sprite consumes the same native descriptor as weapon HUD sprites.
-    Some(ICONS.with(|icons| {
-        let icon = icons.get_mut(&slot).unwrap();
-        if icon.descriptor == 0 {
+    Some(DESCRIPTORS.with(|descriptors| {
+        *descriptors.entry(path).or_insert_with(|| {
             let mut desc = Box::new([0u32; 16]);
             desc[0] = PRIVATE_DESCRIPTOR;
             desc[1] = 4;
-            desc[3] = SIZE << 16 | SIZE;
+            desc[3] = height << 16 | width;
             desc[10] = texture;
-            icon.descriptor = Box::into_raw(desc) as u32;
-        }
-        icon.descriptor
+            Box::into_raw(desc) as u32
+        })
     }))
+}
+
+fn weapon_descriptor(path: &'static CStr) -> Option<u32> {
+    descriptor(path).filter(|&d| unsafe { read(d + 12) == (SIZE << 16 | SIZE) })
+}
+
+unsafe fn bind(sprite: u32, desc: u32) -> u32 {
+    unsafe {
+        set(sprite, 260, desc);
+        let size = read(desc + 12);
+        let crop = [0., 0., (size & 0xffff) as f32, (size >> 16) as f32];
+        gu!(0xa4fb58, sprite, crop.as_ptr() as u32)
+    }
+}
+
+pub(crate) unsafe fn draw_texture(panel: u32, group: u32, part: u32, path: &'static CStr) -> u32 {
+    // GU skips textured rendering for a descriptor without an rTexture (+40).
+    // Keep the marker so a reused sprite can restore even the same stock sheet.
+    static EMPTY: [u32; 16] = {
+        let mut descriptor = [0; 16];
+        descriptor[0] = PRIVATE_DESCRIPTOR;
+        descriptor
+    };
+    unsafe {
+        let Some(sprite) = sprite(read(panel + 36), group, part) else {
+            return 0;
+        };
+        bind(sprite, descriptor(path).unwrap_or(EMPTY.as_ptr() as u32))
+    }
 }
 
 unsafe fn sprite(layout: u32, mut group: u32, part: u32) -> Option<u32> {
@@ -198,14 +217,9 @@ unsafe fn draw(panel: u32, group: u32, part: u32, atlas: u32, icon: u32) -> u32 
     };
     unsafe {
         if let Some(sprite) = sprite(read(panel + 36), group, part)
-            && let Some(custom) = descriptor(slot, private)
+            && let Some(custom) = weapon_descriptor(private)
         {
-            set(sprite, 260, custom);
-            return gu!(
-                0xa4fb58,
-                sprite,
-                [0., 0., SIZE as f32, SIZE as f32].as_ptr() as u32
-            );
+            return bind(sprite, custom);
         }
     }
     if atlas == 4 { original!(panel, group, part, atlas, icon) } else { original!(panel, group, part, atlas, BLANK) }
@@ -254,7 +268,7 @@ unsafe fn update_member_icon(panel: u32) -> u32 {
                 let bound = read(sprite + 260);
                 if let Some(slot) = member_weapon(panel) {
                     let icon = ICONS.with(|icons| icons.get(&slot).copied());
-                    if icon.and_then(|icon| descriptor(slot, icon)).is_some_and(|desc| desc != bound) {
+                    if icon.and_then(weapon_descriptor).is_some_and(|desc| desc != bound) {
                         gu!(0x56e6a8, panel, group, part, 0, u32::from(slot));
                     }
                 } else if bound != 0 && read(bound) == PRIVATE_DESCRIPTOR {

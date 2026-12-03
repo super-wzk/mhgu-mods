@@ -1,0 +1,261 @@
+"""Compare the Vita award/render callbacks with GU damage and the converted body MOD."""
+import argparse
+import struct
+import sys
+from pathlib import Path
+
+from unicorn import UC_HOOK_CODE, arm_const as arm
+
+from verify_identity import ROOT, SDK_NRO, Game, boot, create, member
+
+sys.path.insert(0, str(ROOT / "tools/mhfz-monster-port"))
+from trace_actions import machine
+
+
+def word(data, off):
+    return struct.unpack_from("<I", data, off)[0]
+
+
+def source_palettes(fmod):
+    def children(start):
+        count = word(fmod, start + 4)
+        pos = start + 12
+        for _ in range(count):
+            kind, _, length = struct.unpack_from("<3I", fmod, pos)
+            assert length >= 12 and pos + length <= len(fmod)
+            yield kind, pos
+            pos += length
+
+    main, = [pos for kind, pos in children(0) if kind == 2]
+    palettes = []
+    for kind, pos in children(main):
+        assert kind == 4
+        block, = [p for tag, p in children(pos) if tag == 0x50000]
+        palettes.append(struct.unpack_from(f"<{word(fmod, block + 4)}I", fmod, block + 12))
+    assert len(palettes) == 17
+    return palettes
+
+
+class Vita:
+    def __init__(self, palettes):
+        self.cpu = cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+        self.obj, self.actor, self.mat = 0x1000000, 0x1001000, 0x1005000
+        cpu.mem_map(self.obj, 0x20000)
+        self.palettes = palettes
+        self.stack, self.stop = 0x101F000, 0x101F100
+        self.put = lambda at, n: cpu.mem_write(at, struct.pack("<I", n))
+        self.get = lambda at: int.from_bytes(cpu.mem_read(at, 4), "little")
+        table = 0x82B1F974
+        self.put(self.obj, table)
+        self.put(self.obj + 4, self.actor)
+        self.put(self.obj + 48, self.actor)
+        self.put(self.actor + 2108, 0x3F800000)
+        # 816B7778 walks a 140-byte object record. Its local palette index goes to
+        # virtual 661, and the corresponding global material selects a 76-byte record.
+        self.objects = self.obj + 0x6000
+        handle = self.obj + 0x4100
+        self.put(self.actor + 1656, handle)
+        self.put(handle + 16, self.mat)
+        self.put(self.actor + 3452, self.obj)
+        self.cpu.mem_write(self.actor + 1042, struct.pack("<H", 2))
+        for obj, palette in enumerate(palettes):
+            rec = self.objects + 140 * obj
+            self.put(rec + 4, len(palette))
+            self.cpu.mem_write(rec + 8, struct.pack(f"<{len(palette)}I", *palette))
+        self.put(self.actor + 2252, self.get(0x82BAAA5C + 146 * 4))
+        assert self.get(self.get(self.actor + 2252)) == 0x81B35DD5
+        self.draw = self.get(table + 661 * 4)
+        assert self.draw == 0x81B41DAB
+        cpu.mem_write(self.actor + 3, bytes([146]))
+        cpu.mem_write(self.actor + 3268, bytes([3, 100]))
+        # No world FX, audio, score recipients or network transport. The break
+        # scan, equality test, award mask write and material lookup all execute.
+        self.put(0x82C37208, self.obj + 0x4000)
+        cpu.mem_write(self.obj + 0x4000, bytes([255]))
+        self.put(0x82C3B324, self.obj + 0x9000)
+        def stub(at, value=0):
+            def invoke(*_):
+                cpu.reg_write(arm.UC_ARM_REG_R0, value)
+                cpu.reg_write(arm.UC_ARM_REG_PC, cpu.reg_read(arm.UC_ARM_REG_LR))
+            cpu.hook_add(UC_HOOK_CODE, invoke, begin=at, end=at)
+        for pc in (0x8183B51C, 0x8182E086, 0x8182B54E, 0x818499F8, 0x81F05B02,
+                   0x8168CAEE, 0x816A141A, 0x818DDBB4, 0x81900FDE, 0x81F43192,
+                   0x81F0660C, 0x8100A2D8, 0x818FE2EA, 0x81849CB6):
+            stub(pc)
+
+    def run(self, addr, *args):
+        regs = (arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R1, arm.UC_ARM_REG_R2, arm.UC_ARM_REG_R3)
+        for reg, val in zip(regs, args):
+            self.cpu.reg_write(reg, val)
+        self.cpu.reg_write(arm.UC_ARM_REG_SP, self.stack)
+        self.cpu.reg_write(arm.UC_ARM_REG_LR, self.stop | 1)
+        self.cpu.emu_start(addr | 1, self.stop, count=100000)
+        assert self.cpu.reg_read(arm.UC_ARM_REG_PC) == self.stop
+
+    def threshold(self, part, count):
+        self.cpu.mem_write(self.actor + 842 + 8 * part, bytes([count]))
+        self.run(0x8169450C, self.actor, 1 << part)
+        return self.get(self.actor + 3240) & 0xFFFF
+
+    def visibility(self, obj):
+        self.run(0x816B7778, self.actor, obj, self.objects, 0)
+        return [struct.unpack("<f", self.cpu.mem_read(self.mat + 76*m + 16, 4))[0] > 0
+                for m in self.palettes[obj]]
+
+
+def gu(arc, plugin, sdk):
+    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960, 0x99DB8}
+    g.inline_hooks |= g.grid_hooks
+    parent, name = 0x18533F8, g.alloc(16)
+    g.cpu.mem_write(name, b"uFestaEnemy\0")
+    g.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
+    g.put(parent, 0x17351C4)
+    boot(g, sdk, 0x9000000)
+    assert g.run(0x50B64, 108) == 0xFFFFFFFF
+    boot(g, plugin, 0x5000000)
+    actor = create(g, 108)
+    status = g.get(actor + 5160)
+
+    def replace(pc, fn):
+        if pc in g.traps:
+            g.cpu.hook_del(g.traps.pop(pc))
+        g.stub(pc, fn)
+
+    data = member(arc, r"enemy\data\em108_00_dttune")
+    tune, blob, heap, alloc = g.alloc(296), g.alloc(len(data)), g.run(0x7AA47C, 0), g.alloc(4)
+    g.put(g.get(heap) + 28, alloc)
+    g.stub(alloc, lambda _, n, *args: g.alloc(n))
+    g.cpu.mem_write(blob, data)
+    def read(buf, out, n, *_):
+        pos = g.get(buf + 12)
+        assert pos + n <= len(data)
+        g.cpu.mem_write(out, data[pos:pos+n])
+        g.put(buf + 12, pos + n)
+        return n
+    def stream(buf, src, *_):
+        g.put(buf, 0x1787AD8)
+        g.put(buf + 8, src)
+        g.put(buf + 12, 0)
+        g.put(buf + 16, len(data))
+        return buf
+    replace(0x13EFE30, lambda dest, src, n, *_: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, n))) or dest)
+    replace(0x826130, lambda *_: 0)
+    replace(0x7AF3A0, lambda size, *_: g.alloc(max(size, 1)))
+    replace(0x8260D4, stream)
+    replace(0x82710C, read)
+    assert g.run(0x57740, tune, blob) == 1
+    g.put(actor + 30188, tune)
+    data = member(arc, r"enemy\dt_base\em108_00_dtbase")
+    replace(0x13EFD7C, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
+    replace(0x7AF37C, lambda size, *_: g.alloc(max(size, 1)))
+    base, blob = g.alloc(208), g.alloc(len(data))
+    g.put(base, 0x1732FEC)
+    g.cpu.mem_write(blob, data)
+    assert g.run(0x538BC, base, blob) == 1
+    g.put(actor + 30184, base)
+    g.cpu.mem_write(actor + 29728, b"\1")
+    g.cpu.mem_write(actor + 30288, struct.pack("<H", 108))
+    param = g.alloc(32)
+    for at in (param + 12, actor + 5164, status + 428, status + 432, status + 904):
+        g.put(at, 0x3F800000)
+    for off in (880, 884):
+        g.put(status + off, 8000)
+    g.cpu.mem_write(status + 23856, struct.pack("<h", -1))
+    g.cpu.mem_write(status + 23976, struct.pack("<2H", 100, 100))
+    for pc in (0xAAB9C, 0xBCC04, 0x8172C, 0x49858, 0x9DD40, 0x76AFC):
+        replace(pc, lambda *_: 0)
+    replace(0xBAAAC, lambda *_: param)
+    replace(0x13EFDAC, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
+    replace(g.trampolines[0xADB3C], lambda *_: 0)
+    for part in range(8):
+        g.run(0x99DB8, actor, part, 0)
+    g.cpu.mem_write(actor + 272, bytes([255]) * 64)
+    def tick():
+        g.run(g.hooks[0xADB3C], actor)
+    def hit(*rows):
+        g.cpu.mem_write(status + 1092, b"\1")
+        for part, n in rows:
+            g.run(0x9D6F8, actor, part, n, 0)
+        g.run(0x97DDC, actor)
+        g.run(0x9D67C, actor)
+        tick()
+    tick()
+    return g, actor, status, hit
+
+
+def check(args):
+    emd = args.emd.read_bytes()
+    row = word(emd, word(emd, 4) + 4 * 7) + 34 * 146
+    limits = struct.unpack_from("<8H", emd, row)
+    assert limits == (1300, 1400, 600, 850, 850, 1150, 1150, 600)
+    palettes = source_palettes(args.fmod.read_bytes())
+    vita = Vita(palettes)
+    model = member(args.arc, r"enemy\em108\em108_00\mod\em108_00", 0x58A15856)
+    mesh_count = struct.unpack_from("<H", model, 8)[0]
+    words = [word(model, word(model, 48) + 48*i + 4) for i in range(mesh_count)]
+    keys = [(obj, slot) for obj, palette in enumerate(palettes) if obj != 1
+            for slot in sorted(range(len(palette)), key=palette.__getitem__)]
+    assert len(keys) == len(words)
+    groups = {}
+    for key, packed in zip(keys, words):
+        obj, slot = key
+        assert palettes[obj][slot] == (packed >> 12) & 4095
+        groups[key] = packed & 4095
+    g, actor, status, hit = gu(args.arc, args.plugin, args.sdk)
+    counts = [0] * 8
+    def compare():
+        rendered = {obj: vita.visibility(obj) for obj in range(len(palettes)) if obj not in (1, 5, 16)}
+        for (obj, slot), group in groups.items():
+            # Eye timer, detached/stump vertices, and animated opacity use other callbacks.
+            if obj in (5, 16) or (obj, slot) == (7, 0):
+                continue
+            actual = bool(g.run(0x89079C, actor, group))
+            expected = rendered[obj][slot]
+            assert actual == expected, (counts, obj, slot, group, actual, expected)
+    compare()
+    # Include an unrelated GU part flag and verify original award writes preserve it.
+    g.run(0xA3C94, actor, 0x4000)
+    credit = 0
+    for part in (1, 5, 6, 7, 0, 0, 2, 2, 4, 3, 3, 0, 2):
+        limit = limits[part]
+        hp = status + 958 + 12 * part
+        assert g.half(hp) == limit
+        hit((part, limit - 1))
+        assert g.half(hp) == 1 and g.half(status + 948) == credit | 0x4000
+        compare()
+        hit((part, 1))
+        counts[part] += 1
+        assert g.half(hp) == limit and g.run(0x9D428, actor, part) == counts[part]
+        credit = vita.threshold(part, counts[part])
+        expected = ((counts[0] >= 2) << 1 | (counts[2] >= 2) << 2
+                    | bool(counts[3] or counts[4]) << 3)
+        assert credit == expected and g.half(status + 948) == credit | 0x4000
+        assert vita.get(vita.actor + 2908) & 0xFFFF == 0
+        compare()
+    # Directly exercise the two separate Vita render bits, with completed credits held fixed.
+    vita.put(vita.actor + 2908, 2 | 8)
+    for obj, slot, visible in ((0, 7, False), (7, 4, True), (4, 1, False),
+                               (13, 0, False), (7, 6, True), (7, 5, False)):
+        assert vita.visibility(obj)[slot] == visible
+    # Both forelegs cross on one hit; GU may choose only one motion for that hit.
+    # A fresh actor must start intact and set both draw states with one shared credit.
+    other, actor2, status2, hit2 = gu(args.arc, args.plugin, args.sdk)
+    assert other.half(status2 + 948) == 0
+    hit2((3, 850), (4, 850))
+    assert other.half(status2 + 948) == 8
+    for part, obj, slot, intact_object in ((3, 7, 1, 10), (4, 7, 2, 11)):
+        assert other.run(0x9D428, actor2, part) == 1
+        assert other.run(0x89079C, actor2, groups[obj, slot]) == 1
+        assert other.run(0x89079C, actor2, groups[intact_object, 0]) == 0
+    print(f"EMD rank 7 row {row:#x}, {limits}; native Vita/GU: 26 damage boundaries, "
+          f"13 resets, credits {credit:#x}, {len(groups)} body draws, "
+          f"{word(model, 32)} groups; Vita render flags 0 vs 0xa and simultaneous foreclaw breaks checked.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("plugin", "arc", "emd", "fmod"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--sdk", type=Path, default=SDK_NRO)
+    check(parser.parse_args())

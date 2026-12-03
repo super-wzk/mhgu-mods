@@ -8,7 +8,7 @@ use crate::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::GU_EVADE_BASE_FRAMES,
+    combat::{GU_EVADE_BASE_FRAMES, GuardSuccessProtection, PRECISE_GUARD_IMPACT},
     effects::MotionClock,
     sprint::{self, Flick, STICK_DEADZONE},
 };
@@ -39,7 +39,6 @@ const SHOT: u16 = 19;
 const GUARD_FOLLOW_UP: u16 = 20;
 const REPEL: u16 = 23;
 const ATTRACT: u16 = 24;
-const GUARD_PROTECTION: f32 = 8.;
 const RESERVED: u32 = (1 << REPEL)
     | (1 << ATTRACT)
     | (1 << SHOT)
@@ -252,6 +251,7 @@ struct StateTimers {
     poise: bool,
     charge: Charge,
     guard_stop: u8,
+    guard_protection: Option<GuardSuccessProtection>,
     sprint_frames: f32,
     sprint_turn: Option<i16>,
     finisher: combat::BindFinisher,
@@ -265,6 +265,7 @@ impl StateTimers {
             poise: false,
             charge: Charge::NEW,
             guard_stop: 0,
+            guard_protection: None,
             sprint_frames: 0.,
             sprint_turn: None,
             finisher: combat::BindFinisher::Waiting,
@@ -315,6 +316,14 @@ impl StateTimers {
 
     unsafe fn update(&mut self, actor: u32, state: u8, sample: action::MotionFrame) -> Option<u16> {
         let elapsed = unsafe { ((actor + 28) as *const f32).read() }.max(0.);
+        if let Some(frames) = self
+            .guard_protection
+            .as_mut()
+            .and_then(|protection| protection.advance(elapsed))
+        {
+            unsafe { movement::grant_evade_invulnerability(actor, frames) };
+            self.guard_protection = None;
+        }
         if self.poise {
             let timer = (actor + 10288) as *mut f32;
             unsafe { timer.write(timer.read().max(8.)) };
@@ -439,10 +448,13 @@ impl Battle {
                     } else {
                         2. * f32::from(value)
                     };
-                    movement::grant_evade_invulnerability(
-                        actor,
-                        base + 2. * f32::from(bonus) - late,
-                    );
+                    let frames = base + 2. * f32::from(bonus) - late;
+                    if matches!(state, 57 | 76 | 77 | 113..=115) {
+                        // 8121F57C runs the current state's events before this branch.
+                        timers.guard_protection = Some(GuardSuccessProtection::next_tick(frames));
+                    } else {
+                        movement::grant_evade_invulnerability(actor, frames);
+                    }
                 }
                 // FZ 81225D6A and 812264FE charge stamina before shortening its waiver.
                 11 | 45 => {
@@ -1151,7 +1163,7 @@ pub unsafe extern "C" fn guard_policy(
         }
         result.write(guard::GuardResult {
             // FZ 81744DA0 applies four simulation ticks of protection.
-            invulnerability: GUARD_PROTECTION,
+            invulnerability: PRECISE_GUARD_IMPACT,
             on_block: Some(record_guard),
             ..guard::GuardResult::default()
         });
@@ -1174,7 +1186,7 @@ unsafe extern "C" fn record_guard(actor: u32) {
     if stop != 0 && unsafe { guard::is_monster_contact(actor) } {
         let remaining = unsafe { action::melee::extend_full_hitstop(actor, f32::from(stop) * 2.) };
         // FZ 81820BD4 pauses the protection countdown during full stop.
-        unsafe { movement::grant_evade_invulnerability(actor, remaining + GUARD_PROTECTION) };
+        unsafe { movement::grant_evade_invulnerability(actor, remaining + PRECISE_GUARD_IMPACT) };
     }
     let (group, slot) = unsafe { action::current(actor) };
     if first {

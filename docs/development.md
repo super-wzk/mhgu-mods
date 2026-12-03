@@ -11,7 +11,7 @@
 | [极之型磁斩锤](../plugins/magnet-spike/README.md) | MHF-Z 磁斩锤完整移植（近战/磁力双形态、磁界接近/脱离、磁缚、防御/反击），以及独立装备、模型、购买、制造与存档。 |
 | [极之型穿龙棍](../plugins/tonfa/README.md) | 双手分立模型、伸缩棍、地面和空中派生，以及独立装备回放。 |
 | [tools/mhfz2mhgu](../tools/mhfz2mhgu/README.md) | 宿主资源转换 CLI。`mhf-resource` 读 FZ 格式，`mhgu-resource` 读写 GU 格式，`src/hunter.rs` 等负责具体移植映射。 |
-| [tools/package_weapon_styles.py](../tools/package_weapon_styles.py) | 组装 SDK 和六个武器的安装产物，在仓库根目录生成极之型整合包。 |
+| [tools/package_weapon_styles.py](../tools/package_weapon_styles.py) | 将 SDK 与六种武器风格组装到 `dist/weapon-styles/`，可一并加入磁斩锤、穿龙棍和极吼雷狼龙。 |
 
 各武器当前的派生、槽、技能、特效和联机实现可在[极之型武器实现与回归](weapon-style-implementation.md)按功能查阅。
 
@@ -90,6 +90,13 @@ python3 tools/package_weapon_styles.py
 
 穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`。它独占 `8-tonfa/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
 
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。极吼沿用单体版目录名 `em108-howling-zinogre/`，整包共 11 个模组目录、55 个文件。归档时从 `dist/weapon-styles/` 收录全部模组目录。
+
+```sh
+python3 tools/package_weapon_styles.py --include-magnet-spike --include-tonfa --include-howling-zinogre
+python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
+```
+
 逐招核对穿龙棍时，运行 `python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"`，参数为解码后的 `mhfdat.bin` 文件。该回放在宿主机运行武器使用的 Rust 动作解释器，将片段结束、派生受理与执行、事件和长短棍条件逐项对照 Vita 原函数。成品动作入口和跨循环的实际位移分别看 `verify_port.py` 和 `verify_sockets.py`。
 
 重启游戏后，在原版装备箱按当前武器选风格。风格和装备组合随 GU 角色存档写入 [每个角色的 SDK JSON](../plugins/mhgu-sdk-runtime/README.md#角色存档)。升级后可在装备箱重新选择并保存游戏。查错误时依次确认 **安装包的 NRO 和资源、Forge 初始化和钩子日志、装备箱选择、任务内执行路径**。看到模组被列出或 NRO 被加载，只能确认到了加载阶段。
@@ -98,6 +105,7 @@ python3 tools/package_weapon_styles.py
 
 | 修改内容 | 优先检查 |
 | --- | --- |
+| 极吼讨伐与地面反应 | [禁足地狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |
 | 装备箱选择、快捷键与 GU 命令优先级 | [装备箱与保存](../plugins/great-sword-extreme/tests/verify_menu.py)、[聊天、目标切换与地图缩放](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py)、[大剑输入及动作生命周期](../plugins/great-sword-extreme/tests/verify_style.py)。 |
 | 枪手换装与防具兼容性 | 设置 `MHGU_ROMFS` 后运行 [枪手防具换装回放](../plugins/mhgu-sdk-runtime/tests/verify_armor_switch.py)。使用 GU 原版防具目录和弓、重弩、轻弩猎人，核对原版与扩展武器的跨类别警告、取消、候选对比、卸甲、装备箱及切回后重新穿戴。 |

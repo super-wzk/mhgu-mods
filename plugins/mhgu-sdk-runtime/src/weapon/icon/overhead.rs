@@ -1,5 +1,5 @@
 //! Inline weapon glyphs in GU's lobby hunter names.
-use super::{ICONS, SIZE, descriptor, gu, read, set};
+use super::{ICONS, SIZE, weapon_descriptor, gu, read, set};
 use alloc::{boxed::Box, collections::BTreeMap};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
@@ -66,7 +66,7 @@ unsafe fn weapon_texture(slot: u32) -> Option<u32> {
             .or_else(|| super::super::records::display(equipment))?;
         let slot = weapon.definition.kind.icon;
         let icon = ICONS.with(|icons| icons.get(&slot).copied())?;
-        Some(read(descriptor(slot, icon)? + 40))
+        Some(read(weapon_descriptor(icon)? + 40))
     }
 }
 

@@ -1,0 +1,580 @@
+//! Howling's HP gates, delayed strikes and ground-space emitters.
+mod detached;
+mod effects;
+mod owned_effect;
+mod storm;
+#[path = "thunderbugs.rs"]
+pub(crate) mod thunderbugs;
+use crate::port;
+use alloc::vec::Vec;
+use effects::{aura, visual_marker, visuals};
+use mhgu_sdk::monster::world::WorldAttack;
+pub(crate) use owned_effect::OwnedEffect;
+use storm::{Fan, Storm};
+
+use mhgu_sdk::{
+    combat::collision::hurt::MonsterSpawn, geometry::Angle, monster::context::MonsterContext,
+    sync::Shared, weapon::style::particle::Anchor,
+};
+
+struct State {
+    actor: u32,
+    spawn: MonsterSpawn,
+    area: u8,
+    flags: u8,
+    special: bool,
+    fans: Vec<Fan>,
+    bugs: thunderbugs::Swarm,
+    bug_yaw: Option<(u16, u16)>,
+    storm: Storm,
+    guard_clocks: Vec<f32>,
+    pulses: Vec<([f32; 3], f32)>,
+    aura_age: f32,
+    audio: crate::sound::Cursor,
+    reaction: crate::reaction::Playback,
+    active_frames: u8,
+    outgoing_blend: u8,
+    aim: crate::turn::Tracking,
+    detected: u8,
+    logged_combat_clip: bool,
+    trace_remaining: u8,
+    contacts_logged: u8,
+    bursts_logged: u8,
+    aftershock: Option<[f32; 3]>,
+    landing_wave: Option<u32>,
+}
+static ACTORS: Shared<[Option<State>; 10]> = Shared::new([const { None }; 10]);
+pub extern "C" fn created(ctx: &mut MonsterContext<'_>) {
+    forge::log::prelude::info!(
+        "em108 created: set={} area={}",
+        ctx.spawn().set_id,
+        ctx.area()
+    );
+    ACTORS.with(|actors| {
+        for slot in actors {
+            if slot
+                .as_ref()
+                .is_some_and(|s| s.actor == ctx.actor_address())
+            {
+                *slot = None;
+            }
+        }
+    });
+}
+fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    let i = ctx.roster_slot()?;
+    ACTORS.with(|v| {
+        let slot = &mut v[i];
+        if slot
+            .as_ref()
+            .is_none_or(|s| s.actor != ctx.actor_address() || s.spawn != ctx.spawn())
+        {
+            *slot = Some(State {
+                actor: ctx.actor_address(),
+                spawn: ctx.spawn(),
+                area: ctx.area(),
+                flags: 0,
+                special: false,
+                aftershock: None,
+                landing_wave: None,
+                fans: Vec::new(),
+                bugs: Default::default(),
+                bug_yaw: None,
+                storm: Storm::default(),
+                guard_clocks: Vec::new(),
+                pulses: Vec::new(),
+                aura_age: 0.,
+                audio: Default::default(),
+                reaction: Default::default(),
+                active_frames: 0,
+                outgoing_blend: 0,
+                aim: Default::default(),
+                detected: 0,
+                logged_combat_clip: false,
+                trace_remaining: 32,
+                contacts_logged: 0,
+                bursts_logged: 0,
+            });
+        }
+        if let Some(s) = slot
+            && s.area != ctx.area()
+        {
+            s.area = ctx.area();
+            s.aim.changed_area();
+            s.pulses.clear();
+            s.fans.clear();
+            s.bugs = Default::default();
+            s.bug_yaw = None;
+            s.aftershock = None;
+            s.landing_wave = None;
+            s.storm = Storm::default();
+        }
+        slot.as_mut().map(f)
+    })
+}
+pub(super) fn with_reaction<R>(
+    ctx: &MonsterContext<'_>,
+    f: impl FnOnce(&mut crate::reaction::Playback) -> R,
+) -> Option<R> {
+    state(ctx, |s| f(&mut s.reaction))
+}
+
+pub(super) fn with_audio<R>(
+    ctx: &MonsterContext<'_>,
+    f: impl FnOnce(&mut crate::sound::Cursor) -> R,
+) -> Option<R> {
+    state(ctx, |s| f(&mut s.audio))
+}
+
+pub(super) fn with_tracking<R>(
+    ctx: &MonsterContext<'_>,
+    f: impl FnOnce(&mut crate::turn::Tracking) -> R,
+) -> Option<R> {
+    state(ctx, |s| f(&mut s.aim))
+}
+
+// 81695980 carries the previous row's exit blend into a request with no entry blend.
+pub fn blend_frames(ctx: &MonsterContext<'_>, incoming: u8, outgoing: u8) -> f32 {
+    let previous = state(ctx, |s| core::mem::replace(&mut s.outgoing_blend, outgoing)).unwrap_or(0);
+    let ticks = if incoming != 0 { incoming } else { previous } / 2;
+    if ticks == 0 {
+        0.
+    } else {
+        2. * f32::from(ticks + 1)
+    }
+}
+pub(super) fn log_motion(ctx: &MonsterContext<'_>, clip: u16) {
+    let trace = state(ctx, |s| {
+        if s.trace_remaining == 0 {
+            return false;
+        }
+        s.trace_remaining -= 1;
+        true
+    });
+    if trace == Some(true) {
+        forge::log::prelude::info!(
+            "em108 motion emc={}:{} clip={} yaw={} pos={:?} target={:?}",
+            ctx.emc_table(),
+            ctx.emc_state(),
+            clip,
+            ctx.yaw(),
+            ctx.simulation_position().map(|n| n as i32),
+            ctx.primary_target_position().map(|p| p.map(|n| n as i32))
+        );
+    }
+}
+// Keep the accepted contacts separate from the animation-entry trace budget.
+pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hunter: u32, hit: u32) {
+    let Some(Some(clip)) = state(ctx, |s| {
+        if s.contacts_logged >= 64 {
+            return None;
+        }
+        s.contacts_logged += 1;
+        Some(s.audio.clip)
+    }) else {
+        return;
+    };
+    unsafe {
+        let (group, slot) = mhgu_sdk::weapon::style::action::current(hunter);
+        let protection = mhgu_sdk::weapon::style::movement::evade_invulnerability_remaining(hunter);
+        forge::log::prelude::info!(
+            "em108 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
+            ctx.motion_sample(),
+            *((hit + 52) as *const u16),
+            *((hit + 56) as *const u16),
+            *((hit + 58) as *const u8),
+            *((hunter + 12824) as *const u16),
+            *((hunter + 5280) as *const u16),
+            *((hunter + 64) as *const [f32; 3]),
+        );
+    }
+}
+pub fn phase(ctx: &MonsterContext<'_>) -> bool {
+    if ctx.kind() != port::SPECIES {
+        return false;
+    }
+    let (hp, max) = ctx.health();
+    if hp == 0 || max == 0 {
+        return false;
+    }
+    let ratio = hp as f32 / max as f32;
+    state(ctx, |s| {
+        for (bit, limit) in [
+            (1, port::PARAM_FIRST_HP),
+            (2, port::PARAM_SECOND_HP),
+            (4, port::PARAM_THIRD_HP),
+        ] {
+            if ratio < limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
+                s.flags |= bit;
+                return true;
+            }
+        }
+        false
+    })
+    .unwrap_or(false)
+}
+pub const fn marked(f: u32) -> bool {
+    crate::sound::marked(f)
+        || visual_marker(f)
+        || thunderbugs::marked(f)
+        || detached::marked(f)
+        || crate::turn::phase_motion_marker(f)
+        || (f >= 24 && f <= 44 || f >= 50 && f <= 70) && f % 2 == 0
+        || f == port::PARAM_DROP_FRAME as u32
+        || matches!(
+            f,
+            4 | 70 | 20 | 38 | 58 | 76 | 102 | 110 | 122 | 128 | 146 | 154 | 206 | 286 | 314 | 360
+        )
+}
+fn joint_at_simulation_root(ctx: &MonsterContext<'_>, id: i16) -> Option<[f32; 3]> {
+    let mut pos = ctx.joint_position(id as u16)?;
+    let pose = ctx.position();
+    let origin = ctx.simulation_position();
+    for i in 0..3 {
+        pos[i] += origin[i] - pose[i];
+    }
+    Some(pos)
+}
+
+fn joint_on_owner_ground(ctx: &MonsterContext<'_>, id: i16) -> Option<[f32; 3]> {
+    let mut pos = joint_at_simulation_root(ctx, id)?;
+    pos[1] = ctx.ground_height();
+    Some(pos)
+}
+fn fx(route: usize, p: [f32; 3], scale: f32) {
+    fx_yaw(route, p, scale, 0);
+}
+fn fx_yaw(route: usize, p: [f32; 3], scale: f32, yaw: u16) {
+    unsafe {
+        port::EFFECTS.emit(
+            route,
+            Anchor::ScaledWorld {
+                position: p,
+                angles: [0, yaw, 0],
+                scale,
+            },
+        )
+    }
+}
+pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
+    detached::marker(ctx, clip, frame, late);
+    thunderbugs::marker(ctx, clip, frame, late);
+    if late < 2. {
+        visuals(ctx, clip, frame);
+        crate::sound::pose(ctx, clip, frame, state(ctx, |s| s.special).unwrap_or(false));
+    }
+    if clip == 177 && frame == 314 {
+        let enable = state(ctx, |s| {
+            let enabled = s.flags & 2 != 0 && !s.special;
+            s.special |= enabled;
+            if s.flags & 2 != 0 {
+                s.guard_clocks.push(0.);
+            }
+            enabled
+        })
+        .unwrap_or(false);
+        if enable {
+            ctx.select_alternate_zones(7, true);
+        }
+    }
+    // Each event owns its serial, clock and world position. A skipped window
+    // must not start a fresh hit several frames after the emitter stopped.
+    let emit = |ctx: &mut MonsterContext<'_>, row: (u16, u32), position, scale, delay: f32| {
+        ctx.spawn_world_attack(&WorldAttack {
+            row: row.0,
+            yaw: 0,
+            position,
+            scale,
+            delay,
+            elapsed: late,
+            damage_flags: if matches!(
+                row,
+                port::ATTACK_AFTERSHOCK | port::ATTACK_POUNCE_FLASH | port::ATTACK_GROUND_BURST
+            ) {
+                0x40
+            } else {
+                0
+            },
+        })
+    };
+    let start = match clip {
+        173 => Some(50),
+        195 => Some(24),
+        _ => None,
+    };
+    let burst = start.filter(|&start| (start..=start + 20).contains(&frame) && frame % 2 == 0);
+    if burst.is_some() {
+        if let Some(p) = joint_on_owner_ground(ctx, port::JOINT_9) {
+            // 81B450E8 / 81B47694 use the owner's ground Y for both submissions.
+            // The pose still has GU's model origin. Rebase it on the current
+            // simulation position so each consumed marker gets its own step.
+            // 81E1B136 consumes the first SDT 14 life tick on its spawn update.
+            ctx.world_attack_at(
+                port::ATTACK_STEP_BURST.0,
+                p,
+                port::SCALE_STEP_BURST,
+                0.,
+                late + 2.,
+            );
+            if ctx.locally_owned()
+                && let Some(target) = ctx.primary_target_position()
+                && state(ctx, |s| {
+                    if s.bursts_logged >= 44 {
+                        return false;
+                    }
+                    s.bursts_logged += 1;
+                    true
+                }) == Some(true)
+            {
+                forge::log::prelude::info!(
+                    "em108 burst clip={clip} frame={frame} center={p:?} target={target:?} late={late}",
+                );
+            }
+            if late < 2. {
+                fx(port::FX_1231_23, p, 1.5);
+            }
+        }
+    }
+    if start.is_some() && crate::turn::air_turn_frame(frame) {
+        crate::turn::steer_air(ctx);
+    }
+    // 81B45362 / 81B478B6 advance after emission and steering.
+    if burst.is_some_and(|start| frame < start + 20) {
+        crate::turn::advance_lunge(ctx);
+    }
+    if matches!((clip, frame), (173, 146) | (195, 122)) {
+        if let Some(mut p) = joint_on_owner_ground(ctx, port::JOINT_21) {
+            // 81B45238 / 81B4778A store the same owner ground Y for the tail point.
+            let yaw = ctx.yaw();
+            let (sin, cos) = Angle::from_units(yaw).sin_cos();
+            p[0] += 100. * cos;
+            p[2] -= 100. * sin;
+            state(ctx, |s| s.aftershock = Some(p));
+            if late < 2. {
+                fx(port::FX_1231_25, p, 1.);
+            }
+        }
+    }
+    if matches!((clip, frame), (173, 154) | (195, 128)) {
+        if let Some(p) = state(ctx, |s| s.aftershock.take()).flatten() {
+            emit(
+                ctx,
+                port::ATTACK_AFTERSHOCK,
+                p,
+                5.75 * port::SCALE_AFTERSHOCK,
+                0.,
+            );
+        }
+    }
+    // 81B46DD4 dispatches vtable+960 (clip 149). 81B44120 takes the
+    // owner's ground Y at +708, keeping the X/Z sampled from bone 26.
+    if matches!(clip, 128 | 149)
+        && frame == 4
+        && let Some(p) = joint_on_owner_ground(ctx, port::JOINT_26)
+    {
+        emit(
+            ctx,
+            port::ATTACK_GROUND_BURST,
+            p,
+            10. * port::SCALE_GROUND_BURST,
+            0.,
+        );
+        if late < 2. {
+            fx(port::FX_1230_26, p, 1.);
+        }
+    }
+    if clip == 168 && frame == 76 {
+        // 81B44D98 uses the simulation root (+172) and applies the same
+        // forward displacement to the landing visual and both SDT rows.
+        let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
+        let mut p = ctx.simulation_position();
+        p[0] += 400. * sin;
+        p[1] = ctx.ground_height();
+        p[2] += 400. * cos;
+        if late < 2. {
+            fx(port::FX_1230_30, p, 1.);
+        }
+        emit(
+            ctx,
+            port::ATTACK_POUNCE_FLASH,
+            p,
+            3.4 * port::SCALE_POUNCE_FLASH,
+            0.,
+        );
+        let wave = emit(
+            ctx,
+            port::ATTACK_POUNCE_WAVE,
+            p,
+            port::SCALE_POUNCE_WAVE,
+            0.,
+        );
+        state(ctx, |s| s.landing_wave = wave);
+    }
+    if matches!(
+        (clip, frame),
+        (130 | 165, 58) | (179 | 180, 102) | (190, 38)
+    ) {
+        let joint = if matches!(clip, 130 | 179 | 190) {
+            port::JOINT_16
+        } else {
+            port::JOINT_9
+        };
+        let position = if matches!(clip, 179 | 180) {
+            // 81B4587C / 81B459AE read the owner's cached ground height.
+            joint_on_owner_ground(ctx, joint)
+        } else {
+            joint_at_simulation_root(ctx, joint).and_then(|mut p| {
+                // 81B43BFA / 81B44C80 / 81B4701E query below the actor,
+                // then add the claw X/Z and clamp the resulting height to zero.
+                p[1] = ctx
+                    .floor_at(ctx.simulation_position())
+                    .unwrap_or(0.)
+                    .max(0.);
+                Some(p)
+            })
+        };
+        if let Some(p) = position {
+            let special = state(ctx, |s| s.special).unwrap_or(false);
+            if special || matches!(clip, 179 | 180 | 190) {
+                emit(
+                    ctx,
+                    port::ATTACK_SPECIAL_BOLT,
+                    p,
+                    port::SCALE_SPECIAL_BOLT,
+                    0.,
+                );
+                if late < 2. {
+                    fx(port::FX_1230_18, p, 1.);
+                    fx(port::FX_1230_19, p, 1.);
+                }
+            } else {
+                emit(ctx, port::ATTACK_LIGHTNING, p, port::SCALE_LIGHTNING, 4.);
+                if late < 2. {
+                    fx(port::FX_1230_2, p, 1.);
+                }
+            }
+        }
+    }
+    storm::marker(ctx, clip, frame, late);
+    if matches!((clip, frame), (191, 286 | 360) | (192, 20)) {
+        let mut p = ctx.simulation_position();
+        p[1] = 500.;
+        p[1] = ctx.floor_at(p).unwrap_or(ctx.ground_height());
+        let (row, scale, effect) = match (clip, frame) {
+            (191, 286) => (port::ATTACK_RING_27, port::SCALE_RING_27, port::FX_1233_6),
+            (191, 360) => (port::ATTACK_RING_28, port::SCALE_RING_28, port::FX_1233_6),
+            _ => (port::ATTACK_RING_29, port::SCALE_RING_29, port::FX_1233_7),
+        };
+        emit(ctx, row, p, scale, 0.);
+        if late < 2. {
+            fx(effect, p, 1.);
+        }
+    }
+    if clip == 177 && frame == 314 {
+        let p = ctx.simulation_position();
+        emit(
+            ctx,
+            port::ATTACK_PHASE_SHOCK,
+            p,
+            port::SCALE_PHASE_SHOCK,
+            0.,
+        );
+        if late < 2. {
+            fx(port::FX_1231_26, p, 1.);
+        }
+    }
+    if clip == 177 {
+        crate::turn::phase_motion(ctx, frame);
+    }
+}
+
+pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
+    let delta = mhgu_sdk::combat::collision::scene_frames();
+    if ctx.entering_action() {
+        if let Some(wave) = state(ctx, |s| {
+            s.aftershock = None;
+            s.landing_wave.take()
+        })
+        .flatten()
+        {
+            // 81B44E8C creates SDT 23 with mode 4, so 81EC71DA retires it
+            // when the owner leaves the clip. The SDT 13 flash has mode 8.
+            ctx.cancel_world_attack(wave);
+        }
+    }
+    aura(ctx, clip, delta);
+    let Some((mut storm, mut fans, mut guards, mut pulses, active_frames)) = state(ctx, |s| {
+        s.active_frames = s.active_frames.saturating_add(1);
+        let detected = ctx.detected_hunters();
+        if !s.logged_combat_clip && detected != s.detected {
+            forge::log::prelude::info!("em108 detected hunters: {detected:#x} area={}", ctx.area());
+            s.detected = detected;
+        }
+        if ctx.emc_table() == 1
+            && !s.logged_combat_clip
+            && let Some(clip) = clip
+        {
+            forge::log::prelude::info!("em108 combat macro={} clip={clip}", ctx.emc_state());
+            s.logged_combat_clip = true;
+        }
+        (
+            core::mem::take(&mut s.storm),
+            core::mem::take(&mut s.fans),
+            core::mem::take(&mut s.guard_clocks),
+            core::mem::take(&mut s.pulses),
+            s.active_frames,
+        )
+    }) else {
+        return;
+    };
+    if matches!(active_frames, 1 | 60 | 180) {
+        let current = ctx.current_action();
+        forge::log::prelude::info!(
+            "em108 frame={active_frames} owner={} action={}:{} emc={}:{} clip={clip:?} sample={}",
+            ctx.locally_owned(),
+            current.group,
+            current.slot,
+            ctx.emc_table(),
+            ctx.emc_state(),
+            ctx.motion_sample()
+        );
+    }
+    if !storm.update(ctx, clip, delta) {
+        return;
+    }
+    fans.retain_mut(|fan| fan.advance(ctx, delta));
+    pulses.retain_mut(|(pos, age)| {
+        let previous = *age;
+        *age += delta;
+        if *age < 20. && (*age / 8.) as u32 > (previous / 8.) as u32 {
+            fx(port::FX_1231_7, *pos, 1.);
+        }
+        *age < 20.
+    });
+    for cool in &mut guards {
+        *cool = (*cool - delta).max(0.);
+        if *cool == 0.
+            && ctx.locally_owned()
+            && ctx.current_action().group != 10
+            && let Some(origin) = ctx.joint_position(port::JOINT_4 as u16)
+        {
+            for p in ctx.airborne_hunters().into_iter().flatten() {
+                let d: f32 = (0..3)
+                    .map(|i| (p[i] - origin[i]) * (p[i] - origin[i]))
+                    .sum();
+                if d <= port::PARAM_GUARD_RANGE * port::PARAM_GUARD_RANGE {
+                    ctx.world_attack_at(port::ATTACK_PUNISH.0, p, port::SCALE_PUNISH, 0., 0.);
+                    fx(port::FX_1231_7, origin, 1.);
+                    *cool = 60.;
+                    pulses.push((p, 0.));
+                }
+            }
+        }
+    }
+    state(ctx, |s| {
+        s.storm = storm;
+        s.fans = fans;
+        s.guard_clocks = guards;
+        s.pulses = pulses;
+    });
+}

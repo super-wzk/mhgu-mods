@@ -5,6 +5,8 @@ mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod species;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod save;
@@ -30,6 +32,7 @@ mod entry {
         save::install(base);
         world_contact::install(base);
         ground_hold::install(base);
+        crate::species::install();
         monster::install(base);
         unsafe {
             mhgu_sdk::weapon::style::registry::finish_startup();

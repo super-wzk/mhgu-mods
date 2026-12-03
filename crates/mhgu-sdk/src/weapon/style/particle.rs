@@ -31,6 +31,27 @@ pub fn on_release(style: u32, released: OnRelease) -> bool {
             .is_some_and(|api| (api.0)(style, released))
 }
 
+const UNIT_RELEASE: &CStr = c"mhgu::ParticleObservers";
+const UNIT_MAGIC: u32 = u32::from_le_bytes(*b"PUR1");
+#[repr(C)]
+pub struct ParticleObservers(pub extern "C" fn(OnRelease));
+/// # Safety
+/// Publish with the native release hook on the game thread.
+#[doc(hidden)]
+pub unsafe fn publish_observers(service: &'static ParticleObservers) -> bool {
+    unsafe { crate::service::publish(UNIT_RELEASE, UNIT_MAGIC, service) }
+}
+/// Subscribe a content callback before retaining native particle unit handles.
+pub fn observe_release(callback: OnRelease) -> bool {
+    let Some(api) =
+        (unsafe { service::find_on_game_thread::<ParticleObservers>(UNIT_RELEASE, UNIT_MAGIC) })
+    else {
+        return false;
+    };
+    (api.0)(callback);
+    true
+}
+
 const MODEL_SERVICE: &CStr = c"mhgu::ParticleModelV1";
 const MODEL_MAGIC: u32 = u32::from_le_bytes(*b"PMD1");
 

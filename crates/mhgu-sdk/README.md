@@ -171,12 +171,54 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 
+怪物插件可用 `weapon::style::sound::Bank::play_monster_at` 提交私有 SRQR 请求。GU 用第 8 类怪物音源检查区域并复制声源的世界坐标。
+
+## 独立怪物物种
+
+`Species` 声明任务物种 ID 和可选的个体初始化回调。在 `monster::behavior::when_ready` 中登记。模型、动作库和行为表都已准备好的内容插件可以用 `register_custom` 直接声明自己的资源。
+
+```rust
+use mhgu_sdk::monster::{MonsterKind, species::{self, CustomSpecies, Resource, ResourceSlot, Species}};
+
+let monster = Species { id: MonsterKind(108), on_create: None };
+let data = CustomSpecies {
+    name: c"Howling Zinogre",
+    resources: &[
+        Resource { slot: ResourceSlot::Model, path: c"enemy\\em108\\em108_00\\mod\\em108_00" },
+        Resource { slot: ResourceSlot::Motion0, path: c"enemy\\em108\\em108_00\\mot\\fz_pose" },
+    ],
+    icon: species::QuestIcon::Texture { code: 197, path: c"GUI\\frontier_em108\\quest_icon" },
+    hunter_rank_points: 0,
+    alerts_hunters: false,
+};
+species::register_custom(monster, &data)?;
+```
+
+示例登记模型和一个动作库。内容应将相应资源放入该物种的 GU ARC。根据需要用 `ResourceSlot::Commands`、`Attack`、`HitSize`、`BaseParameters`、`Tuning` 等声明战斗数据。路径为 ARC 内的资源名，使用反斜杠，省略扩展名。运行时为物种分配自己的资源行并使用 GU 公共大型怪物构造流程。名称用于显示，猎人等级点数用于原生任务结算。
+
+`alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。
+
+`QuestIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`QuestIcon::Texture { code, path }` 登记独立贴图。为物种分配稳定且唯一的任务图标字节（197–255），在 EXT 对应图标栏中写同一个值。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
+
+内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
+
+需要复用原版怪物的构造行为和整行资源时，使用 `species::register_from_native(monster, GU_ZINOGRE)`。两种方式都按物种 ID 关联任务、个体及角色狩猎记录。`id` 使用原生表中空闲的 1–255 号，已发布的物种应保持编号稳定。同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
+
+`on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数后、挂入场景前执行。其他动作与 AI 回调仍按物种号登记。见[物种接口](src/monster/species.rs)和[极吼样例](../../plugins/em108-howling-zinogre/README.md)。
+
 ## 怪物行为扩展
 
 [monster](src/monster/mod.rs) 提供宿主机可编译的值类型（`MonsterKind`、`MonsterSelector`、`ActionId`、`TransitionMode`、`ActionDecision`）与纯 Rust 声明式规则引擎 [policy](src/monster/policy.rs)（`BehaviorProfile`、`ActionRule`、`Condition`、`RuleOutcome`、`const` 链式构造器 `ActionRule::replace` / `replace_group` / `block` / `custom`、`validate_rules`、`evaluate_rules`），以及 Switch ARM32 运行时接口：
 
-- [context](src/monster/context.rs)：`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，提供种类、变种、出生标识、区域、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
+- [context](src/monster/context.rs)：`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，提供种类、变种、出生标识、区域、模型绑定状态（`has_model`）、三轴缩放（`scale`）、动画采样（`motion_sample`）、已发现猎人掩码（`detected_hunters`）、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
 - [behavior](src/monster/behavior.rs)：通过 `behavior::when_ready` 在 Forge 初始化阶段向 `BehaviorRegistry` 登记常驻 `BehaviorHooks`（`on_spawn`、`on_think`、`on_action_request`、`on_action_tick`、`on_event`）、声明式 `BehaviorProfile`（不设固定条数上限，按 `trigger.group` 建索引）、编译后的 [BehaviorProgram](src/monster/program.rs)（32 位寄存器字节码与解释器），或原生 `EMC` 表覆盖 [EmcOverlay](src/monster/emc.rs)（支持在原生 `EMC` 流中嵌入 `0xA8` 自定义谓词块与 `0xA9` 自定义效应指令）。支持通过 `upsert_hooks` / `upsert_profile` / `upsert_program` / `upsert_emc_overlay` / `upsert_predicate` / `upsert_effect` 与 `unregister_*` 在游戏线程热替换或卸载已登记项。第三方扩展模组还可通过 `register_predicate`（`PredicateId`）、`register_effect`（`EffectId`）与 `register_middleware`（`EngineMiddleware`）扩展规则引擎及 `EMC` 字节码；未注册或未匹配时保留 GU 原生行为。
+- 已登记的怪物动作回调可调用 `MonsterContext::tick_motion_action(clip, first_frame)` 播放单片段并在拥有控制权的实例上通知 EMC 续行。起始帧使用 GU LMT 的采样单位。`tick_motion_action_with` 将有序标记和当前姿势帧传给插件，每次动作进入各执行一次已跨过的标记。`open_attack` 开启主攻击通道。`open_attack_channel(AttackChannel, row, flags)` 选择主或次通道，各自拥有序号与绑骨形状；`close_attack_channel` 单独回收所选通道，`close_attacks` 同时回收两者。这些调用只对本地模拟拥有者生效。回调可用 `play_clip` 切换动作内的片段。 `tick_motion_sequence` 接受同一动作的多段 LMT 片段。每段标记采用该片段自己的 GU 采样帧，`transition` 指定切换到下一段的采样帧；最终片段结束后通知 EMC 续行。
+- `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
+- `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。 `hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
 - [怪物行为工具](../mhgu-monster-dsl/README.md)使用 EM 描述状态、函数、事件和原生动作请求，EMCASM 提供逐指令汇编，EMC 直接交给 GU 解释器。[导出器](../../tools/mhgu-monster-extract/src/main.rs)的 `--all --emit-asm` 按 rEnemyCmd 资源类型遍历 RomFS 并验证两种文本的字节往返。
 
 独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。
+
+物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。`spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](src/monster/world.rs)
+
+物种可通过 `direction::register(kind, rows)` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](src/monster/direction.rs)

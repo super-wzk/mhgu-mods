@@ -122,6 +122,21 @@ fn bank_assets(
     assets.push(asset(path, REQUEST, sr));
     Ok(assets)
 }
+/// Resolve the shared em999 request rows against a monster SNP's selected program.
+/// Preserve the request number as the private GU cue (SRQR ID 4096 + cue).
+pub fn monster(
+    snp: &[u8],
+    requests: &[u8],
+    program: u8,
+    last_request: u8,
+    path: &str,
+) -> Result<Vec<Asset>> {
+    let bank = Bank::monster(snp, requests, program, last_request)?;
+    bank_assets(&bank, (0..=last_request).collect(), path, 1, |i| {
+        format!(r"{path}\w{i:02}")
+    })
+}
+
 // FZ 825B8108 stores peak in eighths and length in 30 Hz ticks. GU's
 // rVibration type 2 owns an HD wave for its full duration (B6D9F8/C098F0).
 fn pad_bank(namespace: &str) -> Asset {

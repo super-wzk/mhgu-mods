@@ -1,7 +1,10 @@
 //! Frontier curves compiled to GU EFL model particles. No playback code is
 //! embedded in the plugin: A9958C/A9A280 animate model particles, AFB2BC and
 //! AF938C evaluate their vector/colour keys, and AEDE08 owns their lifetime.
-use super::{CHARGE_AURA_MESH, half, sheet::Sheet};
+use super::{
+    CHARGE_AURA_MESH, half,
+    sheet::{Sheet, TileSheet},
+};
 use anyhow::{Context, Result, ensure};
 use mhgu_resource::arc::{self, Asset};
 use std::collections::BTreeSet;
@@ -84,7 +87,9 @@ fn short_vector_samples(keys: &[(u32, V3)], rate: f32, life: u16, looping: bool)
     let period = (keys.last().unwrap().0 as f32 * rate) as u32;
     for frame in 0..=u32::from(life) {
         let mut tick = frame & !1;
-        if looping { tick %= period.max(1); }
+        if looping {
+            tick %= period.max(1);
+        }
         let age = tick as f32 / rate;
         let next = keys.partition_point(|&(time, _)| (time as f32) < age);
         let value = match next {
@@ -175,7 +180,9 @@ fn primary_uv(
         ensure!(offsets.len() < 256, "too many primary UV keys");
         for axis in 0..2 {
             put(&mut uv, 48 + axis * 4, model.len().try_into()?);
-            model.extend((offsets.len() as u32 | if stepped { 0x18000000 } else { 0 }).to_le_bytes());
+            model.extend(
+                (offsets.len() as u32 | if stepped { 0x18000000 } else { 0 }).to_le_bytes(),
+            );
             for &(age, value) in offsets {
                 model.extend((delay + age).to_le_bytes());
                 model.extend(value[axis].to_le_bytes());
@@ -192,6 +199,69 @@ fn primary_uv(
     let offset = append(model, &uv).try_into()?;
     short(model, 308, offset);
     Ok(())
+}
+
+fn bank_tables(data: &[u8]) -> Result<[&[u8]; 6]> {
+    ensure!(half(data, 0)? >= 4, "unsupported Frontier effect bank");
+    let mut tail = data.get(28..).context("short effect bank")?;
+    let mut tables = [&[][..]; 6];
+    for (i, stride) in [112, 24, 16, 16, 56, 140].into_iter().enumerate() {
+        (tables[i], tail) = tail
+            .split_at_checked(usize::from(half(data, 2 + 2 * i)?) * stride)
+            .context("truncated effect table")?;
+    }
+    Ok(tables)
+}
+
+/// A single short controller with equally spaced keys repeating one child selector.
+/// 81F46CE6 binds the track; 81F4B76E emits it in world space.
+pub fn looping_child(data: &[u8], selector: u16) -> Result<(u16, u32, u32, u32)> {
+    let [emitters, _, _, keys, short, _] = bank_tables(data)?;
+    let mut result = None;
+    for row in emitters.chunks_exact(112) {
+        if half(row, 80)? != selector || word(row, 84) & 1 != 0 {
+            continue;
+        }
+        let definition = half(row, 76)?;
+        for def in short.chunks_exact(56) {
+            let track = half(def, 36)?;
+            if half(def, 4)? != definition || track == 0 {
+                continue;
+            }
+            let keys: Vec<_> = keys
+                .chunks_exact(16)
+                .filter(|k| u16::from_le_bytes([k[6], k[7]]) == track)
+                .collect();
+            ensure!(
+                keys.len() >= 2 && word(keys[0], 0) == 0 && half(keys[0], 4)? & 1 != 0,
+                "expected a looping child track starting at zero"
+            );
+            let period = word(keys[1], 0);
+            let child = word(keys[0], 8);
+            let rate = f32::from_bits(word(row, 92));
+            ensure!(
+                period > 0
+                    && (rate == 1. || rate < 0.01)
+                    && half(row, 88)? == 1
+                    && keys
+                        .iter()
+                        .enumerate()
+                        .all(|(i, k)| word(k, 0) == (i as u32).saturating_mul(period) && word(k, 8) == child),
+                "unsupported child spacing, selector, count or time scale"
+            );
+            ensure!(
+                result.is_none(),
+                "multiple child controllers in selector {selector}"
+            );
+            result = Some((
+                u16::try_from(child)?,
+                u32::from(half(row, 78)?),
+                period,
+                u32::from(half(def, 12)?),
+            ));
+        }
+    }
+    result.context("missing looping child track")
 }
 
 // A9958C copies this selector into each particle. B007FC selects the
@@ -314,7 +384,16 @@ impl Layer {
     }
 }
 
-pub(super) struct Compiler {
+pub struct BankOptions {
+    pub native_delay: bool,
+    pub absolute_ground: bool,
+    pub ceiling_mesh_keys: bool,
+    pub stepped_uv_keys: bool,
+    pub isolated_uv_tiles: bool,
+    pub native_depth_test: bool,
+}
+
+pub struct Compiler {
     common: Vec<u8>,
     model_flags: u32,
     joint: Vec<u8>,
@@ -323,17 +402,21 @@ pub(super) struct Compiler {
     count: u16,
     routes: Vec<u8>,
     assets: Vec<Asset>,
-    pub(super) meshes: BTreeSet<usize>,
-    pub(super) sheets: Vec<Sheet>,
-    namespace: &'static str,
+    pub meshes: BTreeSet<usize>,
+    pub sheets: Vec<Sheet>,
+    pub tile_sheets: Vec<TileSheet>,
+    namespace: String,
+    object_bank: u16,
+    extra_bank: Option<u16>,
     native_delay: bool,
+    absolute_ground: bool,
+    ceiling_mesh_keys: bool,
+    stepped_uv_keys: bool,
+    isolated_uv_tiles: bool,
+    native_depth_test: bool,
 }
 impl Compiler {
-    pub fn new(
-        weapon: &[arc::Entry<'_>],
-        mut proof: [u8; 160],
-        namespace: &'static str,
-    ) -> Result<Self> {
+    pub fn new(weapon: &[arc::Entry<'_>], mut proof: [u8; 160], namespace: &str) -> Result<Self> {
         let efl = weapon
             .iter()
             .find(|e| e.kind == EFL && e.name == r"effect\pl\w00\w00_000")
@@ -381,8 +464,16 @@ impl Compiler {
             assets: vec![],
             meshes: BTreeSet::new(),
             sheets: Vec::new(),
-            namespace,
+            tile_sheets: Vec::new(),
+            namespace: namespace.to_owned(),
+            object_bank: 0,
+            extra_bank: None,
             native_delay: namespace == "frontier_ms",
+            absolute_ground: false,
+            ceiling_mesh_keys: false,
+            stepped_uv_keys: false,
+            isolated_uv_tiles: false,
+            native_depth_test: false,
         })
     }
     fn layer(&mut self, mut layer: Layer, sheet: Option<Sheet>) -> Result<()> {
@@ -415,9 +506,15 @@ impl Compiler {
         float(&mut model, 28, 1.);
         float(&mut model, 32, 1.);
         float(&mut model, 40, 1.);
-        let mesh = match &sheet {
-            Some(sheet) => sheet.path(self.namespace),
-            None => format!(r"effect\{}\m{}", self.namespace, layer.mesh),
+        let mesh = if let Some(sheet) = &sheet {
+            sheet.path(&self.namespace)
+        } else if self.isolated_uv_tiles && layer.uv_stepped && !layer.uv_keys.is_empty() {
+            let tiles = TileSheet::new(id, layer.mesh, &mut layer.uv_keys)?;
+            let path = tiles.path(&self.namespace);
+            self.tile_sheets.push(tiles);
+            path
+        } else {
+            format!(r"effect\{}\m{}", self.namespace, layer.mesh)
         };
         model[80..80 + mesh.len()].copy_from_slice(mesh.as_bytes());
         let (native_facing, draw_flags) = match layer.facing {
@@ -465,7 +562,11 @@ impl Compiler {
         // GU can retire an all-zero model before its envelope becomes visible.
         let native_delay = self.native_delay;
         // Signed ranges become native [minimum, width] random curves.
-        let delay = if native_delay { 0 } else { u32::from(layer.delay) };
+        let delay = if native_delay {
+            0
+        } else {
+            u32::from(layer.delay)
+        };
         for (frame, _) in &mut layer.rotation {
             *frame += delay;
         }
@@ -665,8 +766,51 @@ impl Compiler {
         self.routes.extend(start.to_le_bytes());
         self.routes.extend((self.count - start).to_le_bytes());
     }
+    /// Select the FZ mesh bank supplied by the caller. All emitted layers must use it.
+    /// Place meshes from a second source bank in the upper half of the output ID space.
+    pub fn use_extra_bank(&mut self, id: u16) {
+        self.extra_bank = Some(id);
+    }
+
+    pub fn use_object_bank(&mut self, id: u16) {
+        self.object_bank = id;
+    }
+
     pub fn bank(&mut self, data: &[u8], bank: u16, selectors: &[u16]) -> Result<()> {
         self.moving_bank(data, bank, selectors, 0.)
+    }
+
+    pub fn configured_bank(
+        &mut self,
+        data: &[u8],
+        bank: u16,
+        selector: u16,
+        options: BankOptions,
+    ) -> Result<()> {
+        let previous = (
+            self.native_delay,
+            self.absolute_ground,
+            self.ceiling_mesh_keys,
+            self.stepped_uv_keys,
+            self.isolated_uv_tiles,
+            self.native_depth_test,
+        );
+        self.native_delay |= options.native_delay;
+        self.absolute_ground = options.absolute_ground;
+        self.ceiling_mesh_keys = options.ceiling_mesh_keys;
+        self.stepped_uv_keys = options.stepped_uv_keys;
+        self.isolated_uv_tiles = options.isolated_uv_tiles;
+        self.native_depth_test = options.native_depth_test;
+        let result = self.bank(data, bank, &[selector]);
+        (
+            self.native_delay,
+            self.absolute_ground,
+            self.ceiling_mesh_keys,
+            self.stepped_uv_keys,
+            self.isolated_uv_tiles,
+            self.native_depth_test,
+        ) = previous;
+        result
     }
 
     pub fn delayed_bank(&mut self, data: &[u8], bank: u16, selectors: &[u16]) -> Result<()> {
@@ -678,16 +822,28 @@ impl Compiler {
     }
 
     /// Schedule the second route separately so it can sample its own anchor.
-    pub fn split_delayed_bank(&mut self, data: &[u8], bank: u16, selector: u16, lead: u16) -> Result<()> {
+    pub fn split_delayed_bank(
+        &mut self,
+        data: &[u8],
+        bank: u16,
+        selector: u16,
+        lead: u16,
+    ) -> Result<()> {
         let previous = self.native_delay;
         self.native_delay = true;
-        let result = self.bank_layers(data, bank, &[selector], 0., &[], 0..=lead - 1)
+        let result = self
+            .bank_layers(data, bank, &[selector], 0., &[], 0..=lead - 1)
             .and_then(|()| self.bank_layers(data, bank, &[selector], 0., &[], lead..=u16::MAX));
         self.native_delay = previous;
         result
     }
 
-    pub fn delayed_bank_with_offsets(&mut self, data: &[u8], bank: u16, selector: u16) -> Result<Vec<u8>> {
+    pub fn delayed_bank_with_offsets(
+        &mut self,
+        data: &[u8],
+        bank: u16,
+        selector: u16,
+    ) -> Result<Vec<u8>> {
         let first = self.assets.len();
         self.delayed_bank(data, bank, &[selector])?;
         let mut offsets = Vec::new();
@@ -702,7 +858,13 @@ impl Compiler {
         Ok(offsets)
     }
 
-    pub fn moving_bank(&mut self, data: &[u8], bank: u16, selectors: &[u16], forward_per_tick: f32) -> Result<()> {
+    pub fn moving_bank(
+        &mut self,
+        data: &[u8],
+        bank: u16,
+        selectors: &[u16],
+        forward_per_tick: f32,
+    ) -> Result<()> {
         self.bank_layers(data, bank, selectors, forward_per_tick, &[], 0..=u16::MAX)
     }
 
@@ -726,15 +888,7 @@ impl Compiler {
         emissions: &[(u16, V3)],
         delays: core::ops::RangeInclusive<u16>,
     ) -> Result<()> {
-        ensure!(half(data, 0)? >= 4, "unsupported Frontier effect bank");
-        let mut tail = data.get(28..).context("short effect bank")?;
-        let mut tables = [&[][..]; 6];
-        for (i, stride) in [112, 24, 16, 16, 56, 140].into_iter().enumerate() {
-            (tables[i], tail) = tail
-                .split_at_checked(usize::from(half(data, 2 + 2 * i)?) * stride)
-                .context("truncated effect table")?;
-        }
-        let [emitters, vectors, colors, mesh_keys, short_defs, wide_defs] = tables;
+        let [emitters, vectors, colors, mesh_keys, short_defs, wide_defs] = bank_tables(data)?;
         let vector_curve = |id, initial, time_scale: f32| -> Keys {
             let mut keys: Keys = vectors
                 .chunks_exact(24)
@@ -774,7 +928,21 @@ impl Compiler {
                     if half(def, 4)? != definition {
                         continue;
                     }
-                    ensure!(half(def, 6)? == 0, "effect requires a private object bank");
+                    let source_bank = half(def, 6)?;
+                    let base: u16 = if source_bank == self.object_bank {
+                        0
+                    } else if Some(source_bank) == self.extra_bank {
+                        0x8000
+                    } else {
+                        anyhow::bail!("unmapped object bank {source_bank}");
+                    };
+                    let mesh_id = |id: u16| -> Result<u16> {
+                        ensure!(
+                            self.extra_bank.is_none() || id < 0x8000,
+                            "object bank mesh ID exceeds split namespace"
+                        );
+                        Ok(base | id)
+                    };
                     // 113CFE32 evaluates the short definition's local rotation
                     // curve in degrees. Other rotation curves use radians.
                     let local_rotation_id = if wide { 0 } else { half(def, 38)? };
@@ -795,15 +963,18 @@ impl Compiler {
                         || matches!((bank, selector), (4010, 10 | 12 | 13 | 38) | (4038, 5));
                     let mut rotation = if tick_rotation && local_rotation_id != 0 {
                         let keys = vector_curve(rotation_id, [0.; 3], 1.);
-                        let looping = vectors.chunks_exact(24)
+                        let looping = vectors
+                            .chunks_exact(24)
                             .find(|key| u16::from(key[18]) == rotation_id)
                             .is_some_and(|key| key[16] & 1 != 0);
                         short_vector_samples(&keys, time_scale, life, looping)
                     } else {
                         vector_curve(rotation_id, [0.; 3], time_scale)
                     };
-                    if bank == 4037 && local_rotation_id != 0
-                        && vectors.chunks_exact(24)
+                    if bank == 4037
+                        && local_rotation_id != 0
+                        && vectors
+                            .chunks_exact(24)
                             .find(|key| u16::from(key[18]) == local_rotation_id)
                             .is_some_and(|key| key[16] & 1 != 0)
                     {
@@ -816,7 +987,10 @@ impl Compiler {
                         let cycles = f32::from(life) / *period as f32;
                         for (&from, to) in start.iter().zip(end) {
                             let turn = *to - from;
-                            ensure!(turn % 360. == 0., "magnetic rotation must loop by a whole turn");
+                            ensure!(
+                                turn % 360. == 0.,
+                                "magnetic rotation must loop by a whole turn"
+                            );
                             *to = from + turn * cycles;
                         }
                         *period = u32::from(life);
@@ -850,7 +1024,9 @@ impl Compiler {
                     let uv_mode = def[if wide { 108 } else { 22 }];
                     let mut uv_origin = [0.; 2];
                     let mut uv_keys = Vec::new();
-                    let uv_stepped = uv_mode == 4 || wide && (5..=6).contains(&uv_mode);
+                    let uv_stepped = uv_mode == 4
+                        || wide && (5..=6).contains(&uv_mode)
+                        || !wide && uv_mode == 7 && self.stepped_uv_keys;
                     let scroll_axes = match uv_mode {
                         0 => [false, false],
                         1 => [true, true],
@@ -918,13 +1094,13 @@ impl Compiler {
                         };
                         uv_speed[axis] = 0.5 / (period * time_scale);
                     }
-                    let mesh = half(def, 8)?;
+                    let mesh = mesh_id(half(def, 8)?)?;
                     let flags = word(def, 0);
                     let movement_id = half(def, 14)?;
-                    let short_ground = !wide && bank == 4035;
+                    let short_ground = !wide && (bank == 4035 || self.absolute_ground);
                     // 113D05F0 (short) and 113D20E0 (wide) replace RGB with
                     // the map dust colour. Use the same map 0 tint for both.
-                    if (wide || matches!(bank, 4006 | 4035)) && flags & 0x40 != 0 {
+                    if (wide || short_ground || bank == 4006) && flags & 0x40 != 0 {
                         for (_, [r, g, b, _]) in &mut color {
                             [*r, *g, *b] = [126, 118, 109];
                         }
@@ -939,7 +1115,8 @@ impl Compiler {
                             .collect();
                         let movement = if matches!(bank, 4016..=4019) && movement_id != 0 {
                             let keys = vector_curve(movement_id, [0.; 3], 1.);
-                            let looping = vectors.chunks_exact(24)
+                            let looping = vectors
+                                .chunks_exact(24)
                                 .find(|key| u16::from(key[18]) == movement_id)
                                 .is_some_and(|key| key[16] & 1 != 0);
                             short_vector_samples(&keys, time_scale, life, looping)
@@ -951,14 +1128,19 @@ impl Compiler {
                     // 81E98634 moves the parent of the vacuum ring. A GU world
                     // emitter samples its anchor once, so add the parent's travel.
                     let movement = if forward_per_tick != 0. {
-                        (0..=u32::from(life)).map(|frame| {
-                            let mut offset = sample(&movement, frame);
-                            offset[2] += forward_per_tick * (frame / 2) as f32;
-                            (frame, offset)
-                        }).collect()
-                    } else {movement};
+                        (0..=u32::from(life))
+                            .map(|frame| {
+                                let mut offset = sample(&movement, frame);
+                                offset[2] += forward_per_tick * (frame / 2) as f32;
+                                (frame, offset)
+                            })
+                            .collect()
+                    } else {
+                        movement
+                    };
                     let mut position = vec(row, 0);
-                    if short_ground || (!wide && matches!(bank, 4016..=4019))
+                    if short_ground
+                        || (!wide && matches!(bank, 4016..=4019))
                         || (!wide && self.namespace == "frontier_ls" && matches!(bank, 4007 | 4036))
                     {
                         // 113CF31B samples the absolute offset. GU travel
@@ -1038,23 +1220,39 @@ impl Compiler {
                         // FZ 81F482A4 samples independent X/Y mirror signs.
                         draw_flags: (emitter_flags as u8 >> 2) & 3,
                         // FZ HD 113CEC2B / 113D3354 select the soft-particle draw.
-                        soft_particle: f32::from_bits(word(def, if wide { 128 } else { 40 })),
+                        soft_particle: if self.native_depth_test {
+                            0.
+                        } else {
+                            f32::from_bits(word(def, if wide { 128 } else { 40 }))
+                        },
                     };
                     let mesh_key = half(def, 10)?;
                     let mut keys = vec![(0, mesh)];
+                    let mut previous_key = None;
                     for key in mesh_keys.chunks_exact(16) {
                         if half(key, 6)? != mesh_key {
                             continue;
                         }
                         let id = word(key, 8) as i32;
-                        if bank != 4023 && (bank, selector) != (4010, 38) {
-                            if let Ok(id) = usize::try_from(id) {
-                                self.meshes.insert(id);
+                        if !self.ceiling_mesh_keys && bank != 4023 && (bank, selector) != (4010, 38)
+                        {
+                            if let Ok(id) = u16::try_from(id) {
+                                self.meshes.insert(usize::from(mesh_id(id)?));
                             }
                             continue;
                         }
-                        let frame = (word(key, 0) as f32 * time_scale) as u32;
+                        let time = (word(key, 0) as f32 * time_scale) as u32;
+                        // 81F4ED5E uses the first key whose time >= age. The
+                        // next mesh appears on the following two-frame Vita tick.
+                        let frame = if self.ceiling_mesh_keys {
+                            previous_key
+                                .replace(time)
+                                .map_or(0, |past| 2 * (past / 2 + 1))
+                        } else {
+                            time
+                        };
                         let Ok(id) = u16::try_from(id) else { continue };
+                        let id = mesh_id(id)?;
                         if frame >= u32::from(life) {
                             continue;
                         }
@@ -1067,10 +1265,16 @@ impl Compiler {
                         }
                     }
                     if !emissions.is_empty() {
-                        ensure!(sheet.is_none() && keys.len() == 1, "staggered layers need a fixed mesh");
+                        ensure!(
+                            sheet.is_none() && keys.len() == 1,
+                            "staggered layers need a fixed mesh"
+                        );
                         for &(delay, offset) in emissions {
                             let mut layer = layer.clone();
-                            layer.delay = layer.delay.checked_add(delay).context("effect delay overflow")?;
+                            layer.delay = layer
+                                .delay
+                                .checked_add(delay)
+                                .context("effect delay overflow")?;
                             for (position, offset) in layer.position.iter_mut().zip(offset) {
                                 *position += offset;
                             }
@@ -1078,7 +1282,19 @@ impl Compiler {
                         }
                     } else if keys.len() > 1 {
                         ensure!(sheet.is_none(), "animated mesh with an atlas");
-                        self.mesh_track(layer, &keys, (u32::from(bank) << 16) | emitter as u32)?;
+                        let seed = u32::from(bank) << 16 | emitter as u32;
+                        let count = layer.count;
+                        for particle in 0..count {
+                            let single = Layer {
+                                count: 1,
+                                ..layer.clone()
+                            };
+                            self.mesh_track(
+                                single,
+                                &keys,
+                                seed.wrapping_add(u32::from(particle) * 65537),
+                            )?;
+                        }
                     } else {
                         self.layer(
                             Layer {
@@ -1377,10 +1593,12 @@ impl Compiler {
             spark.rotation_range[2] = core::f32::consts::PI;
             spark.scale = vec![(0, [0.8; 3]), (7, [0.35; 3])];
             spark.color = vec![(0, [255, 209, 136, 255]), (7, [255, 143, 44, 0])];
-            spark.movement = (0..=7).map(|tick| {
-                let t = tick as f32;
-                (tick, [t * speed, t * (up - t), t * 5.])
-            }).collect();
+            spark.movement = (0..=7)
+                .map(|tick| {
+                    let t = tick as f32;
+                    (tick, [t * speed, t * (up - t), t * 5.])
+                })
+                .collect();
             self.layer(spark, None)?;
         }
         self.route(first);
@@ -1396,7 +1614,14 @@ impl Compiler {
             &[(0, 1., 2.), (4, 0.75, 20.), (13, 0.4, 18.)],
             &[(0, 2., 1.), (4, 20., 0.75), (13, 18., 0.4)],
         ];
-        let opacity = [(6, 14, 26), (5, 16, 26), (9, 16, 0), (9, 16, 0), (6, 13, 0), (6, 13, 0)];
+        let opacity = [
+            (6, 14, 26),
+            (5, 16, 26),
+            (9, 16, 0),
+            (9, 16, 0),
+            (6, 13, 0),
+            (6, 13, 0),
+        ];
         let previous = self.native_delay;
         self.native_delay = true;
         for (i, (scale, (hold, end, alpha))) in scales.into_iter().zip(opacity).enumerate() {
@@ -1422,7 +1647,9 @@ impl Compiler {
             // angle. The first native tick already evaluates age 1.
             let start = f32::from(layer.delay);
             layer.rotation[0].1[2] = start * step;
-            layer.rotation.push((end, [0., 0., (start + end as f32) * step]));
+            layer
+                .rotation
+                .push((end, [0., 0., (start + end as f32) * step]));
             self.layer(layer, None)?;
         }
         self.native_delay = previous;
@@ -1455,12 +1682,17 @@ impl Compiler {
         casing.spread = [4., 4., 8.];
         casing.rotation_range = [1.; 3];
         casing.rotation.push((22, [5., 3., 1.]));
-        casing.movement = (0..=22).map(|age| {
-            let t = age as f32;
-            (age, [3.6 * t, 12. * t - 0.68 * t * t, -1.4 * t])
-        }).collect();
-        casing.color = vec![(0, [205, 172, 118, 255]), (16, [205, 172, 118, 255]),
-            (22, [205, 172, 118, 0])];
+        casing.movement = (0..=22)
+            .map(|age| {
+                let t = age as f32;
+                (age, [3.6 * t, 12. * t - 0.68 * t * t, -1.4 * t])
+            })
+            .collect();
+        casing.color = vec![
+            (0, [205, 172, 118, 255]),
+            (16, [205, 172, 118, 255]),
+            (22, [205, 172, 118, 0]),
+        ];
         self.layer(casing, None)?;
         self.route(first);
 
@@ -1497,8 +1729,11 @@ impl Compiler {
             smoke.soft_particle = 0.03;
             smoke.spread = [12., 5., 12.];
             smoke.scale = vec![(0, [0.45; 3]), (19, [1.35; 3])];
-            smoke.color = vec![(0, [212, 201, 181, 0]), (3, [212, 201, 181, 74]),
-                (19, [212, 201, 181, 0])];
+            smoke.color = vec![
+                (0, [212, 201, 181, 0]),
+                (3, [212, 201, 181, 74]),
+                (19, [212, 201, 181, 0]),
+            ];
             smoke.movement = vec![(0, [0.; 3]), (19, [0., 44., 12.])];
             self.layer(smoke, None)?;
         }
@@ -1510,7 +1745,14 @@ impl Compiler {
             let first = self.count;
             for (mesh, facing, peak, start, middle, end) in [
                 (16, Facing::World, 2, [0.; 3], [6., 6., 1.], [3., 3., 1.]),
-                (17, Facing::CameraAlongZ, 2, [0.; 3], [3., 1., 2.], [1., 1., 5.]),
+                (
+                    17,
+                    Facing::CameraAlongZ,
+                    2,
+                    [0.; 3],
+                    [3., 1., 2.],
+                    [1., 1., 5.],
+                ),
                 (81, Facing::Camera, 3, [1.; 3], [6., 6., 1.], [6., 6., 1.]),
             ] {
                 // 81FC1280 keeps all three layers alive for six source ticks.
@@ -1525,7 +1767,11 @@ impl Compiler {
                 } else {
                     flash.scale.insert(1, (1, sized(start)));
                     flash.scale.push((6, sized(end)));
-                    vec![(0, [255, 255, 255, 0]), (2, [255; 4]), (6, [48, 16, 64, 16])]
+                    vec![
+                        (0, [255, 255, 255, 0]),
+                        (2, [255; 4]),
+                        (6, [48, 16, 64, 16]),
+                    ]
                 };
                 self.layer(flash, None)?;
             }
@@ -1543,14 +1789,26 @@ impl Compiler {
         let (sin, cos) = f32::from_bits(0x3f0bd989).sin_cos();
         let first = self.count;
         for (mesh, delay, distance, size) in [
-            (74, 14, 320., 1.4), (74, 17, 480., 1.6), (74, 20, 640., 1.6),
-            (78, 8, 320., 1.4), (78, 11, 480., 1.6), (78, 14, 640., 1.6),
-            (94, 6, 320., 1.4), (94, 9, 480., 1.6), (94, 12, 640., 1.6),
-            (78, 5, 160., 1.2), (94, 3, 160., 1.2),
+            (74, 14, 320., 1.4),
+            (74, 17, 480., 1.6),
+            (74, 20, 640., 1.6),
+            (78, 8, 320., 1.4),
+            (78, 11, 480., 1.6),
+            (78, 14, 640., 1.6),
+            (94, 6, 320., 1.4),
+            (94, 9, 480., 1.6),
+            (94, 12, 640., 1.6),
+            (78, 5, 160., 1.2),
+            (94, 3, 160., 1.2),
         ] {
             let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
             let layer = Self::gunlance_blast_layer(
-                mesh, delay, [distance * sin, 0., distance * cos], size, spread, 50,
+                mesh,
+                delay,
+                [distance * sin, 0., distance * cos],
+                size,
+                spread,
+                50,
             );
             self.layer(layer, None)?;
         }
@@ -1576,18 +1834,28 @@ impl Compiler {
         // shared by each group; the delays and scales differ by layer.
         for (parent_life, groups) in [
             (38, &[(74, [4, 6, 8], [0.6, 0.5, 0.4])][..]),
-            (46, &[
-                (74, [10, 13, 16], [0.3, 0.6, 1.]),
-                (78, [4, 7, 10], [0.3, 0.6, 1.]),
-                (94, [2, 5, 8], [0.3, 0.6, 1.]),
-            ]),
+            (
+                46,
+                &[
+                    (74, [10, 13, 16], [0.3, 0.6, 1.]),
+                    (78, [4, 7, 10], [0.3, 0.6, 1.]),
+                    (94, [2, 5, 8], [0.3, 0.6, 1.]),
+                ],
+            ),
         ] {
             let first = self.count;
             for &(mesh, delays, sizes) in groups {
-                for ((delay, size), distance) in delays.into_iter().zip(sizes).zip([80., 160., 240.]) {
+                for ((delay, size), distance) in
+                    delays.into_iter().zip(sizes).zip([80., 160., 240.])
+                {
                     let spread = if mesh == 74 { [25.; 3] } else { [0.; 3] };
                     let layer = Self::gunlance_blast_layer(
-                        mesh, delay, [distance * sin, 0., distance * cos], size, spread, parent_life,
+                        mesh,
+                        delay,
+                        [distance * sin, 0., distance * cos],
+                        size,
+                        spread,
+                        parent_life,
                     );
                     self.layer(layer, None)?;
                 }
@@ -1614,33 +1882,53 @@ impl Compiler {
             layer.facing = Facing::Camera;
             layer.rotation_range[2] = std::f32::consts::PI;
             layer.scale = scales.iter().map(|&(t, s)| (t, [s, s, 1.])).collect();
-            layer.color = vec![(1, [255; 4]), (fade, [255; 4]), (life.into(), [255, 255, 255, 0])];
+            layer.color = vec![
+                (1, [255; 4]),
+                (fade, [255; 4]),
+                (life.into(), [255, 255, 255, 0]),
+            ];
             layer.camera_depth = vec![(0, [0., 0., depth])];
             if mesh == 78 {
                 // 827B8FF8 advances through the 4x4 atlas at these ages.
                 layer.uv_stepped = true;
                 layer.uv_keys = [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 19, 21]
-                    .into_iter().enumerate().map(|(tile, age)| {
-                        (age, [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.])
-                    }).collect();
+                    .into_iter()
+                    .enumerate()
+                    .map(|(tile, age)| (age, [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.]))
+                    .collect();
             }
             if matches!(mesh, 77 | 79) {
                 layer.blend = Blend::Alpha;
-                if mesh == 77 { layer.uv_origin[1] = 0.25; }
-                layer.movement.push((life.into(), [0., f32::from(life) * 0.75575, 0.]));
+                if mesh == 77 {
+                    layer.uv_origin[1] = 0.25;
+                }
+                layer
+                    .movement
+                    .push((life.into(), [0., f32::from(life) * 0.75575, 0.]));
             }
             self.layer(layer, None)
         };
-        emit(78, 0, &[(1, 7./15.), (3, 1.)], 22, 27, 10.)?;
+        emit(78, 0, &[(1, 7. / 15.), (3, 1.)], 22, 27, 10.)?;
         emit(80, 0, &[(1, 1.), (2, 2.5), (3, 3.), (6, 2.6)], 3, 8, 20.)?;
         emit(88, 0, &[(1, 0.5), (4, 2.25), (9, 4.)], 4, 9, 0.)?;
         for delay in 3..=6 {
-            emit(78, delay, &[(1, 7./15.), (3, 1.)], 22, 27, 10.)?;
+            emit(78, delay, &[(1, 7. / 15.), (3, 1.)], 22, 27, 10.)?;
         }
         for kind in 0..4 {
-            let (middle, fade, end) = if kind & 2 == 0 { (10, 40, 80) } else { (8, 28, 60) };
+            let (middle, fade, end) = if kind & 2 == 0 {
+                (10, 40, 80)
+            } else {
+                (8, 28, 60)
+            };
             let mesh = if kind & 1 == 0 { 77 } else { 79 };
-            emit(mesh, 6, &[(1, 0.9), (middle, 1.), (fade, 1.15), (end, 1.25)], fade, end as u16, 0.)?;
+            emit(
+                mesh,
+                6,
+                &[(1, 0.9), (middle, 1.), (fade, 1.15), (end, 1.25)],
+                fade,
+                end as u16,
+                0.,
+            )?;
         }
         self.route(first);
         Ok(())
@@ -1667,13 +1955,37 @@ impl Compiler {
     }
 
     fn gunlance_blast_layer(
-        mesh: u16, delay: u16, position: V3, size: f32, spread: V3, parent_life: u16,
+        mesh: u16,
+        delay: u16,
+        position: V3,
+        size: f32,
+        spread: V3,
+        parent_life: u16,
     ) -> Layer {
         let (last_frame, start, end, color) = match mesh {
-            74 => (30, 10., 12., vec![(0, [192, 96, 0, 0]), (3, [192, 96, 0, 255]),
-                                       (10, [0, 0, 0, 255]), (30, [0; 4])]),
-            78 => (25, 1., 1.5, vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])]),
-            _ => (3, 10., 12., vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])]),
+            74 => (
+                30,
+                10.,
+                12.,
+                vec![
+                    (0, [192, 96, 0, 0]),
+                    (3, [192, 96, 0, 255]),
+                    (10, [0, 0, 0, 255]),
+                    (30, [0; 4]),
+                ],
+            ),
+            78 => (
+                25,
+                1.,
+                1.5,
+                vec![(0, [255; 4]), (15, [255; 4]), (25, [0; 4])],
+            ),
+            _ => (
+                3,
+                10.,
+                12.,
+                vec![(0, [255, 223, 159, 255]), (3, [128, 64, 0, 16])],
+            ),
         };
         // Vita first draws age zero on the delay tick. GU first draws at
         // particle age one, one tick after its native wait expires.
@@ -1683,20 +1995,32 @@ impl Compiler {
         layer.facing = Facing::Camera;
         layer.position = position;
         layer.spread = spread;
-        layer.color = color.into_iter().map(|(age, color)| (age + 1, color)).collect();
-        layer.scale = vec![(1, [start * size, start * size, 1.]),
-                           (u32::from(last_frame + 1), [end * size, end * size, 1.])];
+        layer.color = color
+            .into_iter()
+            .map(|(age, color)| (age + 1, color))
+            .collect();
+        layer.scale = vec![
+            (1, [start * size, start * size, 1.]),
+            (u32::from(last_frame + 1), [end * size, end * size, 1.]),
+        ];
         if mesh == 78 {
             // 81FC1280 advances the tile and moves this child along the launch axis.
             let (sin, cos) = f32::from_bits(0x3f0bd989).sin_cos();
             let travel = 10. * f32::from(life) / f32::from(parent_life);
-            layer.movement.push((u32::from(life), [sin * travel, 0., cos * travel]));
+            layer
+                .movement
+                .push((u32::from(life), [sin * travel, 0., cos * travel]));
             layer.facing = Facing::CameraWithLocalTravel;
             layer.inherit_joint_rotation = true;
             layer.uv_stepped = true;
-            layer.uv_keys = (0..16).map(|tile| {
-                (tile + 1, [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.])
-            }).collect();
+            layer.uv_keys = (0..16)
+                .map(|tile| {
+                    (
+                        tile + 1,
+                        [(tile % 4) as f32 / 4., (tile / 4) as f32 / 4., 0.],
+                    )
+                })
+                .collect();
         }
         if mesh == 74 {
             layer.blend = Blend::Alpha;
@@ -1714,7 +2038,11 @@ impl Compiler {
         let mut flame = Layer::legacy(17, 50);
         flame.facing = Facing::CameraAlongZ;
         flame.inherit_joint_rotation = true;
-        flame.scale = vec![(0, [0.4, 1., 0.5]), (45, [0.5, 1., 2.]), (50, [0.8, 1., 2.])];
+        flame.scale = vec![
+            (0, [0.4, 1., 0.5]),
+            (45, [0.5, 1., 2.]),
+            (50, [0.8, 1., 2.]),
+        ];
         let mut halo = Layer::legacy(81, 50);
         halo.facing = Facing::Camera;
         halo.scale = vec![(0, [0.3, 0.3, 1.]), (50, [0.6, 0.6, 1.])];
@@ -1778,13 +2106,21 @@ impl Compiler {
             &[(38, 0), (38, 5), (16, 0), (16, 3), (16, 6)],  // ice
             &[(94, 0), (94, 5), (38, 0), (38, 5), (65, 0), (65, 5)], // raw/status
         ];
-        let flame_size = [(0, [0.4, 1., 0.5]), (45, [0.5, 1., 2.]), (50, [0.8, 1., 2.])];
+        let flame_size = [
+            (0, [0.4, 1., 0.5]),
+            (45, [0.5, 1., 2.]),
+            (50, [0.8, 1., 2.]),
+        ];
         let glow_size = [(0, [0.3, 0.3, 1.]), (50, [0.6, 0.6, 1.])];
         for (index, ([core, halo], accessories)) in palettes.into_iter().zip(accents).enumerate() {
             let first = self.count;
             // Vita 81FBE3D4 / 81FBE5BC. Model 17 uses unit multipliers;
             // model 121 uses row factors (5, 1, 9) from 827BF144.
-            let (mesh, width, length) = if index == 0 { (17, 1., 1.) } else { (121, 5., 9.) };
+            let (mesh, width, length) = if index == 0 {
+                (17, 1., 1.)
+            } else {
+                (121, 5., 9.)
+            };
             let mut flame = Layer::legacy(mesh, 50);
             let mut glow = Layer::legacy(81, 50);
             for (layer, sizes, multipliers, colors) in [
@@ -2034,13 +2370,18 @@ impl Compiler {
             let mut flash = Layer::legacy(CHARGE_AURA_MESH, 15);
             flash.facing = Facing::Camera;
             flash.rotation_range[2] = core::f32::consts::PI;
-            flash.scale = vec![(0, [1.2 * size, 1.2 * size, size]), (14, [1.5 * size, 1.5 * size, size])];
+            flash.scale = vec![
+                (0, [1.2 * size, 1.2 * size, size]),
+                (14, [1.5 * size, 1.5 * size, size]),
+            ];
             flash.color = [
                 (0, 0x80ff3333),
                 (4, 0xffff8080),
                 (7, 0xffff3333),
                 (14, 0x00ff8080),
-            ].map(|(tick, argb)| (tick, argb_as_rgba(argb))).to_vec();
+            ]
+            .map(|(tick, argb)| (tick, argb_as_rgba(argb)))
+            .to_vec();
             self.layer(flash, None)?;
         }
         self.route(first);

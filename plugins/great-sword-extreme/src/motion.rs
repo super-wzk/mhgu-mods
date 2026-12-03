@@ -1,5 +1,8 @@
-use mhfz_sdk::motion::{DrawnRoll, MotionBanks, sprint_sheathe};
-use mhgu_sdk::weapon::style::{PASS, movement};
+use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
+use mhgu_sdk::{
+    sync::Shared,
+    weapon::style::{PASS, action, movement},
+};
 
 fn base() -> u32 {
     forge::mem::text_addr()
@@ -28,7 +31,72 @@ pub(super) unsafe extern "C" fn preload(_actor: u32) {
     }
 }
 
-pub(super) static ROLL: DrawnRoll = DrawnRoll::new(1012, 1013);
+#[derive(Clone, Copy)]
+struct Roll {
+    facing: u16,
+    lateral_clip: Option<u16>,
+}
+
+impl Roll {
+    unsafe fn sample(player: u32) -> Self {
+        let facing = unsafe { movement::yaw(player) };
+        let relative = unsafe { movement::attack_turn_yaw(player) }.unwrap_or(0);
+        // Match FZ w00 (811D5188 branch 74): keep the hunter's current facing
+        // and select lateral clips 1013/1012 outside the forward ±50° cone.
+        let lateral_clip = match relative {
+            9102..=32768 => Some(1013),
+            32769..=56434 => Some(1012),
+            _ => None,
+        };
+        Self {
+            facing,
+            lateral_clip,
+        }
+    }
+}
+
+static ROLL: Shared<Option<(u32, Roll)>> = Shared::new(None);
+
+fn saved_roll(player: u32) -> Option<Roll> {
+    ROLL.with(|saved| {
+        saved
+            .filter(|(owner, _)| *owner == player)
+            .map(|(_, roll)| roll)
+    })
+}
+
+pub(super) unsafe fn capture_roll(player: u32) {
+    let roll = unsafe { Roll::sample(player) };
+    ROLL.with(|saved| *saved = Some((player, roll)));
+}
+
+pub(super) unsafe fn keep_roll(player: u32) {
+    if saved_roll(player).is_none() {
+        unsafe { capture_roll(player) };
+    }
+}
+
+pub(super) fn clear_roll(player: u32) {
+    ROLL.with(|saved| {
+        if saved.is_some_and(|(owner, _)| owner == player) {
+            *saved = None;
+        }
+    });
+}
+
+// GU calls this motion starter from 2CF8A4 after accepting the drawn roll.
+#[forge::hook(offset = 0x2acfa4)]
+unsafe fn start_roll(player: u32) -> u32 {
+    unsafe {
+        if crate::battle::local(player)
+            && action::current(player) == (1, 6)
+            && let Some(roll) = saved_roll(player)
+        {
+            movement::set_facing(player, roll.facing);
+        }
+    }
+    original!(player)
+}
 
 /// FZ 811D5188 applies aim when a buffered release/counter branch executes.
 pub(super) unsafe fn aim(p: u32, branch: u16) {
@@ -73,15 +141,11 @@ pub(super) unsafe extern "C" fn encode(player: u32, request: u32) -> u32 {
         if sprint_sheathe(player, request, &SHEATHE_MOTIONS) {
             return physical(player, SPRINT_SHEATHE).unwrap_or(PASS);
         }
-        // Only replace the GS's drawn ground roll (GU 2CF8A4 -> 2ACFA4).
-        // Let its controller spend stamina and set the invulnerability clock.
-        if request == 28 {
-            return ROLL
-                .clip(player, || {
-                    (at::<u8>(player, 10057) & 1 != 0)
-                        .then(|| movement::command_stick_yaw(player))
-                        .flatten()
-                })
+        // Only replace GS combo/guard drawn rolls (GU 2CF8A4 -> 2ACFA4).
+        // Standing and sprint drawn rolls use GU's native forward roll.
+        if request == 28 && action::current(player) == (1, 6) {
+            return saved_roll(player)
+                .and_then(|roll| roll.lateral_clip)
                 .and_then(|clip| physical(player, clip))
                 .unwrap_or(PASS);
         }
@@ -176,6 +240,7 @@ unsafe fn charge_channels(
 }
 
 pub(super) fn install() {
+    forge::install_hook!(base(), start_roll);
     forge::install_hook!(base(), equipment_grip);
     forge::install_hook!(base(), charge_channels);
 }

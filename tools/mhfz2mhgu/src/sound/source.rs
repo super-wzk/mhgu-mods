@@ -54,6 +54,23 @@ impl Bank {
     pub fn model_voice(path: &Path, model: &[u8], cues: impl IntoIterator<Item = u8>) -> Result<Self> {
         Self::parse(&fs::read(path)?, &member(model, 2)?, cues, None)
     }
+    pub(super) fn monster(file: &[u8], requests: &[u8], program: u8, last: u8) -> Result<Self> {
+        ensure!(word(file, 4)? == 2, "expected a two-member monster SNP");
+        let seq = member(requests, 2)?;
+        let count = word(&seq, 12)?;
+        ensure!(
+            usize::from(last) < count && seq.len() == 16 + 32 * count,
+            "invalid monster dbsT request directory"
+        );
+        let bank = Self::parse(file, &seq, 0..=last, Some(program))?;
+        for cue in 0..=last {
+            ensure!(
+                bank.voices.contains_key(&cue),
+                "no zone for program {program}, request {cue}"
+            );
+        }
+        Ok(bank)
+    }
     fn parse(
         file: &[u8],
         seq: &[u8],

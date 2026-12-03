@@ -113,6 +113,29 @@ extern "C" fn bind_release(id: u32, released: OnRelease) -> bool {
     true
 }
 
+struct Observer {
+    callback: OnRelease,
+    next: *mut Observer,
+}
+static OBSERVERS: AtomicPtr<Observer> = AtomicPtr::new(ptr::null_mut());
+extern "C" fn subscribe(callback: OnRelease) {
+    let head = OBSERVERS.load(Ordering::Acquire);
+    let mut current = head;
+    while let Some(node) = unsafe { current.as_ref() } {
+        if core::ptr::fn_addr_eq(node.callback, callback) {
+            return;
+        }
+        current = node.next;
+    }
+    OBSERVERS.store(
+        Box::into_raw(Box::new(Observer {
+            callback,
+            next: head,
+        })),
+        Ordering::Release,
+    );
+}
+
 #[forge::hook(offset = 0x32a104)]
 unsafe fn release_unit(unit: u32) -> u32 {
     for entry in RELEASE_OBSERVERS.entries() {
@@ -121,6 +144,11 @@ unsafe fn release_unit(unit: u32) -> u32 {
             let released: OnRelease = unsafe { core::mem::transmute(callback) };
             released(unit);
         }
+    }
+    let mut current = OBSERVERS.load(Ordering::Acquire);
+    while let Some(node) = unsafe { current.as_ref() } {
+        (node.callback)(unit);
+        current = node.next;
     }
     original!(unit)
 }
@@ -138,5 +166,7 @@ pub(super) fn install(base: u32) {
     }
     if unsafe { particle::publish_release(&RELEASE_SERVICE) } {
         forge::install_hook!(base, release_unit);
+        static API: particle::ParticleObservers = particle::ParticleObservers(subscribe);
+        unsafe { particle::publish_observers(&API) };
     }
 }

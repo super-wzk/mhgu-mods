@@ -1,0 +1,700 @@
+//! Vita 81B378E0 chooses the turn once, against the target bearing at entry.
+use crate::{lightning::with_tracking, port};
+use mhgu_sdk::{
+    geometry::{Angle, Bearing},
+    monster::context::MonsterContext,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct Turn {
+    start: Angle,
+    target: Angle,
+    pub clip: u16,
+}
+
+impl Turn {
+    pub fn new(yaw: u16, target: Angle) -> Option<Self> {
+        let start = Angle::from_units(yaw);
+        let delta = target.units().wrapping_sub(yaw);
+        let clip = match delta {
+            0x0aac..=0x3fff => 9,
+            0x4000..=0x7fff => 38,
+            0x8000..=0xbfff => 37,
+            0xc000..=0xf554 => 8,
+            _ => return None,
+        };
+        Some(Self {
+            start,
+            target,
+            clip,
+        })
+    }
+
+    pub fn heading(self, frame: f32) -> Angle {
+        // 81B361A4, turn profile 82628AC8. A half-turn over MOT frames 10..30.
+        let fraction = ((frame - 10.) / 20.).clamp(0., 1.);
+        self.start
+            .step_toward(self.target, (32768. * fraction) as u16)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Tracking {
+    turn: Option<Turn>,
+    claw_heading: Option<(Angle, Angle)>,
+    aimed_jump: Option<Jump>,
+    pub opening: Opening,
+    waiting_frames: f32,
+    trail: Option<Trail>,
+    logged_bugs: bool,
+    hunter: Option<(u8, u8)>,
+    bursts: alloc::vec::Vec<BugBurst>,
+    lunge: Option<(Angle, f32)>,
+    phase_retreat_yaw: Option<Angle>,
+    jump_delay: f32,
+    aim_sample: f32,
+}
+
+struct Jump {
+    from: [f32; 3],
+    yaw: u16,
+    target: [f32; 3],
+    standoff: f32,
+    wait: i16,
+    fixed: Option<[f32; 3]>,
+    extra_trail: f32,
+}
+
+pub(super) fn choose(ctx: &mut MonsterContext<'_>) -> Option<(u16, u8)> {
+    let entering = ctx.entering_action();
+    let choice = with_tracking(ctx, |s| {
+        if entering {
+            s.turn = ctx
+                .target_yaw()
+                .and_then(|target| Turn::new(ctx.yaw(), target));
+        }
+        s.turn
+    })
+    .flatten()?;
+    if !entering && ctx.motion_sample() >= 10. {
+        ctx.set_yaw(choice.heading(ctx.motion_sample()));
+    }
+    Some((choice.clip, if choice.clip < 10 { 2 } else { 0 }))
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) enum Opening {
+    #[default]
+    New,
+    Waiting([f32; 3]),
+    Delay(f32),
+    Attack,
+    Burst,
+    Done,
+}
+
+impl Tracking {
+    pub(super) fn changed_area(&mut self) {
+        // The waiting waypoint belongs to its map. A completed intro stays completed.
+        let opening = if matches!(self.opening, Opening::Waiting(_) | Opening::Delay(_)) {
+            Opening::New
+        } else {
+            self.opening
+        };
+        *self = Self {
+            opening,
+            ..Self::default()
+        };
+    }
+}
+
+fn offset(from: [f32; 3], angle: Angle, travel: f32) -> [f32; 3] {
+    let (sin, cos) = angle.sin_cos();
+    [from[0] + travel * sin, from[1], from[2] + travel * cos]
+}
+
+// Shell 9 in 0:19 / 3:43 / 3:44. One world-space emitter at each 300
+// units along the locked path, at most one new point per source logical tick.
+struct Trail {
+    from: [f32; 3],
+    direction: [f32; 3],
+    distance: f32,
+    yaw: Option<u16>,
+    index: u32,
+    extra: f32,
+    frames: f32,
+}
+impl Trail {
+    fn new(from: [f32; 3], to: [f32; 3], yaw: u16) -> Self {
+        let delta: [f32; 3] = core::array::from_fn(|k| to[k] - from[k]);
+        // 8171B126 counts by XZ distance. 81003500 normalizes the XYZ
+        // direction independently, then 81E18230 takes Y from the floor.
+        let distance = libm::hypotf(delta[0], delta[2]);
+        let length = libm::hypotf(distance, delta[1]);
+        Self {
+            from,
+            direction: if length > 0. {
+                delta.map(|v| v / length)
+            } else {
+                [0.; 3]
+            },
+            distance,
+            yaw: Some(yaw),
+            index: 0,
+            extra: 0.,
+            frames: 2.,
+        }
+    }
+    fn next(&mut self, current_yaw: u16) -> Option<([f32; 3], u16, f32, f32)> {
+        if self.frames < 2.
+            || self.distance <= 0.
+            || self.index >= ((self.distance + self.extra) / 300.) as u32
+        {
+            return None;
+        }
+        let travel = 300. * self.index as f32;
+        let p = core::array::from_fn(|k| self.from[k] + self.direction[k] * travel);
+        self.index += 1;
+        self.frames -= 2.;
+        Some((
+            p,
+            self.yaw.unwrap_or(current_yaw),
+            2. * ((150 + self.index) / 2) as f32,
+            self.frames,
+        ))
+    }
+}
+struct BugBurst {
+    _effect: crate::lightning::OwnedEffect,
+    position: [f32; 3],
+    yaw: u16,
+    remaining: f32,
+    age: f32,
+    area: u8,
+}
+
+pub(super) fn advance_bug_bursts(ctx: &mut MonsterContext<'_>) {
+    let Some(mut bursts) = with_tracking(ctx, |s| core::mem::take(&mut s.bursts)) else {
+        return;
+    };
+    if bursts.is_empty() {
+        return;
+    }
+    let delta = mhgu_sdk::combat::collision::scene_frames();
+    bursts.retain_mut(|burst| {
+        if ctx.area() != burst.area || ctx.health().0 <= 0 {
+            return false;
+        }
+        burst.remaining -= delta;
+        if burst.remaining > 0. {
+            let before = burst.age;
+            burst.age += delta;
+            if port::CHILD_1231_13.pulse(burst.age) != port::CHILD_1231_13.pulse(before) {
+                bug_sparks(burst.position, burst.yaw);
+            }
+            return true;
+        }
+        let late = -burst.remaining;
+        let mut position = burst.position;
+        // 81E19878 queries the owner's floor when the planted point becomes a bolt.
+        position[1] = ctx
+            .floor_at(ctx.simulation_position())
+            .unwrap_or(ctx.ground_height());
+        ctx.world_attack_at(
+            port::ATTACK_THUNDERBUG_BOLT.0,
+            position,
+            port::SCALE_THUNDERBUG_BOLT,
+            0.,
+            late,
+        );
+        if late < 2. {
+            crate::sound::plus(ctx, 33, position);
+            unsafe {
+                port::EFFECTS.emit(
+                    port::FX_1231_7,
+                    mhgu_sdk::weapon::style::particle::Anchor::World(position, burst.yaw),
+                );
+            }
+        }
+        false
+    });
+    with_tracking(ctx, |s| s.bursts = bursts);
+}
+
+// 81F4B76E dispatches the invisible short definition's child keys. In
+// 1231:13 track 9 repeats selector 14 every ten frames until shell 9 retires.
+fn bug_sparks(position: [f32; 3], yaw: u16) {
+    unsafe {
+        port::EFFECTS.emit(
+            port::CHILD_1231_13.route,
+            mhgu_sdk::weapon::style::particle::Anchor::World(position, yaw),
+        );
+    }
+}
+
+fn bugs(ctx: &mut MonsterContext<'_>) {
+    if ctx.health().0 == 0 {
+        with_tracking(ctx, |s| s.trail = None);
+        return;
+    }
+    let delta = mhgu_sdk::combat::collision::scene_frames();
+    with_tracking(ctx, |s| {
+        if let Some(t) = &mut s.trail
+            && t.index != 0
+        {
+            // The transition itself emits point zero. Accumulate subsequent ticks once.
+            t.frames += delta;
+        }
+    });
+    while let Some((point, yaw, delay, late)) =
+        with_tracking(ctx, |s| s.trail.as_mut().and_then(|t| t.next(ctx.yaw()))).flatten()
+    {
+        let mut p = point;
+        // The dash callbacks (including 81B3EBBC) use owner +1800 for SDT 9.
+        p[1] = ctx.ground_height();
+        ctx.world_attack_at(
+            port::ATTACK_THUNDERBUG.0,
+            p,
+            port::SCALE_THUNDERBUG,
+            0.,
+            late,
+        );
+        if late >= delay {
+            p[1] = ctx
+                .floor_at(ctx.simulation_position())
+                .unwrap_or(ctx.ground_height());
+            ctx.world_attack_at(
+                port::ATTACK_THUNDERBUG_BOLT.0,
+                p,
+                port::SCALE_THUNDERBUG_BOLT,
+                0.,
+                late - delay,
+            );
+            continue;
+        }
+        let (effect, units) = crate::lightning::OwnedEffect::emit(
+            port::FX_1231_13,
+            mhgu_sdk::weapon::style::particle::Anchor::World(p, yaw),
+        );
+        bug_sparks(p, yaw);
+        with_tracking(ctx, |s| {
+            s.bursts.push(BugBurst {
+                _effect: effect,
+                position: p,
+                yaw,
+                remaining: delay - late,
+                age: late,
+                area: ctx.area(),
+            });
+            if !s.logged_bugs {
+                forge::log::prelude::info!(
+                    "em108 thunderbugs bank=1231 selector=13 accepted={units}"
+                );
+                s.logged_bugs = true;
+            }
+        });
+    }
+}
+
+pub(super) fn refresh_engagement(ctx: &mut MonsterContext<'_>) {
+    if ctx.locally_owned()
+        && let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
+        && area == ctx.area()
+        && ctx.hunters_in_area()[usize::from(slot)].is_some()
+    {
+        ctx.engage_hunter(slot);
+    }
+}
+
+// GU can clear the primary slot at the boundary between a combat macro and
+// state 1. The intro has already engaged a real hunter; revalidate that roster
+// slot before releasing the idle action, including when the hunter is behind.
+pub(super) fn recover_target(ctx: &mut MonsterContext<'_>, idle: bool) -> bool {
+    if !ctx.locally_owned() {
+        return false;
+    }
+    if !idle {
+        if ctx.entering_action()
+            && let Some(slot) = ctx.primary_hunter()
+        {
+            with_tracking(ctx, |s| s.hunter = Some((ctx.area(), slot)));
+        }
+        return false;
+    }
+    let Some((area, previous)) = with_tracking(ctx, |s| s.hunter).flatten() else {
+        return false;
+    };
+    let hunters = ctx.hunters_in_area();
+    let valid = |slot: &u8| hunters[usize::from(*slot)].is_some();
+    let current = ctx.primary_hunter().filter(valid);
+    let remembered = (area == ctx.area()).then_some(previous).filter(valid);
+    let Some(slot) = current.or(remembered) else {
+        return false;
+    };
+    with_tracking(ctx, |s| s.hunter = Some((ctx.area(), slot)));
+    ctx.track_hunter(slot);
+    ctx.schedule_emc();
+    true
+}
+
+// 81B3727E tests the 30 Hz clock against a random divisor in [10, 19]
+// while waiting at the entry waypoint. Coalesce skipped presentation ticks.
+fn waiting_flash(ctx: &MonsterContext<'_>) {
+    let tick = with_tracking(ctx, |s| {
+        let before = (s.waiting_frames / 2.) as u32;
+        s.waiting_frames =
+            (s.waiting_frames + mhgu_sdk::combat::collision::scene_frames()) % 131072.;
+        let tick = (s.waiting_frames / 2.) as u32;
+        (tick != before).then_some(tick)
+    })
+    .flatten();
+    if let Some(tick) = tick {
+        use mhgu_sdk::weapon::style::particle::{self, Anchor};
+        let interval = 10 + unsafe { particle::random_u32() } % 10;
+        if tick.is_multiple_of(interval) {
+            let p = ctx.simulation_position();
+            unsafe { port::EFFECTS.emit(port::FX_1231_7, Anchor::World(p, ctx.yaw())) };
+            crate::sound::one_of(ctx, [42, 43], p);
+        }
+    }
+}
+
+pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
+    let Some(stage) = with_tracking(ctx, |s| s.opening) else {
+        return;
+    };
+    match stage {
+        Opening::New => {
+            let trigger = ctx.simulation_position();
+            // The Sanctuary has no Frontier F6 waypoints. Use its encounter point
+            // as the trigger and wait beyond the arena-side edge on the entry axis.
+            let from = offset(
+                trigger,
+                Angle::from_units(ctx.yaw()),
+                -port::PARAM_ENTRY_STANDOFF,
+            );
+            ctx.set_simulation_position(from);
+            ctx.play_clip_blended(182, 0, 0.);
+            with_tracking(ctx, |s| s.opening = Opening::Waiting(trigger));
+        }
+        Opening::Waiting(trigger) => {
+            waiting_flash(ctx);
+            let hunter = ctx
+                .hunters_in_area()
+                .into_iter()
+                .enumerate()
+                .find_map(|(i, p)| {
+                    let p = p?;
+                    let bearing = Bearing::between_xz((trigger[0], trigger[2]), (p[0], p[2]));
+                    (bearing.distance <= f32::from(port::PARAM_ENTRY_RADIUS))
+                        .then_some((i as u8, p))
+                });
+            if let Some((slot, p)) = hunter {
+                let from = ctx.simulation_position();
+                let heading = Bearing::between_xz((from[0], from[2]), (p[0], p[2])).yaw;
+                // If the adapted F6 offset lies outside the Sanctuary floor,
+                // use its verified encounter point or the hunter's actual floor.
+                let preferred = offset(p, heading, -port::PARAM_ENTRY_STANDOFF);
+                let Some(start) = [preferred, trigger, p].into_iter().find_map(|mut spot| {
+                    spot[1] = ctx.floor_at(spot)?;
+                    Some(spot)
+                }) else {
+                    return;
+                };
+                with_tracking(ctx, |s| {
+                    s.trail = Some(Trail::new(from, start, heading.units()))
+                });
+                with_tracking(ctx, |s| s.hunter = Some((ctx.area(), slot)));
+                ctx.track_hunter(slot);
+                ctx.engage_hunter(slot);
+                ctx.set_yaw(heading);
+                ctx.set_simulation_position(start);
+                // 0:19 doubles the row-195 wait, in 30 Hz source ticks.
+                with_tracking(ctx, |s| {
+                    s.opening = Opening::Delay(4. * f32::from(port::PARAM_BURST_WAIT))
+                });
+                forge::log::prelude::info!(
+                    "em108 entry hunter={slot} start={:?}",
+                    start.map(|v| v as i32)
+                );
+            }
+        }
+        Opening::Delay(remaining) => {
+            bugs(ctx);
+            let remaining = remaining - mhgu_sdk::combat::collision::scene_frames();
+            if remaining > 0. {
+                with_tracking(ctx, |s| s.opening = Opening::Delay(remaining));
+            } else {
+                // 81B3784A samples the target from the landing position
+                // after the wait, independently of the entry trail.
+                if let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
+                    && area == ctx.area()
+                    && ctx.hunters_in_area()[usize::from(slot)].is_some()
+                {
+                    ctx.track_hunter(slot);
+                }
+                with_tracking(ctx, |s| s.opening = Opening::Attack);
+                opening(ctx);
+            }
+        }
+        Opening::Attack | Opening::Burst => {
+            let clip = if matches!(stage, Opening::Attack) {
+                195
+            } else {
+                177
+            };
+            update(ctx, Some(clip));
+            crate::lightning::update(ctx, Some(clip));
+            crate::combat::tick(ctx, 195, port::PARAM_BURST_START as u32, 0, 4, true);
+        }
+        Opening::Done => crate::resume(ctx),
+    }
+}
+
+// 81B3CEE4 stores the target during 194 (or the 127 lead-in from 3:41).
+// On entering 182 it places the actor along its heading before requesting 195.
+pub(super) fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) -> bool {
+    let entering = ctx.entering_action();
+    let start = port::motion(ctx.current_action()).map_or(0., |m| m.1 as f32);
+    let frame = if entering {
+        if matches!(clip, Some(195)) {
+            f32::from(port::PARAM_BURST_START)
+        } else {
+            start
+        }
+    } else {
+        ctx.motion_sample()
+    };
+    let Some((landing, hold, aim_step)) = with_tracking(ctx, |s| {
+        let mut landing = None;
+        if entering {
+            if !matches!(clip, Some(182 | 190 | 195 | 198 | 183 | 179)) {
+                s.trail = None;
+            }
+            s.claw_heading = if matches!(clip, Some(131 | 132)) {
+                ctx.target_yaw()
+                    .map(|target| (Angle::from_units(ctx.yaw()), target))
+            } else {
+                None
+            };
+            s.lunge = if matches!(clip, Some(195 | 173)) {
+                ctx.primary_target_position().map(|p| {
+                    let from = ctx.simulation_position();
+                    let b = Bearing::between_xz((from[0], from[2]), (p[0], p[2]));
+                    (b.yaw, b.distance + port::PARAM_LUNGE_EXTRA)
+                })
+            } else {
+                None
+            };
+            let previous = s.aimed_jump.take();
+            s.jump_delay = 0.;
+            if matches!(clip, Some(194 | 127 | 126 | 189)) {
+                let (standoff, wait) = if matches!(clip, Some(194 | 127)) {
+                    (port::PARAM_BURST_STANDOFF, port::PARAM_BURST_WAIT)
+                } else {
+                    (port::PARAM_CLAW_STANDOFF, port::PARAM_CLAW_WAIT)
+                };
+                s.aimed_jump = ctx.primary_target_position().map(|target| Jump {
+                    from: ctx.simulation_position(),
+                    yaw: ctx.yaw(),
+                    target,
+                    standoff,
+                    wait,
+                    fixed: None,
+                    extra_trail: 0.,
+                });
+            } else if clip == Some(174) {
+                // 81B3A6F8, 81B3D660 and 81B3EBBC lock the destination at entry.
+                // Leaf 52 calls 3:45 and extends its first row of bugs past the landing.
+                let extra = if source_macro(ctx) == Some(52) {
+                    1000.
+                } else {
+                    0.
+                };
+                s.aimed_jump = dash(ctx, -1000., 5, extra);
+            } else if clip == Some(182) {
+                let previous_clip = port::motion(ctx.previous_action()).map(|m| m.0);
+                landing = if previous_clip == Some(198) {
+                    // 3:45 repeats the pass. 3:51 closes to EMD[190]+20 for its final 179.
+                    if source_macro(ctx) == Some(58) {
+                        dash(ctx, port::PARAM_RETURN_STANDOFF, port::PARAM_CLAW_WAIT, 0.)
+                    } else {
+                        dash(ctx, -1000., 5, 0.)
+                    }
+                } else {
+                    previous
+                };
+                if let Some(jump) = &landing {
+                    s.jump_delay = 2. * f32::from(jump.wait);
+                }
+            }
+        } else if s.jump_delay > 0. {
+            s.jump_delay = (s.jump_delay - mhgu_sdk::combat::collision::scene_frames()).max(0.);
+        }
+        // 3:40..42 during 199 and 3:43 during 194 use 816A2FEA with 128 units per Vita tick.
+        let delta = (frame - s.aim_sample).max(0.);
+        let step = if matches!(clip, Some(130 | 165 | 179 | 180)) && !entering {
+            // 81D9711C includes the first pose and excludes the last. At the
+            // native two-sample tick, count each eligible callback once.
+            let (first, end, rate) = if matches!(clip, Some(130 | 165)) {
+                (28., 50., 1820)
+            } else {
+                (90., 100., 4551)
+            };
+            let ticks = |f: f32| (f - first + 2.).clamp(0., end - first) as u16 / 2;
+            ticks(frame).saturating_sub(ticks(s.aim_sample)) * rate
+        } else if matches!(clip, Some(126 | 189 | 194 | 199)) && !entering {
+            (delta * 64.) as u16
+        } else {
+            0
+        };
+        s.aim_sample = frame;
+        (landing, s.jump_delay > 0., step)
+    }) else {
+        return false;
+    };
+    if !ctx.locally_owned() {
+        return false;
+    }
+    if entering
+        && clip == Some(128)
+        && port::motion(ctx.previous_action()).is_some_and(|m| m.0 == 148)
+    {
+        // 3:22 and 3:29 reverse yaw when the aerial motion hands off to landing.
+        ctx.set_yaw(Angle::from_units(ctx.yaw()).offset(0x8000));
+    }
+    if matches!(clip, Some(131 | 132))
+        && let Some((start, target)) = with_tracking(ctx, |s| s.claw_heading).flatten()
+    {
+        // Mode 3, 82628B1C. 81B39CA0 latches the bearing before either paw leads.
+        let t = ((frame - 14.) / 26.).clamp(0., 1.);
+        ctx.set_yaw(start.step_toward(target, (32768. * t) as u16));
+    }
+    if aim_step > 0
+        && let Some(target) = ctx.target_yaw()
+    {
+        ctx.set_yaw(Angle::from_units(ctx.yaw()).step_toward(target, aim_step));
+    }
+    if let Some(jump) = landing {
+        let point = jump.fixed.or_else(|| {
+            landing_point(
+                ctx,
+                ctx.simulation_position(),
+                ctx.yaw(),
+                jump.target,
+                jump.standoff,
+            )
+        });
+        if let Some(mut point) = point
+            && let Some(height) = ctx.floor_at(point)
+        {
+            point[1] = height;
+            ctx.set_simulation_position(point);
+            let mut trail = Trail::new(jump.from, point, jump.yaw);
+            trail.extra = jump.extra_trail;
+            if matches!(source_macro(ctx), Some(52 | 58)) {
+                trail.yaw = None;
+            }
+            with_tracking(ctx, |s| s.trail = Some(trail));
+        }
+    }
+    bugs(ctx);
+    hold && !entering
+}
+
+// 81B452F6 / 81B47850 steer on source ticks in [0, 36), after spawning the shell.
+pub(super) const fn air_turn_frame(frame: u32) -> bool {
+    frame < 36 && frame % 2 == 0
+}
+
+pub(super) fn steer_air(ctx: &mut MonsterContext<'_>) {
+    if ctx.locally_owned() && let Some(target) = ctx.target_yaw() {
+        ctx.set_yaw(Angle::from_units(ctx.yaw()).step_toward(target, 1820));
+    }
+}
+
+pub(super) fn advance_lunge(ctx: &mut MonsterContext<'_>) {
+    if !ctx.locally_owned() {
+        return;
+    }
+    let Some((angle, distance)) = with_tracking(ctx, |s| s.lunge).flatten() else {
+        return;
+    };
+    let from = ctx.simulation_position();
+    let to = offset(from, angle, distance / 20.);
+    if ctx.terrain_blocks_path(from, to) == Some(false) {
+        ctx.set_simulation_position(to);
+    }
+}
+
+pub(super) const fn phase_motion_marker(frame: u32) -> bool {
+    frame >= 74 && frame < 168 && frame.is_multiple_of(2)
+}
+
+pub(super) fn phase_motion(ctx: &mut MonsterContext<'_>, frame: u32) {
+    if !ctx.locally_owned() || !phase_motion_marker(frame) {
+        return;
+    }
+    // 81D9724E shifts the 72–110 turn window by two frames. 81B4629C
+    // saves the resulting yaw at 82, before the first retreat step.
+    if frame <= 110 {
+        ctx.set_yaw(Angle::from_units(ctx.yaw()).offset(1725));
+    }
+    if frame == 82 {
+        with_tracking(ctx, |s| {
+            s.phase_retreat_yaw = Some(Angle::from_units(ctx.yaw()))
+        });
+    }
+    if frame >= 82
+        && let Some(yaw) = with_tracking(ctx, |s| s.phase_retreat_yaw).flatten()
+    {
+        let from = ctx.simulation_position();
+        let to = offset(from, yaw, -1500. / 86.);
+        if ctx.terrain_blocks_path(from, to) == Some(false) {
+            ctx.set_simulation_position(to);
+        }
+    }
+}
+
+fn source_macro(ctx: &MonsterContext<'_>) -> Option<u8> {
+    (ctx.emc_table() == 1)
+        .then(|| {
+            port::SOURCE_MACROS
+                .get(usize::from(ctx.emc_state()))
+                .copied()
+        })
+        .flatten()
+}
+
+fn landing_point(
+    ctx: &MonsterContext<'_>,
+    from: [f32; 3],
+    yaw: u16,
+    target: [f32; 3],
+    standoff: f32,
+) -> Option<[f32; 3]> {
+    let distance = Bearing::between_xz((from[0], from[2]), (target[0], target[2])).distance;
+    let point = offset(from, Angle::from_units(yaw), distance - standoff);
+    ctx.terrain_blocks_path(from, point).map(|blocked| {
+        if blocked {
+            ctx.primary_target_position().unwrap_or(target)
+        } else {
+            point
+        }
+    })
+}
+
+fn dash(ctx: &MonsterContext<'_>, standoff: f32, wait: i16, extra_trail: f32) -> Option<Jump> {
+    let from = ctx.simulation_position();
+    let target = ctx.primary_target_position()?;
+    let yaw = ctx.yaw();
+    Some(Jump {
+        from,
+        yaw,
+        target,
+        standoff,
+        wait,
+        fixed: Some(landing_point(ctx, from, yaw, target, standoff)?),
+        extra_trail,
+    })
+}

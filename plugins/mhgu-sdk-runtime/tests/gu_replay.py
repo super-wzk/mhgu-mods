@@ -41,6 +41,7 @@ class Game:
         )
         c.reg_write(arm.UC_ARM_REG_FPEXC, 0x40000000)
         self.next, self.allocs, self.hooks = HEAP, {}, {}
+        self.trampolines = {}
         self.traps, self.files, self.opened = {}, {}, {}
         self.logs = []
         self.write_success, self.io_mount = True, False
@@ -126,6 +127,7 @@ class Game:
                     + struct.pack("<II", 0xE51FF004, addr + size),
                 )
                 self.put(saved, trampoline)
+                self.trampolines[addr] = trampoline
             self.cpu.hook_add(
                 UC_HOOK_CODE,
                 lambda c, *_: c.reg_write(arm.UC_ARM_REG_PC, detour),

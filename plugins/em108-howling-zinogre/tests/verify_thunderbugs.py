@@ -1,0 +1,464 @@
+"""Replay shell 7 flight and retirement in the ARM build against GU's world-contact service."""
+import argparse
+import math
+import re
+import struct
+import ast
+import sys
+from itertools import count
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member
+from unicorn import UC_HOOK_CODE, arm_const as arm
+
+
+def quest_game():
+    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    # GU normally constructs the abstract uFestaEnemy DTI during startup.
+    name = g.alloc(32)
+    g.cpu.mem_write(name, b"uFestaEnemy\0")
+    g.run(0x7AEDCC, 0x18533F8, name, 0, 51904, 0, 1, 0)
+    g.put(0x18533F8, 0x17351C4)
+    return g
+
+
+def check_lightning_tiles(plugin, arc, sdk, core, children):
+    sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
+    from verify_native_fx import SUBMIT_MODEL, emit_model_layer, model_renderer
+
+    g = quest_game()
+    g.inline_hooks = g.inline_hooks | {SUBMIT_MODEL}
+    for path, address in ((sdk, 0x9000000), (plugin, 0xA000000)):
+        boot(g, ElfImage(path) if path.read_bytes().startswith(b"\x7fELF") else path, address)
+    # The monster must install Frontier model draws even in a monster-only setup.
+    assert SUBMIT_MODEL in g.hooks, g.logs[-8:]
+    g.originals = {SUBMIT_MODEL: g.trampolines[SUBMIT_MODEL]}
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in (f"tile{children.start}", "m13", "m32827", "m33052"):
+            mesh = root / f"effect/frontier_em108/{name}.mod"
+            mesh.parent.mkdir(parents=True, exist_ok=True)
+            mesh.write_bytes(member(arc, rf"effect\frontier_em108\{name}", 0x58A15856))
+        tex = member(arc, rf"effect\frontier_em108\tile{children.start}", 0x241F5DEB)
+        dimensions, = struct.unpack_from("<I", tex, 8)
+        assert (dimensions >> 6 & 8191, dimensions >> 19, dimensions & 63) == (128, 128, 7)
+        base = 20 + 7 * 4
+
+        def coverage(x, y):
+            bx, yy = x * 4, y % 8
+            gob = (bx // 64) * 16 + y // 8
+            index = (512 * gob + bx % 64 // 32 * 256 + yy // 2 * 64
+                     + bx % 32 // 16 * 32 + yy % 2 * 16 + bx % 16)
+            return tex[base + index + 3]
+
+        # The source tiles have different alpha levels. Check the centers
+        # against the four positions in the source map as well as the gutters.
+        tiles = []
+        centers = []
+        for x, y in ((0, 0), (64, 0), (0, 64), (64, 64)):
+            assert all(coverage(x + k, y) == coverage(x, y + k) == 0 for k in range(64))
+            pixels = tuple(coverage(x + i, y + j) for j in range(2, 50) for i in range(2, 50))
+            tiles.append(pixels)
+            centers.append(coverage(x + 26, y + 26))
+        assert len(set(tiles)) == 4
+        assert centers == [240, 192, 90, 193], centers
+
+        load, _, draw = model_renderer(g, root, depth_scene=True)
+        data = member(arc, rf"effect\frontier_em108\e{children.start}")
+        expected = [(0., 0.), (.5, 0.), (.5, 0.), (0., .5),
+                    (0., .5), (.5, .5), (.5, .5), (.5, .5)]
+        for frame, uv in enumerate(expected, 1):
+            packet, = draw(emit_model_layer(g, load, data, frame))
+            assert math.dist(packet.uv, uv) < 1e-6, (frame, packet.uv, uv)
+        for layer in (*core, *children):
+            data = member(arc, rf"effect\frontier_em108\e{layer}")
+            packet, = draw(emit_model_layer(g, load, data, 6))
+            assert packet.flags & 0x18 == 0, (layer, packet.flags)
+    print("GU ARM shell 7: four isolated mipmapped tiles and one draw per authored layer")
+
+
+def bits(f):
+    return int.from_bytes(struct.pack("<f", f), "little")
+
+
+class ElfImage:
+    """Game.load expects segments in virtual-address order with the linker MOD0 header."""
+    def __init__(self, elf):
+        self.elf = elf
+
+    def read_bytes(self):
+        data = self.elf.read_bytes()
+        image = bytearray()
+        for i in range(struct.unpack_from("<H", data, 44)[0]):
+            kind, offset, va, _, length, _, _, _ = struct.unpack_from("<8I", data, 52 + 32 * i)
+            if kind == 1:
+                image.extend(bytes(va - len(image)))
+                image.extend(data[offset:offset + length])
+        return bytes(image)
+
+
+def check(plugin, arc, sdk, bindings):
+    g = quest_game()
+    bind_atan2(g)
+    boot(g, ElfImage(sdk) if sdk.read_bytes().startswith(b"\x7fELF") else sdk, 0x9000000)
+    label = g.alloc(40)
+    g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV1\0")
+    service = g.run(0x7AEF68, g.run(0x7CBDB4, label, 0xFFFFFFFF) & 0x7FFFFFFF)
+    api = g.get(service + 36)
+    register = g.get(api)
+    registered = []
+    g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: registered.append(c.reg_read(arm.UC_ARM_REG_R1)),
+                   begin=register, end=register)
+    boot(g, ElfImage(plugin) if plugin.read_bytes().startswith(b"\x7fELF") else plugin, 0xA000000)
+    assert registered, (hex(service), hex(api), hex(register), g.logs[-6:])
+    hooks, = registered
+    action_tick = g.get(hooks + 12)
+    actor, status, ctx = g.alloc(52000), g.alloc(24576), g.alloc(8)
+    g.put(ctx, actor)
+    g.put(ctx + 4, status)
+    g.put(actor + 5160, status)
+    g.cpu.mem_write(actor + 29728, b"\1")
+    g.put(status + 880, 8000)
+    g.put(status + 884, 8000)
+    g.put(actor + 46576, 108)
+    roster, clock, manager = g.alloc(256), g.alloc(128), g.alloc(11000)
+    for cell, address in [(0x1851FE0, roster), (0x2126764, clock), (0x1857830, manager)]:
+        g.put(cell, address)
+    g.put(roster + 28, actor)
+    methods, matrix, get_joint = g.alloc(1312), g.alloc(80), g.alloc(4)
+    get_dti, dti = g.alloc(4), g.alloc(64)
+    g.put(methods + 20, get_dti)
+    g.stub(get_dti, lambda *_: dti)
+    parent = g.alloc(4)
+    g.put(methods + 304, parent)
+    g.stub(parent, lambda *_: 0)
+    g.put(actor, methods)
+    g.put(methods + 208, get_joint)
+    g.put(actor + 1172, matrix)
+    g.put(actor + 1176, g.alloc(256))
+    g.stub(get_joint, lambda *_: matrix)
+    g.cpu.mem_write(matrix + 48, struct.pack("<3f", 100., 200., 300.))
+    g.put(0x21270E0, g.alloc(64))
+    floor = 0.
+
+    def terrain(*_):
+        g.put(g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP) + 4), bits(floor))
+        return 1
+    g.stub(0x18192C, terrain)
+    for clear in (0x13EFDC4, 0x13EFD7C, 0x13EFDAC):
+        g.stub(clear, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
+    for addr in (0x7AF3A0, 0x7AF37C):
+        g.stub(addr, g.alloc)
+    for addr in (0x887648, 0x887660, 0x16ABAC):
+        g.stub(addr, lambda *_: 0)
+    hde = member(arc, r"enemy\hit_data\em108_00_attackdata")
+    hit_data, rows = g.alloc(112), g.alloc(len(hde))
+    g.cpu.mem_write(rows, hde)
+    g.put(hit_data + 100, rows)
+    g.put(hit_data + 104, rows + 16)
+    g.put(actor + 30164, hit_data)
+    g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em108_00_hitsize")))
+
+    # Capture the concrete PEL selectors and the position written into each
+    # native proof. The effect allocator and renderer are game-owned in a quest.
+    binding = bindings.read_text()
+    encoded = re.search(r"particle::Bank::new\(.*?,&\[([0-9, ]+)\]", binding)[1]
+    routes = bytes(map(int, encoded.split(",")))
+
+    def selectors(bank, index):
+        route = int(re.search(rf"FX_{bank}_{index}:usize=(\d+);", binding)[1])
+        first, n = struct.unpack_from("<2H", routes, 4 * route)
+        return range(first, first + n)
+
+    def layers(bank, selector):
+        result = []
+        for layer in selectors(bank, selector):
+            efl = member(arc, rf"effect\frontier_em108\e{layer}")[48:]
+            match = re.search(rb"effect\\frontier_em108\\(m|tile)(\d+)\x00", efl)
+            mesh = int(match[2]) if match[1] == b"m" else f"tile{int(match[2])}"
+            joint, = struct.unpack_from("<I", efl, 16)
+            result.append((mesh, struct.unpack_from("<3f", efl, joint + 32),
+                           struct.unpack_from("<I", efl, joint + 100)[0]))
+        return result
+
+    core, children = selectors(1230, 3), selectors(1230, 4)
+    assert [m for m, _, _ in layers(1230, 3)] == [32768 + 59]
+    assert [m for m, _, _ in layers(1230, 4)] == [
+        f"tile{children.start}", 13, 32768 + 284, 32768 + 284
+    ]
+    ground_children = layers(1231, 14)
+    assert [m for m, _, _ in ground_children] == [16, 1, 2, 3, 1, 2, 3]
+    assert [delay for _, _, delay in ground_children] == [20, 30, 30, 30, 30, 30, 30]
+    for start in (1, 4):
+        assert len({p for _, p, _ in ground_children[start:start + 3]}) == 1
+    assert (22, (0., -50., 0.), 0) in layers(1231, 23)
+    assert layers(1231, 31) == [(25, (0., 100., 0.), 0)]
+    emitted, stopped = [], []
+    cache, methods, load, pel, handle = (g.alloc(256) for _ in range(5))
+    g.put(0x188A0D4, g.alloc(128))
+    g.put(0x2126F48, g.alloc(128))
+    g.put(0x2126A64, cache)
+    g.put(cache, methods)
+    g.put(methods + 48, load)
+    g.put(pel + 80, 1)
+    g.stub(load, lambda *_: pel)
+    g.stub(0x3268D8, lambda *_: handle)
+    pool = 0xD000000
+    g.cpu.mem_map(pool, 0x400000)
+    units = count(pool, 416)
+    g.stub(0x3288C4, lambda n, *_: next(units) if n == 416 else 0)
+    for addr in (0x32A104, 0x328900, 0x326C78):
+        g.stub(addr, lambda *_: 0)
+    g.stub(0x32A400, lambda unit, mode, *_: stopped.append(unit) if mode == 1 else 0)
+
+    def emit(_, unit, *unused):
+        selector = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
+        pos = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+        emitted.append((unit, selector, pos))
+        return 1
+    g.stub(0x3267D0, emit)
+
+    def contacts():
+        g.put(manager + 8224, 0)
+        g.run(g.hooks[0x16ABAC], manager)
+        hit = g.get(manager + 8224)
+        result = {}
+        while hit:
+            assert hit not in result
+            if g.half(hit + 56) != 75:
+                hit = g.get(hit + 44)
+                continue
+            assert g.get(hit + 64) & 0x40
+            g.put(manager + 10288, 0)
+            assert g.run(g.hooks[0x1696FC], hit) == 1
+            kind, radius, x, y, z = struct.unpack("<B3x4f", g.cpu.mem_read(manager + 8240, 20))
+            assert (kind, radius) == (1, 100.), (kind, radius)
+            result[hit] = (x, y, z)
+            hit = g.get(hit + 44)
+        return result
+
+    motions = ast.literal_eval("[" + re.search(r"const MOTIONS:.*?= &\[(.*?)\];", binding)[1] + "]")
+    slots = {clip: next(i + 128 for i, motion in enumerate(motions) if motion[0] == clip)
+             for clip in (151, 156, 193, 174, 182, 198, 194)}
+    g.stub(0xAFF40, lambda *_: 0)
+    # Primary channel is tested separately; world attacks use GU's real HDE/HTS.
+    g.stub(0x7DC2C, lambda *_: 0)
+    g.stub(0x7E084, lambda *_: 0)
+    g.stub(0x49C68, lambda *_: 0)
+
+    def action(group, slot):
+        if bytes(g.cpu.mem_read(actor + 29664, 2)) != bytes((group, slot)):
+            g.cpu.mem_write(actor + 29666, bytes(g.cpu.mem_read(actor + 29664, 2)))
+        g.cpu.mem_write(actor + 29664, bytes((group, slot)))
+        g.run(action_tick, ctx, group | slot << 8)
+
+    def begin(clip):
+        g.put(clock + 104, 0)
+        g.cpu.mem_write(status + 417, b"\0")
+        g.cpu.mem_write(actor + 1206, b"\0")
+        action(3, slots[clip])
+
+    def sample(clip, frame):
+        g.put(actor + 1280, bits(frame))
+        action(3, slots[clip])
+
+    def volley(clip, frame):
+        begin(clip)
+        sample(clip, frame)
+
+    def tick(delta):
+        g.put(clock + 104, bits(delta))
+        group, slot = g.cpu.mem_read(actor + 29664, 2)
+        action(group, slot)
+
+
+    volley(151, 72)
+    launched = contacts()
+    assert len(launched) == 8 and set(launched.values()) == {(100., 200., 300.)}
+    core_units = {u for u, k, p in emitted if k in core}
+    assert len(core_units) == 8
+    assert len([p for _, k, p in emitted if k in children and p == (100., 200., 300.)]) == 8 * len(children), (children, emitted[:7])
+    before = len(emitted)
+    raw = next(iter(launched))
+    g.put(raw + 96, bits(8.))
+    tick(1.)
+    assert contacts() == launched and g.get(raw + 96) == bits(8.)
+    tick(7.)
+    moved = contacts()
+    assert launched.keys() == moved.keys()
+    assert all(p[1] in (180., 188.) for p in moved.values())
+    for i, unit in enumerate(sorted(core_units)):
+        turn = -272 if i % 2 else 273
+        heading = (3641 - 1091 * i + 4 * turn) & 0xffff
+        angles = struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12))
+        position = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+        assert math.isclose(angles[1], heading * 360 / 65536, abs_tol=0.001)
+        assert any(math.dist(position, p) < 0.001 for p in moved.values())
+    pulses = {p for _, k, p in emitted[before:] if k in children}
+    assert len(pulses) == 8 and all(any(math.dist(p, q) < 0.001 for q in moved.values()) for p in pulses)
+    for i in range(8):
+        sign = -272 if i % 2 else 273
+        angles = [(3641 - 1091 * i + sign * j) * math.tau / 65536 for j in range(1, 5)]
+        expected = (100 + sum(200 * math.sin(a) for a in angles), 180 if i % 2 else 188,
+                    300 + sum(200 * math.cos(a) for a in angles))
+        assert any(math.dist(expected, p) < 0.12 for p in moved.values()), expected
+
+    # Put the hunter first at the old muzzle, then on the same serial after
+    # four movement ticks. GU 16BB38 tests the expanded sphere; 178B00
+    # computes thunder damage and 2F0F04 commits the resulting HP change.
+    serial, (x, y, z) = next(iter(moved.items()))
+    g.put(manager + 10288, 0)
+    assert g.run(g.hooks[0x1696FC], serial) == 1
+    hunter, armor, virtuals, noop = g.alloc(16000), g.alloc(1024), g.alloc(2600), g.alloc(4)
+    g.stub(noop, lambda *_: 0)
+    g.put(g.get(actor) + 148, noop)
+    g.put(g.get(actor) + 152, noop)
+    g.put(hunter, virtuals)
+    g.put(hunter + 5060, armor)
+    g.put(hunter + 5068, 1)
+    g.put(hunter + 12896, 31)
+    g.put(status + 900, bits(1.))
+    g.cpu.mem_write(hunter + 5078, struct.pack("<3H", 150, 150, 150))
+    for off in (148, 152, 360, 432, 440, 520, 624, 1704):
+        g.put(virtuals + off, noop)
+    g.put(virtuals + 1264, g.get(0x174A354 + 1264))
+    for pc in (0x2F0B08, 0x2F2BA0, 0x2F0998, 0x17FC78, 0x2F331C, 0x2864C4,
+               0x2864D4, 0x2864E0, 0x27C8F8, 0x5CF90):
+        g.stub(pc, lambda *_: 0)
+    def capsule(x, y, z):
+        g.cpu.mem_write(manager + 28 + 32 * 31,
+                        struct.pack("<B3x7f", 2, 2, x, y - 3, z, x, y + 3, z))
+    capsule(100., 200., 300.)
+    g.run(0x16BB38, manager, serial, hunter)
+    assert g.half(hunter + 12828) == 0
+    capsule(x, y, z)
+    for defense, resist, expected in [(0, 0, 75), (80, 25, 28)]:
+        g.cpu.mem_write(armor + 842, struct.pack("<h", defense))
+        g.cpu.mem_write(armor + 848, struct.pack("<h", resist))
+        g.run(0x16BB38, manager, serial, hunter)
+        assert g.half(hunter + 12828) == expected, g.half(hunter + 12828)
+        hp = g.half(hunter + 5078)
+        g.run(0x2F0F04, hunter, expected, g.alloc(4))
+        assert g.half(hunter + 5078) == hp - expected
+
+    # The owner can leave the launching action without cancelling a live shell.
+    g.cpu.mem_write(actor + 29664, bytes((1, 6)))
+    tick(0.)
+    assert contacts() == moved and not (core_units & set(stopped))
+    tick(300.)
+    assert not contacts() and core_units <= set(stopped)
+    before = len(emitted)
+    # An eight-frame marker overshoot starts all eight at their current location.
+    volley(151, 80)
+    assert all(any(math.dist(p, q) < 0.001 for q in moved.values()) for p in contacts().values())
+    assert len(contacts()) == 8
+    assert all(p != (100., 200., 300.) for _, k, p in emitted[before:] if k in core or k in children)
+    floor = 10000.
+    tick(2.)
+    assert not contacts()
+    floor = 0.
+    before = len(emitted)
+    volley(151, 372)
+    volley(151, 272)  # crossed terrain during catch-up
+    assert not contacts() and not any(k in core or k in children for _, k, _ in emitted[before:])
+
+    for clip, frame in [(156, 88), (164, 64)]:
+        if clip == 156:
+            volley(156, frame)
+        else:
+            sample(156, 110)  # actual 156 -> 164 segment transition
+            sample(156, frame)
+        flying = contacts()
+        assert len(flying) == 12 and list(flying.values()).count((100., 150., -200.)) == 4
+        tick(240.)
+        assert not contacts()
+    volley(193, 90)  # one crossed pose covering all 16 pairs
+
+    pairs = contacts()
+    assert len(pairs) == 32 and list(pairs.values()).count((100., 150., 300.)) == 2
+    g.put(status + 880, 0)
+    tick(0.)
+    assert not contacts()
+    g.put(status + 880, 8000)
+    volley(193, 60)
+    assert len(contacts()) == 2
+    g.cpu.mem_write(actor + 4180, bytes((2,)))
+    tick(0.)
+    assert not contacts()
+    # The 194 windup moves after caching its origin. 182 must still start
+    # its row there, and the controller keeps emitting 14 after the actor leaves.
+    bugs = selectors(1231, 13)
+    sparks = selectors(1231, 14)
+    coords = lambda z: struct.pack("<3f", 0., 0., z)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(status + 464, coords(3000))
+    g.put(status + 84, 0)
+    begin(194)
+    g.cpu.mem_write(status + 64, coords(1200))
+    before = len(emitted)
+    begin(182)
+    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(1500)
+    assert {p for _, k, p in emitted[before:] if k in bugs or k in sparks} == {(0., 0., 0.)}
+    before = len(emitted)
+    tick(10.)
+    assert {p[2] for _, k, p in emitted[before:] if k in bugs} == {300., 600., 900., 1200.}
+    assert any(k in sparks and p == (0., 0., 0.) for _, k, p in emitted[before:])
+
+    # Exercise both double-pass macros through em108's registered action hook.
+    # They share 174 and 198 but the second 182 has distinct placement and wait.
+    macros = ast.literal_eval("[" + re.search(r"SOURCE_MACROS: &\[u8\] = &\[(.*?)\];", binding)[1] + "]")
+    for leaf, final in [(52, 6000.), (58, 4500.)]:
+        # 0 -> 4000 on pass one (target 3000). Coming out of 198,
+        # distance to the target is 1000, then +1000 or -500.
+        g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))
+        g.cpu.mem_write(status + 64, coords(0))
+        g.cpu.mem_write(status + 464, coords(3000))
+        begin(174)
+        begin(182)
+        assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(4000)
+        begin(198)
+        begin(182)
+        assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(final)
+    # Change zone with one live point and nineteen points still queued. A
+    # late tick must retire the old PEL and must not open SDT 8 in the new zone.
+    g.cpu.mem_write(actor + 29436, bytes((0, 3)))
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(status + 464, coords(7500))
+    begin(194)
+    before = len(emitted)
+    begin(182)
+    first_point = {u for u, k, p in emitted[before:] if k in bugs}
+    assert len(first_point) == len(bugs)
+    spawned = []
+    g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: spawned.append(c.reg_read(arm.UC_ARM_REG_R3)),
+                   begin=0x168BE8, end=0x168BE8)
+    before = len(emitted)
+    g.cpu.mem_write(actor + 4180, bytes((3,)))
+    tick(2.)
+    tick(200.)
+    assert first_point <= set(stopped)
+    assert not any(k in sparks or k in bugs for _, k, _ in emitted[before:])
+    bolt_row = int(re.search(r"ATTACK_THUNDERBUG_BOLT: .*?= \((\d+),", binding)[1])
+    assert rows + 16 + 32 * bolt_row not in spawned
+    # A charge-up interrupted by an area transition also drops its saved landing.
+    g.cpu.mem_write(status + 64, coords(0))
+    begin(194)
+    g.cpu.mem_write(actor + 4180, bytes((4,)))
+    before = len(emitted)
+    begin(182)
+    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
+    assert not any(k in bugs for _, k, _ in emitted[before:])
+    print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
+    print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, retained radius-100 thunder spheres, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
+    check_lightning_tiles(plugin, arc, sdk, core, children)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plugin", type=Path, help="ARM release .so or packaged content NRO")
+    parser.add_argument("arc", type=Path, help="converted em108 ARC")
+    parser.add_argument("--sdk", type=Path, default=SDK_NRO)
+    parser.add_argument("--bindings", type=Path, help="matching generated Rust bindings (defaults to the ARC sidecar)")
+    args = parser.parse_args()
+    check(args.plugin, args.arc, args.sdk, args.bindings or args.arc.with_suffix(".bindings.rs"))

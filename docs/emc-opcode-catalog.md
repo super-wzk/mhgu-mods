@@ -2,6 +2,8 @@
 
 本文记录 MHGU Switch 1.4 `mhgu/main.elf` 中 `rEnemyCmd`（`*_cmdtbl`）脚本字节码的完整 opcode 定义、指令长度编码规则、RomFS 出现频次与 GU 解释器的执行语义。
 
+Frontier 移植所需的 Vita 操作码、极吼雷狼龙样本和 GU 对照见 [MHF-Z 怪物行为指令目录](mhfz-monster-opcode-catalog.md)。
+
 ## 1. 字节码结构与长度表
 
 - **文件头**：`EMC\0`，包含 21 张脚本表头（`tbl0..tbl20`）。其中 `tbl0` 为思考主表，`tbl1` 为子宏表。
@@ -55,7 +57,7 @@ EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事�
 | `0x1F` (31) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 1 | Actor 浮点字段 `actor+29704` 非正检查（`sub_86E48`：`*(f32*)(actor+29704) <= 0.0` 时进入 `then`） |
 | `0x20` (32) | FIXED(2B) | 4437 | EMCASM 写作 `op_20 N`。主表中 `run state[N];` 经 8572C 保存当前状态和续行，再由 85794 设置主表槽。宏或事件中 `advance N;` 经 84024 写回 pc+2。 |
 | `0x21` (33) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | Status 浮点字段 `status+1436/1444` 正值检查（`sub_86EE8`：`status+1436 > 0 || status+1444 > 0` 时进入 `then`） |
-| `0x22` (34) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 13 | 顺序/取模条件分支（`sub_86FA8` -> `sub_8E144(mode=13/12)`：先测 `mode=13`，未命中则对 `[sp+0x180]` 取模分派） |
+| `0x22` (34) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 13 | `86FA8` 先用 `8E144(mode=13)` 按 actor+29687 匹配区域标签。该字节为 FF 且未命中时，用本轮随机值对分支数取模，按序号分派（`mode=12`）。 |
 | `0x23` (35) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | Status 字节条件分支（`0x8404c`：`sub==0` 读 `status` 字节偏移经 `sub_8E144(mode=0, op=35)` 匹配） |
 | `0x24` (36) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 1127 | 怒态判断（`sub_87068` -> `sub_816F0`: `self.enraged()` / `!self.enraged()`） |
 | `0x25` (37) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 30 | 区域记录字段 `+20` 与当前区一致检查（`sub_87100`：`v6 != 0 && *(u8*)(v6+20) == actor+4180` 进入 `then`） |

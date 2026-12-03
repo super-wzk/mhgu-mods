@@ -9,7 +9,7 @@ import zlib
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from package_weapon_styles import (
-    FRONTIER_RESOURCES, KINDS, MAGNET_SPIKE, TONFA, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
+    FRONTIER_RESOURCES, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, TONFA, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -77,7 +77,7 @@ def verify_weapon_effects(resources, ordered, namespace, expected):
     assert pel[at:] == bytes(4)
 
 
-def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False):
+def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False, include_howling_zinogre=False):
     path = "romfs/nativeNX/arc/frontier"
     folders = ["0-frontier-resources", "0-mhgu-sdk", "1-great-sword-extreme", "2-dual-blades-extreme",
                "3-long-sword-extreme", "4-switch-axe-extreme", "5-sword-shield-extreme",
@@ -86,6 +86,8 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
         folders.append("7-magnet-spike")
     if include_tonfa:
         folders.append("8-tonfa")
+    if include_howling_zinogre:
+        folders.append(HOWLING_ZINOGRE)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / "0-mhgu-sdk"
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
@@ -93,6 +95,22 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False)
     common = assets(release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / path / "common.arc")
     used = Counter()
     expected_files = 14 + 3 * (int(include_magnet_spike) + int(include_tonfa))
+    if include_howling_zinogre:
+        native = Path("romfs/nativeNX")
+        source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
+        destination = release / HOWLING_ZINOGRE / native
+        files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em108_00.arc",
+                 "GUI/frontier_em108/quest_icon.tex",
+                 "enemy/em108_00/main.emc", "loc/arc/village/common.arc"}
+        for quest in ("0010337", "0010775", "0011491"):
+            files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
+                          f"loc/quest/questLink/questLink_{quest}.qdl"))
+            files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
+                         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
+        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files
+        for relative in files:
+            assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
+        expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
         destination = release / RELEASE_FOLDERS[TONFA] / "romfs/nativeNX"
@@ -385,7 +403,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
+    parser.add_argument("--include-howling-zinogre", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)
-    verify_native_directory(RELEASE_DIR, **vars(args))
+    verify_native_directory(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike,
+                            include_tonfa=args.include_tonfa)

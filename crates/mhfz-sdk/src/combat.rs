@@ -1,5 +1,35 @@
 //! Frontier attack, guard and evade timing on GU's motion clock.
 
+/// In 81744DA0, precise guard grants four 30 Hz ticks at contact.
+pub const PRECISE_GUARD_IMPACT: f32 = 8.;
+
+/// Protection from the success animation's entry event. Frontier handles
+/// the stance's events before it branches, so this runs on the next FZ tick.
+pub struct GuardSuccessProtection {
+    wait: f32,
+    frames: f32,
+}
+
+impl GuardSuccessProtection {
+    pub fn new(entry_delta: f32, frames: f32) -> Self {
+        // Finish the source tick containing the transition, then advance one tick.
+        Self {
+            wait: 4. - entry_delta.clamp(0., 2.),
+            frames,
+        }
+    }
+
+    /// For an in-place guard whose authored branch already runs on the source tick.
+    pub const fn next_tick(frames: f32) -> Self {
+        Self { wait: 2., frames }
+    }
+
+    pub fn advance(&mut self, delta: f32) -> Option<f32> {
+        self.wait -= delta;
+        (self.wait <= 0.).then(|| (self.frames + self.wait).max(0.))
+    }
+}
+
 /// Convert the 30 Hz attacker stop from SDT byte 29 to GU scene frames.
 pub const fn attacker_hitstop_frames(source_ticks: u8) -> u8 {
     source_ticks.saturating_mul(2)

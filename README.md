@@ -11,12 +11,15 @@
 | [plugins/mhgu-sdk-runtime](plugins/mhgu-sdk-runtime/README.md) | 共享运行时 `mhgu-sdk.nro`，管理风格注册、扩展装备与角色存档 |
 | [六种极之型风格](docs/weapon-style-porting.md#1-确认源武器和招式表) | 大剑、双剑、太刀、斩斧 F、单手剑、铳枪的动作、派生与表现插件 |
 | [磁斩锤](plugins/magnet-spike/README.md) / [穿龙棍](plugins/tonfa/README.md) | 独立扩展武器（含专属装备、模型、交易、存档与动作控制） |
+| [tools/mhfz-monster-port](tools/mhfz-monster-port/README.md) | 用物种配置把 Frontier 怪物原始资源和支持的行为转换成 GU ARC 与 SDK 绑定 |
 | [tools/mhfz2mhgu](tools/mhfz2mhgu/README.md) | Frontier 动作、模型、粒子、音效与 HUD 资源转换工具 |
 
 ## 文档导航
 
 - [开发指引](docs/development.md)：本地输入、构建打包、安装与验证范围
 - [武器风格移植流程](docs/weapon-style-porting.md)：从源招式调查到 GU 动作、输入与表现接入的步骤
+- [极吼雷狼龙独立物种](plugins/em108-howling-zinogre/README.md)：构建、测试任务与离线验证
+- [MHF-Z 怪物行为指令与 GU 对照](docs/mhfz-monster-opcode-catalog.md) · [MHGU EMC 指令目录](docs/emc-opcode-catalog.md)
 - [极之型武器实现与回归](docs/weapon-style-implementation.md)：各武器的派生、槽、狩技、特效与联机实现说明
 - [常见故障与排查](docs/weapon-style-troubleshooting.md)：按模块整理的常见问题、关键入口与排查方法
 - [极之型缺陷跟踪](docs/known-issues.md)：待跟进事项与已修复问题归档

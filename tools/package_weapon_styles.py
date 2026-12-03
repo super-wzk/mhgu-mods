@@ -16,6 +16,7 @@ SDK = "mhgu-sdk"
 FRONTIER_RESOURCES = "frontier-resources"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
+HOWLING_ZINOGRE = "em108-howling-zinogre"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -153,7 +154,7 @@ def write_arc(path, resources):
     path.write_bytes(out)
 
 
-def package(*, include_magnet_spike=False, include_tonfa=False):
+def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_zinogre=False):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     runtime, other = read_overlay(SDK)
     if other:
@@ -196,6 +197,13 @@ def package(*, include_magnet_spike=False, include_tonfa=False):
             dst = release / relative
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dst)
+        if include_howling_zinogre:
+            native = Path("romfs/nativeNX")
+            source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
+            if not (source / "plugins/em108_howling_zinogre.nro").is_file():
+                raise ValueError(f"Build {HOWLING_ZINOGRE} before assembling the release")
+            shutil.copytree(source, release / HOWLING_ZINOGRE / native,
+                            ignore=shutil.ignore_patterns(".DS_Store", "._*"))
         previous = Path(staging) / "previous"
         if destination.exists():
             destination.rename(previous)
@@ -213,5 +221,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true",
                         help="include the Magnet Spike transaction test plugin")
     parser.add_argument("--include-tonfa", action="store_true")
+    parser.add_argument("--include-howling-zinogre", action="store_true",
+                        help="include Howling Zinogre and its three Sanctuary quests")
     args = parser.parse_args()
     print(package(**vars(args)))

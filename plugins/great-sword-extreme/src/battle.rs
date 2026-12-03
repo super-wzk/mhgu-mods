@@ -12,6 +12,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::{Cursor, Step},
+    combat::{GuardSuccessProtection, PRECISE_GUARD_IMPACT},
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick},
@@ -188,6 +189,7 @@ struct Battle {
     peer_slot: usize,
     peer_guard: peer::GuardBody,
     guard_hold: Option<Hold>,
+    guard_protection: Option<GuardSuccessProtection>,
     audio: Clock,
     motion_fx: MotionClock,
     owner: u32,
@@ -258,6 +260,7 @@ impl Battle {
             peer_slot: 0,
             peer_guard: peer::GuardBody::Off,
             guard_hold: None,
+            guard_protection: None,
             audio: Default::default(),
             motion_fx: Default::default(),
             owner: p,
@@ -296,6 +299,7 @@ impl Battle {
         self.radiance_contact = None;
         self.peer_guard = peer::GuardBody::Off;
         self.guard_hold = None;
+        self.guard_protection = None;
         self.cursor = program::cursor(IDLE);
         self.motion_fx.seek(0, 0.);
         self.packed = 0xffff;
@@ -318,7 +322,7 @@ impl Battle {
     }
     unsafe fn evade(&mut self, p: u32) -> bool {
         unsafe {
-            motion::ROLL.remember_if_missing(p, || Some(movement::command_stick_yaw(p).unwrap_or(0)));
+            motion::clear_roll(p);
             self.cancel_attack(p);
             // Stock drawn roll: 2CBFCC case 6 -> 2CF8A4, including its stamina,
             // invulnerability, collision and recovery handling.
@@ -396,6 +400,7 @@ impl Battle {
             self.radiance_contact = None;
             self.cursor = cursor;
             self.guard_hold = None;
+            self.guard_protection = None;
             if !is_guard_success(state) {
                 self.peer_guard = peer::GuardBody::Off;
             }
@@ -458,7 +463,12 @@ impl Battle {
                     // 2F5780 reads it in the incoming damage decision.
                     7 | 8 if param != 0 => {
                         let remaining = (f32::from(param) * 2. - late).max(0.);
-                        write(p, 11072, remaining.max(read::<f32>(p, 11072)));
+                        if self.peer_slot == 0 && is_guard_success(self.cursor.state) {
+                            self.guard_protection =
+                                Some(GuardSuccessProtection::new(read::<f32>(p, 28), remaining));
+                        } else {
+                            movement::grant_evade_invulnerability(p, remaining);
+                        }
                         if let peer::GuardBody::Pending(area) = self.peer_guard {
                             self.peer_guard = peer::GuardBody::Active { area, remaining };
                         }
@@ -586,9 +596,9 @@ impl Battle {
                     return true;
                 }
                 74 => {
-                    motion::ROLL.remember_if_missing(p, || Some(movement::command_stick_yaw(p).unwrap_or(0)));
+                    motion::keep_roll(p);
                     if !action::transition_to(p, 1, 6) {
-                        motion::ROLL.clear_for(p);
+                        motion::clear_roll(p);
                         return false;
                     }
                     self.cancel_attack(p);
@@ -671,6 +681,14 @@ impl Battle {
             }
             let wrapped = self.cursor.time.observe(frame, sample.blend * 0.5);
             let elapsed = read::<f32>(p, 28).max(0.);
+            if let Some(frames) = self
+                .guard_protection
+                .as_mut()
+                .and_then(|protection| protection.advance(elapsed))
+            {
+                movement::set_evade_invulnerability(p, frames);
+                self.guard_protection = None;
+            }
             let delta = if wrapped {
                 elapsed
             } else {
@@ -861,9 +879,9 @@ impl Battle {
                     _ => false,
                 });
                 if self.cursor.pending_action() == Some(74) {
-                    motion::ROLL.remember_if_missing(p, || movement::command_stick_yaw(p));
+                    motion::keep_roll(p);
                 } else {
-                    motion::ROLL.clear_for(p);
+                    motion::clear_roll(p);
                 }
                 if let Some(branch) = branch
                     && self.begin_branch(p, branch)
@@ -948,7 +966,7 @@ impl Battle {
             // With the stick held, GU's drawn climb exits directly to walk 2:30.
             let ground_movement = movement::ground_idle(current);
             if current != (1, 6) && !input.command(3) && self.cursor.pending_action() != Some(74) {
-                motion::ROLL.clear_for(p);
+                motion::clear_roll(p);
             }
             let phase: u8 = read(p, 5);
             let physical: u16 = read(p, 1204);
@@ -1153,19 +1171,17 @@ pub(super) fn radiance_origin(owner: u32, shapes: u32) -> Option<[f32; 3]> {
     origin
 }
 
-// A stock ground command can enter the roll before the style controller runs.
-// Capture the pre-transition heading without consuming GU's B press.
+// A stock guard command can enter the roll before the style controller runs.
+// Capture the pre-transition heading only in combo or guard states, leaving
+// standing drawn rolls to GU's native camera-relative roll.
 pub(super) unsafe extern "C" fn sample_roll(p: u32, buttons: &mut Buttons) {
     unsafe {
         let current = action::current(p);
-        if buttons.pressed & PadButton::B as u16 != 0 && action::weapon_drawn(p)
-            && (movement::ground_idle(current) || current.0 == GUARD_GROUP || action::custom(current.0, current.1))
+        if buttons.pressed & PadButton::B as u16 != 0
+            && action::weapon_drawn(p)
+            && (current.0 == GUARD_GROUP || action::custom(current.0, current.1))
         {
-            if let Some(yaw) = movement::command_stick_yaw(p) {
-                motion::ROLL.remember(p, yaw);
-            } else {
-                motion::ROLL.clear_for(p);
-            }
+            motion::capture_roll(p);
         }
     }
 }
@@ -1223,7 +1239,7 @@ pub(super) unsafe extern "C" fn dispatch(p: u32, input: *const Input) -> u32 {
                     battle.finish(p);
                 }
             }
-            motion::ROLL.clear_for(p);
+            motion::clear_roll(p);
             false
         }
     };
@@ -1250,7 +1266,7 @@ pub(super) unsafe extern "C" fn guard_policy(
         // FZ 81744DA0 grants four simulation ticks before the follow-up
         // animation starts. Light recoil suppresses chip damage.
         result.write(guard::GuardResult {
-            invulnerability: 8.,
+            invulnerability: PRECISE_GUARD_IMPACT,
             recoil: 0,
             sharpness_power: guard::GuardResult::NO_SHARPNESS_COST,
             on_block: None,

@@ -149,6 +149,7 @@ unsafe fn local_hurt_scene() -> Option<(u32, Option<&'static super::Entry>, Hurt
 
 #[forge::hook(offset = 0x16abac)]
 unsafe fn collision_pass(manager: u32) -> u32 {
+    unsafe { mhgu_sdk::monster::world::enqueue(manager) };
     for entry in PASSES.entries() {
         let callback = entry.collision_pass.load(Ordering::Acquire);
         if !callback.is_null() {

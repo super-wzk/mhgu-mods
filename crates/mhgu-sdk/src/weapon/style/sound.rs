@@ -1,4 +1,4 @@
-//! Positional hunter sound requests on GU's audio queue.
+//! Positional requests on GU's audio queue.
 use super::resource::CachedResource;
 use core::ffi::CStr;
 
@@ -40,6 +40,22 @@ impl Bank {
     /// # Safety
     /// The actor must be a live hunter on GU's game thread.
     pub unsafe fn play_at(&self, actor: u32, id: u8, position: [f32; 3]) {
+        unsafe { self.queue_at(7, actor, id, position) };
+    }
+
+    /// Queue a private sound request using GU's enemy mixer group. GU filters
+    /// the actor's area and copies the world position when it accepts the cue.
+    pub fn play_monster_at(
+        &self,
+        ctx: &crate::monster::context::MonsterContext<'_>,
+        id: u8,
+        position: [f32; 3],
+    ) {
+        // 4EFB98 queues the same owned world-position proof in group 8.
+        unsafe { self.queue_at(8, ctx.actor_address(), id, position) };
+    }
+
+    unsafe fn queue_at(&self, group: u32, actor: u32, id: u8, position: [f32; 3]) {
         unsafe {
             let engine = (crate::memory::entry(0x1896f5c) as *const u32).read();
             if engine == 0 {
@@ -54,7 +70,7 @@ impl Bank {
             if lookup(resource, cue) != 0 {
                 let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
                     core::mem::transmute(crate::memory::entry(0x4eeaa4));
-                queue(engine, 7, resource, cue, actor, position.as_ptr() as u32);
+                queue(engine, group, resource, cue, actor, position.as_ptr() as u32);
             }
         }
     }

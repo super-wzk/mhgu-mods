@@ -9,6 +9,81 @@ sys.path.insert(0, str(ROOT.parent / "great-sword-extreme/tests"))
 sys.path.insert(0, str(ROOT.parent / "mhgu-sdk-runtime/tests"))
 from verify_style import character_save, BLOCK, CHANGE_ACTION, api_for, boot, hunters, load_registered_style, service, setup_controller
 
+def verify_second_contact(g, actor, frame, dt):
+    from unicorn import arm_const as arm
+
+    # A fresh monster sphere intersects GU's hunter capsule. Observe the
+    # damage handler after the real dispatch, target filters and overlap test.
+    manager, hit = g.alloc(10400), g.alloc(184)
+    resource, vtable, group, rows, getter = [g.alloc(n) for n in (4, 72, 12, 4, 4)]
+    g.put(manager + 8224, hit)
+    g.put(hit + 132, resource)
+    g.put(resource, vtable)
+    g.put(vtable + 68, getter)
+    g.stub(getter, lambda *_: group)
+    g.put(group + 4, 1)
+    g.put(group + 8, rows)
+    g.put(rows, resource)
+    g.cpu.mem_write(manager + 28, struct.pack("<B3x7f", 2, 2, 0, -3, 0, 0, 3, 0))
+    g.cpu.mem_write(manager + 8240, struct.pack("<B3x4f", 1, 2, 1, 0, 0))
+    g.cpu.mem_write(hit + 5, bytes([1, 0, g.cpu.mem_read(actor + 4180, 1)[0], 1]))
+    g.cpu.mem_write(hit + 52, struct.pack("<H", 1234))
+    g.cpu.mem_write(hit + 16, b"\x01")
+    saved = {off: bytes(g.cpu.mem_read(actor + off, size)) for off, size in (
+        (28, 4), (5072, 5), (9473, 1), (9488, 4), (10058, 1), (11072, 4),
+        (12768, 1), (12896, 4))}
+    g.put(actor + 12896, 0)
+    g.put(actor + 5072, 3)
+    g.cpu.mem_write(actor + 5076, b"\x01")
+    g.cpu.mem_write(actor + 9473, b"\x02")
+    calls = []
+    g.stub(0x178B00, lambda _, strike, target, __: calls.append((strike, target)) or 0)
+    notify = g.get(g.get(actor) + 152)
+    g.stub(notify, lambda *_: 0)
+
+    def eligible(kind=0):
+        g.cpu.mem_write(hit + 58, bytes([kind]))
+        calls.clear()
+        # Start after scene-wide queue cleanup, finish after the first hunter.
+        g.cpu.reg_write(arm.UC_ARM_REG_R4, manager)
+        g.run(0x16B16C, until=0x16B3F0)
+        assert calls in ([], [(hit, actor)]), calls
+        return bool(calls)
+
+    try:
+        def timer():
+            return struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))[0]
+
+        # Logged 173: impact at 58, GU finishes recoil on its next
+        # update, the last SDT 14 spawns at 70 and contacts at 73.
+        assert timer() == 8.
+        entered = 58 + dt
+        for source_frame in range(entered, 77, dt):
+            if source_frame > entered:
+                g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+                g.run(0x53AA84, actor, actor + 11072)
+                frame(source_frame - entered)
+            expected = 8 - (source_frame - entered) if source_frame < 62 else 76 - source_frame
+            assert timer() == expected, (dt, source_frame, timer())
+            assert eligible() == (source_frame == 76), (dt, source_frame)
+        flags = g.get(actor + 9488)
+        g.put(actor + 9488, flags | 0x40000000)
+        assert not eligible() and eligible(0x12)
+        g.cpu.mem_write(actor + 10058, b"\x01")
+        assert not eligible(0x12)
+        g.cpu.mem_write(actor + 10058, b"\0")
+        g.put(actor + 9488, flags)
+        g.cpu.mem_write(actor + 12768, b"\x01")
+        assert not eligible() and eligible(0x41)
+        g.put(actor + 11072, 0x40000000)
+        assert not eligible(0x41)
+    finally:
+        for pc in (getter, notify, 0x178B00):
+            g.cpu.hook_del(g.traps.pop(pc))
+        for off, value in saved.items():
+            g.cpu.mem_write(actor + off, value)
+
+
 def main(*, distance_only=False):
     g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
     desc = load_registered_style(g, ROOT / "dist/switch-axe-extreme/romfs/nativeNX/plugins/switch_axe_extreme.nro")
@@ -132,7 +207,8 @@ def main(*, distance_only=False):
     frame(8)
     assert state() == 58
     assert not feedback.waves
-    for _ in range(2):
+    for dt in (1, 2):
+        g.cpu.mem_write(actor + 28, struct.pack("<f", dt))
         set_action(16,0x8000+89)
         frame(0)
         assert g.run(g.originals[BLOCK], actor, 0) == 0  # stock w08
@@ -154,6 +230,7 @@ def main(*, distance_only=False):
         assert (g.half(actor+9478), g.half(actor+9482)) == (32, 3)
         frame(8)
         assert state()==90
+        verify_second_contact(g, actor, frame, dt)
         assert feedback.waves == [(67, .25)]
         feedback.waves.clear()
     set_action(1,0)
@@ -176,6 +253,7 @@ def main(*, distance_only=False):
         assert state() == follow
         assert feedback.waves == ([(67, .25)] if owner == 123 else [])
         feedback.waves.clear()
+    verify_second_contact(g, actor, frame, 2)
     feedback.close()
     g.put(0x2126A64, original_manager)
     assert g.get(damage) == 35

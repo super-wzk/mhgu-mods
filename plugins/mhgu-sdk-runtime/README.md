@@ -185,6 +185,18 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 私有防御姿势可通过 `guard::bind_in_place` 注册。风格在当前动作返回适用的格挡半角，并在确认格挡后依据 GU 的来袭角、有效防御威力和伤害选择受击动作与削血。运行时保留 GU 攻击排除和防御强化资格处理。未注册姿势或当前姿势未生效时，继续查询已有的风格防御和 GU 原生处理。
 
+## 独立物种
+
+运行时接收 `mhgu::Species` 的物种声明。`register_from_native` 使用指定模板的 GU 数据行和构造行为。GU 1.4 的大型怪物表引用 61 种原生类型。`register_custom` 使用公共 `uFestaEnemy` 的原生分配器、构造器和销毁流程，按物种自行建立资源行。GU 的 137 个原生资源行保留在原索引处，新增行占用 137–254。按 ARC 内路径和资源类型查询 MT 缓存，缺省资源槽沿用 GU 的空槽表示。自定义物种的显示名、图标和猎人等级点数来自该物种的声明。
+
+GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 `56EF50`。首次登记独立 TEX 后，运行时在这两条路径绑定整张贴图，柜台详情的 `613318` 按原始任务字节区分已登记图标与原版狞猛化标记。换回原版行时，`546F84` 恢复该控件的图集和裁切区域。[任务图标回放](../em108-howling-zinogre/tests/verify_quest_icon.py)
+
+`4EBFC` 按物种选择已登记的类型描述符，GU 随后调用构造函数并挂入场景。普通物种使用原始 DTI。声明了 `on_create` 时，`6FB14` 写完出场参数后执行回调。新增物种的行为文件位于 `nativeNX/enemy/emNNN_00/main.em` 或 `main.emc`。
+
+物种服务 `SPC6` 支持 `CustomSpecies::alerts_hunters`。`6B3FC` 为启用该选项的独立物种返回 GU 的猎人警戒位，为未启用的独立物种返回零。原版物种沿用原有查表。猎人侧的 `66F5C` 和背向威胁查询 `671AC` 按 GU 规则读取怪物的接战阶段、猎人识别位及所在区域。使用该接口的内容插件需要配套构建的运行时。
+
+狩猎时在 GU 原生任务记录写入处（`3A75FC`）把新增物种的大小、讨伐和捕获数写入独立行，再返回原版目标判定和通知流程。结算时按物种 ID 合并到当前角色的 `species_records` 存档字段。已有存档缺少该字段时按空表读取。SDK 单独加载、内容先后加载、原生任务读取、独立实例及角色存档的回放见[极吼测试说明](../em108-howling-zinogre/README.md)。
+
 ## 怪物行为服务
 
 GU 在 826B4 初始化怪物时调用 7109C 获取原生表。SDK 在本机控制的实例上依次查找 `nativeNX/enemy/<类名去掉 u 后转小写>/main.em`、`main.emc`。加载器读取 EM 文件头的 `version 1;`，核对 `species N;` 与当前怪物种类，再使用编译出的 GU 命令表。独立 EMC 直接读取。原有表的槽位必须全部覆盖。无匹配资源或首次加载失败时沿用原版。已有资源更新失败时，新实例可继续使用同种类且覆盖原始槽位的上次有效版本。已绑定的实例保留脚本及宏续行指针直到析构，下一实例初始化时读取更新。[三层格式与导出](../../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)
@@ -193,6 +205,10 @@ EM 与 EMC 的动作请求均交给 GU 派发。GU 调用怪物类的虚表槽 1
 
 使用带 Unicorn 的 Python 运行 `python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py --profile monster-export/emc/enemy/em001_00/em001_00_cmdtbl.emc`，核对首条脚本、各表槽、通过 `run state.follow_target;` 调用带别名的状态并嵌套执行命名函数后回到原状态的下一条语句、自动分配的函数调用固定槽位函数并经 `return;` 返回、计数循环回跳及循环内写入的 `script.local_value` 在循环后的比较、实例脚本变量与状态参数的写入和比较、下一站与最终目的区不同的路线、按种类和主目标查询计数的分支、40%、40.5% 和 41% 血量下的原生阈值分支、种类 1 的查询与变体，以及两个思考状态至动作选择的轨迹、原版资源及替换表下的槽 127 动作改写和源码无效时的资源回退。
 
-[怪物模块](src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 服务，并挂接 GU 怪物动作派发入口 `76154`、基础更新入口 `AD59C` 与析构入口 `C9D98`。在未登记任何行为规则、程序、钩子或引擎中间件、或目标怪物不匹配已登记的 `MonsterSelector` 时，所有钩子直接走 GU 原生路径。登记时对 `BehaviorProfile` 按 `trigger.group` 建桶索引、对 `BehaviorProgram` 按 `(TriggerKind, ActionId)` 建索引，并支持 `upsert_*` 热替换重建索引与 `unregister_*` 卸载。对于本机控制的怪物（`locally_owned`），`76154` 入口依次执行 `EngineMiddleware::before_evaluate`、匹配的 `BehaviorProfile` 组索引规则或 `BehaviorProgram`（`ActionRequest` / `AfterAction`，由 SDK 字节码解释器执行，支持第三方注册的 `Condition::Custom` 谓词与 `RuleOutcome::Custom` 效应器）、`BehaviorHooks::on_action_request` 及 `EngineMiddleware::after_evaluate`；未注册的自定义谓词或效应器安全回退至原生。`AD59C` 入口按实例追踪首次出生与换区事件，并驱动 `on_think`、按 `EMC` 状态槽（`actor+29437`）匹配 `state N` 的 `Think` 字节码入口与 `on_action_tick`；`82F80` 入口为已登记 `EmcOverlay` 的怪物克隆并覆写 `rEnemyCmd` 表指针（`actor+29428`），并在原生 `EMC` 解释循环中无缝分派 `0xA8`（`PredicateId` 条件块）与 `0xA9`（`EffectId` 效应指令）扩展字节码；`C9D98` 负责清理已销毁实例的跟踪与绑定记录。
+[怪物模块](src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 服务，并挂接 GU 怪物动作派发入口 `76154`、有效模拟帧入口 `ADB3C` 与析构入口 `C9D98`。在未登记任何行为规则、程序、钩子或引擎中间件、或目标怪物不匹配已登记的 `MonsterSelector` 时，所有钩子直接走 GU 原生路径。登记时对 `BehaviorProfile` 按 `trigger.group` 建桶索引、对 `BehaviorProgram` 按 `(TriggerKind, ActionId)` 建索引，并支持 `upsert_*` 热替换重建索引与 `unregister_*` 卸载。对于本机控制的怪物（`locally_owned`），`76154` 入口依次执行 `EngineMiddleware::before_evaluate`、匹配的 `BehaviorProfile` 组索引规则或 `BehaviorProgram`（`ActionRequest` / `AfterAction`，由 SDK 字节码解释器执行，支持第三方注册的 `Condition::Custom` 谓词与 `RuleOutcome::Custom` 效应器）、`BehaviorHooks::on_action_request` 及 `EngineMiddleware::after_evaluate`；未注册的自定义谓词或效应器安全回退至原生。`AD7B4` 通过状态检查后，每个有效模拟帧调用一次 `ADB3C`。该入口按实例追踪首次出生与换区事件，并驱动 `on_think`、按 `EMC` 状态槽（`actor+29437`）匹配 `state N` 的 `Think` 字节码入口与 `on_action_tick`；`82F80` 入口为已登记 `EmcOverlay` 的怪物克隆并覆写 `rEnemyCmd` 表指针（`actor+29428`），并在原生 `EMC` 解释循环中无缝分派 `0xA8`（`PredicateId` 条件块）与 `0xA9`（`EffectId` 效应指令）扩展字节码；`C9D98` 负责清理已销毁实例的跟踪与绑定记录。
 
 独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。
+
+物种显式提交的世界攻击与独立绑骨攻击在 GU 碰撞遍历前登记。绑骨接触体使用原生 HTS 展开入口 `1696FC`，切换动作保留其命中序号。常规攻击优先使用原生形状槽，超出 64 槽的独立攻击组在对应猎人结算时临时展开并恢复。失去模拟所有权、离区、死亡或销毁时撤销该个体的判定。[世界攻击接口](../../crates/mhgu-sdk/src/monster/world.rs)
+
+物种首次登记 HDE 传播方向时启用 `16DA88` 转接。运行时按接触地址、拥有者和命中序号匹配方向，猎人相对方向使用 `16BB38` 当前处理的猎人。未匹配时回到 GU 原生方向计算。[攻击方向接口](../../crates/mhgu-sdk/src/monster/direction.rs)

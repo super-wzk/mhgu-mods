@@ -4,6 +4,7 @@ use core::sync::atomic::{
     AtomicBool, AtomicPtr, AtomicU32,
     Ordering::{Acquire, Relaxed, Release},
 };
+use mhgu_sdk::monster::direction;
 use mhgu_sdk::weapon::style::{
     action,
     guard::{self, Decision, GuardResult},
@@ -83,9 +84,27 @@ unsafe fn in_place(entry: &super::Entry, actor: u32) -> Option<&'static guard::I
 unsafe fn hunter_collision(manager: u32, hit: u32, actor: u32) -> u32 {
     let mut context = IncomingHit { actor, hit };
     let previous = INCOMING.swap(&mut context, Relaxed);
-    let value = original!(manager, hit, actor);
+    let value = unsafe {
+        mhgu_sdk::monster::world::resolve_hunter(manager, hit, || original!(manager, hit, actor))
+    };
     INCOMING.store(previous, Relaxed);
     value
+}
+
+#[forge::hook(offset = 0x16da88)]
+unsafe fn attack_direction(manager: u32, hit: u32, start: u32, end: u32) -> u32 {
+    let yaw = unsafe {
+        direction::travel_yaw(hit, || {
+            let incoming = INCOMING.load(Relaxed).as_ref()?;
+            // Match the defender's facing reference in GU 2F2BA0.
+            (incoming.hit == hit && incoming.actor != 0)
+                .then(|| ((incoming.actor + 5280) as *const u16).read())
+        })
+    };
+    if let Some(yaw) = yaw {
+        return u32::from(yaw);
+    }
+    original!(manager, hit, start, end)
 }
 
 unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
@@ -366,6 +385,7 @@ pub(super) fn install(base: u32) {
     if unsafe { guard::publish_impact(&IMPACT) } {
         forge::install_hook!(base, hunter_collision);
     }
+    unsafe { direction::publish(|| forge::install_hook!(forge::mem::text_addr(), attack_direction)) };
     forge::install_hook!(base, block);
     forge::install_hook!(base, settle);
     forge::install_hook!(base, reaction);

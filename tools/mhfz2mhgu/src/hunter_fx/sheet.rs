@@ -4,7 +4,7 @@ use glam::{IVec2, Vec2};
 use mhf_resource::image::Image;
 use mhgu_resource::{model::MeshGroup, tex};
 
-pub(super) struct Sheet {
+pub struct Sheet {
     id: u16,
     pub mesh: u16,
     frames: Vec<[u8; 4]>,
@@ -13,6 +13,131 @@ pub(super) struct Sheet {
 
 fn tile(age: usize, columns: i32) -> IVec2 {
     IVec2::new(age as i32 % columns, age as i32 / columns)
+}
+
+pub struct TileSheet {
+    id: u16,
+    pub mesh: u16,
+    offsets: Vec<Vec2>,
+    grid: IVec2,
+}
+
+impl TileSheet {
+    pub fn new(id: u16, mesh: u16, keys: &mut [(u32, [f32; 3])]) -> Result<Self> {
+        let mut offsets = Vec::new();
+        for &(_, [x, y, _]) in keys.iter() {
+            let offset = Vec2::new(x, y);
+            ensure!(offset.is_finite(), "invalid sprite tile offset");
+            if !offsets.contains(&offset) {
+                offsets.push(offset);
+            }
+        }
+        ensure!(!offsets.is_empty(), "no sprite tiles");
+        let columns = (offsets.len() as f32).sqrt().ceil() as usize;
+        let rows = offsets.len().div_ceil(columns);
+        let grid = IVec2::new(
+            columns.next_power_of_two() as i32,
+            rows.next_power_of_two() as i32,
+        );
+        for (_, value) in keys {
+            let offset = Vec2::new(value[0], value[1]);
+            let index = offsets.iter().position(|&p| p == offset).unwrap();
+            let point = tile(index, grid.x).as_vec2() / grid.as_vec2();
+            *value = [point.x, point.y, 0.];
+        }
+        Ok(Self {
+            id,
+            mesh,
+            offsets,
+            grid,
+        })
+    }
+
+    pub fn path(&self, namespace: &str) -> String {
+        format!(r"effect\{namespace}\tile{}", self.id)
+    }
+
+    pub fn texture(
+        &self,
+        mesh: &mut MeshGroup,
+        original_uv: &[[f32; 2]],
+        source: &Image,
+    ) -> Result<Vec<u8>> {
+        let size = Vec2::new(source.width as f32, source.height as f32);
+        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for &uv in original_uv {
+            let p = Vec2::from_array(uv) * size;
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        let span = hi - lo;
+        ensure!(
+            span.is_finite() && span.min_element() > 0.,
+            "invalid sprite bounds"
+        );
+        let padding = 2;
+        let width = span.x.ceil() as usize;
+        let height = span.y.ceil() as usize;
+        let cell_width = (width + 2 * padding).next_power_of_two();
+        let cell_height = (height + 2 * padding).next_power_of_two();
+        let stride = cell_width * self.grid.x as usize;
+        let rows = cell_height * self.grid.y as usize;
+        ensure!(
+            stride <= 8191 && rows <= 8191,
+            "sprite tiles exceed TEX dimensions"
+        );
+        let mut rgba = vec![0; stride * rows * 4];
+        for (i, offset) in self.offsets.iter().enumerate() {
+            let tile = tile(i, self.grid.x);
+            let origin = lo + *offset * size;
+            for y in 0..height {
+                for x in 0..width {
+                    let dst_x = tile.x as usize * cell_width + padding + x;
+                    let dst_y = tile.y as usize * cell_height + padding + y;
+                    let dst = 4 * (dst_y * stride + dst_x);
+                    let point = origin + Vec2::new(x as f32, y as f32);
+                    rgba[dst..dst + 4].copy_from_slice(&sprite_pixel(source, point));
+                }
+            }
+        }
+        for (vertex, &uv) in mesh.vertices.iter_mut().zip(original_uv) {
+            vertex.uv = (Vec2::from_array(uv) * size - lo + Vec2::splat(padding as f32))
+                / Vec2::new(stride as f32, rows as f32);
+        }
+        // Stop once the shorter tile dimension reaches one texel.
+        tex::rgba8_mip_limit(
+            stride as u32,
+            rows as u32,
+            &rgba,
+            cell_width.min(cell_height).ilog2() + 1,
+        )
+    }
+}
+
+// The atlas can end within the last tile. Do not wrap those samples to row
+// zero. Interpolate premultiplied channels to keep transparent pixels neutral.
+fn sprite_pixel(source: &Image, point: Vec2) -> [u8; 4] {
+    let integer = point.floor();
+    let sub = point - integer;
+    let mut rgb = [0.; 3];
+    let mut alpha = 0.;
+    for (y, wy) in [(0, 1. - sub.y), (1, sub.y)] {
+        for (x, wx) in [(0, 1. - sub.x), (1, sub.x)] {
+            let px = integer.x as i32 + x;
+            let py = integer.y as i32 + y;
+            if px < 0 || py < 0 || px >= source.width as i32 || py >= source.height as i32 {
+                continue;
+            }
+            let at = 4 * (py as usize * source.width as usize + px as usize);
+            let a = f32::from(source.rgba[at + 3]) * wx * wy;
+            for (value, channel) in rgb.iter_mut().zip(&source.rgba[at..at + 3]) {
+                *value += f32::from(*channel) * a;
+            }
+            alpha += a;
+        }
+    }
+    let [r, g, b] = rgb.map(|value| (value / alpha.max(f32::MIN_POSITIVE)).round() as u8);
+    [r, g, b, alpha.round() as u8]
 }
 
 impl Sheet {
