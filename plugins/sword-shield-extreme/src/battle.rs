@@ -276,15 +276,15 @@ impl Battle {
                 .is_some_and(|(id, turn)| self.begin(id, turn))
     }
 
-    fn inputs(&mut self, input: &Input, dt: f32, yaw: Option<u16>) -> u32 {
+    fn inputs(&mut self, input: &Input, dt: f32, yaw: Option<u16>, braking: bool) -> u32 {
         let a = self.actor;
-        if self.flick.update(input, dt) {
+        let sprint = self.flick.update(input, dt);
+        if braking || yaw.is_none() {
+            self.sprint_input = 0.;
+        } else if sprint {
             self.sprint_input = 12.;
         } else {
             self.sprint_input = (self.sprint_input - dt).max(0.);
-        }
-        if yaw.is_none() {
-            self.sprint_input = 0.;
         }
         let enough = unsafe { read::<f32>(a, 5088) >= 150. };
         let mut bits = 0;
@@ -298,7 +298,10 @@ impl Battle {
                 bits |= 1 << [0, 17, 15, 16][sector];
             }
         }
-        if self.sprint_input > 0. && unsafe { read::<f32>(a, 5088) } > 0. {
+        if yaw.is_some()
+            && (sprint || self.sprint_input > 0.)
+            && unsafe { read::<f32>(a, 5088) } > 0.
+        {
             bits |= 1 << 1;
         }
         if input.weapon_command(7) || unsafe { style::input::attack_chord_with_shoulder(a) } {
@@ -497,6 +500,14 @@ impl Battle {
         if s.complete(c.time, sample, wrapped) {
             c.time.step += 1;
             self.play_step();
+            if input.is_some()
+                && state == BRAKE
+                && bits & (1 << 1) != 0
+                && self.cursor.is_none()
+                && unsafe { sprint::can_restart(a) }
+            {
+                self.begin(SPRINT, 0);
+            }
         }
     }
     fn tick(&mut self, input: &Input) -> bool {
@@ -505,7 +516,8 @@ impl Battle {
             let current = action::current(a);
             let dt = read::<f32>(a, 28).max(0.);
             let yaw = movement::command_stick_yaw(a);
-            let bits = self.inputs(input, dt, yaw);
+            let custom = action::custom_id(current.0, current.1);
+            let bits = self.inputs(input, dt, yaw, custom == Some(BRAKE));
             let attack_yaw = self.attack_direction.sample(
                 a,
                 if bits & (1 << 2) != 0 {
@@ -515,7 +527,7 @@ impl Battle {
                 },
                 yaw,
             );
-            if let Some(id) = action::custom_id(current.0, current.1) {
+            if let Some(id) = custom {
                 if self.cursor.as_ref().is_none_or(|c| c.state != id) || read::<u8>(a, 5) == 0 {
                     self.start(id);
                 } else if read::<u16>(a, 1204) == self.packed {

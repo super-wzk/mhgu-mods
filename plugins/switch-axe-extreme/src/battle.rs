@@ -17,7 +17,7 @@ use mhfz_sdk::{
     combat::{HitWindow, evade_bonus_frames, knockback_recovery},
     effects::MotionClock,
     sound::Clock,
-    sprint::{Flick, Resume},
+    sprint::{self, Flick, Resume},
 };
 use mhgu_sdk::{
     combat::collision::{CachedHitShape, Contact},
@@ -1150,7 +1150,16 @@ impl Battle {
                 .fold(slash_commands, |mask, (id, active)| {
                     mask | (u32::from(active) << id)
                 });
-                return self.advance(actor, commands, direction, dt, directional_slash);
+                let handled = self.advance(actor, commands, direction, dt, directional_slash);
+                // 812131FC starts a new run in the current form after the brake exits.
+                if matches!(state, AXE_BRAKE | SWORD_BRAKE)
+                    && dash
+                    && self.cursor.is_none()
+                    && sprint::can_restart(actor)
+                {
+                    return self.begin(actor, self.gauges.sprint_action()) || handled;
+                }
+                return handled;
             }
             self.cursor = None;
             let sample = MotionFrame::sample(actor);
@@ -1282,11 +1291,7 @@ impl Battle {
                     self.sprint_form.brake()
                 }
             } else if drawn && dash {
-                if sword && self.gauges.unlocked {
-                    SWORD_SPRINT
-                } else {
-                    AXE_SPRINT
-                }
+                self.gauges.sprint_action()
             } else if !drawn {
                 return false;
             } else if charge {

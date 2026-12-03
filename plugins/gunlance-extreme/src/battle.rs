@@ -1100,6 +1100,14 @@ impl Battle {
         {
             cursor.time.step += 1;
             self.play_step();
+            if input.is_some()
+                && state == program::BRAKE
+                && bits & (1 << 2) != 0
+                && self.cursor.is_none()
+                && unsafe { sprint::can_restart(actor) }
+            {
+                self.begin(program::SPRINT);
+            }
         }
     }
 

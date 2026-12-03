@@ -787,6 +787,13 @@ impl Battle {
             if finished && !advance_before_input && !wait_for_attack {
                 self.cursor.as_mut().unwrap().time.step += 1;
                 self.start_step(actor);
+                if state == BRAKE
+                    && commands.has(CMD_SPRINT)
+                    && self.cursor.is_none()
+                    && sprint::can_restart(actor)
+                {
+                    self.begin(actor, SPRINT);
+                }
             }
             true
         }

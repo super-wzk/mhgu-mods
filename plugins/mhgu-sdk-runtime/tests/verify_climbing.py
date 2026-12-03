@@ -97,7 +97,7 @@ def create_expanded_hunter(g, manager, slot, actor, source):
     return equipment
 
 
-def replay(elf, rows, plugin, weapon, vtable):
+def load_hunter(elf, plugin, weapon, vtable):
     equipment_id = {"magnet-spike": 0x1001, "tonfa": 0x1101}.get(plugin)
     saved = json.loads(character_save({weapon: STYLE_IDS[plugin]} if plugin and not equipment_id else {}))
     if equipment_id:
@@ -105,6 +105,7 @@ def replay(elf, rows, plugin, weapon, vtable):
             "instances": {"1": {"equipment": equipment_id, "upgrade": 0}}, "equipped": 1, "sets": {},
         }
     g = boot(elf, json.dumps(saved).encode(), ("registry",))
+    descriptor = None
     if plugin:
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")
         if equipment_id:
@@ -126,6 +127,7 @@ def replay(elf, rows, plugin, weapon, vtable):
     g.cpu.mem_write(eq + 1236, bytes([weapon]))
     g.cpu.mem_write(eq + 1241, bytes(1))
     g.put(actor, vtable)
+    backing = None
     if equipment_id:
         manager = g.get(0x1885B58)
         backing = manager + 124
@@ -138,6 +140,11 @@ def replay(elf, rows, plugin, weapon, vtable):
     g.put(actor + 1188, 1)
     g.cpu.mem_write(actor + 28, struct.pack("<f", 2))
     g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
+    return g, actor, eq, descriptor, backing
+
+
+def replay(elf, rows, plugin, weapon, vtable):
+    g, actor, eq, descriptor, backing = load_hunter(elf, plugin, weapon, vtable)
 
     def state():
         return g.half(actor + 9478), g.half(actor + 9482)
@@ -435,7 +442,7 @@ def replay(elf, rows, plugin, weapon, vtable):
             assert g.cpu.mem_read(actor + 68, 4) == top_height, (plugin, ahead, state())
             assert motions == clips, (plugin, ahead, motions)
             assert g.cpu.mem_read(eq + 1236, 1) == bytes([weapon])
-            if equipment_id and slot == 5:
+            if backing is not None and slot == 5:
                 # Keep the action GU chose at the crest. Its next movement
                 # table must accept the next step even if the stick was released.
                 first_ledge = ahead
@@ -455,7 +462,7 @@ def replay(elf, rows, plugin, weapon, vtable):
                 assert phase() == 1 and motions[-1] == 70, (plugin, state(), motions[-1])
                 ahead = first_ledge
 
-    if equipment_id:
+    if backing is not None:
         assert g.get(backing + 28) == 0x00130108
         assert g.cpu.mem_read(backing + 1236, 1) == b"\x01"
         assert g.cpu.mem_read(backing + 1241, 1) == b"\x05"

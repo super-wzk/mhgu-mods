@@ -879,7 +879,15 @@ impl Battle {
             };
             if s.complete(self.cursor.time, completion, wrapped) {
                 self.cursor.time.step += 1;
-                return self.start_step(p, None);
+                let handled = self.start_step(p, None);
+                if state == BRAKE
+                    && dash_input
+                    && self.cursor.state == IDLE
+                    && sprint::can_restart(p)
+                {
+                    return self.begin(p, DASH) || handled;
+                }
+                return handled;
             }
             if s.clip == RADIANCE_CLIP {
                 self.radiance(p, previous, frame);

@@ -896,6 +896,17 @@ impl Battle {
                     unsafe { action::finish_weapon_state_with_blend(actor, 8) };
                 } else {
                     unsafe { action::finish_weapon_state(actor) };
+                    // FZ runs 81ECE95A after 0:201 has returned to ground idle.
+                    if id == program::BRAKE
+                        && keys & (1 << 11) != 0
+                        && unsafe {
+                            movement::ground_idle(action::current(actor))
+                                && action::weapon_drawn(actor)
+                                && movement::has_stamina(actor)
+                        }
+                    {
+                        unsafe { self.enter(actor, program::SPRINT) };
+                    }
                 }
             } else {
                 self.cursor = Some(cursor);

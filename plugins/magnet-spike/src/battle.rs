@@ -9,7 +9,7 @@ use crate::{
 use mhfz_sdk::{
     action::Cursor,
     effects::MotionClock,
-    sprint::{Flick, STICK_DEADZONE},
+    sprint::{self, Flick, STICK_DEADZONE},
 };
 use mhgu_sdk::{
     combat::collision::attack::AttackScene,
@@ -977,7 +977,18 @@ impl Battle {
                 self.cursor = None;
                 return true;
             }
-            return unsafe { self.advance(actor, state, commands, input, stroke) };
+            let handled = unsafe { self.advance(actor, state, commands, input, stroke) };
+            // 8121EB02 runs after 8121F57C. A live brake uses the table's
+            // 42/46 -> 41/45 branch instead of these ground openers.
+            if matches!(state, 42 | 46)
+                && commands & (1 << 1) != 0
+                && self.cursor.is_none()
+                && unsafe { sprint::can_restart(actor) }
+                && let Some(id) = self.mode.opener(1, true)
+            {
+                return unsafe { self.branch(actor, id.into()) } || handled;
+            }
+            return handled;
         }
         self.cursor = None;
         self.flight = None;

@@ -77,6 +77,10 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 - 亮度按粒子层核对颜色、源 Alpha、MRL 技法、混合及叠加次数。大剑蓄力和升段闪光的 m66 层使用 t3 图集的原始 Alpha 和源 Alpha 加法混合。`mhfz-sdk` 的场景深度淡化在支持的粒子层使用两次 GU 原生深度测试近似 FZ 淡化。检查淡化时也要逐层对比颜色和混合。注册器在模型粒子绘制结束时恢复 GU 绘制状态。见[大剑材质回放](../plugins/great-sword-extreme/tests/verify_native_material.py)、[FZ 模型适配](../crates/mhfz-sdk/src/effects/model.rs)和[GU 绘制转接](../plugins/mhgu-sdk-runtime/src/weapon/style/effect.rs)。
 - 持续效果按动作和猎人槽跟踪，取样型世界效果保留发射时姿势。收刀、受击、换区和名册更换时分别核对退出回调。粒子由 GU 先释放时，通过释放回调移除保存的句柄。见[粒子接口](../crates/mhgu-sdk/src/weapon/style/particle.rs)。
 
+## 刹停续跑
+
+MHF-Z 的普通刹停 `0:201` 结束后，`817CBCF4` 用同一次更新的双推判定起跑。穿龙棍走 `81ECE95A`，斩斧 F 的斧／光剑从刹停状态 105／151 回到自由态后由 `812131FC` 起跑。磁斩锤状态 42／46 在刹停中按命令 1 从第 30 帧起转入 41／45；刹停结束的同一刻按 `8121EB02` 进入正常起跑 40／44。太刀和片手剑只在刹停中停用续跑缓存，其余派生仍按各自的窗口处理。[刹停续跑回放](../plugins/mhgu-sdk-runtime/tests/verify_sprint_restart.py)覆盖其余七把武器，穿龙棍见[成品回放](../plugins/tonfa/tests/verify_port.py)。
+
 ## 冲刺收刀与受身
 
 FZ `817C555E` 的奔跑收刀走公共动作 `0:202`。`825901F4` 每把武器的第 7 个半字给出片段，大剑、双剑与铳枪为 1032，太刀为 1412，片手为 1450，斩斧为 1499。GU 保留公共收刀 `1:2` 及逻辑动作号 5003，在上一动作是持刀冲刺时换成对应片段。双剑 1032 的两把刀在第 60 和 66 帧先后挂回背部，铳枪在第 100 帧完成挂点切换。
@@ -113,7 +117,7 @@ FZ `817E9CB4`／`817EAA30` 分别派发两个受身方向。GU `64:6/7` 落地�
 
 | 改动 | 行为与回放 |
 | --- | --- |
-| 气刃派生与跑蓄命中 | 短按 R 接气刃斩，长按 R 在练气与招式窗口符合条件时出放出斩，缺放出行时退回普通气刃派生。跑蓄后接气刃一段时，刀身判定等到实际片段的打击起始帧再提交，防止 GU 碰撞时钟先走完。持刀翻滚第 6 帧起预输入，第 36 帧执行先接受的派生。见[太刀战斗控制](../plugins/long-sword-extreme/src/battle.rs)和[动作回放](../plugins/long-sword-extreme/tests/verify_port.py)。 |
+| 气刃派生与命中 | 短按 R 接气刃斩，长按 R 在练气与招式窗口符合条件时出放出斩，缺放出行时退回普通气刃派生。普通气刃连斩按实际挥刀片段的打击起始帧提交刀身判定，防止 GU 碰撞时钟先走完。持刀翻滚第 6 帧起预输入，第 36 帧执行先接受的派生。见[太刀战斗控制](../plugins/long-sword-extreme/src/battle.rs)和[伤害回放](../plugins/long-sword-extreme/tests/verify_multiplayer.py)。 |
 | 化解与瞬斩 | 化解支持收刀站定、走路和两类冲刺，防御性能延长窗口，防御强化按 GU 可防性生效。化解成功后 X 接瞬斩，A 接反击突刺。瞬斩的路径判定和刀身独立，刀身挥空时路径仍可命中。见[瞬斩判定](../plugins/long-sword-extreme/src/instant.rs)和[原版对照回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)。 |
 | 练气、斩槽与狩技 | 上方练气槽 0–100，下方斩槽 0–850。樱花气刃斩在原生升色事件改加 425 斩槽，上限 850，维持无色。练气解放圆月斩期间极型招式也不消耗练气。解放连击先按当前斩槽选档，GU 接受动作后在起手清空斩槽。首次有效命中记录大型怪物部位以生成追击。收刀保留斩槽。见[太刀说明](../plugins/long-sword-extreme/README.md)和[狩技回放](../plugins/mhgu-sdk-runtime/tests/verify_weapon_arts.py)。 |
 | 拖刀、放出与解放连击 | 跑蓄的三处光跟随刀身握刀关节，等关节有效后开始。地面效果采样已计算的动作根节点，出斩、回避或打断时清理。放出各段蓄力光取动作根节点。解放连击从同片段的不同帧进入，各档的特效、刀身和怪物追击独立。FZ `811F1548` 改变第 62／146 帧的角色朝向，普通猎人更新 `81732638` 使用角色当前旋转（+160）变换每步根位移。GU 同样使用当前朝向，1448 保留源根轨。见[太刀特效](../plugins/long-sword-extreme/src/fx.rs)和[原版对照回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)。 |

@@ -302,6 +302,15 @@ impl Gauges {
             _ => None,
         }
     }
+
+    pub fn sprint_action(self) -> u8 {
+        if self.sword && self.unlocked {
+            SWORD_SPRINT
+        } else {
+            AXE_SPRINT
+        }
+    }
+
     pub fn gain_light(&mut self, light: u16) {
         self.light = self.light.saturating_add(light).min(param(18));
     }

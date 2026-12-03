@@ -163,6 +163,18 @@ mod native {
         frame >= 30. || cycles != 0
     }
 
+    /// Frontier checks for a new run after the braking action returns to idle.
+    ///
+    /// # Safety
+    /// Call for the live local hunter after the native action change.
+    pub unsafe fn can_restart(actor: u32) -> bool {
+        unsafe {
+            movement::ground_idle(action::current(actor))
+                && action::weapon_drawn(actor)
+                && movement::has_stamina(actor)
+        }
+    }
+
     fn terrain((group, slot): (u16, u16)) -> bool {
         (group == 1 && CLIMBS.contains(&slot)) || matches!((group, slot), (4, 3 | 14 | 23))
     }
@@ -221,4 +233,4 @@ mod native {
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub use native::{Resume, can_brake};
+pub use native::{Resume, can_brake, can_restart};

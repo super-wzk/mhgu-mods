@@ -574,7 +574,6 @@ def replay():
         return 1
 
     g.stub(0x53A06C, play)
-    g.stub(0x2B6E5C, lambda *_: set_action(1, 0))
     g.stub(0x2B6E94, lambda *_: set_action(1, 0))
     g.put(0x188C670, g.alloc(27704))
     for address in (0x27D5C4, 0x3A5ED0, 0x5584A0, 0x27FE18, 0x27DB78):
@@ -604,6 +603,8 @@ def replay():
     g.put(actor + 10057, 1)
     pad.poll(0)
     pad.dispatch()
+    verify_sprint_restart(g, actor, pad, set_action, clock, changes, motions)
+    g.stub(0x2B6E5C, lambda *_: set_action(1, 0))
     # Run the GU item selection commands from the same physical pad entry
     # used for guard. Replace only the pouch lookup with a two-slot fixture.
     item_selection = []
@@ -914,6 +915,41 @@ def replay():
     print(
         "Tonfa ARC, registration, guide, smithy, both hands, GU inputs, movement, guard, gauges, multiplayer bursts, status effects and shiny pickup passed"
     )
+
+
+def verify_sprint_restart(g, actor, pad, set_action, clock, changes, motions):
+    idle, sprint, brake = (1, 0), (16, 0x8000 | 200), (16, 0x8000 | 201)
+    for elapsed in (1., 2.):
+        g.cpu.mem_write(clock + 104, struct.pack("<f", elapsed))
+        g.cpu.mem_write(actor + 5088, struct.pack("<2f", 1000., 1000.))
+
+        def sample(strength, frame, *, ended=False):
+            g.cpu.mem_write(actor + 1268, bytes(4))
+            g.cpu.mem_write(actor + 1276, struct.pack("<3f", frame + elapsed, frame, 82.))
+            g.cpu.mem_write(actor + 1206, bytes([5 if ended else 1]))
+            pad.poll(0, strength=strength, elapsed=elapsed)
+            pad.dispatch()
+            return g.half(actor + 9478), g.half(actor + 9482)
+
+        # FZ 81ECE95A runs after common 0:201, including its exit tick.
+        for finish, target in ((78., sprint), (80., sprint), (82., brake)):
+            set_action(*brake)
+            assert sample(0, 0.) == brake
+            assert motions[-1] == 0x10000 | 1015
+            assert sample(100, 76.) == brake
+            assert sample(0, 78., ended=finish == 78.) == (idle if finish == 78. else brake)
+            changes.clear()
+            assert sample(100, 80., ended=finish == 80.) == target, (elapsed, finish)
+            if finish == 80.:
+                assert changes == [idle, sprint], changes
+            if target == sprint:
+                assert motions[-1] == 0x10000 | 1008
+            else:
+                assert sample(100, 82., ended=True) == idle
+                assert sample(100, 0.) == idle
+        sample(0, 0.)
+        sample(0, elapsed)
+    print("Tonfa sprint restart: stick input before, on and after the native brake exit")
 
 
 def verify_hyper_dragon_energy(g, actor, set_action, previous):

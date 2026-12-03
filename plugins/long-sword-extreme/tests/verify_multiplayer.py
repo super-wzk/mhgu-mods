@@ -138,6 +138,8 @@ def replay():
 
     from damage_target import damage_target
     monster, status, monster_vt, part, collision, credit = damage_target(g, w07)
+    g.put(status + 880, 2000)
+    g.put(status + 884, 2000)
 
     # Expand the shipped blade against a moving wrist. A different joint
     # index and a translated, rotated pose expose wrong-bone and axis errors.
@@ -276,6 +278,41 @@ def replay():
             assert g.run(0x169328, hit) == 1, (state, "Spirit I contact expired before frame 48")
             assert g.half(hit + 52) != serial
             resolve_blade(p, power)
+
+        # w07 Spirit II/III can start directly or play a lead-in clip.
+        # Keep the GU collision clock ahead of the sampled motion and let
+        # every swing damage the same target through the native resolver.
+        for state, lead, start, strikes in (
+            (9, None, 0, {34: (39, 6)}),
+            (27, 1424, 24, {34: (39, 6)}),
+            (45, 1435, 0, {34: (39, 6)}),
+            (15, None, 0, {16: (21, 8), 34: (21, 8), 88: (46, 6)}),
+            (23, 1419, 10, {16: (21, 8), 34: (21, 8), 88: (46, 6)}),
+            (46, 1436, 10, {16: (21, 8), 34: (21, 8), 88: (46, 6)}),
+        ):
+            serial = g.half(hit + 52)
+            receive(p, state)
+            number(p + 1280, 0)
+            g.run(0x282DA8, p)
+            if lead is not None:
+                assert g.half(p + 1204) == lead
+                byte(p + 1206, 4)
+                g.run(0x282DA8, p)
+                byte(p + 1206, 0)
+            for frame in range(start, max(strikes) + 1):
+                number(p + 1280, frame)
+                g.run(0x282DA8, p)
+                if frame in strikes:
+                    power, duration = strikes[frame]
+                    assert g.run(0x169328, hit) == 1, (state, frame, "blade contact expired")
+                    assert g.half(hit + 52) != serial
+                    assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0., duration)
+                    resolve_blade(p, power)
+                    serial = g.half(hit + 52)
+                else:
+                    assert g.half(hit + 52) == serial, (state, frame)
+                g.run(0x16919C, hit)
+    print("GU Spirit I/II/III: blade timing and HP settlement, including lead-in clips, passed")
     # Two peers sweep different world paths at once, then one leaves the room.
     for address in (0x276748, 0x5CEB4, 0x258FFC):
         g.stub(address, zero)

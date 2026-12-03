@@ -192,24 +192,23 @@ fn dash_charge_limit(skill: action::ChargeSkill) -> f32 {
 }
 
 impl Battle {
-    unsafe fn commands(&mut self, actor: u32, input: &Input, dt: f32) -> u32 {
+    unsafe fn commands(&mut self, actor: u32, input: &Input, dt: f32, braking: bool) -> u32 {
         unsafe {
             let mut bits = 1u32; // unconditional branches are tested by their eligibility predicate
             let yaw = relative(actor, input);
             if input.command(3) && read::<f32>(actor, 5088) >= 150. {
                 bits |= 1 << 1;
             }
-            if self.flick.update(input, dt) {
-                // The native idle-to-run transition can occupy the frame on
-                // which the second push arrives. Carry it to the next ground tick.
+            let sprint = self.flick.update(input, dt);
+            if braking || input.stick_strength < STICK_DEADZONE {
+                // The brake exit only accepts a fresh second push.
+                self.sprint_buffer = 0.;
+            } else if sprint {
                 self.sprint_buffer = 12.;
             } else {
                 self.sprint_buffer = (self.sprint_buffer - dt).max(0.);
             }
-            if input.stick_strength < STICK_DEADZONE {
-                self.sprint_buffer = 0.;
-            }
-            if self.sprint_buffer > 0. && read::<f32>(actor, 5088) > 0. {
+            if (sprint || self.sprint_buffer > 0.) && read::<f32>(actor, 5088) > 0. {
                 bits |= 1 << CMD_SPRINT;
             }
             // GU w07 1199114 maps X+A but omits 27CA28's shoulder chord.
@@ -580,10 +579,11 @@ impl Battle {
                         };
                         change_spirit(actor, -cost);
                     }
-                    // Both X slashes, thrust and both Spirit I rows are queued
-                    // on clip entry. Wait for the authored frame because GU's
-                    // collision clock can advance faster than the hunter's clip.
-                    17 if matches!(param, 57 | 58 | 69 | 75 | 79) => self.pending_blade = Some(param),
+                    // Rows with a clip-relative start wait on the playhead.
+                    // GU's collision clock can run ahead of it during a swing.
+                    17 if program::strike(param).is_some_and(|row| row.start != 0) => {
+                        self.pending_blade = Some(param);
+                    }
                     17 => strike(self.slot, actor, param, c.time.frame, late),
                     // FZ 817C426E marks a fade attack. Its extra protection
                     // and attack bonus still require Frontier equipment.
@@ -1053,9 +1053,15 @@ impl Battle {
             }
             self.blade_effects(actor, state, last, frame);
             self.dash_hit(actor, last, frame);
-            if !self.advance_step(actor, step, sample, wrapped)
-                && matches!(state, 33 | 35 | 37 | 39 | 41 | 43 | 67 | 68)
-            {
+            if self.advance_step(actor, step, sample, wrapped) {
+                if state == BRAKE
+                    && bits & (1 << CMD_SPRINT) != 0
+                    && self.cursor.is_none()
+                    && sprint::can_restart(actor)
+                {
+                    self.begin(actor, SPRINT);
+                }
+            } else if matches!(state, 33 | 35 | 37 | 39 | 41 | 43 | 67 | 68) {
                 let sample = side(relative(actor, input));
                 if sample != self.side_sample {
                     self.side_turn = sample;
@@ -1176,7 +1182,7 @@ impl Battle {
                 self.resume_sprint.set(false);
                 return false;
             }
-            let bits = self.commands(actor, input, dt);
+            let bits = self.commands(actor, input, dt, custom == Some(BRAKE));
             if let Some(state) = custom {
                 if self.cursor.as_ref().is_some_and(|c| c.state == state)
                     && read::<u16>(actor, 1204) == self.packed
