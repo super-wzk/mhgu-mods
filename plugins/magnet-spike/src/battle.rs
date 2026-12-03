@@ -8,6 +8,7 @@ use crate::{
 };
 use mhfz_sdk::{
     action::Cursor,
+    combat::GU_EVADE_BASE_FRAMES,
     effects::MotionClock,
     sprint::{self, Flick, STICK_DEADZONE},
 };
@@ -49,6 +50,13 @@ const RESERVED: u32 = (1 << REPEL)
     | (1 << MAGNET_ATTACK)
     | (1 << BOOST)
     | (1 << GUARD);
+
+fn ground_step(state: u8) -> bool {
+    matches!(
+        state,
+        11 | 12 | 38 | 39 | 51 | 53 | 106..=108 | 116 | 117 | 135 | 136 | 138 | 146 | 158
+    )
+}
 
 fn command_mask<const N: usize>(inputs: [(u16, bool); N]) -> u32 {
     inputs
@@ -246,7 +254,8 @@ struct StateTimers {
     guard_stop: u8,
     sprint_frames: f32,
     sprint_turn: Option<i16>,
-    finisher_frame: Option<f32>,
+    finisher: combat::BindFinisher,
+    finisher_feedback: bool,
     finisher_media_until: f32,
 }
 
@@ -258,7 +267,8 @@ impl StateTimers {
             guard_stop: 0,
             sprint_frames: 0.,
             sprint_turn: None,
-            finisher_frame: None,
+            finisher: combat::BindFinisher::Waiting,
+            finisher_feedback: false,
             finisher_media_until: 12.,
         }
     }
@@ -424,9 +434,14 @@ impl Battle {
                     } else {
                         0
                     };
+                    let base = if event == 8 && ground_step(state) {
+                        GU_EVADE_BASE_FRAMES
+                    } else {
+                        2. * f32::from(value)
+                    };
                     movement::grant_evade_invulnerability(
                         actor,
-                        f32::from(value + bonus) * 2. - late,
+                        base + 2. * f32::from(bonus) - late,
                     );
                 }
                 // FZ 81225D6A and 812264FE charge stamina before shortening its waiver.
@@ -454,7 +469,11 @@ impl Battle {
                         }
                     }
                 }
-                43 if matches!(state, 105 | 157) => timers.finisher_frame = Some(frame),
+                43 if matches!(state, 105 | 157) => {
+                    timers
+                        .finisher
+                        .arm(frame, magnet::bind_finisher_owner(actor) == Some(true));
+                }
                 6 => {
                     timers.poise = true;
                     let timer = (actor + 10288) as *mut f32;
@@ -477,18 +496,15 @@ impl Battle {
                     }
                 }
             });
-            if let Some(since) = timers.finisher_frame
+            if timers.finisher.pending()
                 && cursor.time.step == 0
                 && cursor.time.blend <= 0.
                 && cursor.time.frame >= 184.
+                && let Some(owned) = magnet::bind_finisher_owner(actor)
             {
-                let late = (frame - since).max(0.);
-                if !combat::bind_finisher_in_window(late) {
-                    timers.finisher_frame = None;
-                } else if magnet::bind_finisher_target(actor).is_some()
-                    && combat::bind_finisher(actor, bonus, late)
-                {
-                    timers.finisher_frame = None;
+                let submitted = timers.finisher.submit(actor, bonus, frame, owned);
+                if (!owned || submitted) && !timers.finisher_feedback {
+                    timers.finisher_feedback = true;
                     sound::PAD.play(actor, 2);
                 }
             }
@@ -559,11 +575,7 @@ impl Battle {
             self.cursor = Some(program::cursor(id));
             if self.play_step(actor) {
                 // Ground evades from the w13 evade table, including disconnection.
-                if matches!(
-                    id,
-                    11 | 12 | 38 | 39 | 51 | 53 | 66 | 67 | 106..=108
-                        | 116 | 117 | 135 | 136 | 138 | 146 | 158
-                ) {
+                if ground_step(id) || matches!(id, 66 | 67) {
                     movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
                 }
                 if matches!(id, 66 | 67) {

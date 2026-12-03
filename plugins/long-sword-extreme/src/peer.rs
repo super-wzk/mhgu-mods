@@ -65,17 +65,22 @@ unsafe extern "C" fn tick(actor: u32, state: u8) {
     }
 }
 
-// Native recoil and arts never call the style's peer action handler.
-pub(super) unsafe fn clear_interrupted_effects(slot: Slot) {
+pub(super) unsafe fn collision_pass(slot: Slot) {
+    let actor = slot.live();
     let Some(index) = slot.0.checked_sub(1) else {
+        if let Some(actor) = actor {
+            unsafe { crate::battle::submit_local_counter(actor) };
+        }
         return;
     };
-    let actor = slot.live().unwrap_or(0);
+    // Native recoil and arts never call the style's peer action handler.
+    let actor = actor.unwrap_or(0);
     PEERS.update(index, actor, |playback, changed| {
         if changed {
             slot.reset_contacts();
         }
         if let Some(battle) = playback {
+            unsafe { battle.submit_counter_strike(actor) };
             let (group, index) = unsafe { action::current(actor) };
             if !matches!(action::custom_id(group, index), Some(48..=53 | 71 | 72)) {
                 battle.clear_action_effects();

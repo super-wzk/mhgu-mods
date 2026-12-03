@@ -798,7 +798,7 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
                 press(button)
                 expect(state, clip)
                 assert at(5088) == 940.
-                assert at(11072) == 14.
+                assert at(11072) == 18.
                 recover_stamina()
                 assert at(5088) == 940., (state, delay, at(5088))
                 for frame in (2., 2., 4., 12., 20.):
@@ -820,6 +820,7 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
             tick(frame=99., ended=True)
         press(X)
         expect(39 if impact else 11, 1060 if impact else 1045)
+        assert at(11072) == 18.
         assert meter()[0] == [16.] * 4 + [0.]
         if not impact:
             # State 11 adds signed displacement on top of the packaged root.
@@ -865,7 +866,7 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
             press(button)
             expect(state, clip)
             assert meter()[0] == [16.] * segments + [0.] * (5 - segments)
-            assert at(11072) == 14.
+            assert at(11072) == 18.
             tick(frame=1.)
             assert meter()[0] == [16.] * segments + [0.] * (5 - segments)
             position = bytes(g.cpu.mem_read(actor + 64, 12))
@@ -1184,7 +1185,7 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
         contact(1, 900.)
     tick(A, frame=10.)
     # Confirm after A has already been buffered. GU's hurt immunity is still active.
-    assert g.get(actor + 11072) == 0x41600000
+    assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4)) == (18.,)
     g.cpu.mem_write(actor + 64, struct.pack("<f", 500.))
     contact(1, 700.)
     assert list(units.values()) == [(layer, (50., 10., 155.)) for layer in range(180, 205)]
@@ -2279,6 +2280,14 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert not feedback.waves
     assert len(motion_effects) == before_fx
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
+    # The caster plays the impact even while a teammate controls the hold.
+    # Taking ownership after the original window must arm only this caster's hit.
+    g.cpu.mem_write(monster + 29728, b"\0")
+    pose_state(105, frame=184., next_frame=186.)
+    pose_state(105, frame=218., next_frame=220.)
+    assert feedback.waves == [(100, .375)]
+    assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
+    g.cpu.mem_write(monster + 29728, b"\1")
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3
     submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
     rejected = []
@@ -2290,8 +2299,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     retry_hook = g.cpu.hook_add(UC_HOOK_CODE, reject_once, begin=submit, end=submit)
-    # First delivery of event 43 after a correction, followed by one
-    # rejected submission. Only the two frames since delivery have elapsed.
+    # One rejected submission leaves only the two frames since takeover elapsed.
     pose_state(105, frame=226., next_frame=228.)
     assert rejected and not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
     pose_state(105, frame=228., next_frame=230.)
@@ -2432,17 +2440,30 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     controls()
     print("GU synthetic hold caps native stun, paralysis and sleep at threshold minus one")
 
-    for revision, slot, ailment in ((10, 29, 1), (11, 31, 4), (12, 32, 16)):
+    for revision, group, slot, ailment in (
+        (10, 10, 29, 1), (11, 10, 31, 4), (12, 10, 32, 16),
+        (13, 9, 1, 0), (14, 16, 4, 0), (15, 10, 7, 0),
+    ):
         spawn(1, 128, revision, 1)
         hit = fresh_strike()
         contacts(42)
         point(100.)
-        controls(10, slot, ailment | 2)
-        g.cpu.mem_write(status + 24076, struct.pack("<f", 200.))
+        controls(group, slot, ailment | 2)
+        g.cpu.mem_write(status + 24076, struct.pack("<f", 200. if ailment else 0.))
         g.cpu.mem_write(status + 23726, struct.pack("<H", 133))
         landing()
+        if group == 9:
+            for blocked_group, blocked_slot, movement_mode in (
+                (11, 0, 0), (10, 123, 0), (10, 161, 0), (9, 1, 1),
+            ):
+                controls(blocked_group, blocked_slot, 2)
+                g.cpu.mem_write(status + 442, bytes([movement_mode]))
+                collide(2.)
+                assert timer() == 0.
+            controls(group, slot, 2)
+            g.cpu.mem_write(status + 442, b"\0")
         collide(2.)
-        assert (g.half(monster + 29664), timer(), g.half(status + 24072)) == (0x1F0A, 960., 2), ailment
+        assert (g.half(monster + 29664), timer(), g.half(status + 24072)) == (0x1F0A, 960., 2), (group, slot)
         assert g.half(status + 23726) == 133
         set_action(1, 0)
         collide(2.)
@@ -2766,6 +2787,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         collide(2.)
         panel(None)
 
+    g.cpu.mem_write(monster + 29664, b"\x09\x01")  # The replica is mid-action.
     stage_caster()
     request, = commands
     collide(15.)
@@ -2814,6 +2836,8 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     collide(2.)
     assert not monster_actions
     g.cpu.mem_write(actor + 64, saved_caster_position)
+    g.run(0x76AFC, monster, 10, 7)  # GU's ordinary ground part flinch.
+    monster_actions.clear()
     collide(2.)
     start, = monster_actions
     assert struct.unpack_from("<I", start, 64)[0] >> 20 == 960
@@ -3003,6 +3027,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
     g.put(actor + 1212, layer_flags & ~4)  # A layer correction can leave the GU bit clear.
     for attempt, (state, handoff_frame, first_impact) in enumerate((
         (105, 0., 165.), (157, 190., 190.), (157, 0., 226.),
+        (105, 218., 218.), (157, 250., 250.),
     )):
         g.run(g.hooks[INIT_HUNTER], successor)
         g.run(0xB161C, monster, 1)
@@ -3035,7 +3060,11 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         if handoff_frame:
             assert sample(160.) == []
             strike, = sample(handoff_frame)
-            assert struct.unpack("<2f", g.cpu.mem_read(strike + 92, 8)) == (0., 28.)
+            delay = 6. if handoff_frame >= 218. else 0.
+            assert struct.unpack("<2f", g.cpu.mem_read(strike + 92, 8)) == (delay, 28.)
+            if delay:
+                for _ in range(3):
+                    g.run(0x16919C, strike)
         else:
             # Lower samples during blend and after a pose resync cannot
             # consume later events as if the non-looping clip had wrapped.
@@ -3114,7 +3143,7 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0xB161C, monster, 2)
         g.run(0x76AFC, monster, 0, 0)
     g.put(actor + 1212, layer_flags)
-    print("Peer finishers 105/157: late impact, consecutive binds, early controller handoff and one replicated HP/topple per bind passed")
+    print("Peer finishers 105/157: late impact, early and late controller handoff, consecutive binds and one replicated HP/topple per bind passed")
     g.put(monster_vt + 836, previous_accept)
     for pc in scene_stubs:
         g.cpu.hook_del(g.traps.pop(pc))

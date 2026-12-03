@@ -8,7 +8,7 @@ use crate::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::evade_bonus_frames,
+    combat::{GU_EVADE_BASE_FRAMES, evade_bonus_frames},
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -134,7 +134,7 @@ impl Battle {
             unsafe {
                 movement::stamina(a, -150., false);
                 movement::record_drawn_evade(a, movement::DrawnEvade::Step);
-                movement::set_evade_invulnerability(a, 14. + evade_bonus_frames(a));
+                movement::set_evade_invulnerability(a, GU_EVADE_BASE_FRAMES + evade_bonus_frames(a));
             }
         }
     }
@@ -220,9 +220,10 @@ impl Battle {
                     }
                     6 if local => self.poise = true,
                     7 | 9 if local => movement::set_evade_invulnerability(a, frames),
-                    8 if local => {
-                        movement::set_evade_invulnerability(a, frames + evade_bonus_frames(a))
-                    }
+                    8 if local => movement::set_evade_invulnerability(
+                        a,
+                        (GU_EVADE_BASE_FRAMES + evade_bonus_frames(a) - late).max(0.),
+                    ),
                     11 if local => {
                         movement::stamina(a, -150., false);
                         if matches!(c.state, 37..=39) {

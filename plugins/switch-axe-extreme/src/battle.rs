@@ -14,7 +14,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::{HitWindow, evade_bonus_frames, knockback_recovery},
+    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -540,9 +540,9 @@ impl Battle {
                     9 => {
                         movement::set_evade_invulnerability(
                             actor,
-                            duration + evade_bonus_frames(actor),
+                            (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
                         );
-                        // The w12 event 9 rows are the two forms' side hops and sprint evades.
+                        // The w12 event 9 rows cover side hops and directional evade slashes.
                         movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
                     }
                     12 | 14 => movement::stamina(actor, -EVADE_STAMINA_COST, false),

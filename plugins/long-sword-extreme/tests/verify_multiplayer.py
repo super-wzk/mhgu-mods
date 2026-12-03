@@ -5,12 +5,13 @@ import struct
 import zlib
 
 from verify_port import NX, REPO, boot, load_registered_style
-from verify_style import quest_arc
+from verify_style import COLLISION_PASS, character_save, quest_arc, setup_controller
 
 
-def replay():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
-    load_registered_style(g, NX / "plugins/long_sword_extreme.nro")
+def replay(*, counter_only=False):
+    config = character_save({7: 12}) if counter_only else None
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
+    descriptor = load_registered_style(g, NX / "plugins/long_sword_extreme.nro")
     w07 = 0x174CF64
 
     def half(addr, value):
@@ -140,6 +141,89 @@ def replay():
     monster, status, monster_vt, part, collision, credit = damage_target(g, w07)
     g.put(status + 880, 2000)
     g.put(status + 884, 2000)
+
+    if counter_only:
+        for address in (0x276748, 0x5CEB4, 0x258FFC):
+            g.stub(address, zero)
+        g.put(session + 48, 0)
+        local = roster[0]
+        set_action = setup_controller(g, local)
+        controls, inputs = g.get(descriptor + 20), g.alloc(40)
+        clock = g.alloc(128)
+        g.put(0x2126764, clock)
+        number(clock + 104, 2.)
+        joints, mapping = g.alloc(320), g.alloc(256)
+        g.cpu.mem_write(mapping, bytes([1]) * 256)
+        g.cpu.mem_write(joints + 176, struct.pack(
+            "<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 400, 50, 300, 1))
+
+        for actor in (local, roster[1]):
+            hit = actor + 12320
+            g.put(actor + 1172, joints)
+            g.put(actor + 1176, mapping)
+
+            def drive(frame):
+                number(actor + 1280, frame)
+                if actor == local:
+                    g.run(controls, actor, inputs)
+                else:
+                    g.run(0x282DA8, actor)
+
+            def start():
+                if actor == local:
+                    g.run(controls, 0, 0)
+                    set_action(16, 0x8000 + 81)
+                else:
+                    receive(actor, 81)
+                drive(0)
+                g.put(collision + 8224, hit)
+                g.put(hit + 44, 0)
+
+            for frames, expected in (
+                (range(36, 77), (38, 44, 50, 56, 62, 68, 74)),
+                (range(37, 78, 2), (39, 45, 51, 57, 63, 69, 75)),
+                ([36, 38, 38, 38, 40, 42, *range(48, 77, 2)], (38, 48, 50, 56, 62, 68, 74)),
+                ([36, 38, 40, 42, *range(54, 77, 2)], (38, 54, 56, 58, 62, 68, 74)),
+            ):
+                start()
+                serial = g.half(hit + 52)
+                point = None
+                hits = []
+                g.put(status + 880, 2000)
+                for frame in frames:
+                    drive(frame)
+                    g.run(g.hooks[COLLISION_PASS], collision)
+                    current = g.half(hit + 52)
+                    if current == serial:
+                        continue
+                    serial = current
+                    assert g.get(collision + 10288) == 3
+                    if point is None:
+                        shape = struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
+                        point = tuple((a + b) / 2 for a, b in zip(shape[2:5], shape[5:8]))
+                    g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2, *point))
+                    half(g.get(actor + 5060) + 800, 100)
+                    before = g.get(status + 880)
+                    g.run(0x16C0C0, collision, hit, monster)
+                    g.run(0x97DDC, monster)
+                    g.run(0x9D67C, monster)
+                    hits.append((frame, before - g.get(status + 880)))
+                assert hits == list(zip(expected, (25, 12, 12, 12, 12, 12, 31))), hits
+
+            start()
+            drive(54)  # Three events reached, with two still queued after this pass.
+            g.run(g.hooks[COLLISION_PASS], collision)
+            serial = g.half(hit + 52)
+            half(actor + 9478, 1)  # Native interruption bypasses the weapon callback.
+            g.run(g.hooks[COLLISION_PASS], collision)
+            assert g.half(hit + 52) == serial
+            start()
+            drive(36)
+            g.run(g.hooks[COLLISION_PASS], collision)
+            assert g.half(hit + 52) == serial
+            g.put(collision + 8224, 0)
+        print("GU counter thrust: all seven hits through skipped frames, without duplicate or interrupted hits")
+        return
 
     # Expand the shipped blade against a moving wrist. A different joint
     # index and a translated, rotated pose expose wrong-bone and axis errors.
@@ -442,4 +526,5 @@ def replay():
 
 
 if __name__ == "__main__":
+    replay(counter_only=True)
     replay()

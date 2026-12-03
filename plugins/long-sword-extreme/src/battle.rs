@@ -17,7 +17,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::{HitWindow, evade_bonus_frames},
+    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames},
     sound::Clock,
     sprint::{self, Flick, Resume, STICK_DEADZONE},
 };
@@ -35,6 +35,7 @@ use mhgu_sdk::weapon::style::{
 
 static TERRAIN_COMMANDS: CommandSet = CommandSet::new(&[]).retaining_native(1, CLIMBS);
 const BLADE_CONTACT: u32 = BLADE_CONTACT_OFFSETS[0];
+const COUNTER_THRUST: u8 = 81;
 // 811FA9FE uses the same gates for the forward and both lateral rolls.
 const ROLL_INPUT_FRAME: f32 = 6.;
 const ROLL_EXECUTE_FRAME: f32 = 36.;
@@ -102,6 +103,7 @@ pub(super) struct Battle {
     equipment: u32,
     cursor: Option<Cursor>,
     pending_blade: Option<u16>,
+    counter_strikes: [Option<(u16, f32)>; 7],
     packed: u16,
     audio: Clock,
     trail: crate::trail::History,
@@ -322,6 +324,7 @@ impl Battle {
         self.deflected = false;
         self.thrust_released = false;
         self.counter_yaw = None;
+        self.counter_strikes.fill(None);
         self.side_turn = 0;
         self.evade_yaw = None;
         self.poise = false;
@@ -550,7 +553,7 @@ impl Battle {
                     8 => {
                         movement::set_evade_invulnerability(
                             actor,
-                            (14. + evade_bonus_frames(actor) - late).max(0.),
+                            (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
                         );
                         movement::record_drawn_evade(actor, movement::DrawnEvade::Roll);
                     }
@@ -581,6 +584,11 @@ impl Battle {
                     }
                     // Rows with a clip-relative start wait on the playhead.
                     // GU's collision clock can run ahead of it during a swing.
+                    17 if c.state == COUNTER_THRUST => {
+                        if let Some(pending) = self.counter_strikes.iter_mut().find(|s| s.is_none()) {
+                            *pending = Some((param, c.time.frame - late));
+                        }
+                    }
                     17 if program::strike(param).is_some_and(|row| row.start != 0) => {
                         self.pending_blade = Some(param);
                     }
@@ -817,12 +825,38 @@ impl Battle {
         }
     }
 
+    pub(super) unsafe fn submit_counter_strike(&mut self, actor: u32) {
+        let Some((id, start)) = self.counter_strikes[0] else {
+            return;
+        };
+        if unsafe { action::current(actor) } != (action::GROUP, action::slot(COUNTER_THRUST))
+            || unsafe { action::waiting_to_start(actor) }
+            || unsafe { read::<i16>(actor, 5078) } <= 0
+        {
+            self.counter_strikes.fill(None);
+            return;
+        }
+        self.counter_strikes[0] = None;
+        self.counter_strikes.rotate_left(1);
+        if let Some(row) = program::strike(id) {
+            let frame = unsafe { action::MotionFrame::sample(actor) }.frame;
+            let window = HitWindow {
+                delay: 0.,
+                duration: (start + f32::from(row.duration) - frame).max(1.),
+            };
+            // The seven strikes share one native blade slot. Give each queued
+            // strike a collision pass before the next one replaces its serial.
+            unsafe { submit_blade(self.slot, actor, id, row, window) };
+        }
+    }
+
     // 1FF308 has already applied the sender's position, facing and accepted action.
     // Only the sender chooses the next action and consumes inputs, gauges and skills.
     pub(super) unsafe fn play_received(&mut self, actor: u32, state: u8) {
         unsafe {
             self.trail.tick(actor, read::<f32>(actor, 28).max(0.));
             if read::<u8>(actor, 5) == 0 {
+                self.counter_strikes.fill(None);
                 clear_blade_color(actor);
                 instant::reset(self.slot);
                 release::disarm(self.slot);
@@ -1288,6 +1322,13 @@ unsafe fn strike(slot: Slot, actor: u32, id: u16, frame: f32, late: f32) {
         else {
             return;
         };
+        submit_blade(slot, actor, id, row, HitWindow { delay, duration });
+    }
+}
+
+unsafe fn submit_blade(slot: Slot, actor: u32, id: u16, row: program::Strike, window: HitWindow) {
+    let HitWindow { delay, duration } = window;
+    unsafe {
         let shape = match row.shape {
             0 => &collision::BLADES[0],
             32 => &collision::BLADES[1],
@@ -1346,6 +1387,12 @@ struct Local(UnsafeCell<Option<Battle>>);
 unsafe impl Sync for Local {}
 static BATTLE: Local = Local(UnsafeCell::new(None));
 static DISPATCHING: AtomicBool = AtomicBool::new(false);
+
+pub(super) unsafe fn submit_local_counter(actor: u32) {
+    if actor == OWNER.load(Relaxed) && let Some(battle) = unsafe { &mut *BATTLE.0.get() } {
+        unsafe { battle.submit_counter_strike(actor) };
+    }
+}
 
 fn reset_session() {
     motion::ROLL.clear();

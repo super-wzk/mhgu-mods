@@ -84,7 +84,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 可对借用的 `Monster` 调用 [try_ground_hold](src/combat/collision/hurt/ground_hold.rs)，为本机控制且符合条件的地面怪物请求一段 GU 原生受制动作。联机任务须有活动的 GU 怪物动作同步流程，时长以整数 GU 帧同步。返回的 `GroundHold` 在游戏线程上重新校验怪物出生身份和当前动作。可通过 `observe_ground_hold` 借用本地或复制的现有受制，查询是否仍在受制和怪物的位置。控制权变化后句柄随同一出生实例查询当前控制成员，只有当前控制端可提前结束计时。受制结束后的效果可用 `resolve` 在当前 `HurtScene` 查询同区存活的原目标。受制计时生效时，GU 仍计算眩晕、麻痹和睡眠的积蓄与衰减，达标值暂时限制为阈值前一点。普通 GU 控制动作仍执行自身的异常规则。
 
-普通地面受击硬直 `10/0` 可转入受制，仍须通过原生状态和地面受制资格检查。
+普通地面受击硬直 `10/0` 可转入受制。`try_ground_hold_replacing_ailment` 还可打断兼容的其他地面动作，或接替计时中的眩晕、麻痹和睡眠。观察端可用 `can_ground_hold_replacing_ailment` 查询同一套入场条件，当前控制端在实际开始受制前会重新校验。
 
 需要接替地面异常动作时，可显式调用 `can_ground_hold_replacing_ailment` 检查资格，再用 `try_ground_hold_replacing_ailment` 请求受制。接受动作后，初始化移除正在计时的眩晕、麻痹或睡眠标志，保留毒、异常积蓄及待结算的异常。
 

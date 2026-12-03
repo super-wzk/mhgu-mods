@@ -118,7 +118,7 @@ struct Replay {
     packed: Option<u16>,
     airborne: bool,
     coast_played: bool,
-    finisher: Finisher,
+    finisher: combat::BindFinisher,
     finisher_target: Option<(MonsterSpawn, u16)>,
     finisher_media_until: f32,
     audio: MotionClock,
@@ -126,14 +126,6 @@ struct Replay {
     native: crate::native_media::Playback,
     charge: crate::battle::Charge,
     motion_accent: bool,
-}
-
-#[derive(Default)]
-enum Finisher {
-    #[default]
-    Waiting,
-    Armed { since: f32 },
-    Done,
 }
 
 impl Replay {
@@ -199,7 +191,7 @@ impl Replay {
             self.cursor = Some(program::cursor(state));
             self.packed = None;
             self.coast_played = false;
-            self.finisher = Finisher::Waiting;
+            self.finisher = combat::BindFinisher::default();
             self.finisher_target = None;
             self.finisher_media_until = 12.;
             self.charge = Default::default();
@@ -322,7 +314,7 @@ unsafe fn events(
     actor: u32,
     owns_target: bool,
     cursor: &mut Cursor,
-    finisher: &mut Finisher,
+    finisher: &mut combat::BindFinisher,
     charge: &mut crate::battle::Charge,
 ) {
     let bonus = unsafe { power_bonus(actor) };
@@ -333,26 +325,12 @@ unsafe fn events(
             if event == 26 {
                 charge.start(actor, false);
             }
-            if finishing && matches!(event, 43 | 44) && matches!(finisher, Finisher::Waiting) {
-                // 812264B4 creates family 121 when the event runs on the owner.
-                // A pose correction may deliver both events in the same update.
-                // Keep the caster's 184-frame window for a failed early
-                // submission or a controller taking over from an observer.
-                let since = if owns_target { frame.max(184.) } else { 184. };
-                *finisher = Finisher::Armed { since };
+            if finishing && matches!(event, 43 | 44) {
+                finisher.arm(frame, owns_target);
             }
         });
-        if let Finisher::Armed { since } = *finisher
-            && finishing
-            && cursor.time.blend <= 0.
-            && frame >= 164.
-        {
-            let late = (frame - since).max(0.);
-            if !combat::bind_finisher_in_window(late)
-                || owns_target && combat::bind_finisher(actor, bonus, late)
-            {
-                *finisher = Finisher::Done;
-            }
+        if finishing && cursor.time.blend <= 0. && frame >= 164. {
+            finisher.submit(actor, bonus, frame, owns_target);
         }
     }
 }

@@ -342,6 +342,21 @@ def verify_native_status_without_meter(elf):
     assert g.get(layout + 648) == 0
 
 
+def verify_native_paralysis_without_hold(elf):
+    g = boot(elf, None, ("registry",))
+    monster, status, tune, paralysis = (g.alloc(size) for size in (30400, 24100, 164, 12))
+    g.put(monster + 5160, status)
+    g.put(monster + 30188, tune)
+    g.put(tune + 160, paralysis)
+    g.cpu.mem_write(monster + 29664, b"\x0a\x1f")
+    g.cpu.mem_write(paralysis + 6, struct.pack("<h", 200))
+    g.cpu.mem_write(status + 24072, b"\x02\x04")
+    g.cpu.mem_write(status + 23726, struct.pack("<H", 400))
+    assert g.run(0xA2C04, monster) == status
+    assert g.cpu.mem_read(status + 24072, 8) == b"\x06\0\0\0" + struct.pack("<f", 200.)
+    assert g.half(status + 23726) == 0
+
+
 def verify_callback_dispatch(elf):
     from unicorn import UC_HOOK_CODE
 
@@ -438,6 +453,7 @@ def replay(repo=REPO):
     elf = (repo / "mhgu/main.elf").read_bytes()
     replay_load_order(repo, elf)
     verify_native_status_without_meter(elf)
+    verify_native_paralysis_without_hold(elf)
     verify_callback_dispatch(elf)
     from verify_manual import replay as verify_manual
     verify_manual(repo, elf, CASES)

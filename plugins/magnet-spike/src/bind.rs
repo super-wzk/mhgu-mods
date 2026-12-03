@@ -520,6 +520,17 @@ impl Meters {
         binding.target.position()
     }
 
+    pub fn finisher_owner(&self, area: u8) -> Option<bool> {
+        let binding = self
+            .binding
+            .as_ref()
+            .filter(|binding| binding.area == area && binding.contest.phase == Phase::Finishing)?;
+        binding
+            .target
+            .active()
+            .then(|| binding.target.locally_owned())
+    }
+
     fn release(&mut self) {
         let Some(binding) = self.binding.take() else {
             return;

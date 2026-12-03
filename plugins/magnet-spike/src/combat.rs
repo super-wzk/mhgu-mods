@@ -77,9 +77,62 @@ unsafe fn strike(actor: u32, state: u8, id: u16, bonus: u8) {
     }
 }
 
-pub fn bind_finisher_in_window(late: f32) -> bool {
+fn bind_finisher_in_window(late: f32) -> bool {
     let (delay, duration) = contact_window(program::bind_finisher_row());
     late < delay + duration
+}
+
+#[derive(Default)]
+pub(super) enum BindFinisher {
+    #[default]
+    Waiting,
+    AwaitingOwner,
+    Armed {
+        since: f32,
+    },
+    Done,
+}
+
+impl BindFinisher {
+    pub fn arm(&mut self, frame: f32, owned: bool) {
+        if matches!(self, Self::Waiting) {
+            *self = if owned {
+                Self::Armed {
+                    since: frame.max(184.),
+                }
+            } else {
+                Self::AwaitingOwner
+            };
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        matches!(self, Self::AwaitingOwner | Self::Armed { .. })
+    }
+
+    pub unsafe fn submit(&mut self, actor: u32, bonus: u8, frame: f32, owned: bool) -> bool {
+        if matches!(self, Self::AwaitingOwner) && owned {
+            // A live hold can reach this controller after events 44 and 43.
+            // Reuse their remaining time, or create the effect on taking over.
+            let since = if bind_finisher_in_window((frame - 184.).max(0.)) {
+                184.
+            } else {
+                frame
+            };
+            *self = Self::Armed { since };
+        }
+        let Self::Armed { since } = *self else {
+            return false;
+        };
+        let late = (frame - since).max(0.);
+        if !bind_finisher_in_window(late) {
+            *self = Self::Done;
+        } else if owned && unsafe { bind_finisher(actor, bonus, late) } {
+            *self = Self::Done;
+            return true;
+        }
+        false
+    }
 }
 
 fn contact_window(row: &[u8; 40]) -> (f32, f32) {
@@ -88,7 +141,7 @@ fn contact_window(row: &[u8; 40]) -> (f32, f32) {
     mhfz_sdk::combat::contact_window(delay, duration)
 }
 
-pub unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
+unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
     // Events 43/44 spawn a family-121 effect. Its delay is relative to the
     // effect's birth, and it does not arm the family-120 deflection window.
     let Some((mut strike, shape)) = (unsafe {

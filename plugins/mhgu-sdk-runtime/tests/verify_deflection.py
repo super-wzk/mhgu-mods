@@ -527,9 +527,11 @@ def polish_followups(g, actor, begin, tick, transition, skills, set_action, subm
         tick(frame)
         set_action(1, 0)
         g.put(actor + 4076, 0)
+        g.put(actor + 11072, 0)
         submitted.clear()
         assert pad(0, stick=100, common=1 << 3) == state
         assert g.half(actor + 1204) == 1426
+        assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))[0] == 18.
         for at in range(2, strike_frame, 2):
             assert pad(at) == state
         if state == 84:

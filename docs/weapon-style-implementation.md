@@ -62,6 +62,10 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 
 私有回避通过 `movement::record_drawn_evade` 或 `movement::record_airborne_evade` 一次接入 GU 的火属性异常、爆破异常恢复和刃鳞研磨。穿龙棍的跳步、侧移及空中 EX 回避 145–148 使用 `Step`。片手剑的后跳步使用 `Step`，回避斩使用 `Roll`。双剑的鬼人回避使用 `DemonStep`。无敌在各自的动作事件中重设或延长，穿龙棍的擦过攻击加成仍由其接触判定处理。[回避效果回放](../plugins/mhgu-sdk-runtime/tests/verify_bladescale.py) · [穿龙棍回放](../plugins/tonfa/tests/verify_port.py)
 
+太刀回避斩、双剑真／极鬼人的地面回避斩、片手小后跳及回避斩、铳枪普通及排热跳步在 GU 中使用 18 个场景帧的基础无敌。回避性能 +1／+2 分别追加 6／10 帧。无敌仍在各招式的入场或原定事件起算。
+
+斩斧的专用侧跳及方向袈裟斩、磁斩锤的专用地面回避也使用 18 个场景帧的基础无敌。斩斧回避性能 +1／+2 追加 6／10 帧，磁斩锤按 w13 参数追加 10／20 帧。磁界脱离的基础无敌为 28 帧，打击形态强化磁冲击的接触窗口为 14 帧。
+
 登记地面回避时一并应用 GU 翻滚的地形标志，磁斩锤、穿龙棍、铳枪和太刀等武器的自定义地面回避也经过这个入口。只需接入地形的滑步在开始时调用 `movement::ground_evade_terrain`。GU 身体扫掠负责台阶立面，脚下地面判定负责普通落差和矮台边缘。空中回避沿用各自的飞行与着地流程。[斩斧地形回放](../plugins/switch-axe-extreme/tests/verify_routes.py)
 
 穿龙棍在 GU `32:6` 防御移动中沿用 MHF-Z 防御派生。Vita `81ECE9FC` 的命令 1 经方向选择 154 进入起跳 11 或后跳 12。穿龙棍使用已有输入过滤规则接管 B 并清除 GU 已缓冲的普通翻滚。[穿龙棍回放](../plugins/tonfa/tests/verify_port.py)
@@ -119,6 +123,7 @@ FZ `817E9CB4`／`817EAA30` 分别派发两个受身方向。GU `64:6/7` 落地�
 | --- | --- |
 | 气刃派生与命中 | 短按 R 接气刃斩，长按 R 在练气与招式窗口符合条件时出放出斩，缺放出行时退回普通气刃派生。普通气刃连斩按实际挥刀片段的打击起始帧提交刀身判定，防止 GU 碰撞时钟先走完。持刀翻滚第 6 帧起预输入，第 36 帧执行先接受的派生。见[太刀战斗控制](../plugins/long-sword-extreme/src/battle.rs)和[伤害回放](../plugins/long-sword-extreme/tests/verify_multiplayer.py)。 |
 | 化解与瞬斩 | 化解支持收刀站定、走路和两类冲刺，防御性能延长窗口，防御强化按 GU 可防性生效。化解成功后 X 接瞬斩，A 接反击突刺。瞬斩的路径判定和刀身独立，刀身挥空时路径仍可命中。见[瞬斩判定](../plugins/long-sword-extreme/src/instant.rs)和[原版对照回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)。 |
+| 反击突刺跳帧 | 太刀按原顺序保存已跨过的突刺事件，在每次 GU 碰撞展开前提交一段，避免七段刀身判定共用槽位时覆盖。动作中断清除未提交的段。本地与队友均用跳帧后的刀身位置结算。见[伤害回放](../plugins/long-sword-extreme/tests/verify_multiplayer.py)。 |
 | 练气、斩槽与狩技 | 上方练气槽 0–100，下方斩槽 0–850。樱花气刃斩在原生升色事件改加 425 斩槽，上限 850，维持无色。练气解放圆月斩期间极型招式也不消耗练气。解放连击先按当前斩槽选档，GU 接受动作后在起手清空斩槽。首次有效命中记录大型怪物部位以生成追击。收刀保留斩槽。见[太刀说明](../plugins/long-sword-extreme/README.md)和[狩技回放](../plugins/mhgu-sdk-runtime/tests/verify_weapon_arts.py)。 |
 | 拖刀、放出与解放连击 | 跑蓄的三处光跟随刀身握刀关节，等关节有效后开始。地面效果采样已计算的动作根节点，出斩、回避或打断时清理。放出各段蓄力光取动作根节点。解放连击从同片段的不同帧进入，各档的特效、刀身和怪物追击独立。FZ `811F1548` 改变第 62／146 帧的角色朝向，普通猎人更新 `81732638` 使用角色当前旋转（+160）变换每步根位移。GU 同样使用当前朝向，1448 保留源根轨。见[太刀特效](../plugins/long-sword-extreme/src/fx.rs)和[原版对照回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)。 |
 
@@ -137,7 +142,7 @@ FZ `817E9CB4`／`817EAA30` 分别派发两个受身方向。GU `64:6/7` 落地�
 
 前滚第 30 帧起接受攻击预输入，第 50 帧起执行。光剑 X 接纵斩，A 接二连斩，再按 A 可接四连斩后两刀。两条连段的放出突刺和方向加 X+A 袈裟斩要在各自窗口验证。前滚第 10 帧起可预输入双推冲刺，第 50 帧起还可接吸收，斧形态可按住 R 接蓄力。见[地面输入回放](../plugins/switch-axe-extreme/tests/verify_stance.py)。
 
-斩斧的六种袈裟斩与斧纵斩分别全停 1 和 3 个 FZ 刻，对应 2 和 6 个 GU 时钟单位。光剑回避斩、太刀回避斩及双剑鬼人回避的保护各以该招的实际事件为准，排查时记录无敌计时器与命中帧。见[斩斧战斗控制](../plugins/switch-axe-extreme/src/battle.rs)和[斩斧命中停顿回放](../plugins/switch-axe-extreme/tests/verify_branches.py)。
+斩斧的六种袈裟斩与斧纵斩分别全停 1 和 3 个 FZ 刻，对应 2 和 6 个 GU 时钟单位。光剑回避斩的无敌以该招的实际事件为准，排查时记录无敌计时器与命中帧。见[斩斧战斗控制](../plugins/switch-axe-extreme/src/battle.rs)和[斩斧命中停顿回放](../plugins/switch-axe-extreme/tests/verify_branches.py)。
 
 ## 单手剑
 

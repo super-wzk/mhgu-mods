@@ -2,7 +2,7 @@
 use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
 use mhfz_sdk::{
     action::{Cursor, Time},
-    combat::{HitWindow, evade_bonus_frames, knockback_recovery},
+    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -271,7 +271,7 @@ impl Battle {
             if self.local && program::common_hop(state) {
                 movement::stamina(a, -150., false);
                 movement::defer_stamina_recovery(a);
-                movement::set_evade_invulnerability(a, 14. + evade_bonus_frames(a));
+                movement::set_evade_invulnerability(a, GU_EVADE_BASE_FRAMES + evade_bonus_frames(a));
                 movement::record_drawn_evade(a, movement::DrawnEvade::LanceHop);
             }
             if self.replay_shells() && matches!(state, 47 | 49) {
@@ -634,16 +634,13 @@ impl Battle {
                         write(actor, 10288, read::<f32>(actor, 10288).max(initial));
                     }
                     5 => self.resist_impact(span),
-                    6 | 7 if self.local => {
-                        let bonus = if kind == 7 {
-                            evade_bonus_frames(actor)
-                        } else {
-                            0.
-                        };
-                        movement::set_evade_invulnerability(actor, span + bonus);
-                        if kind == 7 {
-                            movement::record_drawn_evade(actor, movement::DrawnEvade::LanceHop);
-                        }
+                    6 if self.local => movement::set_evade_invulnerability(actor, span),
+                    7 if self.local => {
+                        movement::set_evade_invulnerability(
+                            actor,
+                            (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
+                        );
+                        movement::record_drawn_evade(actor, movement::DrawnEvade::LanceHop);
                     }
                     9 if self.local => {
                         movement::stamina(actor, -150., false);

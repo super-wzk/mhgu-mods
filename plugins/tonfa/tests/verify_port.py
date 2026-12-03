@@ -172,6 +172,25 @@ def verify_mesh_binding(g, actor):
     g.run(0x289670, actor, 7, hands[0])
     assert detached == hands and [g.get(p + 240) for p in hands] == [0, 0]
     assert g.get(actor + 9124) == hands[1]
+
+    # A lobby hunter can finish binding its main mesh while the offhand is
+    # still loading. Reuse the registered slot when the second mesh arrives.
+    g.put(actor + 5064, 1)
+    for part in hands:
+        g.put(part + 4984, 1)
+    g.put(hands[0] + 4992, 1)
+    g.put(hands[0] + 240, expected[0])
+    g.put(expected[1] + 80, 0)
+    before = len(meshes)
+    g.run(0x288954, actor)
+    assert len(meshes) == before
+    g.put(expected[1] + 80, 1)
+    g.run(0x288954, actor)
+    assert [g.get(part + 240) for part in hands] == expected
+    assert queued == attached == hands[1:]
+    g.put(actor + 5064, 0)
+    g.put(hands[1] + 4984, 1)
+
     # With no registered equipment, let GU prepare the native mesh.
     equipped = g.get(actor + 5060)
     g.put(actor + 5060, g.alloc(1376))

@@ -56,6 +56,9 @@ pub unsafe fn guard_bonus_frames(actor: u32) -> u16 {
     }
 }
 
+/// Base GU clock frames for Frontier evades that opt into GU balance tuning.
+pub const GU_EVADE_BASE_FRAMES: f32 = 18.;
+
 /// Extra GU clock frames for a Frontier action that benefits from Evasion.
 ///
 /// # Safety

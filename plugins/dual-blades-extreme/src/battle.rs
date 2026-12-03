@@ -18,7 +18,7 @@ use core::{
 };
 use mhfz_sdk::{
     action::{Cursor, Time},
-    combat::{HitWindow, evade_bonus_frames, knockback_recovery},
+    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
     sound::Clock,
     sprint::{self, Flick, Resume},
 };
@@ -455,6 +455,7 @@ impl Battle {
                 && let Some((kind, parameter, late)) = cursor.next_event()
             {
                 let state = cursor.state;
+                let demon_step = matches!(state, 36..=40 | 73..=75 | 83..=88);
                 let frames = (2. * f32::from(parameter) - late).max(0.);
                 match kind {
                     1 => {
@@ -482,13 +483,18 @@ impl Battle {
                         } else {
                             0.
                         };
-                        let remaining = (2. * f32::from(parameter) + extra - late).max(0.);
+                        let base = if kind == 7 && demon_step {
+                            GU_EVADE_BASE_FRAMES
+                        } else {
+                            2. * f32::from(parameter)
+                        };
+                        let remaining = (base + extra - late).max(0.);
                         movement::grant_evade_invulnerability(actor, remaining);
                     }
                     8 => self.keep_evade = true,
                     9 if self.peer_slot == 0 => {
                         stamina(actor, -EVADE_STAMINA_COST, false);
-                        if matches!(state, 36..=40 | 73..=75 | 83..=88) {
+                        if demon_step {
                             // GU w11 11C17DC uses category 6 on entry to its demon step.
                             movement::record_drawn_evade(actor, movement::DrawnEvade::DemonStep);
                         }

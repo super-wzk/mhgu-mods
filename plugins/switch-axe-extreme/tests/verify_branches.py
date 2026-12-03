@@ -173,7 +173,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
         ]
         assert evades == expected, (state, evades)
         timer, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
-        assert timer == (60. if state == 167 else 14.), state
+        assert timer == {58: 14., 167: 60.}.get(state, 18.), state
     num(actor + 5088, 900)
     for skill, lower, upper in ((0, 60, 270), (152, 48, 216), (153, 72, 324)):
         fz_skill = {0: None, 152: 0x12e, 153: 0x130}[skill]

@@ -155,24 +155,30 @@ impl Monster<'_> {
         self.ground_hold_available(false)
     }
 
-    /// Check whether a ground restraint can replace stun, paralysis or sleep.
+    /// Check whether a ground restraint can interrupt a ground action or
+    /// replace timed stun, paralysis or sleep.
     pub fn can_ground_hold_replacing_ailment(&self) -> bool {
         self.ground_hold_available(true)
     }
 
-    fn ground_hold_available(&self, replace: bool) -> bool {
+    fn ground_hold_available(&self, interrupt: bool) -> bool {
         let action = (self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT));
         let active = self.status.get(AILMENTS);
         let timer = self.status.get(TIMER);
-        let replacing = replace && action.0 == 10 && active & TIMED_AILMENTS != 0 && timer > 0.;
+        let replacing = interrupt && action.0 == 10 && active & TIMED_AILMENTS != 0 && timer > 0.;
         let blocked = if replacing {
             HARD_CONTROL & !TIMED_AILMENTS
         } else {
             HARD_CONTROL
         };
-        // GU 9B5AC sends an ordinary ground flinch to 10/0. It still
-        // uses the ground paralysis route and can transition into a hold.
-        if !(action.0 < 9 || action == (10, 0) || replacing)
+        // 755B4 enters the ordinary reactions in group 10 and uses the
+        // same transition setup (82D8C) for actions in groups 9 and 16.
+        let ground_action = if interrupt {
+            matches!(action.0, 0..=10 | 16)
+        } else {
+            action.0 < 9 || action == (10, 0)
+        };
+        if !ground_action
             || self.status.get::<u8>(Field::at(442)) != 0
             || self.status.get::<u8>(Field::at(1317)) != 0
             || [930, 931, 932]
@@ -188,6 +194,21 @@ impl Monster<'_> {
         unsafe {
             if !self.accepts_paralysis() {
                 return false;
+            }
+            if interrupt && action.0 == 10 {
+                // 9B90C selects a different paralysis action in the trap.
+                let trapped: unsafe extern "C" fn(u32) -> u32 =
+                    core::mem::transmute(super::entry(0x80454));
+                // 80D28 identifies the active riding sequence.
+                let mounted: unsafe extern "C" fn(u32, u32) -> u32 =
+                    core::mem::transmute(super::entry(0x80d28));
+                // 755B4 and 80B78 track the special paired-action sequence.
+                if matches!(action.1, 96..=119)
+                    || trapped(self.actor.addr()) != 0
+                    || mounted(self.actor.addr(), 1) != 0
+                {
+                    return false;
+                }
             }
             let Some(vtable) = Object::at(self.actor.get(Field::at(0))) else {
                 return false;
@@ -207,17 +228,18 @@ impl Monster<'_> {
         self.start_ground_hold(frames, false)
     }
 
-    /// Start the restraint, replacing an active timed ground ailment if needed.
+    /// Start the restraint during a compatible ground action, replacing an
+    /// active timed ground ailment if needed.
     #[must_use]
     pub fn try_ground_hold_replacing_ailment(&self, frames: f32) -> Option<GroundHold> {
         self.start_ground_hold(frames, true)
     }
 
-    fn start_ground_hold(&self, frames: f32, replace: bool) -> Option<GroundHold> {
+    fn start_ground_hold(&self, frames: f32, interrupt: bool) -> Option<GroundHold> {
         if !frames.is_finite()
             || frames <= 0.
             || !self.locally_owned()
-            || !self.ground_hold_available(replace)
+            || !self.ground_hold_available(interrupt)
         {
             return None;
         }

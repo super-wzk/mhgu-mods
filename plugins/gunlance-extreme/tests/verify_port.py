@@ -1134,7 +1134,11 @@ def verify_actions():
         tick(0)
         expected = [("blight", a, 1), ("fire", a, 1), ("scale", a, 3)] if slot <= 66 else []
         assert evades == expected, (slot, evades)
-        assert g.get(a + 11072) == real(14. if slot <= 66 else 100.), slot
+        assert g.get(a + 11072) == real(18. if slot <= 66 else 100.), slot
+    for slot in (84, 85, 86, 106):
+        g.put(a + 11072, 0)
+        start(slot)
+        assert g.get(a + 11072) == real(18.), slot
 
     def ammo():
         return g.cpu.mem_read(a + 11138, 1)[0]

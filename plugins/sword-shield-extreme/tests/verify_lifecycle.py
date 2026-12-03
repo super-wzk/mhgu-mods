@@ -177,7 +177,7 @@ def attack_followups():
             assert tick(opening, 0x80) == 57, (state, stick, g.half(a + 9482))
             assert g.half(a + 1204) == 1422 and g.half(a + 4076) == 0
             assert g.get(a + 5088) == float_bits(750)
-            assert g.get(a + 11072) == float_bits(14)
+            assert g.get(a + 11072) == float_bits(18)
             stick = False
             assert tick(8) == 57
             assert tap_x(12) == [57] * 3
@@ -187,6 +187,7 @@ def attack_followups():
     start(0)
     assert tick(23, r) == 0
     assert tick(24, r | 0x80) == 37 and g.half(a + 1204) == 1453
+    assert g.get(a + 11072) == float_bits(18)
     stick = False
 
     # Backstep -> X uses the source left/right sectors. A held rear stick

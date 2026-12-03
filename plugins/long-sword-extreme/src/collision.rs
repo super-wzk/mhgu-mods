@@ -59,7 +59,7 @@ unsafe extern "C" fn collision_pass(manager: u32) {
     unsafe {
         for index in 0..crate::peer::COUNT {
             let slot = crate::peer::Slot(index);
-            crate::peer::clear_interrupted_effects(slot);
+            crate::peer::collision_pass(slot);
             crate::instant::collision_pass(slot, manager);
             crate::discharge::submit(slot, manager);
             crate::release::collision_pass(slot, manager);

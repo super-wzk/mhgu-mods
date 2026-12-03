@@ -381,6 +381,14 @@ pub(super) fn bind_finisher_target(actor: u32) -> Option<[f32; 3]> {
     }
 }
 
+pub(super) fn bind_finisher_owner(actor: u32) -> Option<bool> {
+    if LOCAL.with(|state| state.owner == actor) {
+        METERS.with(|meters| meters.finisher_owner(unsafe { hunter::area(actor) }))
+    } else {
+        None
+    }
+}
+
 pub(super) unsafe fn begin_repel(actor: u32, mode: Mode) {
     let area = unsafe { hunter::area(actor) };
     LOCAL.with(|state| {
