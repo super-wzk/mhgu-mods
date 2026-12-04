@@ -1560,7 +1560,11 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
                 native_delays = set()
                 for selector in route:
                     efl = archive[rf"effect\frontier_tf\e{selector}", 0x6D5AE854]
+                    model_at = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+                    facing = (struct.unpack_from("<I", efl, model_at + 256)[0] >> 8) & 0xff
                     joint_at = 48 + struct.unpack_from("<I", efl, 64)[0]
+                    joint_mode = struct.unpack_from("<I", efl, joint_at)[0] & 0xf000
+                    assert joint_mode == (0x2000 if facing == 1 else 0), (selector, facing, hex(joint_mode))
                     native_delays.add(struct.unpack_from("<I", efl, joint_at + 100)[0])
                 assert native_delays == expected_delay, native_delays
             g.put(clock + 104, 0x40000000)

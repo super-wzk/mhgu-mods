@@ -207,8 +207,12 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
     # joint 0 (the hips) can be elsewhere again. Capture the shipped proof.
     def second_swing(_, emitted, handle, group):
         layer = g.get(g.cpu.reg_read(UC_ARM_REG_SP))
-        proofs[layer] = struct.unpack("<3f", g.cpu.mem_read(emitted + 304, 12)), struct.unpack(
-            "<3f", g.cpu.mem_read(emitted + 160, 12))
+        proofs[layer] = (
+            struct.unpack("<3f", g.cpu.mem_read(emitted + 304, 12)),
+            struct.unpack("<3f", g.cpu.mem_read(emitted + 160, 12)),
+            g.get(emitted + 132),
+            g.cpu.mem_read(emitted + 199, 1)[0],
+        )
         return 1
 
     g.cpu.hook_del(g.traps.pop(0x3267D0))
@@ -227,9 +231,20 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
             g.run(address, clock, latch, actor, clip, pose)
             first, count = routes[selectors[bank,key]]
             for layer in range(first, first + count):
-                point, angles = proofs[layer]
+                point, angles, properties, euler = proofs[layer]
                 assert math.dist(point, (15+c*x+s*z,35+y,25-s*x+c*z)) < .001
                 assert abs((angles[1] - yaw + 180) % 360 - 180) < .01, (clip,yaw,angles)
+                assert properties & (1 << 4) and euler == 4, (clip, properties, euler)
+    # Joint-sampled kind-6 flashes (such as clip 1041's chest-anchored 4038:2)
+    # decompose their basis as Ry * Rx * Rz and must keep GU Euler order 4.
+    proofs = {}
+    g.cpu.mem_write(clock, bytes(16))
+    g.cpu.mem_write(pose, struct.pack("<5fI", 32., 33., 999., 0., 0., 0))
+    g.run(address, clock, latch, actor, 1041, pose)
+    first, count = routes[selectors[4038, 2]]
+    for layer in range(first, first + count):
+        _, _, properties, euler = proofs[layer]
+        assert properties & (1 << 4) and euler == 4, (1041, layer, properties, euler)
     sample_native, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
                       if "12native_media" in line and line.split()[-1].endswith("8Playback6sample")]
     # 81222BB2/81222C46 use node zero's translation with the hunter's
@@ -242,7 +257,7 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
         g.run(sample_native, clock, actor, 11, 1045, pose, 0, boost, 0, 0, latch)
         first, count = routes[selectors[4037,selector]]
         for layer in range(first, first + count):
-            point, angles = proofs[layer]
+            point, angles, _, _ = proofs[layer]
             _, height, forward = offset
             assert math.dist(point, (15+forward,35+height,25)) < .001, (selector, point)
             assert angles == (0.,90.,0.), (selector, angles)

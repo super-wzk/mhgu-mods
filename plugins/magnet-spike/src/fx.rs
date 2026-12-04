@@ -334,7 +334,7 @@ pub(super) unsafe fn motion(
                     continue;
                 }
             }
-            if event.kind == 6 && joint == -1 && event.mode == 0 {
+            if event.kind == 6 && (event.mode == 0 || (joint >= 0 && event.mode == 2)) {
                 // world_pose_angles decomposes the basis as Ry * Rx * Rz.
                 Anchor::ScaledWorld {
                     position: point,

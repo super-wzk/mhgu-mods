@@ -343,7 +343,6 @@ struct Layer {
     rotation_order: EulerOrder,
     facing: Facing,
     inherit_joint_rotation: bool,
-    local_draw_basis: bool,
     camera_depth: Keys,
     draw_flags: u8,
     soft_particle: f32,
@@ -376,7 +375,6 @@ impl Layer {
             rotation_order: EulerOrder::Legacy,
             facing: Facing::World,
             inherit_joint_rotation: false,
-            local_draw_basis: false,
             camera_depth: Vec::new(),
             draw_flags: 0,
             soft_particle: 0.,
@@ -675,9 +673,8 @@ impl Compiler {
             // AEB390 loads the initial wait and A5ABC4 counts it before birth.
             put(&mut joint, 100, u32::from(layer.delay));
         }
-        if layer.local_draw_basis
-            || matches!(layer.facing, Facing::Camera | Facing::CameraYaw)
-                && draw_flags & CAMERA_DEPTH_ALONG_VIEW == 0
+        if matches!(layer.facing, Facing::Camera | Facing::CameraYaw)
+            && draw_flags & CAMERA_DEPTH_ALONG_VIEW == 0
         {
             // GU joint mode 2 transforms the origin by the parent but keeps
             // the local basis. Inheriting yaw here would turn billboards edge-on.
@@ -1213,9 +1210,6 @@ impl Compiler {
                                 | (4023, 5)
                                 | (4007, 8..=10)
                         ),
-                        // 81F482A4 supplies provider angles for short (position)
-                        // and wide (position and travel) particles separately.
-                        local_draw_basis: !wide && (bank, selector) == (4010, 38),
                         camera_depth,
                         // FZ 81F482A4 samples independent X/Y mirror signs.
                         draw_flags: (emitter_flags as u8 >> 2) & 3,

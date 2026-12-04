@@ -140,7 +140,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             }
             // Type 4 samples a world pose once (817BD524).
             4 => Anchor::World(point, 0),
-            6 if event.mode == 0 => Anchor::ScaledWorld {
+            6 if event.mode == 0 || (joint >= 0 && event.mode == 2) => Anchor::ScaledWorld {
                 position: point,
                 angles,
                 scale: 1.,
