@@ -164,12 +164,11 @@ unsafe extern "C" fn frontier_model_packet(
         let blend = read::<u16>(args.particle, 0) >> 5;
         let color: u32 = read(args.color, 0);
         let color = if main_pass && matches!(blend, 0 | 1) {
-            // Match the 0.7 RGB gain in FZ HD's particle shader (0x37) and
-            // attenuate alpha so GU's blending matches Frontier's translucency.
+            // Match the 0.7 RGB gain in FZ HD's particle shader (0x37).
             // B007FC maps these selectors to additive and alpha blending.
             let [r, g, b, alpha] = color.to_le_bytes();
             let scale = |channel: u8| ((7 * u16::from(channel) + 5) / 10) as u8;
-            u32::from_le_bytes([scale(r), scale(g), scale(b), scale(alpha)])
+            u32::from_le_bytes([scale(r), scale(g), scale(b), alpha])
         } else {
             color
         };

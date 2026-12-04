@@ -139,31 +139,9 @@ pub fn mesh_bank_assets(
         let mut names = Vec::new();
         let mut material_atlases = Vec::new();
         let mut images_used = Vec::new();
-        // FMOD stores colours as floating-point byte values (0..255).
-        let mut colors = obj.colors().map(|c| {
-            c.values
-                .iter()
-                .map(|rgba| rgba.map(|x| x / 255.))
-                .collect::<Vec<_>>()
-        });
         for (index, strip) in std::mem::take(&mut mesh.strips) {
-            let mat = mats.get(index as usize).context("missing FX material")?;
-            if mat.color_00 != [0.; 4] && mat.color_00 != [1.; 4] {
-                let buf = colors.get_or_insert_with(|| vec![[1.; 4]; mesh.vertices.len()]);
-                let mut seen = vec![false; buf.len()];
-                for &vi in &strip {
-                    let vi = usize::from(vi);
-                    if let Some(done) = seen.get_mut(vi)
-                        && !*done
-                    {
-                        *done = true;
-                        for (c, m) in buf[vi].iter_mut().zip(mat.color_00) {
-                            *c *= m;
-                        }
-                    }
-                }
-            }
             mesh.strips.insert(u32::try_from(names.len())?, strip);
+            let mat = mats.get(index as usize).context("missing FX material")?;
             let [ordinal] = mat.texture_indices.as_slice() else {
                 anyhow::bail!("expected one effect atlas");
             };
@@ -205,6 +183,13 @@ pub fn mesh_bank_assets(
             name: path.clone(),
             kind: arc::MATERIAL,
             data: mhgu_resource::mrl::effect_set(mrl, &names, &material_atlases, wrap)?,
+        });
+        // FMOD stores colours as floating-point byte values (0..255).
+        let colors = obj.colors().map(|c| {
+            c.values
+                .iter()
+                .map(|rgba| rgba.map(|x| x / 255.))
+                .collect::<Vec<_>>()
         });
         assets.push(Asset {
             name: path,

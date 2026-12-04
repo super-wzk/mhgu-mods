@@ -167,13 +167,20 @@ unsafe fn update_child(owner: u32) -> u32 {
     unsafe {
         let was_submenu = read::<u32>(owner, 88) == 1;
         let kind = read::<u32>(owner, 132);
-        let phase = if was_submenu && kind == 0 { Phase::Opening } else { Phase::Input };
+        let pad = read::<u32>(forge::mem::text_addr(), 0x188c670);
+        let accept = pad != 0 && read::<u32>(pad, 27644) & 0x2000 != 0;
+        if was_submenu && accept && matches!(kind, 1 | 3) {
+            gu!(0x54f260, 0, 3);
+            return 1;
+        }
+        let phase = if was_submenu && accept && kind == 0 { Phase::Opening } else { Phase::Input };
         let result = with_scope(owner, phase, || original!(owner));
         if result == 0 {
             close();
         } else if read::<u32>(owner, 88) == 1 {
             weapon_only_rows(owner);
         } else if was_submenu
+            && accept
             && kind == 0
             && let Some((equipped, _)) = inventory::selected()
             && let Some(slot) = GRID.with(|g| g.as_ref()?.slots.iter().position(|&id| id == equipped.id))

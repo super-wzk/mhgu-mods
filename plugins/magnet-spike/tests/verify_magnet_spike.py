@@ -828,9 +828,6 @@ def verify_combat_sharpness(g, actor, eq, curves):
     level = g.run(0xE173C, eq + 4, 14)
     try:
         for fallback in (7, 4, 5, 6, 10, 14):
-            if fallback == 14:
-                # Keep the real Quest14 virtual that reads the stock stat 30.
-                g.put(vtable + 508, g.get(0x17515EC + 508))
             g.cpu.mem_write(eq + 1236, bytes([fallback]))
             g.cpu.mem_write(eq + 828, bytes(2))
             g.run(0x29B7D4, actor)

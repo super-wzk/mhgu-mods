@@ -42,7 +42,7 @@ class Game:
         c.reg_write(arm.UC_ARM_REG_FPEXC, 0x40000000)
         self.next, self.allocs, self.hooks = HEAP, {}, {}
         self.trampolines = {}
-        self.traps, self.files, self.opened = {}, {}, {}
+        self.traps, self.files, self.romfs, self.opened = {}, {}, {}, {}
         self.logs = []
         self.write_success, self.io_mount = True, False
         self.mount_available = True
@@ -71,6 +71,8 @@ class Game:
         self.stub(0x3E6434, self.save_update)
         self.mount_string = self.alloc(16)
         c.mem_write(self.mount_string, b"savedata\0")
+        self.romfs_mount_string = self.alloc(8)
+        c.mem_write(self.romfs_mount_string, b"app\0")
         self.install_file_service()
 
     def get(self, p):
@@ -185,11 +187,17 @@ class Game:
         self.defer_creates = False
         self.pending_creates = set()
 
-        def bind(offset, operation, fn):
+        def bind(offset, operation, fn, *, require_mount=True):
             def call(*args):
-                assert self.io_mount
+                if require_mount:
+                    assert self.io_mount
                 return self.fs_failures.pop(operation, None) or fn(*args)
             self.stub(offset, call)
+
+        def romfs_bytes(path):
+            if path in self.files:
+                return self.files[path]
+            return self.romfs.get(path)
 
         def create(path, _, size, high):
             path = self.string(path)
@@ -203,7 +211,11 @@ class Game:
 
         def open_file(out, path, mode, _):
             path = self.string(path)
-            if path not in self.files:
+            is_romfs = path.startswith("app:/") and mode == 1
+            if not is_romfs:
+                assert self.io_mount
+            data = romfs_bytes(path) if is_romfs else self.files.get(path)
+            if data is None:
                 return 0x202
             assert mode in (1, 2)
             handle = self.alloc(4)
@@ -212,15 +224,23 @@ class Game:
             return 0
 
         def size(out, handle, *_):
-            self.cpu.mem_write(out, struct.pack("<q", len(self.files[self.opened[handle][0]])))
+            path, mode = self.opened[handle]
+            is_romfs = path.startswith("app:/") and mode == 1
+            if not is_romfs:
+                assert self.io_mount
+            source = romfs_bytes(path) if is_romfs else self.files[path]
+            self.cpu.mem_write(out, struct.pack("<q", len(source)))
             return 0
 
         def read(out, handle, offset, high):
             path, mode = self.opened[handle]
             assert mode == 1 and not high
+            if not path.startswith("app:/"):
+                assert self.io_mount
             sp = self.cpu.reg_read(arm.UC_ARM_REG_SP)
             dest, length = self.get(sp), self.get(sp + 4)
-            data = self.files[path][offset:offset + length]
+            source = romfs_bytes(path) if path.startswith("app:/") else self.files[path]
+            data = source[offset:offset + length]
             self.cpu.mem_write(dest, data)
             self.put(out, len(data))
             return 0
@@ -236,7 +256,9 @@ class Game:
             return 0
 
         def close(handle, *_):
-            self.opened.pop(handle)
+            path, mode = self.opened.pop(handle)
+            if not (path.startswith("app:/") and mode == 1):
+                assert self.io_mount
 
         def delete(path, *_):
             path = self.string(path)
@@ -265,11 +287,11 @@ class Game:
             return 0
 
         bind(0x13F04A8, "create", create)
-        bind(0x13F04B4, "open", open_file)
-        bind(0x13F043C, "size", size)
-        bind(0x13F0448, "read", read)
+        bind(0x13F04B4, "open", open_file, require_mount=False)
+        bind(0x13F043C, "size", size, require_mount=False)
+        bind(0x13F0448, "read", read, require_mount=False)
         bind(0x13F0454, "write", write)
-        bind(0x13F046C, "close", close)
+        bind(0x13F046C, "close", close, require_mount=False)
         bind(0x13F0424, "delete", delete)
         bind(0x13F0430, "rename", rename)
         bind(0x13F0DB4, "commit", commit)
@@ -290,6 +312,15 @@ class Game:
         self.io_mount = False
 
     def load(self, path, base, host=None):
+        path = Path(path)
+        if path.parent.name == "plugins":
+            loc = path.parents[1] / "loc/frontier"
+            if loc.is_dir():
+                for manifest in loc.glob("*.bin"):
+                    self.romfs.setdefault(
+                        f"app:/nativeNX/loc/frontier/{manifest.name}",
+                        manifest.read_bytes(),
+                    )
         b = path.read_bytes()
         c = self.cpu
         c.mem_map(base, 0x100000)
@@ -319,6 +350,7 @@ class Game:
             "forge_fs_mountSaveData": self.mount,
             "forge_fs_unmountSaveData": self.unmount,
             "forge_fs_getSaveDataMountPoint": lambda *_: self.mount_string,
+            "forge_fs_getRomFsMountPoint": lambda *_: self.romfs_mount_string,
             "forge_fs_fileExists": lambda p, *_: int(self.string(p) in self.files),
         }
         if host:

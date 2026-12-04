@@ -17,7 +17,7 @@ const MAGIC: &[u8; 4] = b"MFZE";
 const VERSION: u16 = 1;
 const HEADER_SIZE: usize = 8;
 const ITEM_HEADER_SIZE: usize = 44;
-const LEVEL_ENTRY_SIZE: usize = 44;
+const LEVEL_ENTRY_SIZE: usize = 40;
 
 const FLAG_PURCHASE: u8 = 1 << 0;
 const FLAG_FORGE: u8 = 1 << 1;

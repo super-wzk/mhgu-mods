@@ -929,6 +929,8 @@ def verify():
     g.put(home_vt + 104, update)
     g.put(home_vt + 108, noop)
     g.stub(update, lambda *_: updates.append(True))
+    home_layout = g.alloc(4)
+    g.put(home + 36, home_layout)
     g.put(home + 84, box + 300)
     g.put(home + 92, 9)
     g.cpu.mem_write(home + 164, bytes([1] * 9))
@@ -953,10 +955,23 @@ def verify():
     colors = {}
     g.stub(0x56E6FC, lambda obj, widget, part, color: colors.update({(obj, widget, part): color}))
     g.stub(0x550354, lambda enabled, marked, *_: enabled | (marked << 1))
+    groups = {}
+    g.cpu.hook_del(g.traps.pop(0x54533C))
+    def track_group(layout, w, on, _2):
+        visible[w] = on
+        if layout == home_layout:
+            groups[w] = on
+    g.stub(0x54533C, track_group)
+    g.cpu.hook_del(g.traps.pop(0x56EA08))
+    def write_label(obj, widget, part, p):
+        labels[obj, widget, part] = g.string(p)
+        marks[obj, widget, part] = 1
+    g.stub(0x56EA08, write_label)
     def localized(obj, widget, part, _):
         assert obj in (home, grid)
         sp = g.cpu.reg_read(UC_ARM_REG_SP)
         labels[obj, widget, part] = g.get(sp + 4)
+        marks[obj, widget, part] = 1
     g.stub(0x56FC58, localized)
     # Run the GU root controller, its cursor, child initialization and close.
     # Only the external panels, sounds and lobby helpers are substituted here.
@@ -990,17 +1005,46 @@ def verify():
     assert labels[home, 10, 1] == 5  # GU's equipment-management row.
     assert labels[home, 11, 1] == "扩展装备箱", {k: v for k, v in labels.items() if k[0] == home}
     assert labels[home, 13, 1] == 7  # Equipment sets keep their native command.
-    # +92 is nine real widgets even when the unlock leaves eight commands.
-    g.put(home + 92, 9)
+    # 5C3FAC sets panel +92 to 8 when the unlock leaves eight stock commands.
+    g.put(home + 92, 8)
     extra_stock_row[0] = 0
     g.put(box + 64, 0)
+    labels.clear()
+    marks.clear()
+    groups.clear()
     assert press_home(0) == 1
     g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 31, 1] == 6  # The ninth widget shows Change Style.
-    for _ in range(6):
-        press_home(0x40)
+    assert g.get(home + 92) == 8
+    assert groups[31] == 1 and marks[home, 31, 1] == 1
+    assert labels[home, 10, 1] == 5 and labels[home, 11, 1] == "扩展装备箱"
+    assert labels[home, 13, 1] == 7 and labels[home, 31, 1] == 6
+    for _ in range(2):
+        assert press_home(0) == 1
+        g.run(g.hooks[0x5C1FA4], home)
+    assert labels[home, 10, 1] == 5 and labels[home, 11, 1] == "扩展装备箱"
+    assert labels[home, 13, 1] == 7 and labels[home, 31, 1] == 6
+    assert marks[home, 31, 1] == 1 and groups[31] == 1
+    labels.clear()
+    assert press_home(0) == 1
+    g.run(g.hooks[0x5C1FA4], home)
+    assert not labels and marks[home, 31, 1] == 1
+    for _ in range(8):
+        assert press_home(0x40) == 1
+        g.run(g.hooks[0x5C1FA4], home)
+        assert not labels and marks[home, 31, 1] == 1 and groups[31] == 1
+    assert colors[home, 31, 1] == 3
+    for _ in range(2):
+        assert press_home(0x10) == 1
+        g.run(g.hooks[0x5C1FA4], home)
     assert press_home(0x2000) == 3
     assert g.get(box+88) == 1
+    g.run(g.hooks[0x5C1FA4], home)
+    assert labels[home, 11, 1] == "扩展装备箱" and labels[home, 13, 1] == 7
+    assert labels[home, 31, 1] == 6 and marks[home, 31, 1] == 1
+    assert press_home(0x40) == 3 and g.get(box + 132) == 1
+    g.stub(0x148880, lambda *_: 1)
+    assert press_home(0x2000) == 3 and g.get(box + 88) == 1
+    g.cpu.hook_del(g.traps.pop(0x148880))
     assert press_home(0x4000) == 1
     g.put(home + 92, 9)
     extra_stock_row[0] = 1
@@ -1011,6 +1055,10 @@ def verify():
     assert g.get(box + 112) == 8
     g.run(g.hooks[0x5C1FA4], home)
     assert labels[home, 31, 1] == 225 and colors[home, 31, 1] == 3
+    assert press_home(0) == 1
+    g.run(g.hooks[0x5C1FA4], home)
+    assert labels[home, 10, 1] == "扩展装备箱" and labels[home, 31, 1] == 225
+    assert marks[home, 31, 1] == 1
     assert press_home(0x2000) == 3 and g.get(box + 116) == 8
     g.put(box + 64, 1)
     assert press_home(0x40) == 1 and g.get(box + 112) == 0

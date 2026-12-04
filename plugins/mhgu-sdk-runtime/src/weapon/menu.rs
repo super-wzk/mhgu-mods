@@ -370,8 +370,9 @@ impl HomeMenu {
             if panel == 0 || read::<u32>(panel, 84) != owner + 300 || gu!(0x65cb3c, owner, 2) == 0 {
                 return None;
             }
-            // Panel +92 is the widget capacity. 714598 sets the actual
-            // home row count on the cursor, including the unlockable ninth row.
+            // 5C1CE0 allocates all 9 row widgets (+112/+116), while 5C3FAC writes
+            // the active stock count (8 or 9) to panel +92 and 714598 writes it to
+            // the cursor (+314).
             let stock_count = u32::from(read::<u8>(owner, 314));
             if !(INVENTORY_ROW..=HOME_ROWS).contains(&stock_count)
                 || read::<u8>(owner + 300, 14) == 0
@@ -448,6 +449,7 @@ unsafe fn equipment_box(ui: u32) -> u32 {
                 && read::<u32>(ui, 64) == 1
                 && let Some(home) = HomeMenu::current(ui)
             {
+                HOME_DRAW.with(|state| *state = None);
                 home.apply();
             }
             return out;
@@ -464,9 +466,6 @@ unsafe fn equipment_box(ui: u32) -> u32 {
                 .with(|state| state.is_some_and(|h| h.owner == ui && h.row == INVENTORY_ROW));
             if selected_extension {
                 grid::open_submenu(ui);
-            } else {
-                HOME_DRAW.with(|state| *state = None);
-                HOME_MENU.with(|state| *state = None);
             }
         }
         out
@@ -508,7 +507,17 @@ unsafe fn draw_home(panel: u32) -> u32 {
         let rows = (home.stock_count + 1).min(HOME_ROWS);
         let enabled = read::<[u8; 9]>(panel, 164);
         let submenu = read::<u32>(home.owner, 64) == 3;
-        let out = original!(panel);
+        let cursor = home.owner + 300;
+        let stock = read::<u8>(cursor, 13);
+        // GU also draws the child cursor, labels and popup position from this same panel.
+        let out = if submenu {
+            set(cursor, 13, selected as u8);
+            let out = original!(panel);
+            set(cursor, 13, stock);
+            out
+        } else {
+            0
+        };
         let old = HOME_DRAW.with(|state| {
             state.replace(HomeDraw {
                 panel,
@@ -526,11 +535,20 @@ unsafe fn draw_home(panel: u32) -> u32 {
                 || old.submenu != submenu
         });
         if new_layout {
+            // Retail initializes the title, prompts and child panels once.
+            if !submenu {
+                gu!(0x5c2034, panel);
+            }
+            let capacity = read::<u32>(panel, 92);
+            if capacity < rows {
+                set(panel, 92, rows);
+            }
             gu!(0x5c5500, panel, rows);
+            if capacity < rows {
+                set(panel, 92, capacity);
+            }
         }
         // 5C56E8 positions the actual cursor sprite using the visible row.
-        let cursor = home.owner + 300;
-        let stock = read::<u8>(cursor, 13);
         set(cursor, 13, selected as u8);
         gu!(0x5c56e8, panel);
         set(cursor, 13, stock);
