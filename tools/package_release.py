@@ -2,11 +2,13 @@
 
 import argparse
 from collections import defaultdict
+from datetime import datetime
 from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import zlib
@@ -228,6 +230,35 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
     return destination
 
 
+def default_archive_name():
+    return f"mhgu边境-{datetime.now().strftime('%Y%m%d%H%M')}.7z"
+
+
+def archive_7z(release_dir, destination):
+    release_dir = Path(release_dir)
+    destination = Path(destination)
+    entries = sorted(p.name for p in release_dir.iterdir() if p.is_dir())
+    if not entries:
+        raise ValueError(f"No mod folders found in {release_dir}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        staged = Path(staging) / destination.name
+        if tool := (shutil.which("7zz") or shutil.which("7z")):
+            cmd = [tool, "a", "-t7z", "-mx=9", str(staged), *entries]
+            subprocess.run(cmd, cwd=release_dir, check=True)
+        elif tool := shutil.which("bsdtar"):
+            cmd = [
+                tool, "-cf", str(staged), "--format", "7zip",
+                "--options", "7zip:compression=lzma2",
+                "-C", str(release_dir), *entries,
+            ]
+            subprocess.run(cmd, check=True)
+        else:
+            raise RuntimeError("Need 7zz, 7z, or bsdtar in PATH to create a .7z archive")
+        staged.replace(destination)
+    return destination
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--include-magnet-spike", action="store_true",
@@ -235,5 +266,23 @@ if __name__ == "__main__":
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true",
                         help="include Howling Zinogre and its three Sanctuary quests")
+    parser.add_argument(
+        "--7z", nargs="?", const="", default=None, dest="archive", metavar="PATH",
+        help="also compress the release into a .7z archive (defaults to dist/mhgu边境-YYYYMMDDHHMM.7z)",
+    )
     args = parser.parse_args()
-    print(package(**vars(args)))
+    release = package(
+        include_magnet_spike=args.include_magnet_spike,
+        include_tonfa=args.include_tonfa,
+        include_howling_zinogre=args.include_howling_zinogre,
+    )
+    print(release)
+    if args.archive is not None:
+        default_name = default_archive_name()
+        if not args.archive:
+            target = RELEASE_DIR.parent / default_name
+        else:
+            target = Path(args.archive)
+            if target.is_dir():
+                target = target / default_name
+        print(archive_7z(release, target))

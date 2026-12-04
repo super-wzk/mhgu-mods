@@ -88,14 +88,14 @@ python3 tools/package_release.py
 
 启用 Forge 后，把打包输出的 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry` 及旧版分拆武器目录，保留原有存档。共用钩子或资源布局变化时，整目录更新 `0-mhgu-sdk/` 和 `1-frontier-weapons/`，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
 
-完整极之型合包包含 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 两个模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_release.py --include-magnet-spike` 将磁斩锤 NRO、模型 ARC 和专用图标 TEX 一并打入 `1-frontier-weapons/`（合计 17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
+完整极之型合包包含 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 两个模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_release.py --include-magnet-spike` 将磁斩锤 NRO、模型 ARC 和专用图标 TEX 一并打入 `1-frontier-weapons/`（合计 17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。需要生成压缩归档时可追加 `--7z [路径]`，未指定路径时默认输出到 `dist/mhgu边境-YYYYMMDDHHMM.7z`。
 
 穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
 
-按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、56 个文件。归档时从 `dist/mods` 收录全部模组目录。
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、58 个文件。追加 `--7z` 可直接将 `dist/mods` 下的全部模组目录打成 `.7z` 整合包（优先使用 `7zz`/`7z`，否则回退到 `bsdtar` 的 LZMA2 7zip 格式）。
 
 ```sh
-python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
+python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre --7z
 python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
 ```
 
