@@ -222,7 +222,9 @@ fn base_parameters(defense: &Defense) -> Result<Vec<u8>> {
     sections[11] = 1; // GU C3144 and C8DDC read the pair returned by 71304
     data.extend(sections);
     data.extend(1.0f32.to_le_bytes());
-    data.extend([0; 4]);
+    // GU AA278/71254 reads +104 as push priority (>4 pushes hunters; large monsters use 8)
+    // and C1750/71264 reads +105 (Zinogre em057 uses 3).
+    data.extend([8, 3, 0, 0]);
     data.extend((u32::from(defense.part_staggers) << 1).to_le_bytes()); // 9CE0C -> status +936
     data.extend([0; 1 + 20]);
     data.extend([0; 2 * 52]); // BC8B0 restores ground mode at the actor origin

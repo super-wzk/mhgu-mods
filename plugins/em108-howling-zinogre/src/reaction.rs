@@ -9,6 +9,7 @@ use mhgu_sdk::monster::{
 pub(super) struct Playback {
     thresholds: [u8; 8],
     track: &'static [MotionSegment<'static>],
+    slain_started: bool,
 }
 
 // 97DDC calls 99DB8 with reset=1 when a part actually crosses its threshold.
@@ -47,8 +48,25 @@ const DEATH: &[MotionSegment<'static>] = &[MotionSegment {
 
 pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     let track = match (action.group, action.slot) {
-        (11, 0) => DEATH,
+        (11, _) => {
+            // GU A134C runs inside 0xADB3C before on_action_tick and flips
+            // phase (status + 417) from 0 to 1 without starting clip 113.
+            let started = lightning::with_reaction(ctx, |s| {
+                let first = !s.slain_started;
+                s.slain_started = true;
+                first
+            })
+            .unwrap_or(false);
+            if started && !ctx.entering_action() {
+                sound::begin(ctx, 113, 0, None);
+                let blend = lightning::blend_frames(ctx, 6, 0);
+                ctx.play_clip_blended(113, 0, blend);
+                return true;
+            }
+            DEATH
+        }
         (10, 7) => lightning::with_reaction(ctx, |s| {
+            s.slain_started = false;
             if ctx.entering_action() {
                 // 81B40C86 case 12 uses the incremented count. Latch the
                 // choice for the full reaction, even if another part is hit.
@@ -64,7 +82,10 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             s.track
         })
         .unwrap_or(&[]),
-        _ => return false,
+        _ => {
+            lightning::with_reaction(ctx, |s| s.slain_started = false);
+            return false;
+        }
     };
     let first = |clip| if matches!(clip, 100 | 101) { 7 } else { 0 };
     if !ctx.entering_action() {
