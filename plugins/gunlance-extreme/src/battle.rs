@@ -2,7 +2,10 @@
 use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
 use mhfz_sdk::{
     action::{Cursor, Time},
-    combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
+    combat::{
+        GU_EVADE_BASE_FRAMES, HitWindow, PRECISE_GUARD_IMPACT, evade_bonus_frames,
+        knockback_recovery,
+    },
     effects::MotionClock,
     sound::Clock,
     sprint::{self, Flick, Resume},
@@ -1728,7 +1731,7 @@ pub(super) unsafe extern "C" fn guard_policy(
     }
     unsafe {
         result.write(GuardResult {
-            invulnerability: 8.,
+            invulnerability: PRECISE_GUARD_IMPACT,
             ..GuardResult::default()
         });
     }

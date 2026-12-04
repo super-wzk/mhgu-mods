@@ -544,7 +544,7 @@ impl Battle {
                     6 => write(actor, 10288, read::<f32>(actor, 10288).max(duration)),
                     7 => self.poise = true,
                     8 if matches!(c.state, 90 | 92) && c.time.step == 0 => {
-                        self.absorption_protection = Some(GuardSuccessProtection::new(
+                        self.absorption_protection = Some(GuardSuccessProtection::grant(
                             read::<f32>(actor, 28),
                             duration,
                         ));
@@ -674,14 +674,7 @@ impl Battle {
     unsafe fn sample(&mut self, actor: u32, clip: u16) -> (MotionFrame, bool) {
         unsafe {
             let dt = read::<f32>(actor, 28).max(0.);
-            if let Some(frames) = self
-                .absorption_protection
-                .as_mut()
-                .and_then(|protection| protection.advance(dt))
-            {
-                movement::grant_evade_invulnerability(actor, frames);
-                self.absorption_protection = None;
-            }
+            GuardSuccessProtection::update(&mut self.absorption_protection, actor, dt);
             let in_area = self.in_visual_area(actor);
             let c = self.cursor.as_mut().unwrap();
             let sample = MotionFrame::sample(actor);

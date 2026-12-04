@@ -465,7 +465,7 @@ impl Battle {
                         let remaining = (f32::from(param) * 2. - late).max(0.);
                         if self.peer_slot == 0 && is_guard_success(self.cursor.state) {
                             self.guard_protection =
-                                Some(GuardSuccessProtection::new(read::<f32>(p, 28), remaining));
+                                Some(GuardSuccessProtection::set(read::<f32>(p, 28), remaining));
                         } else {
                             movement::grant_evade_invulnerability(p, remaining);
                         }
@@ -681,14 +681,7 @@ impl Battle {
             }
             let wrapped = self.cursor.time.observe(frame, sample.blend * 0.5);
             let elapsed = read::<f32>(p, 28).max(0.);
-            if let Some(frames) = self
-                .guard_protection
-                .as_mut()
-                .and_then(|protection| protection.advance(elapsed))
-            {
-                movement::set_evade_invulnerability(p, frames);
-                self.guard_protection = None;
-            }
+            GuardSuccessProtection::update(&mut self.guard_protection, p, elapsed);
             let delta = if wrapped {
                 elapsed
             } else {

@@ -8,7 +8,9 @@ use crate::{
 };
 use mhfz_sdk::{
     action::Cursor,
-    combat::{GU_EVADE_BASE_FRAMES, GuardSuccessProtection, PRECISE_GUARD_IMPACT},
+    combat::{
+        GU_EVADE_BASE_FRAMES, GuardSuccessProtection, PRECISE_GUARD_IMPACT, apply_guard_hitstop,
+    },
     effects::MotionClock,
     sprint::{self, Flick, STICK_DEADZONE},
 };
@@ -316,14 +318,7 @@ impl StateTimers {
 
     unsafe fn update(&mut self, actor: u32, state: u8, sample: action::MotionFrame) -> Option<u16> {
         let elapsed = unsafe { ((actor + 28) as *const f32).read() }.max(0.);
-        if let Some(frames) = self
-            .guard_protection
-            .as_mut()
-            .and_then(|protection| protection.advance(elapsed))
-        {
-            unsafe { movement::grant_evade_invulnerability(actor, frames) };
-            self.guard_protection = None;
-        }
+        unsafe { GuardSuccessProtection::update(&mut self.guard_protection, actor, elapsed) };
         if self.poise {
             let timer = (actor + 10288) as *mut f32;
             unsafe { timer.write(timer.read().max(8.)) };
@@ -451,7 +446,8 @@ impl Battle {
                     let frames = base + 2. * f32::from(bonus) - late;
                     if matches!(state, 57 | 76 | 77 | 113..=115) {
                         // 8121F57C runs the current state's events before this branch.
-                        timers.guard_protection = Some(GuardSuccessProtection::next_tick(frames));
+                        timers.guard_protection =
+                            Some(GuardSuccessProtection::grant_next_tick(frames));
                     } else {
                         movement::grant_evade_invulnerability(actor, frames);
                     }
@@ -1182,12 +1178,7 @@ unsafe extern "C" fn record_guard(actor: u32) {
         battle.guard_hits = battle.guard_hits.saturating_add(1).min(3);
         (battle.guard_hits == 1, battle.timers.guard_stop)
     });
-    // FZ 816F7328 queues the authored stop. 81820D7A adds it to the active timer.
-    if stop != 0 && unsafe { guard::is_monster_contact(actor) } {
-        let remaining = unsafe { action::melee::extend_full_hitstop(actor, f32::from(stop) * 2.) };
-        // FZ 81820BD4 pauses the protection countdown during full stop.
-        unsafe { movement::grant_evade_invulnerability(actor, remaining + PRECISE_GUARD_IMPACT) };
-    }
+    unsafe { apply_guard_hitstop(actor, stop) };
     let (group, slot) = unsafe { action::current(actor) };
     if first {
         unsafe { sound::PAD.play(actor, 0) };

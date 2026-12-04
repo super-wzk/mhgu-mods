@@ -3,30 +3,102 @@
 /// In 81744DA0, precise guard grants four 30 Hz ticks at contact.
 pub const PRECISE_GUARD_IMPACT: f32 = 8.;
 
+/// How a guard-success entry event writes its protection frames to GU's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardProtectionMode {
+    /// Take `max(current, frames)` (FZ 81817392).
+    Grant,
+    /// Overwrite the invulnerability timer directly (FZ `+1262` write).
+    Set,
+}
+
 /// Protection from the success animation's entry event. Frontier handles
 /// the stance's events before it branches, so this runs on the next FZ tick.
 pub struct GuardSuccessProtection {
     wait: f32,
     frames: f32,
+    mode: GuardProtectionMode,
 }
 
 impl GuardSuccessProtection {
-    pub fn new(entry_delta: f32, frames: f32) -> Self {
+    /// Delay protection across the source tick containing the guard transition.
+    pub fn grant(entry_delta: f32, frames: f32) -> Self {
+        Self::new(entry_delta, frames, GuardProtectionMode::Grant)
+    }
+
+    /// Delay a direct-overwrite protection write across the guard transition tick.
+    pub fn set(entry_delta: f32, frames: f32) -> Self {
+        Self::new(entry_delta, frames, GuardProtectionMode::Set)
+    }
+
+    /// For an in-place guard whose authored branch already runs on the source tick.
+    pub const fn grant_next_tick(frames: f32) -> Self {
+        Self {
+            wait: 2.,
+            frames,
+            mode: GuardProtectionMode::Grant,
+        }
+    }
+
+    fn new(entry_delta: f32, frames: f32, mode: GuardProtectionMode) -> Self {
         // Finish the source tick containing the transition, then advance one tick.
         Self {
             wait: 4. - entry_delta.clamp(0., 2.),
             frames,
+            mode,
         }
     }
 
-    /// For an in-place guard whose authored branch already runs on the source tick.
-    pub const fn next_tick(frames: f32) -> Self {
-        Self { wait: 2., frames }
+    pub fn advance(&mut self, delta: f32) -> Option<(GuardProtectionMode, f32)> {
+        self.wait -= delta;
+        (self.wait <= 0.).then(|| (self.mode, (self.frames + self.wait).max(0.)))
     }
 
-    pub fn advance(&mut self, delta: f32) -> Option<f32> {
-        self.wait -= delta;
-        (self.wait <= 0.).then(|| (self.frames + self.wait).max(0.))
+    /// Advance a pending guard protection timer and apply it to GU's evade
+    /// invulnerability clock once ready.
+    ///
+    /// # Safety
+    /// The actor must be a live, equipped GU hunter on the game thread.
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
+    pub unsafe fn update(slot: &mut Option<Self>, actor: u32, delta: f32) {
+        if let Some((mode, frames)) = slot.as_mut().and_then(|p| p.advance(delta)) {
+            unsafe {
+                match mode {
+                    GuardProtectionMode::Grant => {
+                        mhgu_sdk::weapon::style::movement::grant_evade_invulnerability(
+                            actor, frames,
+                        );
+                    }
+                    GuardProtectionMode::Set => {
+                        mhgu_sdk::weapon::style::movement::set_evade_invulnerability(actor, frames);
+                    }
+                }
+            }
+            *slot = None;
+        }
+    }
+}
+
+/// Extend full hitstop for a Frontier GP and pause the guard protection
+/// countdown across that stop (FZ 816F7328 / 81820D7A / 81820BD4).
+///
+/// # Safety
+/// The actor must be a live, equipped GU hunter on the game thread.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn apply_guard_hitstop(actor: u32, stop_ticks: u8) {
+    if stop_ticks != 0 && unsafe { mhgu_sdk::weapon::style::guard::is_monster_contact(actor) } {
+        let remaining = unsafe {
+            mhgu_sdk::weapon::style::action::melee::extend_full_hitstop(
+                actor,
+                f32::from(stop_ticks) * 2.,
+            )
+        };
+        unsafe {
+            mhgu_sdk::weapon::style::movement::grant_evade_invulnerability(
+                actor,
+                remaining + PRECISE_GUARD_IMPACT,
+            );
+        }
     }
 }
 
@@ -282,5 +354,25 @@ impl HitWindow {
             delay: until_start.max(0.),
             duration,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GuardProtectionMode, GuardSuccessProtection};
+
+    #[test]
+    fn guard_success_protection_preserves_delay_and_write_mode() {
+        let mut grant = GuardSuccessProtection::grant(1., 14.);
+        assert_eq!(grant.advance(2.), None);
+        assert_eq!(grant.advance(1.), Some((GuardProtectionMode::Grant, 14.)));
+
+        let mut set = GuardSuccessProtection::set(2., 10.);
+        assert_eq!(set.advance(1.), None);
+        assert_eq!(set.advance(1.5), Some((GuardProtectionMode::Set, 9.5)));
+
+        let mut in_place = GuardSuccessProtection::grant_next_tick(12.);
+        assert_eq!(in_place.advance(1.), None);
+        assert_eq!(in_place.advance(1.), Some((GuardProtectionMode::Grant, 12.)));
     }
 }

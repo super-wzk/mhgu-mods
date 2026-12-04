@@ -1194,7 +1194,7 @@ pub unsafe extern "C" fn guard(
     }
     unsafe {
         result.write(GuardResult {
-            invulnerability: 8.,
+            invulnerability: mhfz_sdk::combat::PRECISE_GUARD_IMPACT,
             ..GuardResult::default()
         })
     };

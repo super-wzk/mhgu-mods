@@ -549,7 +549,7 @@ impl Battle {
                     5 => self.poise = true,
                     6 if matches!(c.state, 79 | 80) => {
                         self.guard_protection =
-                            Some(mhfz_sdk::combat::GuardSuccessProtection::new(
+                            Some(mhfz_sdk::combat::GuardSuccessProtection::set(
                                 read::<f32>(actor, 28),
                                 frames,
                             ));
@@ -942,10 +942,7 @@ impl Battle {
 
     unsafe fn advance(&mut self, actor: u32, input: &Input, bits: u32, dt: f32) -> bool {
         unsafe {
-            if let Some(frames) = self.guard_protection.as_mut().and_then(|p| p.advance(dt)) {
-                movement::set_evade_invulnerability(actor, frames);
-                self.guard_protection = None;
-            }
+            mhfz_sdk::combat::GuardSuccessProtection::update(&mut self.guard_protection, actor, dt);
             let c = self.cursor.as_ref().unwrap();
             let state = c.state;
             let Some(step) = program::step(state, c.time.step, self.discharge_lead) else {
