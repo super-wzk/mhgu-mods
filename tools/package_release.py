@@ -165,7 +165,7 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
             for relative in (f"plugins/{tag}.nro", f"arc/frontier/{tag}.arc",
-                             f"GUI/frontier_{tag}/icon.tex"):
+                             f"GUI/frontier_{tag}/icon.tex", f"loc/frontier/{tag}_equipment.bin"):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")

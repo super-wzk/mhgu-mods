@@ -88,7 +88,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 3 * (int(include_magnet_spike) + int(include_tonfa))
+    expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
     if include_howling_zinogre:
         native = Path("romfs/nativeNX")
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
@@ -112,7 +112,8 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
     if include_tonfa:
         destination = release / WEAPONS_FOLDER / "romfs/nativeNX"
         source = PLUGINS / TONFA / "dist" / TONFA / "romfs/nativeNX"
-        for relative in ("plugins/tonfa.nro", "arc/frontier/tonfa.arc", "GUI/frontier_tonfa/icon.tex"):
+        for relative in ("plugins/tonfa.nro", "arc/frontier/tonfa.arc", "GUI/frontier_tonfa/icon.tex",
+                         "loc/frontier/tonfa_equipment.bin"):
             assert (destination / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(destination / "arc/frontier/tonfa.arc")
         routes = (PLUGINS / TONFA / "target/assets/routes.bin").read_bytes()
@@ -124,7 +125,8 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
         arc = Path(path) / "magnet_spike.arc"
         for relative in ("romfs/nativeNX/plugins/magnet_spike.nro", arc,
-                         "romfs/nativeNX/GUI/frontier_magnet_spike/icon.tex"):
+                         "romfs/nativeNX/GUI/frontier_magnet_spike/icon.tex",
+                         "romfs/nativeNX/loc/frontier/magnet_spike_equipment.bin"):
             assert (magnet / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(magnet / arc)
         ordered = list(resources)

@@ -8,6 +8,8 @@ pub mod action;
 pub mod combat;
 pub mod effects;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod equipment;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod motion;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod resource;

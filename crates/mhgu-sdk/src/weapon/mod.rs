@@ -98,6 +98,10 @@ pub struct WeaponEquipment {
 pub struct Element(u8);
 impl Element {
     pub const NONE: Self = Self(0);
+
+    pub const fn from_raw(id: u8) -> Self {
+        Self(id)
+    }
     pub const FIRE: Self = Self(1);
     pub const WATER: Self = Self(2);
     pub const THUNDER: Self = Self(3);
