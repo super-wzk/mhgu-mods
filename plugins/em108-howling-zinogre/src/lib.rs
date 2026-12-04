@@ -102,7 +102,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if turn_request && motion.is_none() {
         resume(ctx);
     } else if let Some((clip, start, incoming, outgoing)) = motion {
-        if clip == 177 && ctx.entering_action() && !lightning::phase(ctx) {
+        if clip == 177 && ctx.entering_action() && ctx.locally_owned() && !lightning::phase(ctx) {
             resume(ctx);
         } else {
             combat::tick(ctx, clip, start, incoming, outgoing, false);

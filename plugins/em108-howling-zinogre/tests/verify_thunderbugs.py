@@ -192,7 +192,13 @@ def check(plugin, arc, sdk, bindings):
     assert [delay for _, _, delay in ground_children] == [20, 30, 30, 30, 30, 30, 30]
     for start in (1, 4):
         assert len({p for _, p, _ in ground_children[start:start + 3]}) == 1
-    assert (22, (0., -50., 0.), 0) in layers(1231, 23)
+    for bank, selector in ((1231, 23), (1233, 13), (1233, 14)):
+        assert (22, (0., -50., 0.), 0) in layers(bank, selector)
+    assert (41, (0., -100., 0.), 0) in layers(1233, 6)
+    for bank, selector in ((1231, 26), (1231, 25), (1233, 7), (1230, 19), (1230, 2), (1230, 26)):
+        route_layers = layers(bank, selector)
+        assert any(m == 33190 and p == (0., -100., 0.) for m, p, _ in route_layers)
+        assert any(m == 33191 and p == (0., -100., 0.) for m, p, _ in route_layers)
     assert layers(1231, 31) == [(25, (0., 100., 0.), 0)]
     emitted, stopped = [], []
     cache, methods, load, pel, handle = (g.alloc(256) for _ in range(5))

@@ -177,17 +177,17 @@ routes = [
     { bank = 1230, selector = 16 },
     { bank = 1231, selector = 23, absolute_ground = true },
     { bank = 1230, selector = 18 },
-    { bank = 1231, selector = 26 },
-    { bank = 1231, selector = 25 },
+    { bank = 1231, selector = 26, absolute_ground = true },
+    { bank = 1231, selector = 25, absolute_ground = true },
     { bank = 1231, selector = 7 },
     { bank = 1233, selector = 0 },
     { bank = 1233, selector = 10 },
     { bank = 1233, selector = 11 },
-    { bank = 1233, selector = 6 },
-    { bank = 1233, selector = 7 },
-    { bank = 1233, selector = 13 },
-    { bank = 1233, selector = 14 },
-    { bank = 1230, selector = 19 },
+    { bank = 1233, selector = 6, absolute_ground = true },
+    { bank = 1233, selector = 7, absolute_ground = true },
+    { bank = 1233, selector = 13, absolute_ground = true },
+    { bank = 1233, selector = 14, absolute_ground = true },
+    { bank = 1230, selector = 19, absolute_ground = true },
     { bank = 1230, selector = 21 },
     { bank = 1231, selector = 8 },
     { bank = 1231, selector = 20 },
@@ -195,7 +195,7 @@ routes = [
     { bank = 1231, selector = 24 },
     { bank = 1231, selector = 30, looping_child = true },
     { bank = 1230, selector = 30 },
-    { bank = 1230, selector = 2 },
+    { bank = 1230, selector = 2, absolute_ground = true },
     { bank = 1230, selector = 11 },
     { bank = 1233, selector = 15 },
     { bank = 1233, selector = 16 },
@@ -205,5 +205,5 @@ routes = [
     { bank = 1230, selector = 4, native_delay = true, stepped_uv_keys = true, isolated_uv_tiles = true, native_depth_test = true },
     { bank = 1231, selector = 14, native_delay = true, animated_mesh = true }, # shell 9 child
     { bank = 1231, selector = 31 },  # clip 177, selector 30 child
-    { bank = 1230, selector = 26 }, # 128 delegates to the 149 clip callback
+    { bank = 1230, selector = 26, absolute_ground = true }, # 128 delegates to the 149 clip callback
 ]

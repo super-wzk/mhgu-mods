@@ -265,12 +265,16 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         crate::sound::pose(ctx, clip, frame, state(ctx, |s| s.special).unwrap_or(false));
     }
     if clip == 177 && frame == 314 {
+        let (hp, max) = ctx.health();
+        let below_second = hp > 0 && max > 0 && (hp as f32 / max as f32) < port::PARAM_SECOND_HP;
         let enable = state(ctx, |s| {
-            let enabled = s.flags & 2 != 0 && !s.special;
-            s.special |= enabled;
-            if s.flags & 2 != 0 {
+            let eligible = s.flags & 2 != 0 || below_second;
+            let enabled = eligible && !s.special;
+            if eligible {
+                s.flags |= 2;
                 s.guard_clocks.push(0.);
             }
+            s.special |= enabled;
             enabled
         })
         .unwrap_or(false);
@@ -503,6 +507,24 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             ctx.cancel_world_attack(wave);
         }
     }
+    if !ctx.locally_owned() && clip != Some(177) {
+        let (hp, max) = ctx.health();
+        if hp > 0 && max > 0 && (hp as f32 / max as f32) < port::PARAM_SECOND_HP {
+            let enable = state(ctx, |s| {
+                if s.special {
+                    return false;
+                }
+                s.flags |= 2;
+                s.special = true;
+                s.guard_clocks.push(0.);
+                true
+            })
+            .unwrap_or(false);
+            if enable {
+                ctx.select_alternate_zones(7, true);
+            }
+        }
+    }
     aura(ctx, clip, delta);
     let Some((mut storm, mut fans, mut guards, mut pulses, active_frames)) = state(ctx, |s| {
         s.active_frames = s.active_frames.saturating_add(1);
@@ -555,7 +577,6 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
     for cool in &mut guards {
         *cool = (*cool - delta).max(0.);
         if *cool == 0.
-            && ctx.locally_owned()
             && ctx.current_action().group != 10
             && let Some(origin) = ctx.joint_position(port::JOINT_4 as u16)
         {

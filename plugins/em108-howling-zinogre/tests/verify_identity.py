@@ -374,12 +374,12 @@ def verify_defense(g, actor, arc=ENEMY):
 
     emc = (MOD / "enemy/em108_00/main.emc").read_bytes()
     _, begin = next(directories(emc))[1]
-    assert emc[begin:begin+2] == bytes((0x48, 1))
+    assert emc[begin] == 1
     sight = bytes(g.cpu.mem_read(g.run(0x71144, actor), 32))
     assert sight == struct.pack("<iI4fHHI", -1, 0, 0, 10000, 4000, 1200, 0x2AAB, 0, 0)
     assert g.run(0x71304, actor) == g.get(base + 140) != 0
     assert g.half(g.get(base + 140)) == 60
-    check_perception((ROOT / "mhgu/main.elf").read_bytes(), sight, emc[begin + 2 : begin + 6])
+    check_perception((ROOT / "mhgu/main.elf").read_bytes(), sight, emc[begin + 1 : begin + 5])
     g.run(0xC04D8, actor, 0)
     assert g.get(status + 884) == 7200
     assert [g.half(g.get(tune + 104) + 10 * i) for i in range(8)] == [

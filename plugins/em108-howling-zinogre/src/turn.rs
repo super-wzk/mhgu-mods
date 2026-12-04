@@ -53,6 +53,7 @@ pub(super) struct Tracking {
     phase_retreat_yaw: Option<Angle>,
     jump_delay: f32,
     aim_sample: f32,
+    remote_from: Option<[f32; 3]>,
 }
 
 struct Jump {
@@ -298,17 +299,20 @@ fn bugs(ctx: &mut MonsterContext<'_>) {
 
 pub(super) fn refresh_engagement(ctx: &mut MonsterContext<'_>) {
     if ctx.locally_owned()
-        && let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
-        && area == ctx.area()
-        && ctx.hunters_in_area()[usize::from(slot)].is_some()
+        && with_tracking(ctx, |s| s.hunter.is_some_and(|(area, _)| area == ctx.area()))
+            == Some(true)
     {
-        ctx.engage_hunter(slot);
+        for (slot, pos) in ctx.hunters_in_area().into_iter().enumerate() {
+            if pos.is_some() {
+                ctx.engage_hunter(slot as u8);
+            }
+        }
     }
 }
 
 // GU can clear the primary slot at the boundary between a combat macro and
-// state 1. The intro has already engaged a real hunter; revalidate that roster
-// slot before releasing the idle action, including when the hunter is behind.
+// state 1. Revalidate a cleared slot before releasing idle, without clobbering
+// an active Palico target chosen by GU.
 pub(super) fn recover_target(ctx: &mut MonsterContext<'_>, idle: bool) -> bool {
     if !ctx.locally_owned() {
         return false;
@@ -324,11 +328,16 @@ pub(super) fn recover_target(ctx: &mut MonsterContext<'_>, idle: bool) -> bool {
     let Some((area, previous)) = with_tracking(ctx, |s| s.hunter).flatten() else {
         return false;
     };
+    if ctx.primary_target_position().is_some() && ctx.primary_hunter().is_none() {
+        ctx.schedule_emc();
+        return true;
+    }
     let hunters = ctx.hunters_in_area();
     let valid = |slot: &u8| hunters[usize::from(*slot)].is_some();
     let current = ctx.primary_hunter().filter(valid);
     let remembered = (area == ctx.area()).then_some(previous).filter(valid);
-    let Some(slot) = current.or(remembered) else {
+    let fallback = hunters.iter().position(Option::is_some).map(|i| i as u8);
+    let Some(slot) = current.or(remembered).or(fallback) else {
         return false;
     };
     with_tracking(ctx, |s| s.hunter = Some((ctx.area(), slot)));
@@ -366,19 +375,32 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
     match stage {
         Opening::New => {
             let trigger = ctx.simulation_position();
-            // The Sanctuary has no Frontier F6 waypoints. Use its encounter point
-            // as the trigger and wait beyond the arena-side edge on the entry axis.
-            let from = offset(
-                trigger,
-                Angle::from_units(ctx.yaw()),
-                -port::PARAM_ENTRY_STANDOFF,
-            );
-            ctx.set_simulation_position(from);
+            if ctx.locally_owned() {
+                // The Sanctuary has no Frontier F6 waypoints. Use its encounter point
+                // as the trigger and wait beyond the arena-side edge on the entry axis.
+                let from = offset(
+                    trigger,
+                    Angle::from_units(ctx.yaw()),
+                    -port::PARAM_ENTRY_STANDOFF,
+                );
+                ctx.set_simulation_position(from);
+            }
             ctx.play_clip_blended(182, 0, 0.);
             with_tracking(ctx, |s| s.opening = Opening::Waiting(trigger));
         }
         Opening::Waiting(trigger) => {
             waiting_flash(ctx);
+            if !ctx.locally_owned() {
+                let cur = ctx.simulation_position();
+                let bearing = Bearing::between_xz((trigger[0], trigger[2]), (cur[0], cur[2]));
+                if bearing.distance >= 300. {
+                    with_tracking(ctx, |s| {
+                        s.trail = Some(Trail::new(trigger, cur, bearing.yaw.units()));
+                        s.opening = Opening::Delay(4. * f32::from(port::PARAM_BURST_WAIT));
+                    });
+                }
+                return;
+            }
             let hunter = ctx
                 .hunters_in_area()
                 .into_iter()
@@ -427,7 +449,9 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
             } else {
                 // 81B3784A samples the target from the landing position
                 // after the wait, independently of the entry trail.
-                if let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
+                if ctx.locally_owned()
+                    && ctx.primary_target_position().is_none()
+                    && let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
                     && area == ctx.area()
                     && ctx.hunters_in_area()[usize::from(slot)].is_some()
                 {
@@ -447,7 +471,11 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
             crate::lightning::update(ctx, Some(clip));
             crate::combat::tick(ctx, 195, port::PARAM_BURST_START as u32, 0, 4, true);
         }
-        Opening::Done => crate::resume(ctx),
+        Opening::Done => {
+            if ctx.locally_owned() {
+                crate::resume(ctx);
+            }
+        }
     }
 }
 
@@ -488,6 +516,9 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) -> bool {
             };
             let previous = s.aimed_jump.take();
             s.jump_delay = 0.;
+            if matches!(clip, Some(194 | 127 | 126 | 189 | 174 | 198)) {
+                s.remote_from = Some(ctx.simulation_position());
+            }
             if matches!(clip, Some(194 | 127 | 126 | 189)) {
                 let (standoff, wait) = if matches!(clip, Some(194 | 127)) {
                     (port::PARAM_BURST_STANDOFF, port::PARAM_BURST_WAIT)
@@ -554,6 +585,19 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) -> bool {
         return false;
     };
     if !ctx.locally_owned() {
+        if clip == Some(182) {
+            let cur = ctx.simulation_position();
+            with_tracking(ctx, |s| {
+                if let Some(from) = s.remote_from {
+                    let b = Bearing::between_xz((from[0], from[2]), (cur[0], cur[2]));
+                    if b.distance >= 300. {
+                        s.trail = Some(Trail::new(from, cur, b.yaw.units()));
+                        s.remote_from = None;
+                    }
+                }
+            });
+        }
+        bugs(ctx);
         return false;
     }
     if entering

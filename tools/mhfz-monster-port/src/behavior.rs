@@ -364,7 +364,7 @@ pub(super) fn convert(
         check.append(&mut groups[0][3]);
         groups[0][3] = check;
     }
-    let mut entry = vec![0x48, 1, 0, 0, 0, 0, 0x11, 0, 0, 0x20, 3, 0x11, 2];
+    let mut entry = vec![1, 0, 0, 0, 0, 0x11, 0, 0, 0x20, 3, 0x11, 2];
     entry.extend(&sequence[&(0, 0)]);
     entry.extend([0x11, 255, 255]);
     if let Some(opening) = &profile.opening {
