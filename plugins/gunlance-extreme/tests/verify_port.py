@@ -826,7 +826,7 @@ def verify_sprint_and_strong_guard():
             assert state() == (32, 0)
 
     stick = 0
-    for held in (0x1000, 0x4000):
+    for held in (0x1000, 0x4000, 0x10):
         set_action(32, 0)
         g.cpu.mem_write(actor + 5, b"\1")
         step(0, held=held)

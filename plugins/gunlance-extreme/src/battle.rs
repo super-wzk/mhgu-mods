@@ -1460,13 +1460,12 @@ impl Battle {
             if action::activate_hunter_art(actor) {
                 return true;
             }
-            if buttons & (1 << 13) != 0 {
-                if matches!(current, (32, 0 | 1 | 9))
-                    && !action::waiting_to_start(actor) && strong_guard_stamina(actor)
-                {
-                    return self.begin(program::STRONG_GUARD);
-                }
-                return false;
+            if buttons & (1 << 13) != 0
+                && matches!(current, (32, 0 | 1 | 9))
+                && !action::waiting_to_start(actor)
+                && strong_guard_stamina(actor)
+            {
+                return self.begin(program::STRONG_GUARD);
             }
             if buttons & 2 != 0 {
                 return self.begin(66);
@@ -1640,7 +1639,9 @@ fn commands_pressed(
     }
     let strong_guard = r && bits & ((1 << 1) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 8)) == 0
         && unsafe {
-            let mask = mhgu_sdk::weapon::style::input::special_attack_mask() | 0x1000;
+            let mask = mhgu_sdk::weapon::style::input::special_attack_mask()
+                | 0x1000
+                | PadButton::Y as u16;
             (read::<u16>(actor, 5108) | read::<u16>(actor, 5116)) & mask != 0
         };
     // Command 8 is an edge. Strong guard needs the held special input.
