@@ -1,6 +1,7 @@
 """Convert Howling Zinogre, build its species plugin, and package the Hub encounter."""
 
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -12,6 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 # Hub Shagaru quests in the Sanctuary. Each row keeps its tier and access conditions.
 QUESTS = ((10334, 10337, 4, 24), (10701, 10775, 5, 47), (11408, 11491, None, 80))
+QUEST_GROUPS = {
+    10337: [0, 0, 0],
+    10775: [17, 0, 0],
+    11491: [0, 0, 1],
+}
 EX_QUEST = 41016
 HOWLING = 108
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
@@ -102,26 +108,9 @@ def quest_messages(data):
 
 def build_data(native, dest):
     quest_dir = Path("loc/arc/quest")
-    group_path = Path("loc/arc/village/common.arc")
     if (native / "arc/enemy/em108_00.arc").exists():
         raise ValueError("species 108 is already present")
 
-    def extend_group(name, kind, unpack):
-        if (name, kind) != (r"quest\quest_group", 0x61CF79AF):
-            return None
-        data = unpack()
-        version, count = struct.unpack_from("<fI", data)
-        if version != 4 or len(data) != 8 + 7 * count or count + len(QUESTS) > 2048:
-            raise ValueError("unsupported GU quest-group layout")
-        rows = dict(struct.iter_unpack("<I3s", data[8:]))
-        extra = bytearray()
-        for source, target, _, _ in QUESTS:
-            if target in rows or source not in rows:
-                raise ValueError(f"quest-group conflict {source} -> {target}")
-            extra.extend(struct.pack("<I3s", target, rows[source]))
-        return name, struct.pack("<fI", version, count + len(QUESTS)) + data[8:] + extra
-
-    emit(dest, group_path, archive(native / group_path, extend_group))
     def quest_file(number):
         return quest_dir / f"q{number:07d}.arc"
 
@@ -202,7 +191,7 @@ def main():
         native = package / "romfs/nativeNX"
         build_data(args.romfs / "nativeNX", native)
         repo = ROOT.parents[1]
-        icon = native / "GUI/frontier_em108/species_icon.tex"
+        icon = native / "GUI/frontier/species/em108.tex"
         icon.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["cargo", "run", "--quiet", "--release", "--manifest-path",
@@ -255,6 +244,16 @@ def main():
             "plugins/em108_howling_zinogre.nro",
             (ROOT / "em108_howling_zinogre.nro").read_bytes(),
         )
+        manifest = [
+            {
+                "quest_id": target,
+                "group": QUEST_GROUPS[target],
+                "unlock": {"kind": "mirror", "quest_id": source},
+                "required_species": HOWLING,
+            }
+            for source, target, _, _ in QUESTS
+        ]
+        (package / "quest_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         backup = Path(tmp) / "previous"
         if output.exists():
             output.rename(backup)

@@ -3,9 +3,8 @@ extern crate alloc;
 mod lightning;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhfz_sdk::monster::{self, MonsterPort};
-use mhgu_sdk::{
-    monster::{ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, species},
-    quest,
+use mhgu_sdk::monster::{
+    ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, species,
 };
 
 mod breaks;
@@ -22,7 +21,7 @@ static DATA: species::CustomSpecies = species::CustomSpecies {
     name: c"极吼雷狼龙",
     icon: species::SpeciesIcon::Texture {
         code: 197,
-        path: c"GUI\\frontier_em108\\species_icon",
+        path: c"GUI\\frontier\\species\\em108",
     },
     hunter_rank_points: 0,
     alerts_hunters: true,
@@ -40,7 +39,6 @@ static PORT: MonsterPort = MonsterPort {
     hooks: Some((&SELECTOR, &HOOKS)),
     directions: Some(&port::ATTACK_DIRECTIONS),
     on_hunter_hit: Some(hunter_status::on_hunter_hit),
-    quest_unlock: Some(quest_unlock),
     ..MonsterPort::new(port::SPECIES, &DATA)
 };
 unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
@@ -113,25 +111,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
-
-// The GU counter asks its unlock script about the quest ID. Query the original
-// Hub quest whose rank and unlock conditions this trial retains.
-extern "C" fn quest_unlock(number: u32) -> quest::UnlockDecision {
-    let source = match number {
-        10337 => 10334,
-        10775 => 10701,
-        11491 => 11408,
-        _ => return quest::UnlockDecision::Native,
-    };
-    if !READY.load(Ordering::Acquire) {
-        return quest::UnlockDecision::Locked;
-    }
-    if quest::QuestManager::current().and_then(|q| q.is_unlocked(source)) == Some(true) {
-        quest::UnlockDecision::Unlocked
-    } else {
-        quest::UnlockDecision::Locked
-    }
-}
 
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     lightning::created(ctx);

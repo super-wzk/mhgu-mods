@@ -11,7 +11,9 @@
 | [极之型磁斩锤](../plugins/magnet-spike/README.md) | MHF-Z 磁斩锤完整移植（近战/磁力双形态、磁界接近/脱离、磁缚、防御/反击），以及独立装备、模型、购买、制造与存档。 |
 | [极之型穿龙棍](../plugins/tonfa/README.md) | 双手分立模型、伸缩棍、地面和空中派生，以及独立装备回放。 |
 | [tools/mhfz2mhgu](../tools/mhfz2mhgu/README.md) | 宿主资源转换 CLI。`mhf-resource` 读 FZ 格式，`mhgu-resource` 读写 GU 格式，`src/hunter.rs` 等负责具体移植映射。 |
-| [tools/package_weapon_styles.py](../tools/package_weapon_styles.py) | 将 SDK 与六种武器风格组装到 `../dist/mods`，可一并加入磁斩锤、穿龙棍和极吼雷狼龙。 |
+| [tools/mhfz-monster-port](../tools/mhfz-monster-port/README.md) · [plugins/mhfz-quest](../plugins/mhfz-quest/README.md) | 怪物移植工具与数据驱动的边境任务注册插件 `mhfz-quest.nro`。 |
+| [tools/frontier_package.py](../tools/frontier_package.py) | 各插件 `package.py` 共用的 Forge 构建、ARC 解包与原子重建 `dist/` 辅助模块。 |
+| [tools/package_release.py](../tools/package_release.py) | 将 SDK 与武器、怪物模组组装到 `dist/mods`，可一并加入磁斩锤、穿龙棍和极吼雷狼龙。 |
 
 各武器当前的派生、槽、技能、特效和联机实现可在[极之型武器实现与回归](weapon-style-implementation.md)按功能查阅。
 
@@ -55,12 +57,12 @@ python3 plugins/long-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/switch-axe-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/sword-shield-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/gunlance-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
-python3 tools/package_weapon_styles.py
+python3 tools/package_release.py
 ```
 
 铳枪打包还从本地 `mhfz/eboot.bin.elf` 读取边境炮击的判定形状与持续帧。武器打包脚本先把源数据转换到插件的 `target/assets/`，再构建 NRO 并组装 `dist/<插件名>/romfs/nativeNX`。动作程序和部分事件表由 `include_bytes!` 编入 NRO，LMT、命中、粒子、音效和贴图先以开发散文件生成，供单武器回放读取。每种武器的男女模型共用 `0.lmt`、`2.lmt`、`4.lmt` 三个动作库。
 
-`tools/package_weapon_styles.py` 从基础极之型开发目录组装发布版 `../dist/mods`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`，`0-frontier-resources/` 提供 `arc/frontier/common.arc`。六个基础极之型武器依次编号 1～6，各自包含独立 NRO 和一个 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。基础整合包共 14 个文件；加选磁斩锤（`7-magnet-spike/`）和穿龙棍（`8-tonfa/`）时合计 8 种武器、20 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
+`tools/package_release.py` 从各插件开发目录组装发布版 `dist/mods`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`；`1-frontier-weapons/` 统一收录共用贴图与音频去重后的 `arc/frontier/common.arc`，以及六把基础极之型武器的独立 NRO 和 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。基础整合包共 2 个模组目录、14 个文件；加选磁斩锤和穿龙棍时均收入 `1-frontier-weapons/`，合计 8 种武器、20 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
 
 已有匹配的资源且本次仅改 Rust 时，可以增量构建。离线脚本通常读取 `dist` 中的 NRO，需同步本次产物再运行。以下以双剑为例。
 
@@ -70,7 +72,7 @@ python3 tools/package_weapon_styles.py
      plugins/dual-blades-extreme/dist/dual-blades-extreme/romfs/nativeNX/plugins/
 ```
 
-共用 SDK 改动后重建运行时及受影响的内容插件，再运行 `tools/package_weapon_styles.py` 组装发布版。转换器、源数据或资源格式发生变化时，重新运行相关打包脚本，让 NRO 内的事件表与外部资源一起更新。整理代码后也可对比重建前后的非 NRO 文件清单和哈希，确认生成资源一致。
+共用 SDK 改动后重建运行时及受影响的内容插件，再运行 `tools/package_release.py` 组装发布版。转换器、源数据或资源格式发生变化时，重新运行相关打包脚本，让 NRO 内的事件表与外部资源一起更新。整理代码后也可对比重建前后的非 NRO 文件清单和哈希，确认生成资源一致。
 
 ## 调查原生入口
 
@@ -84,16 +86,16 @@ python3 tools/package_weapon_styles.py
 
 ## 安装和确认
 
-启用 Forge 后，把 `../dist/mods` 下的 `0-mhgu-sdk/` 和所需的带编号武器目录分别装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用六把极之型武器的归档版时，一并安装 `0-frontier-resources/`。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry`，保留原有存档。共用钩子或资源布局变化时，整目录更新 SDK 和关联内容模组，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
+启用 Forge 后，把打包输出的 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry` 及旧版分拆武器目录，保留原有存档。共用钩子或资源布局变化时，整目录更新 `0-mhgu-sdk/` 和 `1-frontier-weapons/`，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
 
-完整极之型合包包含 SDK、边境共用资源和当前六个武器模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_weapon_styles.py --include-magnet-spike` 组装带 `7-magnet-spike/` 的整合包，其中包含磁斩锤 NRO、模型 ARC 和专用图标 TEX（17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
+完整极之型合包包含 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 两个模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_release.py --include-magnet-spike` 将磁斩锤 NRO、模型 ARC 和专用图标 TEX 一并打入 `1-frontier-weapons/`（合计 17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。已有合包的命名格式为 `mhgu边境风格-YYYYMMDDHHMM.7z`。
 
-穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`。它独占 `8-tonfa/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
+穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
 
-按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。极吼沿用单体版目录名 `em108-howling-zinogre/`，整包共 11 个模组目录、55 个文件。归档时从 `../dist/mods` 收录全部模组目录。
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、56 个文件。归档时从 `dist/mods` 收录全部模组目录。
 
 ```sh
-python3 tools/package_weapon_styles.py --include-magnet-spike --include-tonfa --include-howling-zinogre
+python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
 python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
 ```
 

@@ -4,9 +4,6 @@ use super::{gu, icon, inventory, local_hunter, profile, read, set, sets};
 use core::ffi::CStr;
 use mhgu_sdk::sync::Shared;
 
-const ACCEPT: u32 = 0x2000;
-const BACK: u32 = 0x4000;
-
 /// GU equipment description layout (57FF24 and 58565C), populated from
 /// an SDK definition instead of indexing the native equipment catalogue.
 pub(super) unsafe fn details(
@@ -59,7 +56,7 @@ unsafe fn details_with_stats(
                 level_badge(panel, entry.equipment.id.get(), upgrade as u16);
                 if read::<u32>(panel, 248) == 5 {
                     gu!(0x56e528, panel, 6, 1);
-                    gu!(0x56ea08, panel, 6, 1, entry.details.as_ptr() as u32);
+                    gu!(0x56e808, panel, 6, 1, entry.details.as_ptr() as u32);
                     gu!(0x56e530, panel, 6, 5, 0);
                 } else {
                     stat_page(
@@ -460,14 +457,19 @@ unsafe fn equipment_box(ui: u32) -> u32 {
             return original!(ui);
         };
         HOME_MENU.with(|state| *state = Some(home));
-        let pad: u32 = read(forge::mem::text_addr(), 0x188c670);
-        let pressed = if pad == 0 { 0 } else { read::<u32>(pad, 27644) };
-        if home.row != INVENTORY_ROW || pressed & (ACCEPT | BACK) != ACCEPT {
-            return original!(ui);
-        }
-
         home.apply();
-        grid::open(ui, || original!(ui))
+        let out = original!(ui);
+        if read::<u32>(ui, 64) == 3 {
+            let selected_extension = HOME_MENU
+                .with(|state| state.is_some_and(|h| h.owner == ui && h.row == INVENTORY_ROW));
+            if selected_extension {
+                grid::open_submenu(ui);
+            } else {
+                HOME_DRAW.with(|state| *state = None);
+                HOME_MENU.with(|state| *state = None);
+            }
+        }
+        out
     }
 }
 
@@ -506,8 +508,7 @@ unsafe fn draw_home(panel: u32) -> u32 {
         let rows = (home.stock_count + 1).min(HOME_ROWS);
         let enabled = read::<[u8; 9]>(panel, 164);
         let submenu = read::<u32>(home.owner, 64) == 3;
-        // GU also draws the child cursor and labels from this same panel.
-        let out = if submenu { original!(panel) } else { 0 };
+        let out = original!(panel);
         let old = HOME_DRAW.with(|state| {
             state.replace(HomeDraw {
                 panel,
@@ -525,10 +526,6 @@ unsafe fn draw_home(panel: u32) -> u32 {
                 || old.submenu != submenu
         });
         if new_layout {
-            // Retail initializes the title, prompts and child panels once.
-            if !submenu {
-                gu!(0x5c2034, panel);
-            }
             gu!(0x5c5500, panel, rows);
         }
         // 5C56E8 positions the actual cursor sprite using the visible row.

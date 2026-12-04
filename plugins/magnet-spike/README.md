@@ -120,13 +120,13 @@ python3 plugins/magnet-spike/tests/verify_inputs.py
 python3 plugins/magnet-spike/tests/verify_swing_frames.py
 cargo test --release --manifest-path tools/mhfz2mhgu/Cargo.toml --test magnet_trajectory -- --ignored --nocapture
 python3 plugins/magnet-spike/tests/verify_fx.py
-python3 tools/package_weapon_styles.py --include-magnet-spike
+python3 tools/package_release.py --include-magnet-spike
 python3 tools/tests/verify_packed_release.py --include-magnet-spike
 ```
 
 任务初始化会为本地猎人预绑定移动、地形和攻击三组扩展动作库。私有片段缺失或无可用槽时，当前招式安全结束，空中交回 GU 下落。GU 公共动作和狩技仍可使用原生动作库。见[扩展动作库离线回放](../mhgu-sdk-runtime/tests/verify_expanded_motion.py)。
 
-成品回放覆盖两种插件加载顺序，执行 GU 商店和工房的原版入口与交易控制器，并核对成功音效指令、立即装备、预览方向输入和装备数值。工房回放在试作型与幻影神威之间切换，核对两件武器异步加载后各自绑定的模型。联机回放覆盖任务姓名行出现后才收到队友装备资料的情况。游戏内的实际音效和 3D 画面需要实机确认。安装时从整合包取出 `0-mhgu-sdk/` 和 `7-magnet-spike/`，保留各自的目录结构。
+成品回放覆盖两种插件加载顺序，执行 GU 商店和工房的原版入口与交易控制器，并核对成功音效指令、立即装备、预览方向输入和装备数值。工房回放在试作型与幻影神威之间切换，核对两件武器异步加载后各自绑定的模型。联机回放覆盖任务姓名行出现后才收到队友装备资料的情况。游戏内的实际音效和 3D 画面需要实机确认。安装时从整合包取出 `0-mhgu-sdk/` 和 `1-frontier-weapons/`，保留各自的目录结构。
 
 轨迹验收需要环境变量 `MHFZ_DAT` 和 `MHGU_ROMFS` 指向原始数据目录。用男女猎人的原始骨架、`w13.mot`、`w13w.mot` 与成品 MOD、LMT、HTS 做逐帧正向运动学比较，测量左右腕、胸前、背负挂点和武器判定端点的距离。Vita 回放另核对收拔刀及混合期间的挂点选择、旋转、缩放和每一行动作事件的派发时刻。成品部件回放从男女猎人各自的动作库检查 24 处挂点切换，覆盖整数帧、分数帧和同一帧重复绘制。128 条近战事件及 4 条磁缚终结事件均从创建逐刻检查至失效。60 种不同的混合步骤分别在收刀与持刀标志下核对，17 组猎人／武器循环片段比较两轮回绕。
 

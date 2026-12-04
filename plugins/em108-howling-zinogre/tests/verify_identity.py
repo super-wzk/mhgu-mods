@@ -16,6 +16,8 @@ from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
 ENEMY = MOD / "arc/enemy/em108_00.arc"
 PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
+QUEST_PLUGIN = ROOT / "plugins/mhfz-quest/dist/mhfz-quest/romfs/nativeNX/plugins/mhfz_quest.nro"
+QUEST_MANIFEST = ROOT / "dist/mods/2-frontier-monsters/romfs/nativeNX/loc/frontier/quests.bin"
 
 
 def member(path, key, kind=None):
@@ -54,14 +56,7 @@ def verify_sound_assets(raw):
 
 
 def packaged(native):
-    group = Path("loc/arc/village/common.arc")
-    before = member(native / group, r"quest\quest_group")
-    after = member(MOD / group, r"quest\quest_group")
-    rows = dict(struct.iter_unpack("<I3s", before[8:]))
-    added = dict(struct.iter_unpack("<I3s", after[-21:]))
-    assert before[8:] == after[8:-21]
-    assert struct.unpack_from("<I", after, 4)[0] == struct.unpack_from("<I", before, 4)[0] + 3
-    assert added == {10337: rows[10334], 10775: rows[10701], 11491: rows[11408]}
+    assert not (MOD / "loc/arc/village/common.arc").exists()
     ext = "loc/quest/questData/questData_0010337.ext"
     quest = member(
         MOD / "loc/arc/quest/q0010337.arc", r"loc\quest\questData\questData_0010337"
@@ -1961,6 +1956,7 @@ def check(reverse, quest, *, selection_only=False):
         0x55BC4C,
         0x55BAC0,
         0x551E1C,
+        0x39BB30,
     }
     g.inline_hooks |= g.grid_hooks
     native_flags = g.run(0x6B3FC, 0, 57)
@@ -1986,6 +1982,11 @@ def check(reverse, quest, *, selection_only=False):
     assert g.run(0x50B64, 109) == 0xFFFFFFFF
     assert g.run(0x6B3FC, 0, 57) == native_flags
     assert g.run(0x6B3FC, 0, 108) == 1
+    availability(g, False)
+    g.io_mount = True
+    g.files["app:/nativeNX/loc/frontier/quests.bin"] = QUEST_MANIFEST.read_bytes()
+    boot(g, QUEST_PLUGIN, 0x9400000)
+    g.io_mount = False
     availability(g, True)
     select_save(g, 0)
     species = decode(g, quest)

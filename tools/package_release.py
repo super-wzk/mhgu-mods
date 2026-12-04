@@ -3,20 +3,25 @@
 import argparse
 from collections import defaultdict
 from hashlib import sha256
+import json
 from pathlib import Path
 import shutil
 import struct
+import sys
 import tempfile
 import zlib
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "plugins"
-RELEASE_DIR = REPO / "dist/weapon-styles"
+RELEASE_DIR = REPO / "dist/mods"
 SDK = "mhgu-sdk"
-FRONTIER_RESOURCES = "frontier-resources"
+SDK_FOLDER = "0-mhgu-sdk"
+WEAPONS_FOLDER = "1-frontier-weapons"
+MONSTERS_FOLDER = "2-frontier-monsters"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
+MHFZ_QUEST = "mhfz-quest"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -25,11 +30,6 @@ WEAPONS = {
     "sword-shield": "sns",
     "gunlance": "gl",
 }
-RELEASE_FOLDERS = {
-    name: f"{index}-{name}"
-    for index, name in enumerate((SDK, *(f"{weapon}-extreme" for weapon in WEAPONS), MAGNET_SPIKE, TONFA))
-}
-RELEASE_FOLDERS[FRONTIER_RESOURCES] = "0-frontier-resources"
 # Native rArchive loads in directory order. Put dependencies before users.
 KINDS = {
     ".tex": 0x241F5DEB,
@@ -169,7 +169,7 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
-                equipment_files.append((src, Path(RELEASE_FOLDERS[name]) / "romfs/nativeNX" / relative))
+                equipment_files.append((src, Path(WEAPONS_FOLDER) / "romfs/nativeNX" / relative))
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():
@@ -183,16 +183,15 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
     # Stage the entire release before replacing a previous generated package.
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         release = Path(staging) / destination.name
-        nx = release / RELEASE_FOLDERS[SDK] / "romfs/nativeNX"
-        (nx / "plugins").mkdir(parents=True)
-        shutil.copy2(runtime, nx / "plugins")
-        resources_nx = release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / "romfs/nativeNX"
-        write_arc(resources_nx / "arc/frontier/common.arc", common)
+        sdk_nx = release / SDK_FOLDER / "romfs/nativeNX"
+        (sdk_nx / "plugins").mkdir(parents=True)
+        shutil.copy2(runtime, sdk_nx / "plugins")
+        weapons_nx = release / WEAPONS_FOLDER / "romfs/nativeNX"
+        (weapons_nx / "plugins").mkdir(parents=True)
+        write_arc(weapons_nx / "arc/frontier/common.arc", common)
         for tag, (plugin, resources) in weapons.items():
-            nx = release / RELEASE_FOLDERS[plugin.parents[3].name] / "romfs/nativeNX"
-            (nx / "plugins").mkdir(parents=True)
-            shutil.copy2(plugin, nx / "plugins")
-            write_arc(nx / "arc/frontier" / f"{tag}.arc", resources)
+            shutil.copy2(plugin, weapons_nx / "plugins")
+            write_arc(weapons_nx / "arc/frontier" / f"{tag}.arc", resources)
         for source, relative in equipment_files:
             dst = release / relative
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -202,8 +201,21 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
             source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
             if not (source / "plugins/em108_howling_zinogre.nro").is_file():
                 raise ValueError(f"Build {HOWLING_ZINOGRE} before assembling the release")
-            shutil.copytree(source, release / HOWLING_ZINOGRE / native,
+            quest_nro = PLUGINS / MHFZ_QUEST / "dist" / MHFZ_QUEST / native / "plugins/mhfz_quest.nro"
+            if not quest_nro.is_file():
+                raise ValueError(f"Build {MHFZ_QUEST} before assembling the release")
+            manifest_file = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / "quest_manifest.json"
+            if not manifest_file.is_file():
+                raise ValueError(f"Rebuild {HOWLING_ZINOGRE} to generate quest_manifest.json")
+            monsters_nx = release / MONSTERS_FOLDER / native
+            shutil.copytree(source, monsters_nx,
                             ignore=shutil.ignore_patterns(".DS_Store", "._*"))
+            shutil.copy2(quest_nro, monsters_nx / "plugins/mhfz_quest.nro")
+            sys.path.insert(0, str(PLUGINS / MHFZ_QUEST))
+            from package import MANIFEST_RELATIVE, encode_manifest
+            manifest_path = monsters_nx / MANIFEST_RELATIVE
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_bytes(encode_manifest(json.loads(manifest_file.read_text())))
         previous = Path(staging) / "previous"
         if destination.exists():
             destination.rename(previous)

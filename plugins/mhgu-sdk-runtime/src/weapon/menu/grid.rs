@@ -92,14 +92,10 @@ fn row<T>(slot: u32, f: impl FnOnce(&Row) -> T) -> Option<T> {
     })
 }
 
-pub(super) unsafe fn open(owner: u32, native: impl FnOnce() -> u32) -> u32 {
+pub(super) unsafe fn open_submenu(owner: u32) {
     let panel = unsafe { gu!(0x65cb3c, owner, 2) };
     populate(owner, panel, false);
-    let result = with_scope(owner, Phase::Opening, native);
-    if unsafe { read::<u32>(owner, 64) } == 3 { unsafe { weapon_only_rows(owner); } } else {
-        close();
-    }
-    result
+    unsafe { weapon_only_rows(owner); }
 }
 
 fn populate(owner: u32, panel: u32, smith: bool) {
@@ -169,20 +165,19 @@ unsafe fn weapon_only_rows(owner: u32) {
 unsafe fn update_child(owner: u32) -> u32 {
     if !owner_is(owner) { return original!(owner); }
     unsafe {
-        let submenu = read::<u32>(owner, 88) == 1;
+        let was_submenu = read::<u32>(owner, 88) == 1;
         let kind = read::<u32>(owner, 132);
-        let pad = read::<u32>(forge::mem::text_addr(), 0x188c670);
-        let accept = pad != 0 && read::<u32>(pad, 27644) & 0x2000 != 0;
-        if submenu && accept && matches!(kind, 1 | 3) {
-            gu!(0x54f260, 0, 3);
-            return 1;
-        }
-        let phase = if submenu && accept && kind == 0 { Phase::Opening } else { Phase::Input };
+        let phase = if was_submenu && kind == 0 { Phase::Opening } else { Phase::Input };
         let result = with_scope(owner, phase, || original!(owner));
-        if result == 0 { close(); }
-        else if read::<u32>(owner, 88) == 1 { weapon_only_rows(owner); }
-        else if submenu && accept && kind == 0 && let Some((equipped, _)) = inventory::selected()
-            && let Some(slot) = GRID.with(|g| g.as_ref()?.slots.iter().position(|&id| id == equipped.id)) {
+        if result == 0 {
+            close();
+        } else if read::<u32>(owner, 88) == 1 {
+            weapon_only_rows(owner);
+        } else if was_submenu
+            && kind == 0
+            && let Some((equipped, _)) = inventory::selected()
+            && let Some(slot) = GRID.with(|g| g.as_ref()?.slots.iter().position(|&id| id == equipped.id))
+        {
             set(owner, 392, (slot % 10) as u8);
             set(owner, 393, (slot / 10 % 10) as u8);
             set(owner, 396, (slot / 100) as u16);

@@ -187,7 +187,7 @@ let data = CustomSpecies {
         Resource { slot: ResourceSlot::Model, path: c"enemy\\em108\\em108_00\\mod\\em108_00" },
         Resource { slot: ResourceSlot::Motion0, path: c"enemy\\em108\\em108_00\\mot\\fz_pose" },
     ],
-    icon: species::SpeciesIcon::Texture { code: 197, path: c"GUI\\frontier_em108\\species_icon" },
+    icon: species::SpeciesIcon::Texture { code: 197, path: c"GUI\\frontier\\species\\em108" },
     hunter_rank_points: 0,
     alerts_hunters: false,
 };

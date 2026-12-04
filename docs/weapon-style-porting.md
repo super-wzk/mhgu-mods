@@ -36,7 +36,7 @@
 
    移植补充的手柄反馈写在武器插件的格挡确认、首次命中或状态生效处。记录对应触发条件，回放空挥、未成功和重复接触，并与已有 FZ 手柄事件核对，避免同一时机叠加播放。
 
-资源生成脚本负责组装开发用 `dist`。发布时用 `tools/package_weapon_styles.py` 生成 `0-frontier-resources/` 的 `common.arc` 及每把武器的私有 ARC。内容插件在初始化时登记归档依赖和所需的模型粒子渲染器。武器的逻辑资源名及 EFL、PEL 引用保留，重复的图集与音频样本由打包器改写到共用路径。源参数留在提取的数据、`mhfz-sdk` 或武器插件。需要边境混合时序时，用 `mhfz_sdk::motion::play_step` 显式提交。共享接口的默认行为须符合[SDK 职责边界](development.md#sdk-职责边界)。
+资源生成脚本负责组装开发用 `dist`。发布时用 `tools/package_release.py` 生成合集模组 `1-frontier-weapons/`，内含 `common.arc`、各武器的私有 ARC 与 NRO。内容插件在初始化时登记归档依赖和所需的模型粒子渲染器。武器的逻辑资源名及 EFL、PEL 引用保留，重复的图集与音频样本由打包器改写到共用路径。源参数留在提取的数据、`mhfz-sdk` 或武器插件。需要边境混合时序时，用 `mhfz_sdk::motion::play_step` 显式提交。共享接口的默认行为须符合[SDK 职责边界](development.md#sdk-职责边界)。
 
 ## 3. 接入 GU 的风格和动作生命周期
 

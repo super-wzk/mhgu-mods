@@ -81,7 +81,7 @@ pub fn register(registry: &WeaponRegistry) -> Result<(), RegisterError> {
             sound_request: 0,
         },
         &TIGREX_LEVELS,
-        c"死兆·加利",
+        c"死兆･加利",
         c"用轰龙的翼膜制成的坚固穿龙棍。为了寻找猎物而狂暴肆虐。≪辿异武器≫",
         Some(EquipmentModel { archive: ARCHIVE, model: cr"weapon\frontier\tonfa\wk007" }),
     )?;

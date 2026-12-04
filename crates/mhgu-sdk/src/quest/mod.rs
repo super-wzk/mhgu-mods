@@ -2,7 +2,8 @@
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime {
-    use core::marker::PhantomData;
+    use alloc::{vec, vec::Vec};
+    use core::{ffi::{CStr, c_char}, marker::PhantomData};
 
     /// Decision for GU's quest-counter unlock query (`0x3d7e90`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,15 +22,30 @@ mod runtime {
     /// Multiple plugins may register callbacks; the first non-`Native` decision wins.
     pub type UnlockCallback = extern "C" fn(quest_number: u32) -> UnlockDecision;
 
+    /// Entry appended to GU's `rQuestGroup` table (`quest\quest_group`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct QuestGroup {
+        pub quest_id: u32,
+        pub group: [u8; 3],
+    }
+
     #[repr(C)]
     #[doc(hidden)]
     pub struct Service {
         pub register_unlock: unsafe extern "C" fn(UnlockCallback) -> i32,
         pub is_unlocked: unsafe extern "C" fn(u32) -> i32,
+        pub register_group: unsafe extern "C" fn(*const QuestGroup) -> i32,
+        pub read_romfs: unsafe extern "C" fn(
+            relative_path: *const c_char,
+            buf: *mut u8,
+            capacity: usize,
+            out_len: *mut usize,
+        ) -> i32,
     }
 
     const SERVICE: crate::service::Endpoint<Service> =
-        crate::service::Endpoint::new(c"mhgu::Quest", *b"QST2");
+        crate::service::Endpoint::new(c"mhgu::Quest", *b"QST4");
 
     #[derive(Debug, PartialEq, Eq)]
     pub enum Error {
@@ -63,6 +79,51 @@ mod runtime {
                 0 => Some(false),
                 1 => Some(true),
                 _ => None,
+            }
+        }
+
+        /// Register an entry to append to GU's `rQuestGroup` table on load.
+        pub fn register_group(&self, entry: QuestGroup) -> Result<(), Error> {
+            if unsafe { (self.0.register_group)(&entry) } == 0 {
+                Ok(())
+            } else {
+                Err(Error::ServiceUnavailable)
+            }
+        }
+
+        /// Read a small file under RomFS (relative to the mount root, e.g. `"nativeNX/..."`).
+        pub fn read_romfs(&self, relative_path: &CStr) -> Result<Option<Vec<u8>>, Error> {
+            let mut small = [0u8; 4096];
+            let mut len = 0usize;
+            let rc = unsafe {
+                (self.0.read_romfs)(
+                    relative_path.as_ptr(),
+                    small.as_mut_ptr(),
+                    small.len(),
+                    &mut len,
+                )
+            };
+            match rc {
+                0 => Ok(Some(small[..len].to_vec())),
+                1 => Ok(None),
+                2 => {
+                    let mut buf = vec![0u8; len];
+                    let rc2 = unsafe {
+                        (self.0.read_romfs)(
+                            relative_path.as_ptr(),
+                            buf.as_mut_ptr(),
+                            buf.len(),
+                            &mut len,
+                        )
+                    };
+                    if rc2 == 0 {
+                        buf.truncate(len);
+                        Ok(Some(buf))
+                    } else {
+                        Err(Error::ServiceUnavailable)
+                    }
+                }
+                _ => Err(Error::ServiceUnavailable),
             }
         }
     }

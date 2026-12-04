@@ -1,45 +1,15 @@
 """Build the Extreme Dual Blades Forge overlay from local game data."""
 
 import argparse
-import os
 import re
 import shutil
-import struct
 import subprocess
-import zlib
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CONVERTER = ROOT.parents[1] / "tools" / "mhfz2mhgu"
-MOTION = {0x76820D81: "lmt"}
-SOUND = {0x358012E8: "vib", 0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"}
-EFFECT = {
-    0x5A525C16: "pel",
-    0x6D5AE854: "efl",
-    0x58A15856: "mod",
-    0x2749C8A8: "mrl",
-    0x241F5DEB: "tex",
-}
-
-
-def unpack(archive, destination, prefix, kinds):
-    data = archive.read_bytes()
-    magic, version, count = struct.unpack_from("<4sHH", data)
-    if (magic, version) != (b"ARC\0", 17):
-        raise ValueError(f"Invalid ARC {archive.name}")
-    for i in range(count):
-        name, kind, packed, size, start = struct.unpack_from(
-            "<64s4I", data, 12 + 80 * i
-        )
-        name = name.rstrip(b"\0").decode().replace("\\", "/")
-        if not name.startswith(prefix) or ".." in name.split("/"):
-            raise ValueError(f"Unexpected resource path {name}")
-        raw = zlib.decompress(data[start : start + packed])
-        if len(raw) != (size & 0x1FFFFFFF):
-            raise ValueError(f"Incorrect size for {name}")
-        path = destination / f"{name}.{kinds[kind]}"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
+sys.path.insert(0, str(ROOT.parents[1] / "tools"))
+from frontier_package import CONVERTER, EFFECT, MOTION, SOUND, build_forge, stage_overlay, unpack_arc
 
 
 def package_peer_trails(directory):
@@ -97,26 +67,22 @@ def package(dat, romfs):
         ],
         check=True,
     )
-    env = os.environ.copy()
-    env.pop("RUSTUP_TOOLCHAIN", None)
-    subprocess.run(["cargo", "forge", "build", "--release"], cwd=ROOT, env=env, check=True)
-
-    overlay = ROOT / "dist/dual-blades-extreme"
-    nx = overlay / "romfs/nativeNX"
-    hud = nx / "GUI/frontier_db/gauge.tex"
-    hud.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([tool, "dual-blades-hud", "-o", hud], check=True)
-    unpack(motions, nx, "player/mot/frontier_db/", MOTION)
     for sex in "mf":
         (assets / f"{sex}.arc").unlink(missing_ok=True)
-        for group in (0, 2, 4):
-            (nx / f"player/mot/frontier_db/{sex}_{group}.lmt").unlink(missing_ok=True)
-    unpack(sound, nx, "sound/se/pl/frontier_db/", SOUND)
-    unpack(effects / "geometry.arc", nx, "effect/frontier_db/", EFFECT)
-    package_peer_trails(nx / "effect/frontier_db")
-    (nx / "plugins").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "dual_blades_extreme.nro", nx / "plugins/dual_blades_extreme.nro")
-    return overlay
+    build_forge(ROOT)
+
+    def populate(nx):
+        hud = nx / "GUI/frontier_db/gauge.tex"
+        hud.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([tool, "dual-blades-hud", "-o", hud], check=True)
+        unpack_arc(motions, nx, "player/mot/frontier_db/", MOTION)
+        unpack_arc(sound, nx, "sound/se/pl/frontier_db/", SOUND)
+        unpack_arc(effects / "geometry.arc", nx, "effect/frontier_db/", EFFECT)
+        package_peer_trails(nx / "effect/frontier_db")
+        (nx / "plugins").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "dual_blades_extreme.nro", nx / "plugins/dual_blades_extreme.nro")
+
+    return stage_overlay(ROOT / "dist/dual-blades-extreme", populate)
 
 
 if __name__ == "__main__":

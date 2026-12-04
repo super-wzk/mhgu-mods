@@ -392,6 +392,7 @@ unsafe fn category(panel: u32) -> u32 {
             original!(panel);
             put(cursor + 13, selected as u8);
         } else {
+            original!(panel);
             for widget in 0..CATEGORY_ROWS {
                 gu!(0x56e528, panel, widget as u32, 0);
             }

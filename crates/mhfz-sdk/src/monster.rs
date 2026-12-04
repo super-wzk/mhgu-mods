@@ -10,7 +10,6 @@ use mhgu_sdk::{
         policy::BehaviorProfile,
         species::{self, CustomSpecies, Error as SpeciesError, OnCreate, Species, SpeciesManager},
     },
-    quest::{Error as QuestError, QuestManager, UnlockCallback},
 };
 
 /// Complete Frontier monster definition registered during [`when_ready`].
@@ -23,7 +22,6 @@ pub struct MonsterPort {
     pub emc: Option<&'static EmcOverlay>,
     pub directions: Option<&'static [AttackDirection]>,
     pub on_hunter_hit: Option<HunterHitFn>,
-    pub quest_unlock: Option<UnlockCallback>,
 }
 
 impl MonsterPort {
@@ -38,7 +36,6 @@ impl MonsterPort {
             emc: None,
             directions: None,
             on_hunter_hit: None,
-            quest_unlock: None,
         }
     }
 }
@@ -46,7 +43,6 @@ impl MonsterPort {
 /// Error returned when [`register`] fails at a sub-service step.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RegisterError {
-    Quest(QuestError),
     Species(SpeciesError),
     BehaviorUnavailable,
     Behavior(BehaviorError),
@@ -59,16 +55,9 @@ pub fn when_ready(init: extern "C" fn()) {
     species::when_ready(init);
 }
 
-/// Register a ported monster's quest unlock, species, behavior, directions, hit hook,
+/// Register a ported monster's species, behavior, directions, hit hook,
 /// and Frontier particle model renderer on GU's game thread.
 pub fn register(port: &MonsterPort) -> Result<(), RegisterError> {
-    if let Some(unlock) = port.quest_unlock {
-        QuestManager::current()
-            .ok_or(RegisterError::Quest(QuestError::ServiceUnavailable))?
-            .register_unlock(unlock)
-            .map_err(RegisterError::Quest)?;
-    }
-
     SpeciesManager::current()
         .ok_or(RegisterError::Species(SpeciesError::ServiceUnavailable))?
         .register(

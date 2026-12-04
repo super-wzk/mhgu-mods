@@ -2,9 +2,13 @@
 use super::super::{Kind, RECIPES};
 use super::{ACCEPT, BACK, Place, global, put, read, upgrade};
 use crate::save::{CHARACTER, character_loaded};
+use alloc::vec::Vec;
+use mhgu_sdk::sync::Shared;
 
 const ROW: u8 = 3;
 const TITLE: &core::ffi::CStr = c"扩展装备强化";
+
+static STOCK_ROWS: Shared<Option<(u32, u8)>> = Shared::new(None);
 
 fn availability() -> Option<bool> {
     character_loaded()
@@ -25,12 +29,35 @@ fn availability() -> Option<bool> {
         .flatten()
 }
 
+fn stock_rows(cursor: u32) -> Option<u8> {
+    unsafe {
+        let count = read::<u8>(cursor + 14);
+        let total = read::<u16>(cursor + 20);
+        let cached = STOCK_ROWS.with(|s| *s);
+        if let Some((saved_cursor, saved_count)) = cached
+            && saved_cursor == cursor
+            && count == saved_count + 1
+            && total == u16::from(saved_count + 1)
+        {
+            return Some(saved_count);
+        }
+        if count >= ROW && total == u16::from(count) {
+            STOCK_ROWS.with(|s| *s = Some((cursor, count)));
+            return Some(count);
+        }
+        None
+    }
+}
+
 pub(super) unsafe fn extend(cursor: u32) {
     unsafe {
-        if read::<u8>(cursor + 14) == 4 {
+        let Some(stock) = stock_rows(cursor) else {
+            return;
+        };
+        if read::<u8>(cursor + 14) == stock {
             let row = read::<u8>(cursor + 13);
-            put(cursor + 14, 5u8);
-            put(cursor + 20, 5u16);
+            put(cursor + 14, stock + 1);
+            put(cursor + 20, u16::from(stock + 1));
             put(cursor + 13, row + u8::from(row >= ROW));
         }
     }
@@ -43,12 +70,17 @@ pub(super) unsafe fn draw(owner: u32, panel: u32, original: impl FnOnce() -> u32
     unsafe {
         let cursor = owner + Place::Smith.cursor();
         extend(cursor);
+        let Some(stock) = stock_rows(cursor) else {
+            return original();
+        };
         let desc = owner + Place::Smith.category_rows();
-        let mut rows = [0u32; 11];
-        rows[..9].copy_from_slice(&read::<[u32; 9]>(desc));
-        rows.copy_within(7..9, 9);
-        rows[7] = if enabled { 1 } else { 2 };
-        rows[8] = TITLE.as_ptr() as u32;
+        let stock_words = 1 + 2 * usize::from(stock);
+        let insert_at = 1 + 2 * usize::from(ROW);
+        let mut rows = Vec::with_capacity(stock_words + 2);
+        rows.extend((0..insert_at).map(|i| read::<u32>(desc + 4 * i as u32)));
+        rows.push(if enabled { 1 } else { 2 });
+        rows.push(TITLE.as_ptr() as u32);
+        rows.extend((insert_at..stock_words).map(|i| read::<u32>(desc + 4 * i as u32)));
         put(panel + 84, rows.as_ptr() as u32);
         let result = original();
         put(panel + 84, desc);
@@ -75,9 +107,9 @@ pub(super) unsafe fn update(owner: u32, original: impl FnOnce() -> u32) -> Optio
                 put(cursor + 13, ROW - 1);
                 return Some(upgrade::open(owner, original));
             }
-            // The native dispatcher expects decorations at index 3.
-            if row == ROW + 1 {
-                put(cursor + 13, ROW)
+            // Shift rows after our inserted entry back to their stock indices.
+            if row > ROW {
+                put(cursor + 13, row - 1);
             }
         }
         let result = original();

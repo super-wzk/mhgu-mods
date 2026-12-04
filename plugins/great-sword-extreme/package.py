@@ -1,15 +1,15 @@
 """Build the GU 1.4 Forge overlay from the user's Frontier data."""
 
 import argparse
-import os
+from pathlib import Path
 import shutil
 import struct
 import subprocess
-import zlib
-from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parent
-CONVERTER = ROOT.parents[1] / "tools" / "mhfz2mhgu"
+sys.path.insert(0, str(ROOT.parents[1] / "tools"))
+from frontier_package import CONVERTER, EFFECT, MOTION, SOUND, build_forge, stage_overlay, unpack_arc
 
 
 def package(dat, romfs):
@@ -21,10 +21,7 @@ def package(dat, romfs):
     )
     tool = CONVERTER / "target/release" / CONVERTER.name
     motions = assets / "motions.arc"
-    subprocess.run(
-        [tool, "great-sword-motions", dat, "-o", motions],
-        check=True,
-    )
+    subprocess.run([tool, "great-sword-motions", dat, "-o", motions], check=True)
     subprocess.run(
         [tool, "great-sword-actions", dat, "-o", assets / "great_sword.fgsa"],
         check=True,
@@ -40,90 +37,33 @@ def package(dat, romfs):
         ],
         check=True,
     )
-    env = os.environ.copy()
-    env.pop("RUSTUP_TOOLCHAIN", None)
-    subprocess.run(
-        ["cargo", "forge", "build", "--release"], cwd=ROOT, env=env, check=True
-    )
+    for sex in "mf":
+        (assets / f"frontier_gs_{sex}.arc").unlink(missing_ok=True)
+    build_forge(ROOT)
 
     # Install private LMTs as loose resources: the game loads them by resource
     # class and path. No overlay of player/quest/w00.arc is necessary.
-    overlay = ROOT / "dist/great-sword-extreme"
-    nx = overlay / "romfs/nativeNX"
-    for arc, prefix, types in [
-        (
-            sound,
-            "sound/se/pl/frontier_gs/",
-            {0x358012E8: "vib", 0x1BCC4966: "srqr", 0x15D782FB: "sbkr", 0x79C47B59: "adpcm"},
-        ),
-        (
-            effects / "geometry.arc",
-            "effect/frontier_gs/",
-            {
-                0x5A525C16: "pel",
-                0x6D5AE854: "efl",
-                0x58A15856: "mod",
-                0x2749C8A8: "mrl",
-                0x241F5DEB: "tex",
-            },
-        ),
-    ]:
-        archive = arc.read_bytes()
-        generated = set()
-        for i in range(struct.unpack_from("<H", archive, 6)[0]):
-            name, kind, packed, size, start = struct.unpack_from(
-                "<64s4I", archive, 12 + 80 * i
+    def populate(nx):
+        unpack_arc(motions, nx, "player/mot/frontier_gs/", MOTION)
+        unpack_arc(sound, nx, "sound/se/pl/frontier_gs/", SOUND)
+        unpack_arc(effects / "geometry.arc", nx, "effect/frontier_gs/", EFFECT)
+        footer = (assets / "great_sword.fgsa").read_bytes()[-128:]
+        assert footer[:4] == b"CTR0" and footer[44:48] == b"FX08"
+        hit = nx / "player/hit/frontier_gs"
+        hit.mkdir(parents=True, exist_ok=True)
+        for name, offset in (("guard_counter", 4), ("radiance", 88)):
+            radius, *ends = struct.unpack_from("<7f", footer, offset + 12)
+            assert radius > 0
+            (hit / f"{name}.hts").write_bytes(
+                struct.pack(
+                    "<4s5I4H10f", b"HTS\0", 0x20131015, 1, 0, 1, 24,
+                    255, 0, 1, 0, 0.0, radius, *ends[:3], 0.0, *ends[3:], 0.0,
+                )
             )
-            name = name.rstrip(b"\0").decode().replace("\\", "/")
-            assert name.startswith(prefix) and ".." not in name
-            ext = types[kind]
-            file = nx / (name + "." + ext)
-            data = zlib.decompress(archive[start : start + packed])
-            assert len(data) == size & 0x1FFFFFFF
-            file.parent.mkdir(exist_ok=True, parents=True)
-            file.write_bytes(data)
-            generated.add(file)
-        for old in (nx / prefix).rglob("*"):
-            if old.suffix[1:] in types.values() and old not in generated:
-                old.unlink()
-    path = nx / "player/mot/frontier_gs"
-    path.mkdir(parents=True, exist_ok=True)
-    footer = (assets / "great_sword.fgsa").read_bytes()[-128:]
-    assert footer[:4] == b"CTR0" and footer[44:48] == b"FX08"
-    hit = nx / "player/hit/frontier_gs"
-    hit.mkdir(parents=True, exist_ok=True)
-    for name, offset in (("guard_counter", 4), ("radiance", 88)):
-        radius, *ends = struct.unpack_from("<7f", footer, offset + 12)
-        assert radius > 0
-        (hit / f"{name}.hts").write_bytes(
-            struct.pack(
-                "<4s5I4H10f", b"HTS\0", 0x20131015, 1, 0, 1, 24,
-                255, 0, 1, 0, 0.0, radius, *ends[:3], 0.0, *ends[3:], 0.0,
-            )
-        )
-    arc = motions.read_bytes()
-    assert arc[:8] == b"ARC\0\x11\0\x03\0"
-    for i, group in enumerate((0, 2, 4)):
-        name, kind, packed, size, start = struct.unpack_from(
-            "<64s4I", arc, 12 + 80 * i
-        )
-        stem = str(group)
-        assert (
-            name.rstrip(b"\0") == f"player\\mot\\frontier_gs\\{stem}".encode()
-            and kind == 0x76820D81
-        )
-        data = zlib.decompress(arc[start : start + packed])
-        assert len(data) == size & 0x1FFFFFFF and data.startswith(b"LMT\0C\0")
-        (path / f"{stem}.lmt").write_bytes(data)
-    for sex in "mf":
-        (assets / f"frontier_gs_{sex}.arc").unlink(missing_ok=True)
-        for group in (0, 2, 4):
-            (path / f"{sex}_{group}.lmt").unlink(missing_ok=True)
-    (nx / "plugins").mkdir(exist_ok=True)
-    shutil.copy2(
-        ROOT / "great_sword_extreme.nro", nx / "plugins/great_sword_extreme.nro"
-    )
-    return overlay
+        (nx / "plugins").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "great_sword_extreme.nro", nx / "plugins/great_sword_extreme.nro")
+
+    return stage_overlay(ROOT / "dist/great-sword-extreme", populate)
 
 
 if __name__ == "__main__":

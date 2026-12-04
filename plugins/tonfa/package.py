@@ -1,25 +1,29 @@
-"""Build the Extreme Tonfa equipment, motions, collision tables and plugin."""
+"""Build the Tonfa standalone weapon plugin and asset package."""
 
 import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-CONVERTER = ROOT.parents[1] / "tools/mhfz2mhgu"
+sys.path.insert(0, str(ROOT.parents[1] / "tools"))
+from frontier_package import CONVERTER, build_forge, stage_overlay
 
 
 def package(dat, romfs):
-    nx = ROOT / "dist/tonfa/romfs/nativeNX"
+    assets = ROOT / "target/assets"
+    assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp)
         subprocess.run(
             [
                 "cargo",
                 "run",
-                "--locked",
                 "--release",
+                "--manifest-path",
+                CONVERTER / "Cargo.toml",
                 "--",
                 "tonfa",
                 dat,
@@ -30,24 +34,24 @@ def package(dat, romfs):
                 "-o",
                 stage,
             ],
-            cwd=CONVERTER,
             check=True,
         )
-        assets = ROOT / "target/assets"
-        assets.mkdir(parents=True, exist_ok=True)
         for table in ("tonfa.ftfa", "frontier_tf_sound.flse", "dragon.bin"):
             shutil.copy2(stage / table, assets)
         for table in ("routes.bin", "motion_fx.bin", "trail_spans.bin", "pierce_offsets.bin"):
             shutil.copy2(stage / "effects" / table, assets)
-        subprocess.run(["cargo", "forge", "build", "--release"], cwd=ROOT, check=True)
-        for source, dest in [
-            (stage / "tonfa.arc", "arc/frontier"),
-            (stage / "icon.tex", "GUI/frontier_tonfa"),
-            (ROOT / "tonfa.nro", "plugins"),
-        ]:
-            (nx / dest).mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, nx / dest)
-    return nx
+        build_forge(ROOT)
+
+        def populate(nx):
+            for source, dest in [
+                (stage / "tonfa.arc", "arc/frontier"),
+                (stage / "icon.tex", "GUI/frontier_tonfa"),
+                (ROOT / "tonfa.nro", "plugins"),
+            ]:
+                (nx / dest).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, nx / dest)
+
+        return stage_overlay(ROOT / "dist/tonfa", populate) / "romfs/nativeNX"
 
 
 if __name__ == "__main__":

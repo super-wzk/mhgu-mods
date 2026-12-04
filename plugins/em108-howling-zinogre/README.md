@@ -12,7 +12,7 @@
 
 体力以三档天廻龙的相对差距为基准，将 G 位固定为 18000，再取 GU 最接近的下位和上位倍率档。三项来自 EXT 偏移 105–107。G 位直接使用金雷公超特殊许可 0041016 的后两项。极吼的原始体力为 8000，GU 任务适配基础体力为 7200，肉质和招式威力来自 FZ。
 
-三个任务均使用 Frontier 原版极吼图标。Vita 任务选择器 `81156C5E` 经 `8155307E` 选取物种 146，在图标表中读出 PNG 成员索引 120，再从 `micon128.bin` 加载。打包后对应 `romfs/nativeNX/GUI/frontier_em108/species_icon.tex`，保留原图的 128×128 像素和透明度。三个 EXT 的首个图标字节（偏移 214）均为 197，与插件声明一致。
+三个任务均使用 Frontier 原版极吼图标。Vita 任务选择器 `81156C5E` 经 `8155307E` 选取物种 146，在图标表中读出 PNG 成员索引 120，再从 `micon128.bin` 加载。打包后对应 `romfs/nativeNX/GUI/frontier/species/em108.tex`，保留原图的 128×128 像素和透明度。三个 EXT 的首个图标字节（偏移 214）均为 197，与插件声明一致。
 
 进入 1 区后靠近天廻龙原出场点。极吼从场边发动扑击，随即接固定的蓄雷爆发，然后进入距离选招。原版 `81B4166E` 为变种 11 设定三级、100 电量并请求 `0:18`。该动作等待同区猎人进入半径 1500 的触发范围，随后 `0:19` 选择目标。禁足地用天廻龙出场点代替原场地 F6 触发点。扑击从距猎人 2000 的位置起步，遇到场外无地面位置时改用场内落点。片段 195 从 MOT 第 20 帧开始，到第 124 帧接 177。出场路径上的雷光虫使用原版 SDT 9 的粒子组 1231、选择器 13，每隔 300 单位布一点。虫点以 SDT 9 开启威力 65、持续 4 逻辑刻的雷属性攻击。约 75 刻后收回该虫点仍在播放的粒子，在同一 X/Z 生成 SDT 8 落雷，预备 5 刻，威力 120、持续 8 刻。已回放猎人和怪物都移开后落雷的时序与水平坐标。
 
@@ -25,9 +25,9 @@ python3 plugins/mhgu-sdk-runtime/package.py
 python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 ```
 
-将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 和 `plugins/em108-howling-zinogre/dist/em108-howling-zinogre/` 作为两个模组启用。任务包会向输入的 `loc/arc/village/common.arc` 追加任务行。若已有模组修改此表，请用含这些修改的 RomFS 重新打包。
+将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 和 `plugins/em108-howling-zinogre/dist/em108-howling-zinogre/` 作为两个模组启用。任务分组由插件在运行时通过 `mhgu::Quest` 动态追加到 `rQuestGroup`，不再覆写原版 `loc/arc/village/common.arc`。
 
-使用[八武器整合包](../../docs/development.md#安装和确认)时，将压缩包内各模组目录解压到 MHGURecomp 的 `mods/`。极吼使用包内的 `0-mhgu-sdk/`，原先单独安装的 `em108-howling-zinogre/` 可直接覆盖更新。
+使用[整合包](../../docs/development.md#安装和确认)时，将压缩包内各模组目录（`0-mhgu-sdk/`、`1-frontier-weapons/`、`2-frontier-monsters/`）解压到 MHGURecomp 的 `mods/`，原先单独安装的 `em108-howling-zinogre/` 可移除后改用 `2-frontier-monsters/`。
 
 ### 任务结算物品
 

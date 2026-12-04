@@ -373,7 +373,7 @@ def verify_smithy(g, api):
         16,
         17,
     ]
-    assert smith.rows == {0: "试作型穿龙棍", 1: "死兆·加利"}, smith.rows
+    assert smith.rows == {0: "试作型穿龙棍", 1: "死兆･加利"}, smith.rows
     with preview_meshes(g, g.alloc(40032)) as check_preview:
         check_preview(r"weapon\frontier\tonfa\wi010", r"weapon\frontier\tonfa\wi010_off")
         g.put(viewer + 44, 2)

@@ -8,8 +8,8 @@ import zlib
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
-from package_weapon_styles import (
-    FRONTIER_RESOURCES, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, TONFA, PLUGINS, RELEASE_DIR, RELEASE_FOLDERS, REPO, WEAPONS,
+from package_release import (
+    HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MHFZ_QUEST, MONSTERS_FOLDER, PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, TONFA, WEAPONS, WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -79,41 +79,38 @@ def verify_weapon_effects(resources, ordered, namespace, expected):
 
 def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False, include_howling_zinogre=False):
     path = "romfs/nativeNX/arc/frontier"
-    folders = ["0-frontier-resources", "0-mhgu-sdk", "1-great-sword-extreme", "2-dual-blades-extreme",
-               "3-long-sword-extreme", "4-switch-axe-extreme", "5-sword-shield-extreme",
-               "6-gunlance-extreme"]
-    if include_magnet_spike:
-        folders.append("7-magnet-spike")
-    if include_tonfa:
-        folders.append("8-tonfa")
+    folders = [SDK_FOLDER, WEAPONS_FOLDER]
     if include_howling_zinogre:
-        folders.append(HOWLING_ZINOGRE)
+        folders.append(MONSTERS_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
-    sdk = release / "0-mhgu-sdk"
+    sdk = release / SDK_FOLDER
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
     assert not (sdk / path / "common.arc").exists()
-    common = assets(release / RELEASE_FOLDERS[FRONTIER_RESOURCES] / path / "common.arc")
+    common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
     expected_files = 14 + 3 * (int(include_magnet_spike) + int(include_tonfa))
     if include_howling_zinogre:
         native = Path("romfs/nativeNX")
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
-        destination = release / HOWLING_ZINOGRE / native
+        destination = release / MONSTERS_FOLDER / native
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em108_00.arc",
-                 "GUI/frontier_em108/species_icon.tex",
-                 "enemy/em108_00/main.emc", "loc/arc/village/common.arc"}
+                 "GUI/frontier/species/em108.tex",
+                 "enemy/em108_00/main.emc"}
         for quest in ("0010337", "0010775", "0011491"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
                          for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
-        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files
+        extra_files = {"plugins/mhfz_quest.nro", "loc/frontier/quests.bin"}
+        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files | extra_files
         for relative in files:
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
-        expected_files += len(files)
+        quest_nro = PLUGINS / MHFZ_QUEST / "dist" / MHFZ_QUEST / native / "plugins/mhfz_quest.nro"
+        assert (destination / "plugins/mhfz_quest.nro").read_bytes() == quest_nro.read_bytes()
+        expected_files += len(files) + len(extra_files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
-        destination = release / RELEASE_FOLDERS[TONFA] / "romfs/nativeNX"
+        destination = release / WEAPONS_FOLDER / "romfs/nativeNX"
         source = PLUGINS / TONFA / "dist" / TONFA / "romfs/nativeNX"
         for relative in ("plugins/tonfa.nro", "arc/frontier/tonfa.arc", "GUI/frontier_tonfa/icon.tex"):
             assert (destination / relative).read_bytes() == (source / relative).read_bytes()
@@ -123,7 +120,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
         verify_weapon_effects(resources, list(resources), "frontier_tf", last_start + last_count)
     if include_magnet_spike:
-        magnet = release / RELEASE_FOLDERS[MAGNET_SPIKE]
+        magnet = release / WEAPONS_FOLDER
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
         arc = Path(path) / "magnet_spike.arc"
         for relative in ("romfs/nativeNX/plugins/magnet_spike.nro", arc,
@@ -191,8 +188,8 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         package = f"{name}-extreme"
         nx = PLUGINS / package / "dist" / package / "romfs/nativeNX"
         plugin = f"plugins/{package.replace('-', '_')}.nro"
-        assert (release / RELEASE_FOLDERS[package] / "romfs/nativeNX" / plugin).read_bytes() == (nx / plugin).read_bytes()
-        private = assets(release / RELEASE_FOLDERS[package] / path / f"{tag}.arc")
+        assert (release / WEAPONS_FOLDER / "romfs/nativeNX" / plugin).read_bytes() == (nx / plugin).read_bytes()
+        private = assets(release / WEAPONS_FOLDER / path / f"{tag}.arc")
         if name == "gunlance":
             hit = private[r"player\hit\frontier_gl\shell", KINDS[".hts"]]
             assert struct.unpack_from("<4s5I4H", hit) == (
@@ -238,7 +235,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
 
 
 def load_weapon(g, release, name, base):
-    nro = release / RELEASE_FOLDERS[name] / "romfs/nativeNX/plugins" / (name.replace("-", "_") + ".nro")
+    nro = release / WEAPONS_FOLDER / "romfs/nativeNX/plugins" / (name.replace("-", "_") + ".nro")
     plugin = g.load(nro, base)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(plugin[callback], MANAGER)
@@ -319,16 +316,15 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
     # creation and GPU/audio services, retaining the native directory order.
     elf = (REPO / "mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
-    bundles = [(FRONTIER_RESOURCES, "common"), ("switch-axe-extreme", "sa"),
-               ("gunlance-extreme", "gl")]
+    bundles = ["common", "sa", "gl"]
     load_weapon(g, release, "switch-axe-extreme", 0x9200000)
     load_weapon(g, release, "gunlance-extreme", 0x9500000)
     if include_magnet_spike:
-        bundles.append((MAGNET_SPIKE, "magnet_spike"))
+        bundles.append("magnet_spike")
         # Register the actual equipment archive so the runtime selects sequential loading.
         load_weapon(g, release, MAGNET_SPIKE, 0x9300000)
     if include_tonfa:
-        bundles.append((TONFA, TONFA))
+        bundles.append(TONFA)
         load_weapon(g, release, TONFA, 0x9400000)
     heap, heap_vt = g.alloc(4), g.alloc(56)
     g.put(heap, heap_vt)
@@ -371,9 +367,9 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
     g.put(manager_vt + 52, child_fn)
     g.stub(child_fn, child)
 
-    for directory, tag in bundles:
+    for tag in bundles:
         cursor = heap_start
-        path = release / RELEASE_FOLDERS[directory] / "romfs/nativeNX/arc/frontier" / f"{tag}.arc"
+        path = release / WEAPONS_FOLDER / "romfs/nativeNX/arc/frontier" / f"{tag}.arc"
         blob = path.read_bytes()
         expected = list(assets(path))
         consumed = 0
@@ -396,7 +392,7 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
             g.stub(fnptr, fn)
         assert g.run(g.hooks[PARSE], archive, stream) == 1
         assert observed == expected and g.get(archive + 104) == len(expected)
-    print("Native rArchive parser consumed in dependency order:", ", ".join(tag for _, tag in bundles))
+    print("Native rArchive parser consumed in dependency order:", ", ".join(bundles))
 
 
 if __name__ == "__main__":

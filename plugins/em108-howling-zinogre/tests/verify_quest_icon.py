@@ -6,7 +6,7 @@ from verify_identity import MOD, PLUGIN, QUEST, ROOT, SDK_NRO, Game, boot, decod
 
 
 def pixels():
-    tex = (MOD / "GUI/frontier_em108/species_icon.tex").read_bytes()
+    tex = (MOD / "GUI/frontier/species/em108.tex").read_bytes()
     assert struct.unpack_from("<4s5I", tex) == (
         b"TEX\0", 0x200080A0, 128 << 19 | 128 << 6 | 1, 0x10701, 65536, 0
     )
@@ -118,7 +118,7 @@ def replay():
         assert g.get(sprite + 260) == stock and crop() == stock_crop
     g.cpu.mem_write(desc + 224, bytes([142]))  # retail Hyper byte still takes its overlay branch
     assert board(desc) == [1, 0, 0, 0, 0] and g.get(sprite + 260) == stock
-    assert requests == [(manager, 0x21255D0, r"GUI\frontier_em108\species_icon", 1)]
+    assert requests == [(manager, 0x21255D0, r"GUI\frontier\species\em108", 1)]
 
 
 if __name__ == "__main__":
