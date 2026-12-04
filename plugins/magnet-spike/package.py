@@ -22,10 +22,14 @@ def package(dat, romfs):
         icon = stage / "icon.tex"
         subprocess.run([
             "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
-            "magnet-spike", dat,
+            "magnet-spike-battle", dat,
             "--material-template", romfs / "nativeNX/arc/enemy/em030_00.arc",
             "--gu-weapon", romfs / "nativeNX/arc/player/quest/w00.arc",
             "-o", stage,
+        ], check=True)
+        subprocess.run([
+            "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
+            "magnet-spike-icon", dat, "-o", icon,
         ], check=True)
         shutil.copy2(stage / "magnet_spike.fmsa", assets)
         shutil.copy2(stage / "frontier_ms_sound.flse", assets)
