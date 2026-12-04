@@ -1,8 +1,8 @@
 //! Optional behavior supplied by a registered style.
 use crate::service;
 
-const NAME: &core::ffi::CStr = c"mhgu::StyleRulesV3";
-const MAGIC: u32 = u32::from_le_bytes(*b"SRL3");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::StyleRulesV3", *b"SRL3");
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,12 +72,10 @@ pub struct Service(pub unsafe extern "C" fn(u32, *const Rules) -> bool);
 /// Publish once from the registry on the Forge init thread.
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
 /// Attach a resident rule descriptor after registering the style.
 pub fn bind(id: u32, rules: &'static Rules) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<Service>(NAME, MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(id, rules) })
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, rules) })
 }

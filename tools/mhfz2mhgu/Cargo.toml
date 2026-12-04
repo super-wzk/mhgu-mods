@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = ["crates/mhf-resource", "crates/mhgu-resource"]
+members = ["crates/mhf-resource"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -17,5 +17,5 @@ anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
 glam.workspace = true
 mhf-resource = { path = "crates/mhf-resource" }
-mhgu-resource = { path = "crates/mhgu-resource" }
+mhgu-resource = { path = "../../crates/mhgu-resource" }
 lewton = "0.10"

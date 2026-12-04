@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow.workspace = true
-glam.workspace = true
+anyhow = "1"
+glam = "0.33"
 half = "2"
 crc32fast = "1"
 flate2 = "1"

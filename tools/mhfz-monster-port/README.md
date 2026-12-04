@@ -31,7 +31,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | `motion_groups`（可选） | 默认读取所有动作组。一个动作目录含多套骨架时，显式指定与当前模型对应的组号，如 `[0, 1]`。其余组的槽保留为空；行为引用空槽会报错。 |
 | `root_motion`（可选） | 导出骨架根的第一个子节点相对起始姿势的平移到 GU 根轨。局部位移骨使用绑定平移，续段携带的绝对位移只参与根轨差分。 |
 
-`--output` 指定 ARC 文件，旁边的 `*.bindings.rs` 声明 `SPECIES` 和 `RESOURCES`。插件将它们传给 `species::register_custom`。动作库保留源片段的空槽；一个源 MOT 帧写为一个 GU LMT 采样间隔，按局部平移、旋转和缩放通道生成 LMT。短曲线在同一片段内保持末值。转换后工具逐项解包核对 ARC，并检查行为引用的片段和起始帧。
+`--output` 指定 ARC 文件，旁边的 `*.bindings.rs` 声明 `SPECIES` 和 `RESOURCES`。插件将它们传给 `SpeciesManager::register`。动作库保留源片段的空槽；一个源 MOT 帧写为一个 GU LMT 采样间隔，按局部平移、旋转和缩放通道生成 LMT。短曲线在同一片段内保持末值。转换后工具逐项解包核对 ARC，并检查行为引用的片段和起始帧。
 
 已用原始 `em143.pac` 验证全目录转换，得到 38 个骨骼和 23 个有效片段。对含多套轨道的 `em144.pac`，显式选择 `motion_groups = [0]` 后得到 48 个骨骼和 27 个有效片段。这两项验证覆盖资源输出。
 
@@ -41,7 +41,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 ```sh
 cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml --bin quest-icon -- \
-  --dat "$MHFZ_DAT" --species 146 --output quest_icon.tex
+  --dat "$MHFZ_DAT" --species 146 --output species_icon.tex
 ```
 
 ## 怪物音效

@@ -1053,8 +1053,8 @@ pub struct HitStun {
     pub frames: f32,
 }
 
-const HIT_STUN: &core::ffi::CStr = c"mhgu::MonsterHitStun";
-const HIT_STUN_MAGIC: u32 = u32::from_le_bytes(*b"MHS1");
+const HIT_STUN_SERVICE: crate::service::Endpoint<HitStunService> =
+    crate::service::Endpoint::new(c"mhgu::MonsterHitStun", *b"MHS1");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -1064,15 +1064,13 @@ pub struct HitStunService(pub extern "C" fn(&HitStun));
 /// Called by the registry at initialization.
 #[doc(hidden)]
 pub unsafe fn publish_hit_stun(service: &'static HitStunService) -> bool {
-    unsafe { crate::service::publish(HIT_STUN, HIT_STUN_MAGIC, service) }
+    unsafe { HIT_STUN_SERVICE.publish(service) }
 }
 
 impl Monster<'_> {
     /// Apply or refresh the style's temporary stun effect on this live target.
     pub fn grant_hit_stun(&self, style: u32, amount: u8, frames: f32) {
-        if let Some(service) =
-            unsafe { crate::service::find::<HitStunService>(HIT_STUN, HIT_STUN_MAGIC) }
-        {
+        if let Some(service) = unsafe { HIT_STUN_SERVICE.find() } {
             (service.0)(&HitStun {
                 target: self.actor.addr(),
                 spawn: self.spawn,

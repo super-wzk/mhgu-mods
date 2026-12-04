@@ -96,7 +96,7 @@ Vita `81808C2A` 在举棍防御时调用穿龙棍的 `81ECE9FC`。R+B 通过 `81
 
 逐招回放的 MHFZ_DECODED_DAT 参数指向解码后的 mhfdat.bin 文件。它对比全部 153 个槽的 207 个片段、1,316 行派生与 1,584 行事件，再将 Vita 的受理、执行及事件边界与运行时的动作解释器对照。另对每行派生回放按下后延迟确认，检查原始接收窗口与确认时的执行门槛。另从 GU 猎人动作入口逐个检查 146 个非空动作的起手。
 
-单独测试时加载 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 与 `plugins/tonfa/dist/tonfa/`。后者含 NRO、专用图标和武器 ARC。已有其他风格的开发合包可追加 `--include-tonfa`，在 `dist/weapon-styles/8-tonfa/` 生成同一份武器内容。共用资源和联机两端应使用同一次构建的 SDK。
+单独测试时加载 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 与 `plugins/tonfa/dist/tonfa/`。后者含 NRO、专用图标和武器 ARC。已有其他风格的开发合包可追加 `--include-tonfa`，在 `../../dist/mods` 生成同一份武器内容。共用资源和联机两端应使用同一次构建的 SDK。
 
 ## 移植依据及验收
 

@@ -7,9 +7,10 @@
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。`branch_at_press_time` 可按已记录的按键帧检查接收窗口，再按当前帧检查执行门槛。调用方接管已到执行帧的派生后，可用 `consume_branch` 清除缓冲。 |
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 在切入成功动作后的下一次源武器更新交付入场事件的保护余量，由各武器按原版事件写入 GU 时钟。 |
 | [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
+| [monster](src/monster.rs) | 移植怪物的声明式组合注册辅助（`MonsterPort`、`when_ready`、`register`），一次接入任务解锁、物种、行为钩子/规则/EMC 覆盖、攻击方向、命中回调及 Frontier 模型粒子渲染器。 |
 | [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
 | [sprint](src/sprint.rs) | 按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
-| [effects](src/effects.rs) / [sound](src/sound.rs) | 读取 Frontier 粒子和声音时间线。声音游标的 `update_with` 将跨过的请求交给武器选择音库或 GU 地形、防具声音。`MotionClock` 按 `[当前姿势帧, 下一播放帧)` 扫描特效事件。需要同时处理动作表和程序触发的粒子时，可将 `window` 返回的同一帧区间传给 `motion_events`。`world_pose_angles` 将取样姿势转换为 GU 的世界粒子旋转角。 |
+| [effects](src/effects.rs) / [sound](src/sound.rs) | 读取 Frontier 粒子和声音时间线。声音游标的 `update_with` 将跨过的请求交给武器选择音库或 GU 地形、防具声音；`MonsterAudio`、`play_monster_events` 与 `play_random` 为移植怪物提供多音库动作音轨游标与关节定位播放。`MotionClock` 按 `[当前姿势帧, 下一播放帧)` 扫描特效事件。需要同时处理动作表和程序触发的粒子时，可将 `window` 返回的同一帧区间传给 `motion_events`。`world_pose_angles` 将取样姿势转换为 GU 的世界粒子旋转角。 |
 | [effects::sharpen](src/effects.rs) | 播放公共片段 413 和穿龙棍 1210 的磨刀火星及完成闪光。武器提供转换后的粒子组，节奏取 MHF-Z 摩擦声与族 21 的触发帧。 |
 | [effects::model](src/effects/model.rs) | 将 Frontier 模型粒子的发射镜像、RGB 增益、摄像机轴向偏移和场景深度淡化接入 GU 绘制。 |
 | [trail](src/trail.rs) | 根据历史刀身姿态插值 Frontier 刀轨，在模型粒子绘制回调中提交。 |

@@ -14,6 +14,8 @@ pub mod context;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod direction;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod hit;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod world;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod species;
@@ -242,6 +244,7 @@ pub enum ActionDecision {
 pub enum BehaviorEvent {
     Spawned,
     AreaChanged { from: u8, to: u8 },
+    PartThresholdCrossed { part: u8 },
 }
 
 #[cfg(test)]

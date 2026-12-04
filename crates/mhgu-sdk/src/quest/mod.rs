@@ -1,0 +1,79 @@
+//! Runtime quest manager for MHGU 1.4.
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod runtime {
+    use core::marker::PhantomData;
+
+    /// Decision for GU's quest-counter unlock query (`0x3d7e90`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(C)]
+    pub enum UnlockDecision {
+        /// Fall back to GU's native unlock check for the queried quest number.
+        Native,
+        /// Report the quest as unlocked.
+        Unlocked,
+        /// Report the quest as locked regardless of GU's script state.
+        Locked,
+    }
+
+    /// Callback invoked by GU's quest-counter unlock check for a quest number.
+    ///
+    /// Multiple plugins may register callbacks; the first non-`Native` decision wins.
+    pub type UnlockCallback = extern "C" fn(quest_number: u32) -> UnlockDecision;
+
+    #[repr(C)]
+    #[doc(hidden)]
+    pub struct Service {
+        pub register_unlock: unsafe extern "C" fn(UnlockCallback) -> i32,
+        pub is_unlocked: unsafe extern "C" fn(u32) -> i32,
+    }
+
+    const SERVICE: crate::service::Endpoint<Service> =
+        crate::service::Endpoint::new(c"mhgu::Quest", *b"QST2");
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Error {
+        ServiceUnavailable,
+    }
+
+    /// Game-thread handle to `mhgu-sdk-runtime`'s quest service.
+    #[derive(Clone, Copy)]
+    pub struct QuestManager(&'static Service, PhantomData<*const ()>);
+
+    impl QuestManager {
+        /// Acquire the quest manager on GU's game thread.
+        pub fn current() -> Option<Self> {
+            unsafe { SERVICE.find_on_game_thread() }.map(|api| Self(api, PhantomData))
+        }
+
+        /// Register a quest-counter unlock callback. Re-registering the same callback is idempotent.
+        pub fn register_unlock(&self, callback: UnlockCallback) -> Result<(), Error> {
+            if unsafe { (self.0.register_unlock)(callback) } == 0 {
+                Ok(())
+            } else {
+                Err(Error::ServiceUnavailable)
+            }
+        }
+
+        /// Query GU's native unlock state for `quest_number`.
+        ///
+        /// Returns `None` if GU's quest script manager is unavailable.
+        pub fn is_unlocked(&self, quest_number: u32) -> Option<bool> {
+            match unsafe { (self.0.is_unlocked)(quest_number) } {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }
+        }
+    }
+
+    /// # Safety
+    /// Call once during provider initialization with a process-lifetime service.
+    #[doc(hidden)]
+    pub unsafe fn publish(api: &'static Service) -> bool {
+        unsafe { SERVICE.publish(api) }
+    }
+}
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use runtime::*;

@@ -9,8 +9,8 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
-const RELEASE_SERVICE: &CStr = c"mhgu::ParticleReleaseV1";
-const RELEASE_MAGIC: u32 = u32::from_le_bytes(*b"PRL1");
+const RELEASE_SERVICE: service::Endpoint<ReleaseService> =
+    service::Endpoint::new(c"mhgu::ParticleReleaseV1", *b"PRL1");
 pub type OnRelease = extern "C" fn(u32);
 
 #[doc(hidden)]
@@ -21,39 +21,35 @@ pub struct ReleaseService(pub extern "C" fn(u32, OnRelease) -> bool);
 /// Publish once from the registry during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_release(api: &'static ReleaseService) -> bool {
-    unsafe { service::publish(RELEASE_SERVICE, RELEASE_MAGIC, api) }
+    unsafe { RELEASE_SERVICE.publish(api) }
 }
 
 /// Subscribe to particle releases before retaining any native unit pointers.
 pub fn on_release(style: u32, released: OnRelease) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<ReleaseService>(RELEASE_SERVICE, RELEASE_MAGIC) }
-            .is_some_and(|api| (api.0)(style, released))
+    unsafe { RELEASE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, released))
 }
 
-const UNIT_RELEASE: &CStr = c"mhgu::ParticleObservers";
-const UNIT_MAGIC: u32 = u32::from_le_bytes(*b"PUR1");
+const UNIT_RELEASE_SERVICE: service::Endpoint<ParticleObservers> =
+    service::Endpoint::new(c"mhgu::ParticleObservers", *b"PUR1");
 #[repr(C)]
 pub struct ParticleObservers(pub extern "C" fn(OnRelease));
 /// # Safety
 /// Publish with the native release hook on the game thread.
 #[doc(hidden)]
 pub unsafe fn publish_observers(service: &'static ParticleObservers) -> bool {
-    unsafe { crate::service::publish(UNIT_RELEASE, UNIT_MAGIC, service) }
+    unsafe { UNIT_RELEASE_SERVICE.publish(service) }
 }
 /// Subscribe a content callback before retaining native particle unit handles.
 pub fn observe_release(callback: OnRelease) -> bool {
-    let Some(api) =
-        (unsafe { service::find_on_game_thread::<ParticleObservers>(UNIT_RELEASE, UNIT_MAGIC) })
-    else {
+    let Some(api) = (unsafe { UNIT_RELEASE_SERVICE.find_on_game_thread() }) else {
         return false;
     };
     (api.0)(callback);
     true
 }
 
-const MODEL_SERVICE: &CStr = c"mhgu::ParticleModelV1";
-const MODEL_MAGIC: u32 = u32::from_le_bytes(*b"PMD1");
+const MODEL_SERVICE: service::Endpoint<ModelService> =
+    service::Endpoint::new(c"mhgu::ParticleModelV1", *b"PMD1");
 
 /// GU 1.4's synchronous type-5 model draw.
 pub type DrawModel = unsafe extern "C" fn(generator: u32, context: u32, gain: u32) -> u32;
@@ -80,15 +76,12 @@ pub struct ModelService(pub unsafe extern "C" fn(*const ModelRenderer));
 /// Publish once from the registry on the Forge init thread.
 #[doc(hidden)]
 pub unsafe fn publish_model(api: &'static ModelService) -> bool {
-    unsafe { service::publish(MODEL_SERVICE, MODEL_MAGIC, api) }
+    unsafe { MODEL_SERVICE.publish(api) }
 }
 
 /// Attach a process-lifetime renderer for a set of private GU models.
 pub fn bind_model(renderer: &'static ModelRenderer) -> bool {
-    if !service::on_game_thread() {
-        return false;
-    }
-    let Some(api) = (unsafe { service::find::<ModelService>(MODEL_SERVICE, MODEL_MAGIC) }) else {
+    let Some(api) = (unsafe { MODEL_SERVICE.find_on_game_thread() }) else {
         return false;
     };
     unsafe { (api.0)(renderer) };

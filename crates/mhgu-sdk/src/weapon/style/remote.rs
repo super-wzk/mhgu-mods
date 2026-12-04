@@ -130,8 +130,8 @@ impl<T> Default for PeerStates<T> {
     }
 }
 
-const NAME: &core::ffi::CStr = c"mhgu::StylePlaybackV1";
-const MAGIC: u32 = u32::from_le_bytes(*b"SPB1");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::StylePlaybackV1", *b"SPB1");
 
 pub type Tick = unsafe extern "C" fn(actor: u32, state: u8);
 /// A per-frame observer for peer actions that return to GU's native dispatcher.
@@ -155,8 +155,8 @@ impl Sheathe {
     }
 }
 
-const SHEATHE_NAME: &core::ffi::CStr = c"mhgu::StyleRemoteSheatheV1";
-const SHEATHE_MAGIC: u32 = u32::from_le_bytes(*b"SRS1");
+const SHEATHE_SERVICE: service::Endpoint<SheatheService> =
+    service::Endpoint::new(c"mhgu::StyleRemoteSheatheV1", *b"SRS1");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -166,15 +166,14 @@ pub struct SheatheService(pub unsafe extern "C" fn(u32, &'static Sheathe) -> boo
 /// Publish a resident service during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_sheathe(api: &'static SheatheService) -> bool {
-    unsafe { service::publish(SHEATHE_NAME, SHEATHE_MAGIC, api) }
+    unsafe { SHEATHE_SERVICE.publish(api) }
 }
 
 /// # Safety
 /// Call after style registration. The descriptor and motion callbacks must remain loaded.
 pub unsafe fn bind_sheathe(id: u32, motions: &'static Sheathe) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<SheatheService>(SHEATHE_NAME, SHEATHE_MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(id, motions) })
+    unsafe { SHEATHE_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| unsafe { (api.0)(id, motions) })
 }
 
 /// Optional state carried by a style's GU action packets. Encode 0..=7 to
@@ -201,7 +200,7 @@ pub struct Service(pub unsafe extern "C" fn(u32, &'static Playback) -> bool);
 /// # Safety
 /// Publish a resident service during Forge initialization.
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
 /// Bind a registered style's playback on the game thread. Returns false if
@@ -211,13 +210,11 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 /// Call during style initialization after registration succeeds. The style,
 /// descriptor and callbacks must remain loaded.
 pub unsafe fn bind_playback(id: u32, playback: &'static Playback) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<Service>(NAME, MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(id, playback) })
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, playback) })
 }
 
-const POSITION_NAME: &core::ffi::CStr = c"mhgu::StylePositionState";
-const POSITION_MAGIC: u32 = u32::from_le_bytes(*b"SPOS");
+const POSITION_SERVICE: service::Endpoint<PositionService> =
+    service::Endpoint::new(c"mhgu::StylePositionState", *b"SPOS");
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -243,20 +240,18 @@ pub struct PositionService(pub extern "C" fn(u32, &'static PositionState) -> boo
 /// Publish a resident service during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_position(api: &'static PositionService) -> bool {
-    unsafe { service::publish(POSITION_NAME, POSITION_MAGIC, api) }
+    unsafe { POSITION_SERVICE.publish(api) }
 }
 
 /// Carry optional weapon and private-action state on GU's periodic position
 /// updates. For a style with registered playback, decode receives
 /// the newest weapon value and the value for the matching accepted action.
 pub fn bind_position_state(id: u32, codec: &'static PositionState) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<PositionService>(POSITION_NAME, POSITION_MAGIC) }
-            .is_some_and(|api| (api.0)(id, codec))
+    unsafe { POSITION_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, codec))
 }
 
-const EVENT_NAME: &core::ffi::CStr = c"mhgu::StylePositionEventV1";
-const EVENT_MAGIC: u32 = u32::from_le_bytes(*b"SPE1");
+const EVENT_SERVICE: service::Endpoint<PositionEvents> =
+    service::Endpoint::new(c"mhgu::StylePositionEventV1", *b"SPE1");
 
 /// An event from a peer using the registered weapon style. GU supplies
 /// the sender's position on the same update as the 27-bit style payload.
@@ -281,11 +276,11 @@ pub struct PositionEvents {
 /// Publish a resident service during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_position_events(api: &'static PositionEvents) -> bool {
-    unsafe { service::publish(EVENT_NAME, EVENT_MAGIC, api) }
+    unsafe { EVENT_SERVICE.publish(api) }
 }
 
 fn position_events() -> Option<&'static PositionEvents> {
-    service::on_game_thread().then(|| unsafe { service::find(EVENT_NAME, EVENT_MAGIC) })?
+    unsafe { EVENT_SERVICE.find_on_game_thread() }
 }
 
 /// Bind position events to a registered weapon style with remote playback.
@@ -304,8 +299,8 @@ pub fn is_position_event_peer(style: u32, actor: u32) -> bool {
     position_events().is_some_and(|api| (api.peer)(style, actor))
 }
 
-const TARGET_NAME: &core::ffi::CStr = c"mhgu::StyleTargetEventV1";
-const TARGET_MAGIC: u32 = u32::from_le_bytes(*b"STE1");
+const TARGET_SERVICE: service::Endpoint<TargetEvents> =
+    service::Endpoint::new(c"mhgu::StyleTargetEventV1", *b"STE1");
 
 /// A peer's contact with a live monster in the same area.
 #[repr(C)]
@@ -328,11 +323,11 @@ pub struct TargetEvents {
 /// Publish a resident service during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_target_events(api: &'static TargetEvents) -> bool {
-    unsafe { service::publish(TARGET_NAME, TARGET_MAGIC, api) }
+    unsafe { TARGET_SERVICE.publish(api) }
 }
 
 fn target_events() -> Option<&'static TargetEvents> {
-    service::on_game_thread().then(|| unsafe { service::find(TARGET_NAME, TARGET_MAGIC) })?
+    unsafe { TARGET_SERVICE.find_on_game_thread() }
 }
 
 /// Bind monster contact events to a registered expanded weapon with playback.
@@ -346,8 +341,8 @@ pub fn send_target_event(style: u32, actor: u32, serial: u8, target: &Target) ->
     target_events().is_some_and(|api| (api.send)(style, actor, serial, target))
 }
 
-const MONSTER_STATE_NAME: &core::ffi::CStr = c"mhgu::StyleMonsterState";
-const MONSTER_STATE_MAGIC: u32 = u32::from_le_bytes(*b"SMST");
+const MONSTER_STATE_SERVICE: service::Endpoint<MonsterStateEvents> =
+    service::Endpoint::new(c"mhgu::StyleMonsterState", *b"SMST");
 
 /// State published by the network controller of a live monster.
 #[repr(C)]
@@ -397,12 +392,11 @@ pub struct MonsterStateEvents {
 /// Publish a resident service during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_monster_state(api: &'static MonsterStateEvents) -> bool {
-    unsafe { service::publish(MONSTER_STATE_NAME, MONSTER_STATE_MAGIC, api) }
+    unsafe { MONSTER_STATE_SERVICE.publish(api) }
 }
 
 fn monster_states() -> Option<&'static MonsterStateEvents> {
-    service::on_game_thread()
-        .then(|| unsafe { service::find(MONSTER_STATE_NAME, MONSTER_STATE_MAGIC) })?
+    unsafe { MONSTER_STATE_SERVICE.find_on_game_thread() }
 }
 
 /// Subscribe to same-area monster snapshots for this registered weapon.

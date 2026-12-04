@@ -14,29 +14,18 @@ pub(super) struct Playback {
 // 97DDC calls 99DB8 with reset=1 when a part actually crosses its threshold.
 // GU caps its displayed count at 14. Vita 8168AFC4 keeps counting up to 99,
 // including parts which crossed on the same hit but did not win the reaction.
-#[forge::hook(offset = 0x99db8)]
-unsafe fn reset_part(actor: u32, part: u32, reset: u32) -> u32 {
-    let result = original!(actor, part, reset);
-    if reset == 1
-        && part < 8
-        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
-        && ctx.kind() == port::SPECIES
-    {
-        lightning::with_reaction(&ctx, |state| {
+pub(super) fn on_part_threshold(ctx: &MonsterContext<'_>, part: u8) {
+    if part < 8 && ctx.kind() == port::SPECIES {
+        lightning::with_reaction(ctx, |state| {
             let count = &mut state.thresholds[part as usize];
             *count = (*count + 1).min(99);
         });
     }
-    result
 }
 
 pub(super) fn counts(ctx: &MonsterContext<'_>) -> [u8; 8] {
     let recorded = lightning::with_reaction(ctx, |s| s.thresholds).unwrap_or_default();
     core::array::from_fn(|i| recorded[i].max(ctx.part_break_state(i as u8)))
-}
-
-pub(super) fn install() {
-    forge::install_hook!(forge::mem::text_addr(), reset_part);
 }
 
 const fn motion(clip: u16) -> MotionSegment<'static> {

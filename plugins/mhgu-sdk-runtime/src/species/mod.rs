@@ -151,10 +151,42 @@ unsafe fn index(raw: u32) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
+extern "C" fn is_native_species(id: MonsterKind) -> bool {
+    mhgu_sdk::service::on_game_thread() && retail(id.get().into()).is_some()
+}
+
+extern "C" fn is_registered_species(id: MonsterKind) -> bool {
+    mhgu_sdk::service::on_game_thread() && registered(id)
+}
+
+unsafe extern "C" fn query_hunting_record(
+    id: MonsterKind,
+    out: *mut species::HuntingRecord,
+) -> bool {
+    if !mhgu_sdk::service::on_game_thread() || out.is_null() {
+        return false;
+    }
+    let Some([largest, smallest, slain, captured]) = player_record(id.get().into()) else {
+        return false;
+    };
+    unsafe {
+        out.write(species::HuntingRecord {
+            largest,
+            smallest,
+            slain,
+            captured,
+        });
+    }
+    true
+}
+
 pub(crate) fn install() {
     static SERVICE: species::Service = species::Service {
         register_from_native,
         register_custom: custom::register,
+        is_native: is_native_species,
+        is_registered: is_registered_species,
+        hunting_record: query_hunting_record,
     };
     unsafe {
         species::publish(&SERVICE);

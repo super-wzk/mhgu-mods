@@ -5,8 +5,8 @@ use crate::{
     service,
 };
 
-const NAME: &core::ffi::CStr = c"mhgu::GroundHoldV1";
-const MAGIC: u32 = u32::from_le_bytes(*b"GHD1");
+const SERVICE: service::Endpoint<GroundHoldService> =
+    service::Endpoint::new(c"mhgu::GroundHoldV1", *b"GHD1");
 const ACTION_GROUP: Field<u8> = Field::at(29664);
 const ACTION_SLOT: Field<u8> = Field::at(29665);
 const AILMENTS: Field<u8> = Field::at(24072);
@@ -25,7 +25,7 @@ pub struct GroundHoldService(pub unsafe extern "C" fn(u32, f32) -> bool);
 /// The provider must be installed for the lifetime of the process.
 #[doc(hidden)]
 pub unsafe fn publish_ground_hold(api: &'static GroundHoldService) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
 /// An ongoing GU ground restraint. Queries use the live roster, including
@@ -244,7 +244,7 @@ impl Monster<'_> {
             return None;
         }
         unsafe {
-            let api = service::find::<GroundHoldService>(NAME, MAGIC)?;
+            let api = SERVICE.find()?;
             if !(api.0)(self.actor.addr(), frames) {
                 return None;
             }

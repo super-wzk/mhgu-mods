@@ -7,8 +7,8 @@ use super::{
 use crate::service;
 use core::ffi::{CStr, c_char};
 
-const NAME: &CStr = c"mhgu::WeaponRegistryV7";
-const MAGIC: u32 = u32::from_le_bytes(*b"WPN7");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::WeaponRegistryV7", *b"WPN7");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -43,7 +43,7 @@ pub struct Service {
 /// Install on GU's serialized initialization thread before style startup completes.
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
 /// Defer initialization until the runtime has installed its weapon and style services.
@@ -56,11 +56,8 @@ pub struct WeaponRegistry(&'static Service, core::marker::PhantomData<*const ()>
 
 impl WeaponRegistry {
     pub fn current() -> Option<Self> {
-        if !service::on_game_thread() {
-            return None;
-        }
         Some(Self(
-            unsafe { service::find(NAME, MAGIC) }?,
+            unsafe { SERVICE.find_on_game_thread() }?,
             core::marker::PhantomData,
         ))
     }

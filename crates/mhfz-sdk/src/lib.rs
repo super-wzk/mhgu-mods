@@ -20,3 +20,5 @@ pub use mhgu_sdk::sync;
 pub mod trail;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod feedback;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod monster;

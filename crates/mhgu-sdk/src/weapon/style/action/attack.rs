@@ -99,8 +99,8 @@ impl Attack {
 pub mod stun {
     use super::Attack;
     use crate::service;
-    const NAME: &core::ffi::CStr = c"mhgu::StyleStunAttackV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"STA1");
+    const SERVICE: service::Endpoint<Service> =
+        service::Endpoint::new(c"mhgu::StyleStunAttackV1", *b"STA1");
 
     #[doc(hidden)]
     #[repr(C)]
@@ -110,15 +110,14 @@ pub mod stun {
     /// Called once by the provider during Forge initialization.
     #[doc(hidden)]
     pub unsafe fn publish(api: &'static Service) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 
     /// # Safety
     /// Same actor, shape and thread requirements as `Attack::submit`.
     pub unsafe fn submit(actor: u32, attack: &Attack, buildup: u8) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<Service>(NAME, MAGIC) }
-                .is_some_and(|api| unsafe { (api.0)(actor, attack, buildup) != 0 })
+        unsafe { SERVICE.find_on_game_thread() }
+            .is_some_and(|api| unsafe { (api.0)(actor, attack, buildup) != 0 })
     }
 
     /// Submit a strike with its custom KO buildup and GU attacker hitstop.

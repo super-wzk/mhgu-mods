@@ -3,8 +3,8 @@
 use crate::service;
 use core::ffi::CStr;
 
-const NAME: &CStr = c"mhgu::ResourceArchiveV1";
-const MAGIC: u32 = u32::from_le_bytes(*b"ARV1");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::ResourceArchiveV1", *b"ARV1");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -23,14 +23,12 @@ pub struct Service(pub unsafe extern "C" fn(*const Route) -> bool);
 
 /// Register a directory route on the game thread before its first resource load.
 pub fn bind(route: Route) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<Service>(NAME, MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(&route) })
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(&route) })
 }
 
 /// # Safety
 /// Publish once during SDK initialization on the game thread.
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }

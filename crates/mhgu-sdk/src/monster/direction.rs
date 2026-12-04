@@ -14,8 +14,8 @@ pub enum AttackDirection {
     RelativeToHunter(i16),
 }
 
-const NAME: &core::ffi::CStr = c"mhgu::MonsterAttackDirections";
-const MAGIC: u32 = u32::from_le_bytes(*b"MAD1");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::MonsterAttackDirections", *b"MAD1");
 
 #[repr(C)]
 struct Service {
@@ -26,12 +26,12 @@ struct Service {
 /// Register directions indexed by HDE row for one species. Unlisted rows use GU
 /// semantics. Covers channels opened via MonsterContext and independent contacts.
 pub fn register(kind: MonsterKind, rows: &'static [AttackDirection]) -> bool {
-    unsafe { service::find_on_game_thread::<Service>(NAME, MAGIC) }
+    unsafe { SERVICE.find_on_game_thread() }
         .is_some_and(|s| unsafe { (s.register)(kind, rows.as_ptr(), rows.len()) })
 }
 
 pub(super) fn record_channel(ctx: &MonsterContext<'_>, row: u16, raw: u32) {
-    if let Some(s) = unsafe { service::find_on_game_thread::<Service>(NAME, MAGIC) } {
+    if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
         unsafe { (s.record)(ctx.actor_address(), row, raw) };
     }
 }
@@ -65,11 +65,11 @@ static DIRECTIONS: Shared<Directions> = Shared::new(Directions {
 /// Install once on the serialized Forge init thread.
 #[doc(hidden)]
 pub unsafe fn publish(activate: fn()) {
-    static SERVICE: Service = Service {
+    static SERVICE_API: Service = Service {
         register: register_rows,
         record: record_channel_raw,
     };
-    if unsafe { service::publish(NAME, MAGIC, &SERVICE) } {
+    if unsafe { SERVICE.publish(&SERVICE_API) } {
         DIRECTIONS.with(|state| state.activate = Some(activate));
     }
 }

@@ -7,8 +7,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use crate::memory::entry;
 use core::ffi::CStr;
 
-const METER_SERVICE: &CStr = c"mhgu::WeaponMeter";
-const METER_MAGIC: u32 = u32::from_le_bytes(*b"WMTR");
+const METER_SERVICE: service::Endpoint<MeterService> =
+    service::Endpoint::new(c"mhgu::WeaponMeter", *b"WMTR");
 
 pub const MAX_METER_SEGMENTS: usize = 8;
 
@@ -99,16 +99,14 @@ pub struct MeterService(pub extern "C" fn(u32, SampleMeter) -> bool);
 /// Publish once from the registry during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish_meter(api: &'static MeterService) -> bool {
-    unsafe { service::publish(METER_SERVICE, METER_MAGIC, api) }
+    unsafe { METER_SERVICE.publish(api) }
 }
 
 /// Display one to eight segments beside the native sharpness indicator.
 /// Register during initialization of an extended weapon's style. GU's task
 /// HUD samples the callback with the ID of the live local hunter.
 pub fn bind_meter(style: u32, sample: SampleMeter) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<MeterService>(METER_SERVICE, METER_MAGIC) }
-            .is_some_and(|api| (api.0)(style, sample))
+    unsafe { METER_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, sample))
 }
 
 unsafe fn read<T: Copy>(p: u32, off: u32) -> T {

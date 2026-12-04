@@ -71,9 +71,8 @@ pub struct Response {
 pub type Rule = extern "C" fn(base_frames: f32, hitzone: f32) -> Response;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-const SERVICE: &core::ffi::CStr = c"mhgu::AttackHitstopV1";
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
-const MAGIC: u32 = u32::from_le_bytes(*b"AHS1");
+const SERVICE: crate::service::Endpoint<Service> =
+    crate::service::Endpoint::new(c"mhgu::AttackHitstopV1", *b"AHS1");
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
@@ -83,9 +82,7 @@ pub struct Service(pub extern "C" fn(u32, Rule) -> bool);
 /// Register the hitzone rule for this style on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub fn bind(style: u32, rule: Rule) -> bool {
-    crate::service::on_game_thread()
-        && unsafe { crate::service::find::<Service>(SERVICE, MAGIC) }
-            .is_some_and(|api| (api.0)(style, rule))
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, rule))
 }
 
 /// # Safety
@@ -93,9 +90,7 @@ pub fn bind(style: u32, rule: Rule) -> bool {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub unsafe fn contact_value(value: u8) -> u8 {
-    if frames(value).is_some()
-        && unsafe { crate::service::find::<Service>(SERVICE, MAGIC) }.is_none()
-    {
+    if frames(value).is_some() && unsafe { SERVICE.find() }.is_none() {
         return native_factor(value);
     }
     value
@@ -106,5 +101,5 @@ pub unsafe fn contact_value(value: u8) -> u8 {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { crate::service::publish(SERVICE, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }

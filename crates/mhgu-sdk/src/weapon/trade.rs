@@ -34,10 +34,11 @@ mod native {
         service,
         weapon::{EquipmentId, style::RegisterError},
     };
-    use core::ffi::CStr;
 
-    const NAME: &CStr = c"mhgu::WeaponTradeV2";
-    const MAGIC: u32 = u32::from_le_bytes(*b"WTR2");
+    const SERVICE: service::Endpoint<Service> =
+        service::Endpoint::new(c"mhgu::WeaponTradeV2", *b"WTR2");
+    const SALE_SERVICE: service::Endpoint<SaleRegistration> =
+        service::Endpoint::new(c"mhgu::EquipmentSale", *b"SALE");
 
     #[doc(hidden)]
     #[repr(C)]
@@ -51,16 +52,14 @@ mod native {
     /// Install on the GU initialization thread before weapon registration.
     #[doc(hidden)]
     pub unsafe fn publish(api: &'static Service) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 
     fn register_with<S: 'static>(
-        name: &'static CStr,
-        magic: u32,
+        endpoint: &service::Endpoint<S>,
         call: impl FnOnce(&S) -> u32,
     ) -> Result<(), RegisterError> {
-        let api =
-            unsafe { service::find_on_game_thread(name, magic) }.ok_or(RegisterError::Invalid)?;
+        let api = unsafe { endpoint.find_on_game_thread() }.ok_or(RegisterError::Invalid)?;
         match call(api) {
             0 => Ok(()),
             2 => Err(RegisterError::Conflict),
@@ -69,7 +68,7 @@ mod native {
     }
 
     fn register(call: impl FnOnce(&Service) -> u32) -> Result<(), RegisterError> {
-        register_with(NAME, MAGIC, call)
+        register_with(&SERVICE, call)
     }
 
     #[repr(C)]
@@ -80,7 +79,7 @@ mod native {
 
     #[doc(hidden)]
     pub unsafe fn publish_sale(api: &'static SaleRegistration) -> bool {
-        unsafe { service::publish(c"mhgu::EquipmentSale", u32::from_le_bytes(*b"SALE"), api) }
+        unsafe { SALE_SERVICE.publish(api) }
     }
 
     /// Register the equipment row's base resale value for this upgrade level.
@@ -109,7 +108,7 @@ mod native {
     }
 
     fn register_sale(call: impl FnOnce(&SaleRegistration) -> u32) -> Result<(), RegisterError> {
-        register_with(c"mhgu::EquipmentSale", u32::from_le_bytes(*b"SALE"), call)
+        register_with(&SALE_SERVICE, call)
     }
 
     /// Sell a new level-zero instance at the weapon shop. Register its weapon first.

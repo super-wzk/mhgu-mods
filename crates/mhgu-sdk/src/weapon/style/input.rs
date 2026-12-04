@@ -231,8 +231,8 @@ pub struct Buttons {
 }
 
 pub type Filter = unsafe extern "C" fn(actor: u32, buttons: &mut Buttons);
-const FILTER_NAME: &core::ffi::CStr = c"mhgu::StyleInputFilter";
-const FILTER_MAGIC: u32 = u32::from_le_bytes(*b"SPAD");
+const FILTER_SERVICE: crate::service::Endpoint<FilterService> =
+    crate::service::Endpoint::new(c"mhgu::StyleInputFilter", *b"SPAD");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -242,11 +242,9 @@ pub struct FilterService(pub unsafe extern "C" fn(u32, Filter) -> bool);
 /// Publish a resident service during registry initialization.
 #[doc(hidden)]
 pub unsafe fn publish_filter(api: &'static FilterService) -> bool {
-    unsafe { crate::service::publish(FILTER_NAME, FILTER_MAGIC, api) }
+    unsafe { FILTER_SERVICE.publish(api) }
 }
 
 pub fn bind_filter(id: u32, filter: Filter) -> bool {
-    crate::service::on_game_thread()
-        && unsafe { crate::service::find::<FilterService>(FILTER_NAME, FILTER_MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(id, filter) })
+    unsafe { FILTER_SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, filter) })
 }

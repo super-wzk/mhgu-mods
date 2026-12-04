@@ -8,6 +8,8 @@ mod monster;
 mod species;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod quest;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod save;
 
@@ -32,6 +34,7 @@ mod entry {
         save::install(base);
         world_contact::install(base);
         ground_hold::install(base);
+        crate::quest::install();
         crate::species::install();
         monster::install(base);
         unsafe {

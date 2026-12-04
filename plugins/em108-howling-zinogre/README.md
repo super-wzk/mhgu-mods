@@ -12,7 +12,7 @@
 
 体力以三档天廻龙的相对差距为基准，将 G 位固定为 18000，再取 GU 最接近的下位和上位倍率档。三项来自 EXT 偏移 105–107。G 位直接使用金雷公超特殊许可 0041016 的后两项。极吼的原始体力为 8000，GU 任务适配基础体力为 7200，肉质和招式威力来自 FZ。
 
-三个任务均使用 Frontier 原版极吼图标。Vita 任务选择器 `81156C5E` 经 `8155307E` 选取物种 146，在图标表中读出 PNG 成员索引 120，再从 `micon128.bin` 加载。打包后对应 `romfs/nativeNX/GUI/frontier_em108/quest_icon.tex`，保留原图的 128×128 像素和透明度。三个 EXT 的首个图标字节（偏移 214）均为 197，与插件声明一致。
+三个任务均使用 Frontier 原版极吼图标。Vita 任务选择器 `81156C5E` 经 `8155307E` 选取物种 146，在图标表中读出 PNG 成员索引 120，再从 `micon128.bin` 加载。打包后对应 `romfs/nativeNX/GUI/frontier_em108/species_icon.tex`，保留原图的 128×128 像素和透明度。三个 EXT 的首个图标字节（偏移 214）均为 197，与插件声明一致。
 
 进入 1 区后靠近天廻龙原出场点。极吼从场边发动扑击，随即接固定的蓄雷爆发，然后进入距离选招。原版 `81B4166E` 为变种 11 设定三级、100 电量并请求 `0:18`。该动作等待同区猎人进入半径 1500 的触发范围，随后 `0:19` 选择目标。禁足地用天廻龙出场点代替原场地 F6 触发点。扑击从距猎人 2000 的位置起步，遇到场外无地面位置时改用场内落点。片段 195 从 MOT 第 20 帧开始，到第 124 帧接 177。出场路径上的雷光虫使用原版 SDT 9 的粒子组 1231、选择器 13，每隔 300 单位布一点。虫点以 SDT 9 开启威力 65、持续 4 逻辑刻的雷属性攻击。约 75 刻后收回该虫点仍在播放的粒子，在同一 X/Z 生成 SDT 8 落雷，预备 5 刻，威力 120、持续 8 刻。已回放猎人和怪物都移开后落雷的时序与水平坐标。
 
@@ -241,10 +241,10 @@ python3 plugins/em108-howling-zinogre/tests/verify_hunter_ailments.py \
 
 ## 离线验证
 
-技能雷光虫的独立回放使用成品 NRO 或 ARM release 的 `.so`、匹配的 ARC 和绑定。它通过公开行为注册表驱动动作，在 GU 猎人碰撞入口检查移动球、雷抗和扣血，并回放地面虫列的间距与延后子粒子。雷球子层另走 GU 的 EFL 加载、UV 更新与绘制参数提交路径，检查四格透边、mip 层数、逐帧采样及每层的绘制提交次数。若绑定就在 ARC 旁，可省略 `--bindings`。
+技能雷光虫的独立回放使用成品 NRO 或 ARM release 的 `.so`、匹配的 ARC 和绑定。它通过公开行为注册表驱动动作，在 GU 猎人碰撞入口检查移动球、雷抗和扣血，并回放地面虫列的间距与延后子粒子。雷球子层另走 GU 的 EFL 加载、UV 更新与绘制参数提交路径，检查四格透边、mip 层数、逐帧采样及每层的绘制提交次数。若绑定就在 ARC 旁，可省略 `--bindings`；`package.py` 会将本次生成的绑定保留在 `plugins/em108-howling-zinogre/target/assets/bindings.rs`。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_thunderbugs.py "$EM108_PLUGIN" "$EM108_ARC" --bindings "$MHFZ_MONSTER_BINDINGS"
+python3 plugins/em108-howling-zinogre/tests/verify_thunderbugs.py "$EM108_PLUGIN" "$EM108_ARC" --bindings plugins/em108-howling-zinogre/target/assets/bindings.rs
 ```
 
 排查进任务后看不到极吼时，可在 MHGURecomp 的 `log.txt` 搜索 `em108 created` 和 `em108 active`。前者记录 GU 创建个体时的出场槽和区域，后者记录首次更新后的区域、坐标、模型绑定状态、三轴缩放与体力。禁足地主目标的预期区域为 1。`em108 entry hunter` 记录触发开场的猎人，`em108 thunderbugs` 记录首批虫群粒子被 GU 接受的数量。`em108 motion` 记录该个体前 32 次换片的朝向和双方坐标。搜索 `em108 frame=` 可以查看个体第 1、60、180 个有效模拟帧的动作号、EMC 状态、转换片段和动画采样，用于区分静止和待机。`em108 detected hunters` 记录首次进入战斗子脚本前 GU 的发现掩码变化，`em108 combat macro` 记录首次执行战斗子脚本。
@@ -252,7 +252,7 @@ python3 plugins/em108-howling-zinogre/tests/verify_thunderbugs.py "$EM108_PLUGIN
 完成打包后，在可导入 Unicorn 2 的环境运行。音轨对照使用解码后的 `mhfdat.bin` 和本次 Forge 构建的 `bindings.rs`。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_motion_audio.py "$MHFZ_DECODED_DAT" "$EM108_BINDINGS"
+python3 plugins/em108-howling-zinogre/tests/verify_motion_audio.py "$MHFZ_DECODED_DAT" plugins/em108-howling-zinogre/target/assets/bindings.rs
 python3 plugins/em108-howling-zinogre/tests/verify_identity.py "$MHGU_ROMFS"
 python3 plugins/em108-howling-zinogre/tests/verify_hunt.py "$MHGU_ROMFS" "$MHFZ_DECODED_EMD"
 python3 plugins/em108-howling-zinogre/tests/verify_quest_icon.py

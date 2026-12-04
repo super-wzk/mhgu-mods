@@ -13,7 +13,7 @@ cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 
 武器构建使用各插件的打包脚本，输入为 Frontier 的 `dat` 目录及 GU RomFS。见[开发指引](../../docs/development.md#本地输入和构建)和[武器风格移植流程](../../docs/weapon-style-porting.md#2-转换资源并校正时序)。
 
-[mhf-resource](crates/mhf-resource) 读取 Frontier 的 PAC、模型、骨架和动作。[mhgu-resource](crates/mhgu-resource) 读写对应的 GU 资源。工具使用本地游戏输入，生成物由调用方指定输出路径。
+[mhf-resource](crates/mhf-resource) 读取 Frontier 的 PAC、模型、骨架和动作。[mhgu-resource](../../crates/mhgu-resource) 读写对应的 GU 资源（含任务二进制编解码 `quest`）。工具使用本地游戏输入，生成物由调用方指定输出路径。
 
 ## 主要子命令与模块
 

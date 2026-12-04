@@ -1,7 +1,6 @@
 //! Engine bindings for MHGU 1.4 (Switch ARM32). Value types also work in host tools.
 #![no_std]
 
-#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 extern crate alloc;
 
 pub mod combat;
@@ -10,6 +9,7 @@ pub mod geometry;
 mod memory;
 pub mod monster;
 pub mod motion;
+pub mod quest;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub mod service;

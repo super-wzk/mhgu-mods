@@ -1,7 +1,11 @@
 use crate::monster_native::NativeTables;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, collections::BTreeMap, ffi::CString, format, string::String, vec::Vec};
-use core::{cell::UnsafeCell, ffi::c_char};
+use core::{
+    cell::UnsafeCell,
+    ffi::c_char,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use mhgu_monster_dsl::{Error, em};
 use mhgu_sdk::{
     monster::{
@@ -9,6 +13,7 @@ use mhgu_sdk::{
         behavior::{BehaviorHooks, EffectFn, EngineMiddleware, PredicateFn, ServiceV1, publish},
         context::MonsterContext,
         emc::{EXT_EFFECT_OP, EXT_PRED_OP, EmcOverlay, skip_ext_pred_branch},
+        hit::{self, HunterHit, HunterHitFn},
         policy::{
             BehaviorProfile, EffectId, PredicateId, RuleOutcome, evaluate_indexed_outcome,
             validate_rules,
@@ -18,6 +23,7 @@ use mhgu_sdk::{
         },
     },
     service::on_game_thread,
+    sync::Shared,
 };
 
 struct HookEntry {
@@ -1014,6 +1020,79 @@ unsafe fn enemy_dtor(actor: u32) -> i32 {
     result
 }
 
+static HUNTER_HIT_HANDLERS: Shared<Vec<(MonsterKind, HunterHitFn)>> = Shared::new(Vec::new());
+static HUNTER_HIT_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+// 97DDC calls 99DB8 with reset=1 when a part actually crosses its threshold.
+#[forge::hook(offset = 0x99db8)]
+unsafe fn reset_part(actor: u32, part: u32, reset: u32) -> u32 {
+    let result = original!(actor, part, reset);
+    if reset == 1
+        && part < 8
+        && let Some(mut ctx) = unsafe { MonsterContext::from_raw(actor) }
+    {
+        let state = unsafe { &*STATE.0.get() };
+        if let Some(hooks) = state.match_hooks(&ctx)
+            && let Some(on_event) = hooks.on_event
+        {
+            unsafe {
+                on_event(
+                    &mut ctx,
+                    BehaviorEvent::PartThresholdCrossed { part: part as u8 },
+                );
+            }
+        }
+    }
+    result
+}
+
+// GU 178B00 writes a per-hunter pending record after collision/guard checks.
+#[forge::hook(offset = 0x178b00)]
+unsafe fn hunter_hit(manager: u32, hit_raw: u32, hunter: u32, point: u32, from: u32, to: u32) -> u32 {
+    // GU reaction 65 returns before initializing the pending record.
+    let owner = unsafe {
+        let monster_contact = *((hit_raw + 58) as *const u8) != 65
+            && *((hit_raw + 16) as *const u8) == 1
+            && *((hit_raw + 109) as *const u8) == 2;
+        monster_contact
+            .then(|| MonsterContext::from_raw(*((hit_raw + 12) as *const u32)))
+            .flatten()
+    };
+    let result = original!(manager, hit_raw, hunter, point, from, to);
+    if let Some(ctx) = owner {
+        let kind = ctx.kind();
+        let callback = HUNTER_HIT_HANDLERS.with(|handlers| {
+            handlers
+                .iter()
+                .find(|&&(k, _)| k == kind)
+                .map(|&(_, cb)| cb)
+        });
+        if let Some(cb) = callback {
+            let mut hit = unsafe { HunterHit::new(hunter, hit_raw) };
+            cb(&ctx, &mut hit);
+        }
+    }
+    result
+}
+
+unsafe extern "C" fn register_hunter_hit(kind: MonsterKind, callback: HunterHitFn) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    HUNTER_HIT_HANDLERS.with(|handlers| {
+        if !handlers
+            .iter()
+            .any(|&(k, cb)| k == kind && cb as usize == callback as usize)
+        {
+            handlers.push((kind, callback));
+        }
+    });
+    if !HUNTER_HIT_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), hunter_hit);
+    }
+    true
+}
+
 static SERVICE: ServiceV1 = ServiceV1 {
     register_hooks,
     register_profile,
@@ -1034,11 +1113,17 @@ static SERVICE: ServiceV1 = ServiceV1 {
     unregister_emc_overlay,
 };
 
+static HIT_SERVICE: hit::Service = hit::Service {
+    register: register_hunter_hit,
+};
+
 pub(super) fn install(base: u32) {
     let _ = unsafe { publish(&SERVICE) };
+    let _ = unsafe { hit::publish(&HIT_SERVICE) };
     forge::install_hook!(base, action_dispatch);
     forge::install_hook!(base, enemy_update);
     forge::install_hook!(base, enemy_cmd_tables);
     forge::install_hook!(base, emc_interpret);
     forge::install_hook!(base, enemy_dtor);
+    forge::install_hook!(base, reset_part);
 }

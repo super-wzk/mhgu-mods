@@ -1,46 +1,28 @@
 //! Explicit positional sound requests from the variant's Vita callbacks.
 use crate::port;
+use mhfz_sdk::sound::{MonsterAudio, play_monster_events, play_random};
 use mhgu_sdk::{monster::context::MonsterContext, weapon::style::sound::Bank};
 
 static BASE: Bank = Bank::new(port::SOUND_BASE);
 static PLUS: Bank = Bank::new(port::SOUND_PLUS);
 
-// The source motion timeline is independent of the pose/attack marker cursor.
-#[derive(Default)]
-pub(super) struct Cursor {
-    pub(super) clip: u16,
-    next: usize,
-    end: usize,
-}
+pub(super) type Cursor = MonsterAudio;
 
 pub(super) fn begin(ctx: &MonsterContext<'_>, clip: u16, first: u32, end: Option<u32>) {
     let events = port::motion_sounds(clip);
     crate::lightning::with_audio(ctx, |cursor| {
-        *cursor = Cursor {
-            clip,
-            next: events.partition_point(|e| u32::from(e.0) < first),
-            end: end.map_or(events.len(), |cut| {
-                events.partition_point(|e| u32::from(e.0) < cut)
-            }),
-        };
+        cursor.begin(clip, events, first, end);
     });
     sample(ctx, first as f32);
 }
 
 pub(super) fn sample(ctx: &MonsterContext<'_>, frame: f32) {
     let Some(due) = crate::lightning::with_audio(ctx, |clock| {
-        let events = port::motion_sounds(clock.clip);
-        let from = clock.next.min(clock.end);
-        let pending = &events[from..clock.end];
-        clock.next = from + pending.partition_point(|e| f32::from(e.0) <= frame);
-        &events[from..clock.next]
+        clock.sample(port::motion_sounds(clock.clip), frame)
     }) else {
         return;
     };
-    for &(_, extra, cue, joint) in due {
-        let position = ctx.joint_position(joint).unwrap_or_else(|| ctx.position());
-        (if extra { &PLUS } else { &BASE }).play_monster_at(ctx, cue, position);
-    }
+    play_monster_events(ctx, due, &BASE, &PLUS);
 }
 
 pub(super) fn plus(ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
@@ -49,8 +31,7 @@ pub(super) fn plus(ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
 
 /// The source chooses these two variants independently of the attack pattern.
 pub(super) fn one_of(ctx: &MonsterContext<'_>, cues: [u8; 2], position: [f32; 3]) {
-    let index = unsafe { mhgu_sdk::weapon::style::particle::random_u32() } & 1;
-    plus(ctx, cues[index as usize], position);
+    play_random(ctx, &PLUS, cues, position);
 }
 
 pub(super) const fn marked(frame: u32) -> bool {

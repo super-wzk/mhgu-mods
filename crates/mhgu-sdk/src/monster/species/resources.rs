@@ -64,13 +64,14 @@ pub struct Resource {
 pub struct CustomSpecies {
     pub resources: &'static [Resource],
     pub name: &'static CStr,
-    pub icon: QuestIcon,
+    pub icon: SpeciesIcon,
     pub hunter_rank_points: u16,
     /// Enable GU's hunter awareness and escape checks for this species.
     pub alerts_hunters: bool,
 }
 
-pub enum QuestIcon {
+/// Species icon shown in quest counters, target lock-on, and monster records.
+pub enum SpeciesIcon {
     /// Zero-based GU monster atlas tile.
     Atlas(u32),
     /// One-based EXT icon byte (197–255) and a resident, extensionless GU TEX path.

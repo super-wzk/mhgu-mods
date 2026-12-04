@@ -36,8 +36,8 @@ pub type Policy = unsafe extern "C" fn(u32, *mut GuardResult) -> Decision;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod sharpness {
     use crate::service;
-    const NAME: &core::ffi::CStr = c"mhgu::SharpnessPolicyV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"SHP1");
+    const SERVICE: service::Endpoint<SharpnessService> =
+        service::Endpoint::new(c"mhgu::SharpnessPolicyV1", *b"SHP1");
 
     /// Return true to waive this GU sharpness loss for the selected style.
     pub type SharpnessPolicy = unsafe extern "C" fn(u32) -> bool;
@@ -49,13 +49,11 @@ mod sharpness {
     /// # Safety
     /// Publish during registry initialization on the game thread.
     pub unsafe fn publish_sharpness(api: &'static SharpnessService) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 
     pub fn bind_sharpness(style: u32, policy: SharpnessPolicy) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<SharpnessService>(NAME, MAGIC) }
-                .is_some_and(|api| (api.0)(style, policy))
+        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, policy))
     }
 }
 
@@ -85,9 +83,8 @@ pub unsafe fn take(actor: u32) -> Option<Contact> {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-const FOLLOWUP: &core::ffi::CStr = c"mhgu::GuardFollowupV1";
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
-const FOLLOWUP_MAGIC: u32 = u32::from_le_bytes(*b"GFU1");
+const FOLLOWUP_SERVICE: crate::service::Endpoint<FollowupService> =
+    crate::service::Endpoint::new(c"mhgu::GuardFollowupV1", *b"GFU1");
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
@@ -97,7 +94,7 @@ pub struct FollowupService(pub unsafe extern "C" fn(u32) -> u32);
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub unsafe fn publish_followup(api: &'static FollowupService) -> bool {
-    unsafe { crate::service::publish(FOLLOWUP, FOLLOWUP_MAGIC, api) }
+    unsafe { FOLLOWUP_SERVICE.publish(api) }
 }
 
 /// Consume a confirmed block before playing a style-owned follow-up pose.
@@ -106,7 +103,7 @@ pub unsafe fn publish_followup(api: &'static FollowupService) -> bool {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn take_for_followup(actor: u32) -> Option<Contact> {
     unsafe {
-        match crate::service::find::<FollowupService>(FOLLOWUP, FOLLOWUP_MAGIC) {
+        match FOLLOWUP_SERVICE.find() {
             Some(api) => contact((api.0)(actor)),
             None => take(actor),
         }
@@ -125,8 +122,8 @@ fn contact(code: u32) -> Option<Contact> {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod impact {
     use crate::service;
-    const NAME: &core::ffi::CStr = c"mhgu::GuardImpactV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"GIP1");
+    const SERVICE: service::Endpoint<Impact> =
+        service::Endpoint::new(c"mhgu::GuardImpactV1", *b"GIP1");
     #[doc(hidden)]
     #[repr(C)]
     pub struct Impact(pub unsafe extern "C" fn(u32, *mut [f32; 3]) -> bool);
@@ -134,12 +131,12 @@ mod impact {
     /// # Safety
     /// Only the registry may publish this service during game-thread initialization.
     pub unsafe fn publish_impact(api: &'static Impact) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
     /// # Safety
     /// Call inside the policy for the hunter currently resolving a guard.
     pub unsafe fn impact_position(actor: u32) -> Option<[f32; 3]> {
-        let api = unsafe { service::find::<Impact>(NAME, MAGIC) }?;
+        let api = unsafe { SERVICE.find() }?;
         let mut position = [0.; 3];
         unsafe { (api.0)(actor, &mut position) }.then_some(position)
     }
@@ -150,8 +147,8 @@ pub use impact::{Impact, impact_position, publish_impact};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod stance {
     use crate::service;
-    const NAME: &core::ffi::CStr = c"mhgu::GuardStanceV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"GST1");
+    const SERVICE: service::Endpoint<Stance> =
+        service::Endpoint::new(c"mhgu::GuardStanceV1", *b"GST1");
     #[doc(hidden)]
     #[repr(C)]
     pub struct Stance(pub extern "C" fn(u32, u16) -> bool);
@@ -159,15 +156,13 @@ mod stance {
     /// Enable an extension weapon's ordinary guard using a cone in GU angle units.
     /// Zero disables the stance. Recoil and costs remain native.
     pub fn bind_stance(style: u32, half_angle: u16) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<Stance>(NAME, MAGIC) }
-                .is_some_and(|api| (api.0)(style, half_angle))
+        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, half_angle))
     }
     /// # Safety
     /// Publish on the game thread during registry initialization.
     #[doc(hidden)]
     pub unsafe fn publish_stance(api: &'static Stance) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -177,8 +172,8 @@ pub use stance::{Stance, bind_stance, publish_stance};
 mod private_entry {
     use crate::service;
 
-    const NAME: &core::ffi::CStr = c"mhgu::PrivateGuardEntryV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"PGE1");
+    const SERVICE: service::Endpoint<PrivateGuardEntry> =
+        service::Endpoint::new(c"mhgu::PrivateGuardEntryV1", *b"PGE1");
 
     #[doc(hidden)]
     #[repr(transparent)]
@@ -187,16 +182,14 @@ mod private_entry {
     /// Reserve transitions from private actions to the ordinary guard stance
     /// for this style's controller. Native guard reactions are handled separately.
     pub fn own_private_guard_entry(style: u32) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<PrivateGuardEntry>(NAME, MAGIC) }
-                .is_some_and(|api| (api.0)(style))
+        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style))
     }
 
     /// # Safety
     /// Publish on the game thread during registry initialization.
     #[doc(hidden)]
     pub unsafe fn publish_private_guard_entry(api: &'static PrivateGuardEntry) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -206,8 +199,8 @@ pub use private_entry::{PrivateGuardEntry, own_private_guard_entry, publish_priv
 mod in_place {
     use crate::service;
 
-    const NAME: &core::ffi::CStr = c"mhgu::InPlaceGuardV1";
-    const MAGIC: u32 = u32::from_le_bytes(*b"IPG1");
+    const SERVICE: service::Endpoint<InPlaceService> =
+        service::Endpoint::new(c"mhgu::InPlaceGuardV1", *b"IPG1");
 
     #[repr(C)]
     pub struct InPlaceGuard {
@@ -228,16 +221,14 @@ mod in_place {
     /// The policy returns null or a static configuration for the current action.
     /// GU still applies its attack exclusions and Guard Up requirements.
     pub fn bind_in_place(style: u32, policy: InPlacePolicy) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<InPlaceService>(NAME, MAGIC) }
-                .is_some_and(|api| (api.0)(style, policy))
+        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, policy))
     }
 
     /// # Safety
     /// Publish on the game thread during registry initialization.
     #[doc(hidden)]
     pub unsafe fn publish_in_place(api: &'static InPlaceService) -> bool {
-        unsafe { service::publish(NAME, MAGIC, api) }
+        unsafe { SERVICE.publish(api) }
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

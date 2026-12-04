@@ -1,7 +1,6 @@
 """Compare the Vita clip callbacks with the packaged GU body strikes."""
 import ast
 import re
-import shlex
 import struct
 import subprocess
 import sys
@@ -320,9 +319,7 @@ def source_windows():
 def generated_tables(start=0):
     release = PLUGIN / "target/armv7a-none-eabi/release"
     lib = release / "libem108_howling_zinogre.so"
-    deps = shlex.split(lib.with_suffix(".d").read_text())
-    bindings, = (Path(dep) for dep in deps if dep.endswith("/out/bindings.rs"))
-    binding = bindings.read_text()
+    binding = (PLUGIN / "target/assets/bindings.rs").read_text()
     rows = {name: int(index) for name, index in re.findall(
         r"const ATTACK_(\w+): \(u16, u32\) = \((\d+),", binding)}
     motions = ast.literal_eval(re.search(r"const MOTIONS:.*? = &(\[.*?\]);", binding)[1])

@@ -1,5 +1,8 @@
 //! Trigger cues from the converted Frontier sound timeline.
-use mhgu_sdk::weapon::style::sound::{Bank, random_u32};
+use mhgu_sdk::{
+    monster::context::MonsterContext,
+    weapon::style::sound::{Bank, random_u32},
+};
 
 #[derive(Clone, Copy)]
 pub struct Clock {
@@ -112,4 +115,65 @@ impl Default for Clock {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Converted Frontier monster motion-sound entry: `(frame, extra_bank, cue, joint)`.
+pub type MonsterSoundEvent = (u16, bool, u8, u16);
+
+/// Per-instance cursor over a monster clip's sorted [`MonsterSoundEvent`] slice.
+#[derive(Clone, Copy, Default)]
+pub struct MonsterAudio {
+    pub clip: u16,
+    next: usize,
+    end: usize,
+}
+
+impl MonsterAudio {
+    /// Reset the cursor for `clip` over `[first, end)` in motion frames.
+    pub fn begin(
+        &mut self,
+        clip: u16,
+        events: &[MonsterSoundEvent],
+        first: u32,
+        end: Option<u32>,
+    ) {
+        *self = Self {
+            clip,
+            next: events.partition_point(|e| u32::from(e.0) < first),
+            end: end.map_or(events.len(), |cut| {
+                events.partition_point(|e| u32::from(e.0) < cut)
+            }),
+        };
+    }
+
+    /// Advance the cursor to `frame` and return the newly crossed events.
+    pub fn sample<'a>(
+        &mut self,
+        events: &'a [MonsterSoundEvent],
+        frame: f32,
+    ) -> &'a [MonsterSoundEvent] {
+        let from = self.next.min(self.end);
+        let pending = &events[from..self.end];
+        self.next = from + pending.partition_point(|e| f32::from(e.0) <= frame);
+        &events[from..self.next]
+    }
+}
+
+/// Play a slice of due monster sound events at their authored joint or actor position.
+pub fn play_monster_events(
+    ctx: &MonsterContext<'_>,
+    due: &[MonsterSoundEvent],
+    base: &Bank,
+    plus: &Bank,
+) {
+    for &(_, extra, cue, joint) in due {
+        let position = ctx.joint_position(joint).unwrap_or_else(|| ctx.position());
+        (if extra { plus } else { base }).play_monster_at(ctx, cue, position);
+    }
+}
+
+/// Play one of two equally weighted monster cues at `position`.
+pub fn play_random(ctx: &MonsterContext<'_>, bank: &Bank, cues: [u8; 2], position: [f32; 3]) {
+    let index = unsafe { random_u32() } & 1;
+    bank.play_monster_at(ctx, cues[index as usize], position);
 }

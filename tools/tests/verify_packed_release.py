@@ -100,7 +100,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
         destination = release / HOWLING_ZINOGRE / native
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em108_00.arc",
-                 "GUI/frontier_em108/quest_icon.tex",
+                 "GUI/frontier_em108/species_icon.tex",
                  "enemy/em108_00/main.emc", "loc/arc/village/common.arc"}
         for quest in ("0010337", "0010775", "0011491"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",

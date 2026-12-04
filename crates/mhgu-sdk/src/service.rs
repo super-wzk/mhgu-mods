@@ -1,6 +1,9 @@
 //! Versioned services published in the process-wide MT type table.
 use crate::memory::entry;
-use core::ffi::{CStr, c_char};
+use core::{
+    ffi::{CStr, c_char},
+    marker::PhantomData,
+};
 
 pub(crate) type Init = extern "C" fn();
 
@@ -12,9 +15,43 @@ pub(crate) struct Startup {
     pub drain: extern "C" fn(),
 }
 
-pub(crate) fn when_ready(
+/// Typed identifier for a versioned service in the process-wide MT type table.
+pub(crate) struct Endpoint<T: 'static> {
     name: &'static CStr,
     magic: u32,
+    _marker: PhantomData<fn() -> &'static T>,
+}
+
+impl<T: 'static> Endpoint<T> {
+    pub const fn new(name: &'static CStr, tag: [u8; 4]) -> Self {
+        Self {
+            name,
+            magic: u32::from_le_bytes(tag),
+            _marker: PhantomData,
+        }
+    }
+
+    /// # Safety
+    /// Call once during provider initialization with a process-lifetime service.
+    pub unsafe fn publish(&self, api: &'static T) -> bool {
+        unsafe { publish(self.name, self.magic, api) }
+    }
+
+    /// # Safety
+    /// Call only on the serialized game thread while the engine's type table is live.
+    pub unsafe fn find(&self) -> Option<&'static T> {
+        unsafe { find(self.name, self.magic) }
+    }
+
+    /// # Safety
+    /// Same contract as [`Self::find`], returning `None` off the GU startup thread.
+    pub unsafe fn find_on_game_thread(&self) -> Option<&'static T> {
+        unsafe { find_on_game_thread(self.name, self.magic) }
+    }
+}
+
+pub(crate) fn when_ready(
+    startup: &Endpoint<Startup>,
     local: &'static Startup,
     ready: impl FnOnce() -> bool,
     init: Init,
@@ -27,20 +64,58 @@ pub(crate) fn when_ready(
         return;
     }
     unsafe {
-        if let Some(queue) = find::<Startup>(name, magic) {
+        if let Some(queue) = startup.find() {
             (queue.enqueue)(init);
-        } else if publish(name, magic, local) {
+        } else if startup.publish(local) {
             (local.enqueue)(init);
         }
     }
 }
 
 // Called by a provider on the init thread after installing its hooks.
-pub(crate) unsafe fn finish_startup(name: &'static CStr, magic: u32) {
-    if let Some(queue) = unsafe { find::<Startup>(name, magic) } {
+pub(crate) unsafe fn finish_startup(startup: &Endpoint<Startup>) {
+    if let Some(queue) = unsafe { startup.find() } {
         (queue.drain)();
     }
 }
+
+macro_rules! startup_queue {
+    ($service:expr, $startup_name:literal, $startup_tag:literal, $when_ready_doc:literal, $finish_doc:literal) => {
+        const STARTUP: $crate::service::Endpoint<$crate::service::Startup> =
+            $crate::service::Endpoint::new($startup_name, *$startup_tag);
+
+        static WAITING: $crate::sync::Shared<alloc::vec::Vec<$crate::service::Init>> =
+            $crate::sync::Shared::new(alloc::vec::Vec::new());
+
+        extern "C" fn enqueue(init: $crate::service::Init) {
+            WAITING.with(|waiting| waiting.push(init));
+        }
+
+        extern "C" fn drain() {
+            for init in WAITING.with(core::mem::take) {
+                init();
+            }
+        }
+
+        #[doc = $when_ready_doc]
+        pub fn when_ready(init: extern "C" fn()) {
+            static LOCAL: $crate::service::Startup = $crate::service::Startup { enqueue, drain };
+            $crate::service::when_ready(
+                &STARTUP,
+                &LOCAL,
+                || unsafe { $service.find() }.is_some(),
+                init,
+            );
+        }
+
+        #[doc = $finish_doc]
+        #[doc(hidden)]
+        pub unsafe fn finish_startup() {
+            unsafe { $crate::service::finish_startup(&STARTUP) };
+        }
+    };
+}
+pub(crate) use startup_queue;
 
 #[repr(C)]
 struct Published<T: 'static> {

@@ -97,8 +97,8 @@ pub mod native {
     use core::ptr;
     use crate::service;
 
-    const FILTER_NAME: &core::ffi::CStr = c"mhgu::NativeCommandFilterV1";
-    const FILTER_MAGIC: u32 = u32::from_le_bytes(*b"NCF1");
+    const FILTER_SERVICE: service::Endpoint<FilterService> =
+        service::Endpoint::new(c"mhgu::NativeCommandFilterV1", *b"NCF1");
 
     #[repr(C)]
     pub struct FilterService(pub unsafe extern "C" fn(u32, KeepNative) -> bool);
@@ -106,14 +106,13 @@ pub mod native {
     /// # Safety
     /// Publish once during runtime initialization.
     pub unsafe fn publish_filter(api: &'static FilterService) -> bool {
-        unsafe { service::publish(FILTER_NAME, FILTER_MAGIC, api) }
+        unsafe { FILTER_SERVICE.publish(api) }
     }
 
     /// Install a destination filter for stock rows across all GU table bindings.
     pub fn bind_native_filter(style: u32, filter: KeepNative) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<FilterService>(FILTER_NAME, FILTER_MAGIC) }
-                .is_some_and(|api| unsafe { (api.0)(style, filter) })
+        unsafe { FILTER_SERVICE.find_on_game_thread() }
+            .is_some_and(|api| unsafe { (api.0)(style, filter) })
     }
 
     pub const CAPACITY: usize = 48;

@@ -73,10 +73,8 @@ impl Strike {
     }
 
     fn submit_contact(&self, actor: u32, shape: &HitShape, targeted: bool) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }.is_some_and(
-                |api| unsafe { (api.submit)(actor, self, shape.as_raw(), targeted) != 0 },
-            )
+        unsafe { STRIKE_SERVICE.find_on_game_thread() }
+            .is_some_and(|api| unsafe { (api.submit)(actor, self, shape.as_raw(), targeted) != 0 })
     }
 
     /// Basic GU HDP row shared by the blade and independent world constructors.
@@ -97,8 +95,8 @@ impl Strike {
     }
 }
 
-const STRIKE: &core::ffi::CStr = c"mhgu::IndependentMelee";
-const STRIKE_MAGIC: u32 = u32::from_le_bytes(*b"IMEL");
+const STRIKE_SERVICE: service::Endpoint<StrikeService> =
+    service::Endpoint::new(c"mhgu::IndependentMelee", *b"IMEL");
 
 /// Called for a local registered strike during native monster damage calculation.
 /// `power` contains the authored motion power and its per-strike bonus.
@@ -148,37 +146,30 @@ pub struct StrikeService {
 
 /// Set the target selection rule used only by this style's targeted spheres.
 pub fn bind_strike_target(id: u32, select: StrikeTarget) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
-            .is_some_and(|api| (api.bind_target)(id, select))
+    unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind_target)(id, select))
 }
 
 /// Observe monster contacts from this style's independent strikes.
 pub fn bind_strike_contact(id: u32, callback: StrikeContact) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
-            .is_some_and(|api| (api.bind)(id, callback))
+    unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind)(id, callback))
 }
 
 /// Observe an independently registered weapon's hits on GU-owned monsters.
 pub fn bind_monster_strikes(id: u32, observer: &'static MonsterStrikes) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
-            .is_some_and(|api| (api.bind_monster)(id, observer))
+    unsafe { STRIKE_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| (api.bind_monster)(id, observer))
 }
 
 /// Include independently timed world hits in this style's local strike notifications.
 pub fn bind_world_strike_power(id: u32, lookup: WorldStrikePower) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<StrikeService>(STRIKE, STRIKE_MAGIC) }
-            .is_some_and(|api| (api.bind_world)(id, lookup))
+    unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind_world)(id, lookup))
 }
 
 /// # Safety
 /// Publish once at registry initialization on GU's game thread.
 #[doc(hidden)]
 pub unsafe fn publish_strike(api: &'static StrikeService) -> bool {
-    unsafe { service::publish(STRIKE, STRIKE_MAGIC, api) }
+    unsafe { STRIKE_SERVICE.publish(api) }
 }
 
 /// Whether GU's full-stop or slow-hit timer is active (29BEF4).
@@ -216,8 +207,8 @@ pub unsafe fn clear_hitstop(actor: u32) {
     }
 }
 
-const DEFLECTION: &core::ffi::CStr = c"mhgu::BladeDeflectionV1";
-const DEFLECTION_MAGIC: u32 = u32::from_le_bytes(*b"BDF1");
+const DEFLECTION_SERVICE: service::Endpoint<DeflectionService> =
+    service::Endpoint::new(c"mhgu::BladeDeflectionV1", *b"BDF1");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -226,7 +217,7 @@ pub struct DeflectionService(pub unsafe extern "C" fn(u32) -> bool);
 /// # Safety
 /// Publish only at registry initialization on GU's game thread.
 pub unsafe fn publish_deflection(api: &'static DeflectionService) -> bool {
-    unsafe { service::publish(DEFLECTION, DEFLECTION_MAGIC, api) }
+    unsafe { DEFLECTION_SERVICE.publish(api) }
 }
 
 /// Consume the first hard contact of an opted-in style strike.
@@ -240,9 +231,7 @@ pub unsafe fn take_deflection(actor: u32) -> bool {
     let api = match unsafe { API.load(Ordering::Acquire).as_ref() } {
         Some(api) => api,
         None => {
-            let Some(api) =
-                (unsafe { service::find::<DeflectionService>(DEFLECTION, DEFLECTION_MAGIC) })
-            else {
+            let Some(api) = (unsafe { DEFLECTION_SERVICE.find() }) else {
                 return false;
             };
             API.store(core::ptr::from_ref(api).cast_mut(), Ordering::Release);
@@ -274,20 +263,18 @@ pub type ContactCallback = unsafe extern "C" fn(actor: u32);
 #[doc(hidden)]
 #[repr(C)]
 pub struct ContactService(pub unsafe extern "C" fn(u32, ContactCallback));
-const CONTACT: &core::ffi::CStr = c"mhgu::StyleBladeContactV1";
-const CONTACT_MAGIC: u32 = u32::from_le_bytes(*b"BCT1");
+const CONTACT_SERVICE: service::Endpoint<ContactService> =
+    service::Endpoint::new(c"mhgu::StyleBladeContactV1", *b"BCT1");
 
 /// # Safety
 /// The registry publishes this resident service once on the game thread.
 pub unsafe fn publish_contact(api: &'static ContactService) -> bool {
-    unsafe { service::publish(CONTACT, CONTACT_MAGIC, api) }
+    unsafe { CONTACT_SERVICE.publish(api) }
 }
 /// # Safety
 /// The callback must remain valid for the lifetime of the registered style.
 pub unsafe fn bind_contact(id: u32, callback: ContactCallback) -> bool {
-    if service::on_game_thread()
-        && let Some(api) = unsafe { service::find::<ContactService>(CONTACT, CONTACT_MAGIC) }
-    {
+    if let Some(api) = unsafe { CONTACT_SERVICE.find_on_game_thread() } {
         unsafe { (api.0)(id, callback) };
         return true;
     }
@@ -299,13 +286,13 @@ pub type BladeImpact = unsafe extern "C" fn(actor: u32, hitzone: f32);
 #[doc(hidden)]
 #[repr(C)]
 pub struct ImpactService(pub unsafe extern "C" fn(u32, u32, BladeImpact));
-const IMPACT: &core::ffi::CStr = c"mhgu::BladeImpactV1";
-const IMPACT_MAGIC: u32 = u32::from_le_bytes(*b"BIM1");
+const IMPACT_SERVICE: service::Endpoint<ImpactService> =
+    service::Endpoint::new(c"mhgu::BladeImpactV1", *b"BIM1");
 
 /// # Safety
 /// Publish on the game thread with a resident descriptor.
 pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
-    unsafe { service::publish(IMPACT, IMPACT_MAGIC, api) }
+    unsafe { IMPACT_SERVICE.publish(api) }
 }
 
 /// # Safety
@@ -318,7 +305,7 @@ pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
         let api = match API.load(Ordering::Acquire).as_ref() {
             Some(api) => api,
             None => {
-                let Some(api) = service::find::<ImpactService>(IMPACT, IMPACT_MAGIC) else {
+                let Some(api) = IMPACT_SERVICE.find() else {
                     return;
                 };
                 API.store(core::ptr::from_ref(api).cast_mut(), Ordering::Release);
@@ -348,8 +335,8 @@ pub struct PartContact {
     pub position: [f32; 3],
 }
 pub type PartImpact = extern "C" fn(u32, &PartContact);
-const PART: &core::ffi::CStr = c"mhgu::StrikePart";
-const PART_MAGIC: u32 = u32::from_le_bytes(*b"SPRT");
+const PART_SERVICE: service::Endpoint<PartService> =
+    service::Endpoint::new(c"mhgu::StrikePart", *b"SPRT");
 #[repr(C)]
 #[doc(hidden)]
 pub struct PartService {
@@ -359,18 +346,14 @@ pub struct PartService {
 impl Strike {
     /// Select a group in a compound HTS and preserve a content tag through settlement.
     pub fn submit_group(&self, actor: u32, shape: &HitShape, group: u8, tag: u16) -> bool {
-        service::on_game_thread()
-            && unsafe { service::find::<PartService>(PART, PART_MAGIC) }.is_some_and(|api| unsafe {
-                (api.submit)(actor, self, shape.as_raw(), group, tag) != 0
-            })
+        unsafe { PART_SERVICE.find_on_game_thread() }
+            .is_some_and(|api| unsafe { (api.submit)(actor, self, shape.as_raw(), group, tag) != 0 })
     }
 }
 #[doc(hidden)]
 pub unsafe fn publish_part(api: &'static PartService) -> bool {
-    unsafe { service::publish(PART, PART_MAGIC, api) }
+    unsafe { PART_SERVICE.publish(api) }
 }
 pub fn bind_part_impact(id: u32, callback: PartImpact) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<PartService>(PART, PART_MAGIC) }
-            .is_some_and(|api| (api.bind)(id, callback))
+    unsafe { PART_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind)(id, callback))
 }

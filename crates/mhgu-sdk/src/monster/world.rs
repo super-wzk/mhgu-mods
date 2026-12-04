@@ -8,8 +8,8 @@ use crate::{
 };
 use alloc::vec::Vec;
 
-const NAME: &core::ffi::CStr = c"mhgu::MonsterWorldAttack";
-const MAGIC: u32 = u32::from_le_bytes(*b"MWA1");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::MonsterWorldAttack", *b"MWA1");
 #[repr(C)]
 pub struct WorldAttack {
     pub row: u16,
@@ -28,14 +28,14 @@ struct Service {
 }
 
 // Separate service so older consumers/providers retain their MWA1 ABI.
-const ATTACHED_NAME: &core::ffi::CStr = c"mhgu::MonsterAttachedAttack";
-const ATTACHED_MAGIC: u32 = u32::from_le_bytes(*b"MAA1");
+const ATTACHED_SERVICE: service::Endpoint<AttachedService> =
+    service::Endpoint::new(c"mhgu::MonsterAttachedAttack", *b"MAA1");
 #[repr(transparent)]
 struct AttachedService(unsafe extern "C" fn(u32, u16, f32) -> bool);
 
 // Separate creation entry keeps the original world-contact ABI intact.
-const PITCHED_NAME: &core::ffi::CStr = c"mhgu::MonsterPitchedWorldAttack";
-const PITCHED_MAGIC: u32 = u32::from_le_bytes(*b"MPW1");
+const PITCHED_SERVICE: service::Endpoint<PitchedService> =
+    service::Endpoint::new(c"mhgu::MonsterPitchedWorldAttack", *b"MPW1");
 #[repr(transparent)]
 struct PitchedService(unsafe extern "C" fn(u32, &WorldAttack, u16) -> u32);
 
@@ -83,12 +83,10 @@ impl MonsterContext<'_> {
             return None;
         }
         let id = if pitch == 0 {
-            let s = unsafe { service::find_on_game_thread::<Service>(NAME, MAGIC) }?;
+            let s = unsafe { SERVICE.find_on_game_thread() }?;
             unsafe { (s.create)(self.actor_address(), attack) }
         } else {
-            let s = unsafe {
-                service::find_on_game_thread::<PitchedService>(PITCHED_NAME, PITCHED_MAGIC)
-            }?;
+            let s = unsafe { PITCHED_SERVICE.find_on_game_thread() }?;
             unsafe { (s.0)(self.actor_address(), attack, pitch) }
         };
         (id != 0).then_some(id)
@@ -99,19 +97,19 @@ impl MonsterContext<'_> {
         if !self.locally_owned() || !elapsed.is_finite() || elapsed < 0. {
             return false;
         }
-        unsafe { service::find_on_game_thread::<AttachedService>(ATTACHED_NAME, ATTACHED_MAGIC) }
+        unsafe { ATTACHED_SERVICE.find_on_game_thread() }
             .is_some_and(|s| unsafe { (s.0)(self.actor_address(), row, elapsed) })
     }
     /// Move a retained contact and renew its lifetime without changing its hit serial or delay.
     pub fn sustain_world_attack(&self, id: u32, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite())
-            && let Some(s) = unsafe { service::find_on_game_thread::<Service>(NAME, MAGIC) }
+            && let Some(s) = unsafe { SERVICE.find_on_game_thread() }
         {
             unsafe { (s.keep)(self.actor_address(), id, &position) }
         }
     }
     pub fn cancel_world_attack(&mut self, id: u32) {
-        if let Some(s) = unsafe { service::find_on_game_thread::<Service>(NAME, MAGIC) } {
+        if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
             unsafe { (s.cancel)(self.actor_address(), id) }
         }
     }
@@ -157,7 +155,7 @@ struct Slot {
     geometry: Geometry,
 }
 static SLOTS: Shared<Vec<Slot>> = Shared::new(Vec::new());
-static SERVICE: Service = Service {
+static SERVICE_API: Service = Service {
     create,
     cancel,
     keep,
@@ -167,9 +165,9 @@ pub unsafe fn publish() {
     static ATTACHED: AttachedService = AttachedService(create_attached);
     static PITCHED: PitchedService = PitchedService(create_pitched);
     unsafe {
-        service::publish(PITCHED_NAME, PITCHED_MAGIC, &PITCHED);
-        service::publish(NAME, MAGIC, &SERVICE);
-        service::publish(ATTACHED_NAME, ATTACHED_MAGIC, &ATTACHED);
+        PITCHED_SERVICE.publish(&PITCHED);
+        SERVICE.publish(&SERVICE_API);
+        ATTACHED_SERVICE.publish(&ATTACHED);
     }
 }
 

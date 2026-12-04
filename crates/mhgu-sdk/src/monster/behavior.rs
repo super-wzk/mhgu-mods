@@ -7,17 +7,14 @@ use super::{
     policy::{BehaviorProfile, EffectId, PredicateId},
     program::BehaviorProgram,
 };
-use crate::service::{self, Init, Startup};
+use crate::service;
 use core::{
     ffi::{CStr, c_char},
     marker::PhantomData,
 };
 
-const NAME: &CStr = c"mhgu::MonsterBehaviorV1";
-const MAGIC: u32 = u32::from_le_bytes(*b"MHB1");
-
-const STARTUP: &CStr = c"mhgu::MonsterBehaviorStartupV1";
-const STARTUP_MAGIC: u32 = u32::from_le_bytes(*b"MBS1");
+const SERVICE: service::Endpoint<ServiceV1> =
+    service::Endpoint::new(c"mhgu::MonsterBehaviorV1", *b"MHB1");
 
 /// Error returned when registering monster behavior hooks, profiles, or engine extensions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,54 +113,26 @@ pub struct ServiceV1 {
 /// Provider only, on the serialized Forge init thread.
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static ServiceV1) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
-static WAITING: crate::sync::Shared<alloc::vec::Vec<Init>> =
-    crate::sync::Shared::new(alloc::vec::Vec::new());
-
-extern "C" fn enqueue(init: Init) {
-    WAITING.with(|waiting| waiting.push(init));
-}
-
-extern "C" fn drain() {
-    for init in WAITING.with(core::mem::take) {
-        init();
-    }
-}
-
-/// Run a plugin's monster behavior or extension setup once `mhgu-sdk-runtime` is ready.
-pub fn when_ready(init: extern "C" fn()) {
-    static LOCAL: Startup = Startup { enqueue, drain };
-    service::when_ready(
-        STARTUP,
-        STARTUP_MAGIC,
-        &LOCAL,
-        || provider().is_some(),
-        init,
-    );
-}
-
-/// # Safety
-/// Provider only. Call after publishing `ServiceV1` on the init thread.
-#[doc(hidden)]
-pub unsafe fn finish_startup() {
-    unsafe { service::finish_startup(STARTUP, STARTUP_MAGIC) };
-}
-
-fn provider() -> Option<&'static ServiceV1> {
-    unsafe { service::find(NAME, MAGIC) }
-}
+service::startup_queue!(
+    SERVICE,
+    c"mhgu::MonsterBehaviorStartupV1",
+    b"MBS1",
+    "Run a plugin's monster behavior or extension setup once `mhgu-sdk-runtime` is ready.",
+    "# Safety\nProvider only. Call after publishing `ServiceV1` on the init thread."
+);
 
 /// Game-thread handle to the monster behavior registry and engine extension points.
 pub struct BehaviorRegistry(&'static ServiceV1, PhantomData<*const ()>);
 
 impl BehaviorRegistry {
     pub fn current() -> Option<Self> {
-        if !service::on_game_thread() {
-            return None;
-        }
-        Some(Self(provider()?, PhantomData))
+        Some(Self(
+            unsafe { SERVICE.find_on_game_thread() }?,
+            PhantomData,
+        ))
     }
 
     pub fn register_hooks(

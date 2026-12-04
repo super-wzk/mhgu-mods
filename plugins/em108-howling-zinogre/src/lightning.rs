@@ -164,7 +164,10 @@ pub(super) fn log_motion(ctx: &MonsterContext<'_>, clip: u16) {
     }
 }
 // Keep the accepted contacts separate from the animation-entry trace budget.
-pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hunter: u32, hit: u32) {
+pub(super) fn trace_contact(
+    ctx: &MonsterContext<'_>,
+    hit: &mhgu_sdk::monster::hit::HunterHit<'_>,
+) {
     let Some(Some(clip)) = state(ctx, |s| {
         if s.contacts_logged >= 64 {
             return None;
@@ -174,20 +177,18 @@ pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hunter: u32, hit: u32) {
     }) else {
         return;
     };
-    unsafe {
-        let (group, slot) = mhgu_sdk::weapon::style::action::current(hunter);
-        let protection = mhgu_sdk::weapon::style::movement::evade_invulnerability_remaining(hunter);
-        forge::log::prelude::info!(
-            "em108 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
-            ctx.motion_sample(),
-            *((hit + 52) as *const u16),
-            *((hit + 56) as *const u16),
-            *((hit + 58) as *const u8),
-            *((hunter + 12824) as *const u16),
-            *((hunter + 5280) as *const u16),
-            *((hunter + 64) as *const [f32; 3]),
-        );
-    }
+    let (group, slot) = hit.hunter_action();
+    let protection = hit.evade_invulnerability_remaining();
+    forge::log::prelude::info!(
+        "em108 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
+        ctx.motion_sample(),
+        hit.hit_serial(),
+        hit.hit_power(),
+        hit.hit_reaction(),
+        hit.incoming_yaw(),
+        hit.hunter_yaw(),
+        hit.hunter_position(),
+    );
 }
 pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     if ctx.kind() != port::SPECIES {

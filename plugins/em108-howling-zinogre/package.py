@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -201,7 +202,7 @@ def main():
         native = package / "romfs/nativeNX"
         build_data(args.romfs / "nativeNX", native)
         repo = ROOT.parents[1]
-        icon = native / "GUI/frontier_em108/quest_icon.tex"
+        icon = native / "GUI/frontier_em108/species_icon.tex"
         icon.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["cargo", "run", "--quiet", "--release", "--manifest-path",
@@ -237,11 +238,12 @@ def main():
             env=env,
             check=True,
         )
-        env["MHFZ_MONSTER_BINDINGS"] = str(enemy.with_suffix(".bindings.rs"))
+        assets = ROOT / "target/assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(enemy.with_suffix(".bindings.rs")), assets / "bindings.rs")
         subprocess.run(
             ["cargo", "forge", "build", "--release"], cwd=ROOT, env=env, check=True
         )
-        enemy.with_suffix(".bindings.rs").unlink()
 
         def commands(name, kind, unpack):
             if (name, kind) == (r"enemy\cmd_tbl\em108_00_cmdtbl", 0x3AABBA02):

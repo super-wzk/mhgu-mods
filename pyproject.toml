@@ -1,0 +1,8 @@
+[project]
+name = "mhgu-reverse"
+version = "0.1.0"
+description = "MHGU reverse engineering and MHF-Z port workspace tooling"
+requires-python = ">=3.11"
+dependencies = [
+    "unicorn>=2.0",
+]

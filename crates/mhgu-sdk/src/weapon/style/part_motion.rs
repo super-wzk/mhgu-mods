@@ -3,8 +3,8 @@
 use crate::service;
 use core::ffi::CStr;
 
-const NAME: &CStr = c"mhgu::WeaponPartMotion";
-const MAGIC: u32 = u32::from_le_bytes(*b"WPMT");
+const SERVICE: service::Endpoint<Service> =
+    service::Endpoint::new(c"mhgu::WeaponPartMotion", *b"WPMT");
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -72,7 +72,7 @@ pub unsafe fn begin_motion(actor: u32, packed: u16, blend: f32) {
 /// # Safety
 /// Call just after starting `packed` on a live game-thread hunter.
 pub unsafe fn begin_motion_with_hold(actor: u32, packed: u16, blend: f32, release_at: f32) {
-    if let Some(api) = unsafe { service::find::<Service>(NAME, MAGIC) } {
+    if let Some(api) = unsafe { SERVICE.find() } {
         unsafe { (api.1)(actor, packed, blend, release_at) };
     }
 }
@@ -81,14 +81,12 @@ pub unsafe fn begin_motion_with_hold(actor: u32, packed: u16, blend: f32, releas
 /// Publish once from the registry during Forge initialization.
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { service::publish(NAME, MAGIC, api) }
+    unsafe { SERVICE.publish(api) }
 }
 
 /// Install a static motion selector for a registered expansion weapon style.
 pub fn bind(id: u32, motions: &'static Motions) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<Service>(NAME, MAGIC) }
-            .is_some_and(|api| unsafe { (api.0)(id, motions) })
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, motions) })
 }
 
 /// Additional native weapon part, sharing its primary part's archive.
@@ -106,19 +104,18 @@ pub struct Layer {
     pub frame: f32,
 }
 
-const OFFHAND: &CStr = c"mhgu::WeaponOffhand";
-const OFFHAND_MAGIC: u32 = u32::from_le_bytes(*b"WOFF");
+const OFFHAND_SERVICE: service::Endpoint<OffhandService> =
+    service::Endpoint::new(c"mhgu::WeaponOffhand", *b"WOFF");
 #[doc(hidden)]
 #[repr(C)]
 pub struct OffhandService(pub extern "C" fn(u16, &'static Offhand) -> bool);
 
 #[doc(hidden)]
 pub unsafe fn publish_offhand(api: &'static OffhandService) -> bool {
-    unsafe { service::publish(OFFHAND, OFFHAND_MAGIC, api) }
+    unsafe { OFFHAND_SERVICE.publish(api) }
 }
 
 pub fn bind_offhand(equipment: crate::weapon::EquipmentId, part: &'static Offhand) -> bool {
-    service::on_game_thread()
-        && unsafe { service::find::<OffhandService>(OFFHAND, OFFHAND_MAGIC) }
-            .is_some_and(|api| (api.0)(equipment.get(), part))
+    unsafe { OFFHAND_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| (api.0)(equipment.get(), part))
 }

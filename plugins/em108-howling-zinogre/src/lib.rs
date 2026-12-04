@@ -2,7 +2,11 @@
 extern crate alloc;
 mod lightning;
 use core::sync::atomic::{AtomicBool, Ordering};
-use mhgu_sdk::monster::{ActionId, MonsterSelector, behavior, context::MonsterContext, species};
+use mhfz_sdk::monster::{self, MonsterPort};
+use mhgu_sdk::{
+    monster::{ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, species},
+    quest,
+};
 
 mod breaks;
 mod combat;
@@ -11,15 +15,14 @@ mod reaction;
 mod sound;
 mod tail;
 mod turn;
-mod port {
-    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-}
+#[path = "../target/assets/bindings.rs"]
+mod port;
 
 static DATA: species::CustomSpecies = species::CustomSpecies {
     name: c"极吼雷狼龙",
-    icon: species::QuestIcon::Texture {
+    icon: species::SpeciesIcon::Texture {
         code: 197,
-        path: c"GUI\\frontier_em108\\quest_icon",
+        path: c"GUI\\frontier_em108\\species_icon",
     },
     hunter_rank_points: 0,
     alerts_hunters: true,
@@ -29,8 +32,22 @@ static SELECTOR: MonsterSelector = MonsterSelector::for_kind(port::SPECIES);
 static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
+    on_event: Some(event),
     ..behavior::BehaviorHooks::EMPTY
 };
+static PORT: MonsterPort = MonsterPort {
+    on_create: Some(created),
+    hooks: Some((&SELECTOR, &HOOKS)),
+    directions: Some(&port::ATTACK_DIRECTIONS),
+    on_hunter_hit: Some(hunter_status::on_hunter_hit),
+    quest_unlock: Some(quest_unlock),
+    ..MonsterPort::new(port::SPECIES, &DATA)
+};
+unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
+    if let BehaviorEvent::PartThresholdCrossed { part } = ev {
+        reaction::on_part_threshold(ctx, part);
+    }
+}
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
         "em108 active: area={} pos={:?} model={} scale={:?} hp={:?}",
@@ -97,23 +114,23 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
 static READY: AtomicBool = AtomicBool::new(false);
 
-// The GU counter asks its unlock script about the quest ID. Use the same
-// availability as the original Hub quest whose rank and unlock conditions this trial retains.
-#[forge::hook(offset = 0x3d7e90)]
-unsafe fn quest_open(script: u32, answer: u32, number: u32) -> u32 {
-    let template = match number {
+// The GU counter asks its unlock script about the quest ID. Query the original
+// Hub quest whose rank and unlock conditions this trial retains.
+extern "C" fn quest_unlock(number: u32) -> quest::UnlockDecision {
+    let source = match number {
         10337 => 10334,
         10775 => 10701,
         11491 => 11408,
-        _ => return original!(script, answer, number),
+        _ => return quest::UnlockDecision::Native,
     };
-    if READY.load(Ordering::Acquire) {
-        return original!(script, answer, template);
+    if !READY.load(Ordering::Acquire) {
+        return quest::UnlockDecision::Locked;
     }
-    unsafe {
-        *(answer as *mut u8) = 0;
+    if quest::QuestManager::current().and_then(|q| q.is_unlocked(source)) == Some(true) {
+        quest::UnlockDecision::Unlocked
+    } else {
+        quest::UnlockDecision::Locked
     }
-    0
 }
 
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
@@ -126,30 +143,8 @@ extern "C" fn bind() {
     if READY.load(Ordering::Acquire) {
         return;
     }
-    let howling = species::Species {
-        id: port::SPECIES,
-        on_create: Some(created),
-    };
-    match species::register_custom(howling, &DATA) {
-        Ok(()) => {
-            if let Some(registry) = behavior::BehaviorRegistry::current() {
-                match registry.register_hooks(&SELECTOR, &HOOKS) {
-                    Ok(()) => {
-                        if !mhgu_sdk::monster::direction::register(
-                            port::SPECIES,
-                            &port::ATTACK_DIRECTIONS,
-                        ) {
-                            forge::log::prelude::error!("em108 attack directions unavailable");
-                        }
-                        mhfz_sdk::effects::model::install();
-                        reaction::install();
-                        hunter_status::install();
-                        READY.store(true, Ordering::Release);
-                    }
-                    Err(error) => forge::log::prelude::error!("em108 action hooks: {error:?}"),
-                }
-            }
-        }
+    match monster::register(&PORT) {
+        Ok(()) => READY.store(true, Ordering::Release),
         Err(error) => forge::log::prelude::error!("em108-howling-zinogre: {error:?}"),
     }
 }
@@ -157,6 +152,5 @@ extern "C" fn bind() {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
 fn start() {
-    forge::install_hook!(forge::mem::text_addr(), quest_open);
-    behavior::when_ready(bind);
+    monster::when_ready(bind);
 }
