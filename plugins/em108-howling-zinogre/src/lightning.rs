@@ -7,7 +7,7 @@ mod storm;
 pub(crate) mod thunderbugs;
 use crate::port;
 use alloc::vec::Vec;
-use effects::{aura, visual_marker, visuals};
+use effects::{aura, telegraph_marker as effect_telegraph_marker, visual_marker, visuals};
 use mhgu_sdk::monster::world::WorldAttack;
 pub(crate) use owned_effect::OwnedEffect;
 use storm::{Fan, Storm};
@@ -214,6 +214,9 @@ pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     })
     .unwrap_or(false)
 }
+pub const fn telegraph_marker(f: u32) -> bool {
+    effect_telegraph_marker(f)
+}
 pub const fn marked(f: u32) -> bool {
     crate::sound::marked(f)
         || visual_marker(f)
@@ -242,10 +245,13 @@ fn joint_on_owner_ground(ctx: &MonsterContext<'_>, id: i16) -> Option<[f32; 3]> 
     pos[1] = ctx.ground_height();
     Some(pos)
 }
-fn fx(route: usize, p: [f32; 3], scale: f32) {
-    fx_yaw(route, p, scale, 0);
+fn fx(ctx: &MonsterContext<'_>, route: usize, p: [f32; 3], scale: f32) {
+    fx_yaw(ctx, route, p, scale, 0);
 }
-fn fx_yaw(route: usize, p: [f32; 3], scale: f32, yaw: u16) {
+fn fx_yaw(ctx: &MonsterContext<'_>, route: usize, p: [f32; 3], scale: f32, yaw: u16) {
+    if !ctx.in_active_area() {
+        return;
+    }
     unsafe {
         port::EFFECTS.emit(
             route,
@@ -259,6 +265,9 @@ fn fx_yaw(route: usize, p: [f32; 3], scale: f32, yaw: u16) {
 }
 pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     detached::marker(ctx, clip, frame, late);
+    if clip == 156 {
+        crate::turn::clip_motion(ctx, clip, frame);
+    }
     thunderbugs::marker(ctx, clip, frame, late);
     if late < 2. {
         visuals(ctx, clip, frame);
@@ -313,13 +322,12 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             // 81B450E8 / 81B47694 use the owner's ground Y for both submissions.
             // The pose still has GU's model origin. Rebase it on the current
             // simulation position so each consumed marker gets its own step.
-            // 81E1B136 consumes the first SDT 14 life tick on its spawn update.
             ctx.world_attack_at(
                 port::ATTACK_STEP_BURST.0,
                 p,
                 port::SCALE_STEP_BURST,
                 0.,
-                late + 2.,
+                late,
             );
             if ctx.locally_owned()
                 && let Some(target) = ctx.primary_target_position()
@@ -336,7 +344,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                 );
             }
             if late < 2. {
-                fx(port::FX_1231_23, p, 1.5);
+                fx(ctx, port::FX_1231_23, p, 1.5);
             }
         }
     }
@@ -356,7 +364,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             p[2] -= 100. * sin;
             state(ctx, |s| s.aftershock = Some(p));
             if late < 2. {
-                fx(port::FX_1231_25, p, 1.);
+                fx(ctx, port::FX_1231_25, p, 1.);
             }
         }
     }
@@ -385,7 +393,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             0.,
         );
         if late < 2. {
-            fx(port::FX_1230_26, p, 1.);
+            fx(ctx, port::FX_1230_26, p, 1.);
         }
     }
     if clip == 168 && frame == 76 {
@@ -397,7 +405,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         p[1] = ctx.ground_height();
         p[2] += 400. * cos;
         if late < 2. {
-            fx(port::FX_1230_30, p, 1.);
+            fx(ctx, port::FX_1230_30, p, 1.);
         }
         emit(
             ctx,
@@ -449,13 +457,13 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                     0.,
                 );
                 if late < 2. {
-                    fx(port::FX_1230_18, p, 1.);
-                    fx(port::FX_1230_19, p, 1.);
+                    fx(ctx, port::FX_1230_18, p, 1.);
+                    fx(ctx, port::FX_1230_19, p, 1.);
                 }
             } else {
                 emit(ctx, port::ATTACK_LIGHTNING, p, port::SCALE_LIGHTNING, 4.);
                 if late < 2. {
-                    fx(port::FX_1230_2, p, 1.);
+                    fx(ctx, port::FX_1230_2, p, 1.);
                 }
             }
         }
@@ -472,7 +480,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         };
         emit(ctx, row, p, scale, 0.);
         if late < 2. {
-            fx(effect, p, 1.);
+            fx(ctx, effect, p, 1.);
         }
     }
     if clip == 177 && frame == 314 {
@@ -485,11 +493,14 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             0.,
         );
         if late < 2. {
-            fx(port::FX_1231_26, p, 1.);
+            fx(ctx, port::FX_1231_26, p, 1.);
         }
     }
     if clip == 177 {
         crate::turn::phase_motion(ctx, frame);
+    }
+    if matches!(clip, 148 | 164 | 183 | 198) {
+        crate::turn::clip_motion(ctx, clip, frame);
     }
 }
 
@@ -570,7 +581,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
         let previous = *age;
         *age += delta;
         if *age < 20. && (*age / 8.) as u32 > (previous / 8.) as u32 {
-            fx(port::FX_1231_7, *pos, 1.);
+            fx(ctx, port::FX_1231_7, *pos, 1.);
         }
         *age < 20.
     });
@@ -586,7 +597,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
                     .sum();
                 if d <= port::PARAM_GUARD_RANGE * port::PARAM_GUARD_RANGE {
                     ctx.world_attack_at(port::ATTACK_PUNISH.0, p, port::SCALE_PUNISH, 0., 0.);
-                    fx(port::FX_1231_7, origin, 1.);
+                    fx(ctx, port::FX_1231_7, origin, 1.);
                     *cool = 60.;
                     pulses.push((p, 0.));
                 }

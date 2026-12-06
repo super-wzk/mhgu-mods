@@ -10,6 +10,8 @@ mod species;
 mod monster_native;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod quest;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod stage;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod save;
 
@@ -35,11 +37,13 @@ mod entry {
         world_contact::install(base);
         ground_hold::install(base);
         crate::quest::install();
+        crate::stage::install();
         crate::species::install();
         monster::install(base);
         unsafe {
             mhgu_sdk::weapon::style::registry::finish_startup();
             mhgu_sdk::monster::behavior::finish_startup();
+            mhgu_sdk::stage::finish_startup();
         }
     }
 }

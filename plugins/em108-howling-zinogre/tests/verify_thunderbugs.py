@@ -75,7 +75,47 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
             data = member(arc, rf"effect\frontier_em108\e{layer}")
             packet, = draw(emit_model_layer(g, load, data, 6))
             assert packet.flags & 0x18 == 0, (layer, packet.flags)
-    print("GU ARM shell 7: four isolated mipmapped tiles and one draw per authored layer")
+
+        def moving_packets(layer, frames=18):
+            data = member(arc, rf"effect\frontier_em108\e{layer}")
+            unit = g.alloc(528)
+            g.run(0x9B8DF8, unit)
+            g.put(unit + 244, load(data))
+            assert g.run(0x9BDA64, unit) == 1
+            gen = g.get(unit + 496)
+            g.put(unit + 272, 1)
+            history = []
+            for frame in range(1, frames + 1):
+                g.cpu.mem_write(unit + 288, struct.pack(
+                    "<16f", 1,0,0,0, 0,1,0,0, 0,0,1,0, 20. * frame,0,0,1))
+                g.run(0x9B9668, unit)
+                g.run(0xA5A48C, gen)
+                g.run(0x9B975C, unit)
+                g.run(0xA94C10, gen)
+                history.append((frame, 20. * frame, draw(gen)))
+            return history
+
+        # Attached repeating child layers emit natively and track the moving uEffectUnit.
+        prev_x = None
+        for frame, x, packets in moving_packets(children.start):
+            assert len(packets) == 1, (children.start, frame, len(packets))
+            px = packets[0].position[0]
+            assert abs(px - x) < 25., (children.start, frame, packets[0].position, x)
+            if prev_x is not None:
+                assert 18. < px - prev_x < 22., (frame, prev_x, px)
+            prev_x = px
+        for frame, x, packets in moving_packets(children.start + 1):
+            expected_count = 2 if frame in (9, 10, 17, 18) else 1
+            assert len(packets) == expected_count, (children.start + 1, frame, len(packets))
+            assert all(abs(p.position[0] - x) < 25. for p in packets), (frame, packets, x)
+        late = moving_packets(children.start + 3)
+        for frame, _, packets in late[:4]:
+            assert len(packets) == 0, (children.start + 3, frame, len(packets))
+        for frame, x, packets in late[4:]:
+            if frame <= 11 or frame >= 13:
+                assert len(packets) >= 1, (children.start + 3, frame, len(packets))
+            assert all(abs(p.position[0] - x) < 25. for p in packets), (frame, packets, x)
+    print("GU ARM shell 7: four isolated mipmapped tiles, repeating attached children, and one draw per authored layer")
 
 
 def bits(f):
@@ -284,7 +324,8 @@ def check(plugin, arc, sdk, bindings):
     assert len(launched) == 8 and set(launched.values()) == {(100., 200., 300.)}
     core_units = {u for u, k, p in emitted if k in core}
     assert len(core_units) == 8
-    assert len([p for _, k, p in emitted if k in children and p == (100., 200., 300.)]) == 8 * len(children), (children, emitted[:7])
+    child_units = {u for u, k, p in emitted if k in children and p == (100., 200., 300.)}
+    assert len(child_units) == 8 * len(children), (children, emitted[:16])
     before = len(emitted)
     raw = next(iter(launched))
     g.put(raw + 96, bits(8.))
@@ -294,6 +335,7 @@ def check(plugin, arc, sdk, bindings):
     moved = contacts()
     assert launched.keys() == moved.keys()
     assert all(p[1] in (180., 188.) for p in moved.values())
+    assert not any(k in children for _, k, _ in emitted[before:])
     for i, unit in enumerate(sorted(core_units)):
         turn = -272 if i % 2 else 273
         heading = (3641 - 1091 * i + 4 * turn) & 0xffff
@@ -301,8 +343,11 @@ def check(plugin, arc, sdk, bindings):
         position = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
         assert math.isclose(angles[1], heading * 360 / 65536, abs_tol=0.001)
         assert any(math.dist(position, p) < 0.001 for p in moved.values())
-    pulses = {p for _, k, p in emitted[before:] if k in children}
-    assert len(pulses) == 8 and all(any(math.dist(p, q) < 0.001 for q in moved.values()) for p in pulses)
+        for child_unit in sorted(child_units)[i * len(children):(i + 1) * len(children)]:
+            c_angles = struct.unpack("<3f", g.cpu.mem_read(child_unit + 160, 12))
+            c_pos = struct.unpack("<3f", g.cpu.mem_read(child_unit + 304, 12))
+            assert math.isclose(c_angles[1], heading * 360 / 65536, abs_tol=0.001)
+            assert math.dist(c_pos, position) < 0.001
     for i in range(8):
         sign = -272 if i % 2 else 273
         angles = [(3641 - 1091 * i + sign * j) * math.tau / 65536 for j in range(1, 5)]
@@ -351,18 +396,21 @@ def check(plugin, arc, sdk, bindings):
     # The owner can leave the launching action without cancelling a live shell.
     g.cpu.mem_write(actor + 29664, bytes((1, 6)))
     tick(0.)
-    assert contacts() == moved and not (core_units & set(stopped))
+    assert contacts() == moved and not ((core_units | child_units) & set(stopped))
     tick(300.)
-    assert not contacts() and core_units <= set(stopped)
+    assert not contacts() and (core_units | child_units) <= set(stopped)
     before = len(emitted)
-    # An eight-frame marker overshoot starts all eight at their current location.
-    volley(151, 80)
+    # An eight-scene-frame overshoot (10 MOT frames at 1.25x speed) starts all eight at their current location.
+    volley(151, 82)
     assert all(any(math.dist(p, q) < 0.001 for q in moved.values()) for p in contacts().values())
     assert len(contacts()) == 8
+    late_core = {u for u, k, p in emitted[before:] if k in core}
+    late_children = {u for u, k, p in emitted[before:] if k in children}
+    assert len(late_core) == 8 and len(late_children) == 8 * len(children)
     assert all(p != (100., 200., 300.) for _, k, p in emitted[before:] if k in core or k in children)
     floor = 10000.
     tick(2.)
-    assert not contacts()
+    assert not contacts() and (late_core | late_children) <= set(stopped)
     floor = 0.
     before = len(emitted)
     volley(151, 372)
@@ -371,18 +419,26 @@ def check(plugin, arc, sdk, bindings):
 
     for clip, frame in [(156, 88), (164, 64)]:
         if clip == 156:
+            g.put(status + 84, 0)
             volley(156, frame)
+            yaw = 14 * 517
         else:
             sample(156, 110)  # actual 156 -> 164 segment transition
             sample(156, frame)
+            yaw = (19 * 517 - 18 * 1035) & 0xFFFF
         flying = contacts()
-        assert len(flying) == 12 and list(flying.values()).count((100., 150., -200.)) == 4
+        back = (100. - 500. * math.sin(yaw * math.tau / 65536), 150.,
+                300. - 500. * math.cos(yaw * math.tau / 65536))
+        assert len(flying) == 12
+        assert sum(math.dist(p, back) < 0.05 for p in flying.values()) == 4, (clip, back, flying.values())
         tick(240.)
         assert not contacts()
+    g.put(status + 84, 0)
     volley(193, 90)  # one crossed pose covering all 16 pairs
 
     pairs = contacts()
-    assert len(pairs) == 32 and list(pairs.values()).count((100., 150., 300.)) == 2
+    # At 1.25x speed, pair 88 has elapsed 2 / 1.25 = 1.6 < 2.0 scene frames, so both pair 88 and pair 90 remain at origin.
+    assert len(pairs) == 32 and list(pairs.values()).count((100., 150., 300.)) == 4
     g.put(status + 880, 0)
     tick(0.)
     assert not contacts()
@@ -412,20 +468,31 @@ def check(plugin, arc, sdk, bindings):
     assert any(k in sparks and p == (0., 0., 0.) for _, k, p in emitted[before:])
 
     # Exercise both double-pass macros through em108's registered action hook.
-    # They share 174 and 198 but the second 182 has distinct placement and wait.
+    # They share 174 and 198, turning -180 degrees + homing on 198 before pass two.
     macros = ast.literal_eval("[" + re.search(r"SOURCE_MACROS: &\[u8\] = &\[(.*?)\];", binding)[1] + "]")
-    for leaf, final in [(52, 6000.), (58, 4500.)]:
-        # 0 -> 4000 on pass one (target 3000). Coming out of 198,
-        # distance to the target is 1000, then +1000 or -500.
+    for leaf, final in [(52, 2000.), (58, 3500.)]:
         g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))
         g.cpu.mem_write(status + 64, coords(0))
         g.cpu.mem_write(status + 464, coords(3000))
+        g.put(status + 84, 0)
         begin(174)
         begin(182)
         assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(4000)
         begin(198)
+        for f in range(2, 52, 2):
+            sample(198, f)
+        assert g.get(status + 84) == 0x8000
         begin(182)
-        assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(final)
+        pos = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+        assert math.dist(pos, (0., 0., final)) < 0.01, (leaf, final, pos)
+    g.cpu.mem_write(status + 64, coords(4000))
+    g.cpu.mem_write(status + 464, struct.pack("<3f", 1000., 0., 3000.))
+    g.put(status + 84, 0)
+    begin(198)
+    for f in range(2, 52, 2):
+        sample(198, f)
+    assert g.get(status + 84) == 0x8000 - 17 * 364
+    g.put(status + 84, 0)
     # Change zone with one live point and nineteen points still queued. A
     # late tick must retire the old PEL and must not open SDT 8 in the new zone.
     g.cpu.mem_write(actor + 29436, bytes((0, 3)))
@@ -455,6 +522,44 @@ def check(plugin, arc, sdk, bindings):
     begin(182)
     assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
     assert not any(k in bugs for _, k, _ in emitted[before:])
+    # Cross-area sScene filtering suppresses BugBurst/Shot particles and stops live handles,
+    # while SDT 9 spawn plays plus cue 31 in the same area.
+    audio_engine = g.alloc(2600)
+    queued_cues = []
+    g.stub(0xB68280, lambda *_: 1)
+    g.stub(0x4EEAA4, lambda _e, _g, res, cue: queued_cues.append((res, cue - 4096)) or 0)
+    g.put(0x1896F5C, audio_engine)
+    scene_obj = g.alloc(96)
+    try:
+        g.cpu.mem_write(actor + 4180, bytes((1,)))
+        g.put(0x188CA48, scene_obj)
+        g.put(scene_obj + 28, 0)
+        g.cpu.mem_write(scene_obj + 77, bytes((1,)))
+        g.cpu.mem_write(actor + 29436, bytes((0, 3)))
+        g.cpu.mem_write(status + 64, coords(0))
+        g.cpu.mem_write(status + 464, coords(900))
+        before = len(emitted)
+        before_q = len(queued_cues)
+        begin(194)
+        begin(182)
+        burst_units = {u for u, k, _ in emitted[before:] if k in bugs}
+        assert len(burst_units) == len(bugs)
+        assert any(c == 31 for _, c in queued_cues[before_q:]), queued_cues[before_q:]
+        before = len(emitted)
+        volley(151, 72)
+        shot_core = {u for u, k, _ in emitted[before:] if k in core and u not in stopped}
+        shot_children = {u for u, k, _ in emitted[before:] if k in children and u not in stopped}
+        assert len(shot_core) == 8 and len(shot_children) == 8 * len(children)
+        g.cpu.mem_write(scene_obj + 77, bytes((0,)))
+        before = len(emitted)
+        tick(10.)
+        assert burst_units <= set(stopped) and (shot_core | shot_children) <= set(stopped)
+        assert not any(k in sparks or k in bugs or k in core or k in children for _, k, _ in emitted[before:])
+        assert len(contacts()) == 8
+        tick(200.)
+    finally:
+        g.put(0x188CA48, 0)
+        g.put(0x1896F5C, 0)
     print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
     print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, retained radius-100 thunder spheres, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
     check_lightning_tiles(plugin, arc, sdk, core, children)

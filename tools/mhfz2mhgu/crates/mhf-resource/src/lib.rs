@@ -9,10 +9,12 @@ pub mod crypto;
 mod decoded;
 pub mod fmod;
 pub mod fskl;
+pub mod hits;
 pub mod jkr;
 pub mod motion;
 pub mod pac;
 pub mod rig;
+pub mod stage;
 pub use decoded::Decoded;
 
 /// An offset in an input resource, not a pointer into the game process.

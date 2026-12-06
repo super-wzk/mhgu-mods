@@ -253,6 +253,9 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         MODEL_DEPTH,
         GUARD_REACTION,
         DRAW_MODEL,
+        0xBA62A8,
+        0xC06E4C,
+        0x96AFCC,
         SUBMIT_MODEL,
         ENCODE,
         DISPATCH,
@@ -339,6 +342,9 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             0x27C7EC, 0xDD4C4, 0xDEE34, 0x4D0788,
             GUARD_REACTION,
             DRAW_MODEL,
+            0xBA62A8,
+            0xC06E4C,
+            0x96AFCC,
             0xA2C04, 0xA27C8, 0xA2B10, 0xA2E18, 0x1EB1E8, 0xCC154,  # Ground restraint and native monster action sync.
             0x9D67C, 0x9A828, 0x16C0C0,  # Authored reactions during native damage settlement.
             0x7109C, 0x76154, 0x82F80, 0x99DB8, 0xADB3C, 0xC9D98,  # Monster behavior runtime.

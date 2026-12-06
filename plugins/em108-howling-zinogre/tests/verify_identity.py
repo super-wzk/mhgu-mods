@@ -55,8 +55,385 @@ def verify_sound_assets(raw):
     assert all(len(sample) > 120 and any(sample[120:]) for sample in waves.values())
 
 
+def verify_stage_assets(mod):
+    def arc_dict(path):
+        raw = path.read_bytes()
+        assert raw[:6] == b"ARC\0\x11\0", path
+        out = {}
+        for row in range(struct.unpack_from("<H", raw, 6)[0]):
+            name, kind, size, flags, offset = struct.unpack_from("<64s4I", raw, 12 + 80 * row)
+            key = (name.rstrip(b"\0").decode("ascii"), kind)
+            data = zlib.decompress(raw[offset : offset + size])
+            assert len(data) == (flags & 0x1FFFFFFF) and key not in out, key
+            out[key] = data
+        return out
+
+    # 1. Common stage logic & collision package (`loc/arc/stage/map_com/m28.arc`).
+    m28_com = arc_dict(mod / "loc/arc/stage/map_com/m28.arc")
+    kinds = {k for _, k in m28_com}
+    assert 0x02DD067F not in kinds and 0x6B41A2F9 not in kinds
+    assert all("m16" not in name and "map16" not in name for name, _ in m28_com)
+
+    for area in (0, 1):
+        prefix = rf"stage\m28d\m28a0{area}d\collision\m28a0{area}d-a-"
+        for suffix in ("g00", "w00", "g00-shell", "w00-shell", "cam"):
+            sbc = m28_com[(prefix + suffix, 0x51FC779F)]
+            assert sbc[:4] == b"SBC\xff"
+            ver, top_k, obj_k, objs, stages, pairs, faces, verts = struct.unpack_from("<3I2H3I", sbc, 4)
+            assert ver == 2015021600 and top_k == 0 and obj_k == 2
+            assert objs == 1 and faces > 0 and verts > 0 and stages >= 1
+            bvhc_off = 84 + objs * 80 + pairs * 28
+            assert sbc[bvhc_off : bvhc_off + 4] == b"BVHC"
+            bvh_nodes = struct.unpack_from("<I", sbc, bvhc_off + 48)[0]
+            face_off = bvhc_off + 64 + bvh_nodes * 112
+            vert_off = face_off + faces * 32
+            vert_pts = [struct.unpack_from("<3f", sbc, vert_off + i * 16) for i in range(verts)]
+            stage_off = vert_off + verts * 16
+            first_stage = struct.unpack_from("<8I", sbc, stage_off)
+            if suffix in ("g00", "g00-shell"):
+                assert all(y > -500.0 for _, y, _ in vert_pts), (area, suffix)
+                tris = [struct.unpack_from("<3H", sbc, face_off + i * 32 + 12) for i in range(faces)]
+
+                def has_ground(qx, qz):
+                    for a, b, c in tris:
+                        ax, _, az = vert_pts[a]
+                        bx, _, bz = vert_pts[b]
+                        cx, _, cz = vert_pts[c]
+                        den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                        if abs(den) < 1e-4:
+                            continue
+                        u = ((bz - cz) * (qx - cx) + (cx - bx) * (qz - cz)) / den
+                        v = ((cz - az) * (qx - cx) + (ax - cx) * (qz - cz)) / den
+                        w = 1.0 - u - v
+                        if u >= -0.01 and v >= -0.01 and w >= -0.01:
+                            return True
+                    return False
+
+                if area == 0:
+                    for gx, gz in ((2250.0, 350.0), (1230.0, -1820.0), (1710.0, -735.0), (595.0, -740.0), (-3900.0, 940.0)):
+                        assert has_ground(gx, gz), (area, suffix, gx, gz)
+                    assert not has_ground(-9000.0, -9000.0)
+                else:
+                    assert all(abs(x) < 6000.0 and abs(z) < 6000.0 for x, _, z in vert_pts), suffix
+                    for gx, gz in ((0.0, 0.0), (-64.0, 1925.0), (0.0, -800.0)):
+                        assert has_ground(gx, gz), (area, suffix, gx, gz)
+                    for gx, gz in ((-7000.0, -7000.0), (7000.0, 7000.0)):
+                        assert not has_ground(gx, gz), (area, suffix, gx, gz)
+            if suffix == "g00":
+                assert stages == 4 and first_stage[0] == 0x02000000
+                surface_types = [struct.unpack_from("<I", sbc, stage_off + i * 32 + 4)[0] for i in range(stages)]
+                assert surface_types == [0x01000001, 0x01000002, 0x01000004, 0x0100000A]
+            elif suffix == "cam":
+                assert stages == 1 and first_stage[:3] == (0x02000000, 0, 1)
+                assert struct.unpack_from("<I", sbc, face_off + 24)[0] == 0x100
+                # Camera collision must include upward-facing floor normals so camera never clips underground.
+                has_floor = any(
+                    struct.unpack_from("<3f", sbc, face_off + i * 32)[1] > 0.7
+                    for i in range(faces)
+                )
+                assert has_floor
+            elif area == 1 and suffix == "w00":
+                assert faces > 343, faces
+                tris = [struct.unpack_from("<3H", sbc, face_off + i * 32 + 12) for i in range(faces)]
+                pillars = (
+                    ("0x0636", -4300.0, -2700.0, -1400.0, 1000.0),
+                    ("0x0637", -3400.0, -1500.0, -3400.0, -1700.0),
+                    ("0x0638", -2000.0, 500.0, -5300.0, -2100.0),
+                    ("0x0639", -100.0, 1600.0, -3800.0, -2500.0),
+                    ("0x0660", 2700.0, 4100.0, -1800.0, 400.0),
+                    ("0x0665", 2800.0, 3700.0, 200.0, 1500.0),
+                )
+                for pname, x0, x1, z0, z1 in pillars:
+                    found = False
+                    for a, b, c in tris:
+                        pts = (vert_pts[a], vert_pts[b], vert_pts[c])
+                        cx = (pts[0][0] + pts[1][0] + pts[2][0]) / 3.0
+                        cz = (pts[0][2] + pts[1][2] + pts[2][2]) / 3.0
+                        min_y = min(p[1] for p in pts)
+                        max_y = max(p[1] for p in pts)
+                        if x0 <= cx <= x1 and z0 <= cz <= z1 and min_y <= 50.0 and max_y >= 300.0:
+                            found = True
+                            break
+                    assert found, f"missing pillar wall collision for {pname}"
+
+    # Verify `SIS\0` v6 (`m28a00d-info` camp + `m28a01d-info` one-way boss arena).
+    def parse_sis_counts(sis):
+        assert sis[:8] == b"SIS\0\x06\x00\x00\x00"
+        pos = struct.unpack_from("<3f", sis, 8)
+        yaw = struct.unpack_from("<H", sis, 22)[0]
+        cur = 24
+        act_cnt = struct.unpack_from("<I", sis, cur)[0]
+        act_start = cur + 4
+        cur = act_start + act_cnt * 28
+        move_cnt = struct.unpack_from("<I", sis, cur)[0]
+        move_start = cur + 4
+        cur = move_start + move_cnt * 28
+        appear_cnt = struct.unpack_from("<I", sis, cur)[0]
+        cur += 4 + appear_cnt * 20
+        shade_cnt = struct.unpack_from("<I", sis, cur)[0]
+        cur += 4 + shade_cnt * 24
+        assert cur == len(sis)
+        return pos, yaw, (act_cnt, move_cnt, appear_cnt, shade_cnt), move_start
+
+    def in_act_cylinder(act_row, pt):
+        _, cx, cy, cz, _, _, r, h = act_row
+        half_h = h * 0.5
+        return (cy - half_h) <= pt[1] < (cy + half_h) and ((pt[0] - cx) ** 2 + (pt[2] - cz) ** 2) <= r * r
+
+    sis0 = m28_com[(r"stage\m28d\m28a00d\m28a00d-info", 0x065375D5)]
+    sis1 = m28_com[(r"stage\m28d\m28a01d\m28a01d-info", 0x065375D5)]
+    s0_pos, s0_yaw, s0_counts, s0_move = parse_sis_counts(sis0)
+    assert s0_counts == (3, 4, 2, 0) and s0_pos == (2250.0, -15.0, 350.0) and s0_yaw == 0x9800
+    # Verify Bed (0), SupplyBox (1), and DeliveryBox (2) cylinders sit at floor level (`|y| <= 25`, never `+183.25` lids).
+    act_rows = [struct.unpack_from("<I3f2H2f", sis0, 28 + i * 28) for i in range(3)]
+    assert [(r[4], r[5]) for r in act_rows] == [(0, 0), (1, 0), (2, 0)]
+    assert all(-25.0 <= r[2] <= 25.0 for r in act_rows), act_rows
+    assert (act_rows[0][1], act_rows[0][3], act_rows[0][6], act_rows[0][7]) == (1230.0, -1820.0, 230.0, 300.0)
+    assert (act_rows[1][1], act_rows[1][3], act_rows[1][6], act_rows[1][7]) == (1710.0, -735.0, 280.0, 300.0)
+    assert (act_rows[2][1], act_rows[2][3], act_rows[2][6], act_rows[2][7]) == (595.0, -740.0, 280.0, 300.0)
+    # Match native `sub_319278`: hunters standing at floor `y = 0` in front of each facility must trigger only that facility.
+    assert [in_act_cylinder(r, (1260.0, 0.0, -1750.0)) for r in act_rows] == [True, False, False]
+    for pt in ((1610.0, 0.0, -640.0), (1750.0, 0.0, -560.0)):
+        assert [in_act_cylinder(r, pt) for r in act_rows] == [False, True, False], pt
+    assert [in_act_cylinder(r, (595.0, 0.0, -560.0)) for r in act_rows] == [False, False, True]
+    assert [in_act_cylinder(r, (1150.0, 0.0, -600.0)) for r in act_rows] == [False, False, False]
+
+    # Verify the 4-cylinder walk-in exit curtain along `w[0]` covers the whole corridor mouth without hitting Torch Pair 2.
+    move_rows = [struct.unpack_from("<I3fBBH2f", sis0, s0_move + i * 28) for i in range(4)]
+    for row in move_rows:
+        mhdr, mx, my, mz, link_flag, to_area, _, mr, mh = row
+        assert mhdr == 0 and link_flag == 0 and to_area == 1
+        assert mr == 520.0 and mh == 800.0 and -25.0 <= my <= 25.0
+        assert math.hypot(s0_pos[0] - mx, s0_pos[2] - mz) > 5800.0
+    for step in range(20):
+        u = step / 19.0
+        px = -4219.2 + (-3629.2 - (-4219.2)) * u
+        pz = -176.9 + (2013.1 - (-176.9)) * u
+        assert any((px - r[1]) ** 2 + (pz - r[3]) ** 2 <= r[7] ** 2 for r in move_rows), (px, pz)
+    for tx, tz in ((-3205.0, 456.0), (-3497.0, 1421.0)):
+        assert not any((tx - r[1]) ** 2 + (tz - r[3]) ** 2 <= r[7] ** 2 for r in move_rows), (tx, tz)
+
+    s1_pos, s1_yaw, s1_counts, _ = parse_sis_counts(sis1)
+    assert s1_pos == (-64.0, 0.0, 1925.0) and s1_yaw == 0x8000
+    assert s1_counts == (0, 0, 2, 0)
+
+    # Verify `rAreaInfo` v1.1 (2 areas, minimap scale 10000, non-overlapping `CF0[16]` offsets) and `rSetItemData` v1.0.
+    area_info = m28_com[(r"stage\m28d\m28d", 0x6FF78212)]
+    assert struct.unpack_from("<II", area_info, 0) == (0x3F8CCCCD, 2) and len(area_info) == 8 + 2 * 20
+    a0_ox, a0_oz, a0_scale = struct.unpack_from("<2ih", area_info, 8)
+    a1_ox, a1_oz, a1_scale = struct.unpack_from("<2ih", area_info, 28)
+    assert a0_scale == 10000 and a1_scale == 10000
+    assert a0_ox > 1500 and a0_oz > 2000, (a0_ox, a0_oz)
+    assert a1_ox < -1500 and a1_oz < -2000, (a1_ox, a1_oz)
+    set_item = m28_com[(r"table\stage\setItemData\m28d", 0x0C6D4399)]
+    assert struct.unpack_from("<II", set_item, 0) == (0x3F800000, 2)
+
+    # 2. Stage visuals, camp item MRL, lighting SDL, and BGM/SE (`arc/stage/m28d/*.arc`).
+    m28d = arc_dict(mod / "arc/stage/m28d/m28d.arc")
+    assert all("-k01" not in name and "-rock" not in name for name, _ in m28d)
+    assert b"m16" not in m28d[(r"stage\m28d\m28d-item\m28d-item", 0x2749C8A8)]
+    assert b"m16" not in m28d[(r"sound\bgm\map\m28d\bgm_m28d", 0x167DBBFF)]
+    for opus in ("m28a00d.opus", "m28a01d.opus"):
+        assert (mod / "sound/bgm/map/m28d/wav" / opus).stat().st_size > 1000
+
+    for area, min_meshes in ((0, 25), (1, 90)):
+        vis = arc_dict(mod / f"arc/stage/m28d/a0{area}.arc")
+        assert (rf"stage\m28d\m28a0{area}d\sdl\m28a0{area}d-f", 0x4C0DB839) in vis
+        for (name, kind), payload in vis.items():
+            if name.startswith("sound\\") and kind in (0x15D782FB, 0x1BCC4966, 0x2543B93E):
+                assert b"m16" not in payload, (area, name)
+        mrl = vis[(rf"stage\m28d\m28a0{area}d\m28a0{area}d", 0x2749C8A8)]
+        assert mrl[:4] == b"MRL\0"
+        _, mat_count, tex_count, _, tex_off, mat_off = struct.unpack_from("<6I", mrl, 4)
+        assert mat_count >= 15 and tex_count >= 15
+        tex_paths = [
+            mrl[tex_off + ti * 76 + 12 : tex_off + ti * 76 + 76].split(b"\0", 1)[0].decode("ascii")
+            for ti in range(tex_count)
+        ]
+        assert all((tp, 0x241F5DEB) in vis for tp in tex_paths), area
+        rows = [
+            (
+                struct.unpack_from("<I", mrl, mat_off + i * 60 + 0)[0],   # mat_class (MaterialStd / MaterialConstant)
+                struct.unpack_from("<I", mrl, mat_off + i * 60 + 12)[0],  # BlendState
+                struct.unpack_from("<I", mrl, mat_off + i * 60 + 16)[0],  # DepthStencilState
+                struct.unpack_from("<I", mrl, mat_off + i * 60 + 20)[0],  # RasterizerState
+                struct.unpack_from("<I", mrl, mat_off + i * 60 + 28)[0],  # pass_word
+            )
+            for i in range(mat_count)
+        ]
+        assert {0x5FB0EBE4, 0x23823D1B} <= {r[0] for r in rows}
+        # Lit alpha-blended water/decals, lit alpha-cutout foliage, unlit opaque sky, and unlit clouds
+        # must use genuine hardware BlendState/DepthStencilState/RasterizerState tuples.
+        assert (0x5FB0EBE4, 0x23BAF188, 0x7D2F61BB, 0x923331D0, 0x8F900000) in rows
+        assert (0x5FB0EBE4, 0x62B2D186, 0xB81391B9, 0x923331D0, 0x8D908000) in rows
+        assert (0x23823D1B, 0x62B2D186, 0xB81391B9, 0x923331D0, 0x8C800000) in rows
+        assert (0x23823D1B, 0x23BAF188, 0x7D2F61BB, 0x923331D0, 0x8F900000) in rows
+        assert all(r[3] != 0x5342A1CE for r in rows)
+        assert all(not (r[1] == 0x23BAF188 and r[2] == 0xB81391B9) for r in rows)
+        assert all(not (r[1] == 0x62B2D186 and r[4] in (0x8C840000, 0x8D948000)) for r in rows)
+        scrolls = set()
+        flipbooks = set()
+        for mi in range(mat_count):
+            anim_size, _, anim_off = struct.unpack_from("<3I", mrl, mat_off + mi * 60 + 48)
+            if anim_size == 0:
+                continue
+            assert anim_off % 16 == 0 and anim_off + anim_size <= len(mrl), (area, mi, anim_off, anim_size)
+            anim_count, entry_off = struct.unpack_from("<2I", mrl, anim_off)
+            assert (anim_count, entry_off) == (1, 8), (area, mi, anim_count, entry_off)
+            dur, hbits, cb_off, nhash, t0_off = struct.unpack_from("<5I", mrl, anim_off + 8)
+            assert dur > 0 and hbits == 0x00040007 and cb_off == 28 and nhash == 0xF05CF980 and t0_off == 32
+            assert struct.unpack_from("<I", mrl, anim_off + 28)[0] == 0x6C801214
+            cb_hash, kinfo, tf = struct.unpack_from("<3I", mrl, anim_off + 32)
+            assert cb_hash == 0x6C801214 and tf == 0x85008D01 and (kinfo & 0xF) == 6
+            interp = (kinfo >> 4) & 0xF
+            kcnt = kinfo >> 8
+            assert interp in (0, 1) and anim_size == 44 + 24 * kcnt, (area, mi, interp, kcnt, anim_size)
+            if interp == 1:
+                assert kcnt == 2
+                assert struct.unpack_from("<I5f", mrl, anim_off + 44) == (0, 0.0, 0.0, 1.0, 1.0, 0.0)
+                f1, u1, v1, su1, sv1, r1 = struct.unpack_from("<I5f", mrl, anim_off + 68)
+                assert f1 == dur and (su1, sv1, r1) == (1.0, 1.0, 0.0) and (u1 != 0.0 or v1 != 0.0)
+                scrolls.add((dur, u1, v1))
+            else:
+                assert kcnt == 16
+                frames = []
+                cells = []
+                for ki in range(16):
+                    fr, uo, vo, su, sv, rot = struct.unpack_from("<I5f", mrl, anim_off + 44 + ki * 24)
+                    assert (su, sv, rot) == (1.0, 1.0, 0.0)
+                    assert 0 <= fr < dur and uo in (0.0, 0.25, 0.5, 0.75) and vo in (0.0, 0.25, 0.5, 0.75)
+                    frames.append(fr)
+                    cells.append((uo, vo))
+                assert all(frames[ki] < frames[ki + 1] for ki in range(15))
+                assert len(set(cells)) == 16
+                flipbooks.add((dur, cells[0][0], cells[0][1]))
+        if area == 0:
+            assert {(21250, -1.0, 0.0), (8571, -1.0, 0.0), (10000, 5.0, 2.0), (512, 0.0, 1.0), (256, 0.0, 1.0), (512, 1.0, 0.0)} <= scrolls, scrolls
+            assert {(64, 0.0, 0.0), (32, 0.0, 0.0), (32, 0.0, 0.25), (32, 0.5, 0.5), (32, 0.5, 0.25)} <= flipbooks, flipbooks
+        else:
+            assert {(20000, -1.0, 0.0), (10000, 1.0, 1.0), (5000, 1.0, 0.0), (179376, 7.0, -6.0), (3800, 0.0, -1.0), (2000, -1.0, 0.0)} <= scrolls, scrolls
+        mod_bin = vis[(rf"stage\m28d\m28a0{area}d\m28a0{area}d", 0x58A15856)]
+        assert mod_bin[:4] == b"MOD\0"
+        meshes = struct.unpack_from("<H", mod_bin, 8)[0]
+        vcount = struct.unpack_from("<I", mod_bin, 16)[0]
+        vbuf_off = struct.unpack_from("<I", mod_bin, 52)[0]
+        assert meshes >= min_meshes and vcount > 1000
+        # Vertex stride is 24 bytes (`IANonSkinBC`), RGBA color at `+20..+24` must carry baked AO/alpha variation.
+        colors = {bytes(mod_bin[vbuf_off + i * 24 + 20 : vbuf_off + i * 24 + 24]) for i in range(min(vcount, 500))}
+        assert len(colors) > 5
+        if area == 1:
+            mesh_off = struct.unpack_from("<I", mod_bin, 48)[0]
+            ibuf_off = struct.unpack_from("<I", mod_bin, 56)[0]
+            ground_zwrite_ok = False
+            distant_const_sorts = []
+            near_std_sorts = []
+            for mi in range(meshes):
+                mo = mesh_off + mi * 48
+                _, _, bind_w, draw_w, _, stream_off, _, ib_start, strip_len = struct.unpack_from("<HH7I", mod_bin, mo)
+                mat_idx = (bind_w >> 12) & 0xFFF
+                mat_cls, mat_bs, mat_ds, _, _ = rows[mat_idx]
+                raw_ib = struct.unpack_from(f"<{strip_len}H", mod_bin, ibuf_off + ib_start * 2)
+                used_vi = {vi for vi in raw_ib if vi != 0xFFFF}
+                assert used_vi
+                xs = []
+                ys = []
+                zs = []
+                for vi in used_vi:
+                    vx, vy, vz = struct.unpack_from("<3f", mod_bin, vbuf_off + stream_off + vi * 24)
+                    xs.append(vx)
+                    ys.append(vy)
+                    zs.append(vz)
+                span_xz = max(max(xs) - min(xs), max(zs) - min(zs))
+                min_y, max_y = min(ys), max(ys)
+                if (
+                    mat_cls == 0x5FB0EBE4
+                    and mat_bs == 0x62B2D186
+                    and mat_ds == 0xB81391B9
+                    and -15.0 <= min_y
+                    and max_y <= 5.0
+                    and span_xz > 8000.0
+                    and len(used_vi) >= 1000
+                ):
+                    ground_zwrite_ok = True
+                if mat_bs in (0x23BAF188, 0xD3B1D18E):
+                    sort_byte = (draw_w >> 8) & 0xFF
+                    assert sort_byte >= 0x10
+                    if mat_cls == 0x23823D1B:
+                        distant_const_sorts.append(sort_byte)
+                    elif mat_cls == 0x5FB0EBE4:
+                        near_std_sorts.append(sort_byte)
+            assert ground_zwrite_ok, "Area 1 missing opaque DSZTestWrite main ground mesh"
+            assert distant_const_sorts and near_std_sorts
+            assert max(distant_const_sorts) < min(near_std_sorts), (
+                f"distant CONST BLEND sorts {distant_const_sorts} must precede near STD BLEND sorts {near_std_sorts}"
+            )
+
+    def tex_pixel_rgba(tex_bytes, px, py, width=256, height=256):
+        gob_h = 16
+        cols = (width * 4 + 63) // 64
+        x = px * 4
+        gob = ((py // (8 * gob_h)) * cols + (x // 64)) * gob_h + (py // 8) % gob_h
+        off = 24 + 512 * gob + ((x % 64) // 32) * 256 + ((py % 8) // 2) * 64 + ((x % 32) // 16) * 32 + (py % 2) * 16 + (x % 16)
+        return tuple(tex_bytes[off : off + 4])
+
+    # 3. Localized overview & area minimap UI ARCs across all 7 languages using MHGU's exact HUD math:
+    #    - Overview (`dword_18977A8[2 * 16] = 30000` -> `half_span = 15000`, `center = (128, 128)`):
+    #      `px = 128 + (wx + ox) * (128 / 15000)`, `py = 128 + (wz + oz) * (128 / 15000)`
+    #    - Area 0 detail (`DEC[16][0]`): `scale = 2.8`, `center = (148, 144)`
+    #    - Area 1 detail (`DEC[16][1]`): `scale = 1.9`, `center = (132, 136)`
+    ov_scale = 128.0 / 15000.0
+    a0_scale_px = (2.8 * 128.0) / 10000.0
+    a1_scale_px = (1.9 * 128.0) / 10000.0
+    ov_pts = [
+        (int(128.0 + (2250.0 + a0_ox) * ov_scale), int(128.0 + (350.0 + a0_oz) * ov_scale)),     # Camp spawn
+        (int(128.0 + (-3205.0 + a0_ox) * ov_scale), int(128.0 + (456.0 + a0_oz) * ov_scale)),    # Camp west interior
+        (int(128.0 + (-64.0 + a1_ox) * ov_scale), int(128.0 + (1925.0 + a1_oz) * ov_scale)),     # Arena entry
+        (int(128.0 + a1_ox * ov_scale), int(128.0 + (-800.0 + a1_oz) * ov_scale)),               # Arena boss center
+    ]
+    a0_pts = [
+        (int(148.0 + 2250.0 * a0_scale_px), int(144.0 + 350.0 * a0_scale_px)),     # Camp spawn
+        (int(148.0 + 1230.0 * a0_scale_px), int(144.0 + -1820.0 * a0_scale_px)),   # Bed
+        (int(148.0 + 1710.0 * a0_scale_px), int(144.0 + -735.0 * a0_scale_px)),    # Supply Box
+        (int(148.0 + 595.0 * a0_scale_px), int(144.0 + -740.0 * a0_scale_px)),     # Delivery Box
+        (int(148.0 + -3205.0 * a0_scale_px), int(144.0 + 456.0 * a0_scale_px)),    # Camp west interior
+    ]
+    a1_pts = [
+        (int(132.0 + 0.0 * a1_scale_px), int(136.0 + 0.0 * a1_scale_px)),          # Arena center
+        (int(132.0 + -64.0 * a1_scale_px), int(136.0 + 1925.0 * a1_scale_px)),     # Arena entry
+    ]
+    yellow_oval_rgba = struct.pack("<4f", 255.0, 255.0, 100.0, 150.0)
+    for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
+        gui_lang = "eng" if lang in ("chS", "chT") else lang
+        ui_com = arc_dict(mod / f"{lang}/arc/stage/map_com/m28_{lang}.arc")
+        ov_tex = ui_com[(rf"{gui_lang}\GUI\99_texture\map\HD_map_28dn_BM_NOMIP", 0x241F5DEB)]
+        ov_gui = ui_com[(rf"{gui_lang}\GUI\01_quest\map\m28\map28dn", 0x22948394)]
+        assert ov_tex[:4] == b"TEX\0" and tex_pixel_rgba(ov_tex, 4, 4)[3] == 0 and tex_pixel_rgba(ov_tex, 250, 4)[3] == 0
+        # Non-overlapping separation gap between Arena (upper-left) and Camp (lower-right) must stay transparent.
+        assert tex_pixel_rgba(ov_tex, 137, 136)[3] == 0
+        assert all(tex_pixel_rgba(ov_tex, px, py)[3] > 200 for px, py in ov_pts), ov_pts
+        assert b"HD_map_28dn_BM_NOMIP" in ov_gui and b"m16" not in ov_gui and b"16dn" not in ov_gui
+        assert yellow_oval_rgba not in ov_gui
+        for area, detail_pts in ((0, a0_pts), (1, a1_pts)):
+            ui_area = arc_dict(mod / f"{lang}/arc/stage/mapUI/m28d/a0{area}_ui_{lang}.arc")
+            tag = f"m28a0{area}dn"
+            ar_tex = ui_area[(rf"{gui_lang}\GUI\99_texture\map\HD_{tag}_BM_NOMIP", 0x241F5DEB)]
+            ar_gui = ui_area[(rf"{gui_lang}\GUI\01_quest\map\m28\{tag}", 0x22948394)]
+            assert ar_tex[:4] == b"TEX\0" and tex_pixel_rgba(ar_tex, 4, 4)[3] == 0
+            assert all(tex_pixel_rgba(ar_tex, px, py)[3] > 200 for px, py in detail_pts), (area, detail_pts)
+            if area == 1:
+                r, g, b_px, a_px = tex_pixel_rgba(ar_tex, 132, 136)
+                assert a_px > 200 and g > r + 15, (r, g, b_px, a_px)
+            assert f"HD_{tag}_BM_NOMIP".encode() in ar_gui
+            assert b"m16" not in ar_gui and b"HD_gmk_m16" not in ar_gui and yellow_oval_rgba not in ar_gui
+
+
 def packaged(native):
     assert not (MOD / "loc/arc/village/common.arc").exists()
+    verify_stage_assets(MOD)
+    quest_manifest = json.loads((MOD.parents[1] / "quest_manifest.json").read_text())
+    groups_by_quest = {q["quest_id"]: q["group"] for q in quest_manifest}
+    assert all(group[0] == 0 for group in groups_by_quest.values()), groups_by_quest
+    assert groups_by_quest == {10337: [0, 0, 0], 10775: [0, 0, 0], 11491: [0, 0, 1]}, groups_by_quest
     ext = "loc/quest/questData/questData_0010337.ext"
     quest = member(
         MOD / "loc/arc/quest/q0010337.arc", r"loc\quest\questData\questData_0010337"
@@ -92,13 +469,16 @@ def packaged(native):
         retail, trial = native / directory / f"q{old}.arc", MOD / directory / f"q{new}.arc"
         data = member(trial, rf"loc\quest\questData\questData_{new}")
         assert data == (MOD / f"loc/quest/questData/questData_{new}.ext").read_bytes()
-        assert data[20] == 16 and struct.unpack_from("<I", data, 12)[0] == target
+        assert data[20] == 28 and struct.unpack_from("<I", data, 12)[0] == target
         assert data[40:46] == bytes(6) and data[32] == data[100] == 108
         assert list(data[105:108]) == stats
         links = member(trial, rf"loc\quest\questLink\questLink_{new}")
         assert links == (MOD / f"loc/quest/questLink/questLink_{new}.qdl").read_bytes()
-        assert b"b_m16em108_00" in links and b"em072" not in links
-        assert member(trial, r"quest\boss\setEmMain\b_m16em108_00") == member(retail, r"quest\boss\setEmMain\b_m16em072_00")
+        assert b"b_m28em108_00" in links and b"em072" not in links
+        placement_new = member(trial, r"quest\boss\setEmMain\b_m28em108_00")
+        placement_old = member(retail, r"quest\boss\setEmMain\b_m16em072_00")
+        assert placement_new[:20] == placement_old[:20]
+        assert struct.unpack_from("<3f", placement_new, 20) == (0.0, 0.0, -800.0)
         for lane in range(3):
             key = f"rem_{900000 + target + lane * 20000:06d}"
             assert key.encode() in links and member(trial, "quest\\rem\\" + key) == struct.pack("<fI",1,1) + bytes(176)
@@ -183,11 +563,11 @@ def decode(game, payload, number=10337):
     assert g.run(0x39B658, res, data) == 1
     desc = g.run(0x39B848, res, 0)
     assert g.get(desc + 8) == number
-    assert g.cpu.mem_read(desc + 16, 1)[0] == 16
+    assert g.cpu.mem_read(desc + 16, 1)[0] == 28
     g.put(QUEST + 164, desc)
     spawn = g.alloc(128)
     placement = member(
-        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m16em108_00"
+        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m28em108_00"
     )
     assert struct.unpack_from("<fI", placement) == (1.0, 1)
     g.cpu.mem_write(spawn + 4, placement[8:])
@@ -196,9 +576,9 @@ def decode(game, payload, number=10337):
     assert g.half(QUEST + 4900) == 108
     assert g.cpu.mem_read(QUEST + 4905, 1)[0] == 1
     assert struct.unpack("<3f", g.cpu.mem_read(QUEST + 4912, 12)) == (
-        343.0,
-        16.0,
-        -2087.0,
+        0.0,
+        0.0,
+        -800.0,
     )
     assert g.half(QUEST + 4928) == 0
     return g.half(QUEST + 4900)
@@ -359,12 +739,31 @@ def verify_defense(g, actor, arc=ENEMY):
         g.cpu.hook_del(g.traps.pop(pc))
     assert (g.get(actor + 30184), g.get(actor + 30188)) == (base, tune)
     status = g.get(actor + 5160)
+    # Check packaged DTB wall-collision & actor-push spheres before scale test.
+    wall_row_ptr = g.run(0x712A4, actor)
+    push_row_ptr = g.run(0x712E8, actor)
+    assert wall_row_ptr and push_row_ptr
+    assert struct.unpack("<3f", g.cpu.mem_read(wall_row_ptr, 12)) == (0.0, 160.0, 0.0)
+    assert struct.unpack("<f", g.cpu.mem_read(wall_row_ptr + 48, 4))[0] == 600.0
+    assert struct.unpack("<3f", g.cpu.mem_read(push_row_ptr, 12)) == (0.0, 200.0, 0.0)
+    assert struct.unpack("<f", g.cpu.mem_read(push_row_ptr + 48, 4))[0] == 300.0
+    g.run(0xBC8B0, actor, 0)
+    assert struct.unpack("<3f", g.cpu.mem_read(status + 2304, 12)) == (0.0, 160.0, 0.0)
+    g.put(status + 2324, 0x3F800000)
+
     # Run the scale transfer in GU's spawn routine, then its model transform.
     g.cpu.reg_write(arm.UC_ARM_REG_R10, actor)
     g.cpu.reg_write(arm.UC_ARM_REG_R5, actor + 5160)
     g.run(0xB957C, until=0xB9590)
     assert g.get(status + 428) == 0x3F800000
+    g.run(0xA756C, actor)
+    assert struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))[0] == 600.0
+    g.put(status + 432, 0x40000000)  # scale > 1.95 scales wall radius proportionally
+    g.run(0xA756C, actor)
+    assert struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))[0] == 1200.0
     g.put(status + 432, 0x3F900000)  # example quest size multiplier, 1.125
+    g.run(0xA756C, actor)
+    assert struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))[0] == 600.0
     g.cpu.reg_write(arm.UC_ARM_REG_R4, actor)
     g.cpu.reg_write(arm.UC_ARM_REG_R5, 0)
     g.run(0xAD730, until=0xAD748)
@@ -623,6 +1022,8 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     from verify_selection import BANDS, gu_weight_cases
 
     status = g.get(actor + 5160)
+    g.put(status + 908, 0x3F800000)
+    g.put(status + 916, 0x3F800000)
     g.put(actor + 29428, tables)
     g.cpu.mem_write(status + 560, b"\x07")
     start = g.get(g.get(tables) + 4)
@@ -808,23 +1209,32 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.put(resource + 100, blob)
     g.put(resource + 104, blob + 16)
     g.put(actor + 30164, resource)
-    for row, (power, length, group) in enumerate(
-        (
-            (80, 20, 0),
-            (80, 26, 0),
-            (80, 24, 0),
-            (15, 10, 1),
-            (15, 10, 2),
-            (80, 40, 0),
-            (100, 8, 3),
-        )
+    for row, (power, length, group, reaction, kb, hde8, hde9) in (
+        (0, (80, 18, 0, 2, 30, 0x00, 0x00)),
+        (1, (80, 24, 0, 2, 30, 0x00, 0x00)),
+        (2, (80, 22, 0, 2, 30, 0x00, 0x00)),
+        (3, (15, 8, 1, 1, 15, 0x00, 0x00)),
+        (4, (15, 8, 2, 1, 15, 0x00, 0x00)),
+        (5, (80, 38, 0, 2, 30, 0x10, 0x00)),
+        (6, (100, 6, 3, 2, 50, 0x10, 0x00)),
+        (9, (0, 18, 4, 18, 30, 0x10, 0x00)),
+        (10, (90, 18, 4, 2, 40, 0x10, 0x00)),
+        (12, (0, 38, 4, 2, 30, 0x10, 0x01)),
+        (19, (80, 8, 10, 2, 30, 0x10, 0x01)),
+        (23, (65, 8, 4, 1, 30, 0x10, 0x01)),
+        (24, (120, 14, 14, 2, 45, 0x00, 0x00)),
+        (26, (0, 58, 15, 43, 0, 0x10, 0x00)),
     ):
         data = g.run(0x70FFC, actor, row)
         assert (
             g.half(data + 2),
             g.half(data + 4),
             g.cpu.mem_read(data + 25, 1)[0],
-        ) == (length, power, group)
+            g.cpu.mem_read(data + 6, 1)[0],
+            g.cpu.mem_read(data + 11, 1)[0],
+            g.cpu.mem_read(data + 8, 1)[0],
+            g.cpu.mem_read(data + 9, 1)[0],
+        ) == (length, power, group, reaction, kb, hde8, hde9), row
     # Observe native GU contact allocation / close without replacing either entry.
     from unicorn import UC_HOOK_CODE
 
@@ -917,45 +1327,73 @@ def verify_combat(g, actor, tables, *, selection_only=False):
 
     g.stub(0x13EFDC4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
     # GU's enemy status constructor initializes both embedded hit objects.
+    turn_clock = g.alloc(128)
+    old_turn_clock = g.get(0x2126764)
+    g.put(0x2126764, turn_clock)
+    def expire_channel(hit_ptr, duration):
+        assert g.cpu.mem_read(hit_ptr + 49, 1)[0] & 2 == 0
+        g.cpu.mem_write(turn_clock + 104, struct.pack("<f", 1.))
+        for _ in range(duration):
+            g.run(0x16919C, hit_ptr)
+            assert g.cpu.mem_read(hit_ptr + 5, 1)[0]
+        assert struct.unpack("<f", g.cpu.mem_read(hit_ptr + 96, 4))[0] == 0.
+        g.run(0x16919C, hit_ptr)
+        assert not g.cpu.mem_read(hit_ptr + 5, 1)[0]
+        g.put(turn_clock + 104, 0)
+
+    def assert_speed(expected):
+        for ptr in (status + 920, actor + 1292, actor + 1612):
+            actual = struct.unpack("<f", g.cpu.mem_read(ptr, 4))[0]
+            assert abs(actual - expected) < 1e-6, (hex(ptr), actual, expected)
+
     for offset in (2456, 2640):
         g.run(0x1687A8, status + offset)
     begin(131)
+    assert_speed(1.25)
     sample(44)  # FZ 44 is a foot effect, not this move's damage window.
     sample(45)
     sample(71)
     assert not hits
     sample(72)
     sample(72)
-    assert hits == [(actor, 0, 0, 1)]
+    assert hits == [(actor, 0, 0, 5)]
     contact = status + 2456
     assert g.cpu.mem_read(contact + 5, 1)[0] and g.half(contact + 56) == 80
     assert g.get(contact + 132) == shapes and g.get(contact + 136) == 0
     assert g.get(contact + 64) & 0x40
     hunter = verify_overlaps(g, actor, contact)
-    sample(92)
-    assert closes == [actor] and not g.cpu.mem_read(contact + 5, 1)[0]
+    # Scene clock expires the channel at 18 frames (~14.4s-scaled clip frames <= 18 GP frames).
+    expire_channel(contact, 18)
+    # Verify per-clip speeds across 1.1x (131/132), 1.0x (173/191/192), and 1.25x (156->164).
+    for slot_id, speed in ((134, 1.1), (156, 1.1), (147, 1.0), (152, 1.0), (153, 1.0)):
+        begin(slot_id)
+        assert_speed(speed)
+    g.run(0x7E084, actor)
     begin(132)
+    assert_speed(1.25)
     sample(64)
     assert len(hits) == 1
     sample(74)
-    assert hits[-1] == (actor, 0, 1, 1)
+    assert hits[-1] == (actor, 0, 1, 5)
+    expire_channel(contact, 24)
     sample(100)
     sample(110)
     assert observed[-2:] == [(156, 0.0), (164, 0.0)]
     assert blends[-2:] == [6., 0.]
+    assert_speed(1.25)
     sample(43)
     assert len(hits) == 2
     sample(44)
     sample(44)
-    assert hits[-1] == (actor, 0, 2, 1) and len(hits) == 3
-    sample(68)
+    assert hits[-1] == (actor, 0, 2, 5) and len(hits) == 3
+    expire_channel(contact, 22)
     prior = len(resumes)
     g.cpu.mem_write(actor + 1206, b"\x04")
     sample(202)
     sample(202)
     assert len(resumes) == prior + 1
     begin(131)
-    sample(93)
+    sample(95)  # 72 + 18 * 1.25 = 94.5
     assert len(hits) == 3
     g.cpu.mem_write(actor + 29728, b"\0")
     begin(131)
@@ -971,6 +1409,7 @@ def verify_combat(g, actor, tables, *, selection_only=False):
         g.put(status + 84, yaw)
         begin(129)
         assert observed[-1] == (expect_clip, 0.)
+        assert_speed(1.25)
         sample(9)
         assert g.get(status + 84) == yaw
         sample(15)
@@ -992,9 +1431,8 @@ def verify_combat(g, actor, tables, *, selection_only=False):
             before = len(hits)
             sample(stamp)
             sample(stamp)
-            assert hits[before:] == [(actor, 0, row, 1)]
-            sample(stamp + 10)
-            assert not g.cpu.mem_read(contact + 5, 1)[0]
+            assert hits[before:] == [(actor, 0, row, 5)]
+            expire_channel(contact, 8)
     for yaw in (0, 0xaab, 0xf555):
         g.put(status + 84, yaw)
         n = len(observed)
@@ -1003,32 +1441,44 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.put(status + 84, 0x2000)
     # Native EMC motion bindings for clip 8 and both clip 193 entry points.
     for slot, clip, first, windows in (
-        (129, 8, 0, ((8, 18, 3), (26, 36, 4))),
-        (154, 193, 0, ((60, 100, 5),)),
-        (159, 193, 26, ((60, 100, 5),)),
+        (129, 8, 0, ((8, 8, 3), (26, 8, 4))),
+        (154, 193, 0, ((60, 38, 5),)),
+        (159, 193, 26, ((60, 38, 5),)),
     ):
         begin(slot)
         assert observed[-1] == (clip, float(first))
-        for opening, closing, row in windows:
+        for opening, duration, row in windows:
             count = len(hits)
             sample(opening - 1)
             assert len(hits) == count
             sample(opening)
             sample(opening)
-            assert hits[count:] == [(actor, 0, row, 1)]
-            sample(closing)
-            assert not g.cpu.mem_read(contact + 5, 1)[0]
+            assert hits[count:] == [(actor, 0, row, 5)]
+            expire_channel(contact, duration)
     begin(131)
     sample(72)
     assert g.cpu.mem_read(contact + 5, 1)[0]
     g.stub(0xB2D2C, lambda *_: 0)  # no live render controller in this fixture
     g.run(0x75574, actor, 10, 7, 1, until=0x7661C)
     assert not g.cpu.mem_read(contact + 5, 1)[0]
+    g.put(0x2126764, old_turn_clock)
     if not selection_only:
         from verify_body_callbacks import check_gu
         check_gu(g, actor, begin, sample, hits, observed,
                  member(ENEMY, r"enemy\em108\em108_00\mot\fz_pose"),
                  member(ENEMY, r"enemy\hit_data\em108_00_hitsize"))
+        # Verify 175's 0.9x speed and default 7DC2C a4=1 channel behavior explicitly.
+        import verify_body_callbacks as vbc
+        tick_addr = vbc.combat_tick_address(vbc.generated_tables()[0])
+        h175 = g.cpu.hook_add(UC_HOOK_CODE, lambda *_: g.cpu.reg_write(arm.UC_ARM_REG_R1, 175),
+                              begin=tick_addr, end=tick_addr)
+        try:
+            begin(131)
+            assert_speed(0.9)
+        finally:
+            g.cpu.hook_del(h175)
+        assert g.run(0x7DC2C, actor, 0, 0, 1) != 0 and g.cpu.mem_read(contact + 49, 1)[0] & 2 == 2
+        g.run(0x7E084, actor)
     verify_lightning(g, actor, begin, sample, observed, effects, parent, tables, hunter, units, stopped, plus, base,
                      selection_only=selection_only)
     g.put(0x2126A64, old_cache)
@@ -1115,16 +1565,18 @@ def verify_lightning(
             g.cpu.mem_write(hunter + 12768, saved)
             g.cpu.mem_write(hunter + 5280, facing)
 
-    # Source 3:43 snapshots its target before the hidden reposition. A blocked
+    # Source 3:43 queries the live target and yaw on entering 182. A blocked
     # path uses the current target, while a failed floor query leaves GU in place.
     saved_pose = bytes(g.cpu.mem_read(actor + 64, 12))
     saved_sim = bytes(g.cpu.mem_read(status + 64, 24))
     saved_target = bytes(g.cpu.mem_read(status + 464, 12))
     endpoint = []
+    seen_s0 = []
     blocked = False
     floor_found = True
     def path(a, begin_ptr, end_ptr, area):
         endpoint.append(struct.unpack("<3f", g.cpu.mem_read(end_ptr, 12)))
+        seen_s0.append(struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))[0])
         return int(blocked)
     g.stub(0x49C68, path)
     from verify_selection import check_gu_claws
@@ -1135,7 +1587,7 @@ def verify_lightning(
         return struct.pack("<3f", 0, 0, z)
     g.cpu.mem_write(status + 564, bytes(1))
     for lead, blocked, floor_found, expected in (
-        (168, False, True, 1500.), (164, True, True, 4500.), (168, False, False, 0.)
+        (168, False, True, 3000.), (164, True, True, 4500.), (168, False, False, 0.)
     ):
         g.cpu.mem_write(actor + 64, coords(0))
         g.cpu.mem_write(status + 64, coords(0))
@@ -1143,8 +1595,10 @@ def verify_lightning(
         g.cpu.mem_write(status + 464, coords(3000))
         begin(lead)
         g.cpu.mem_write(status + 464, coords(4500))
+        g.cpu.reg_write(arm.UC_ARM_REG_S0, 0xC61C3C00)  # -9999.0f poison before soft-float call
         begin(162)
-        assert endpoint[-1] == (0., 0., 1500.)
+        assert endpoint[-1] == (0., 0., 3000.)
+        assert seen_s0[-1] == 30.0, seen_s0[-1]
         assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(expected)
         g.cpu.mem_write(actor + 1206, bytes([4]))
         g.cpu.mem_write(clock + 104, struct.pack("<f", 19.))
@@ -1159,18 +1613,23 @@ def verify_lightning(
     begin(133)
     begin(162)
     assert len(endpoint) == old
+    # 199 aim_step clocks on pure scene_frames() (128 units/Vita tick), not 1.25x motion_sample().
     g.cpu.mem_write(actor + 64, coords(0))
     g.cpu.mem_write(status + 64, coords(0))
     g.put(status + 84, 0)
     g.cpu.mem_write(status + 464, struct.pack("<3f", 1000, 0, 0))
     begin(160)
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
     sample(2)
     assert g.get(status + 84) == 128
-    sample(2)
-    assert g.get(status + 84) == 128
-    g.cpu.mem_write(actor + 29728, bytes(1))
+    g.put(clock + 104, 0)
     sample(4)
     assert g.get(status + 84) == 128
+    g.cpu.mem_write(actor + 29728, bytes(1))
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
+    sample(6)
+    assert g.get(status + 84) == 128
+    g.put(clock + 104, 0)
     g.cpu.mem_write(actor + 29728, bytes([1]))
     g.cpu.mem_write(actor + 64, saved_pose)
     g.cpu.mem_write(status + 64, saved_sim)
@@ -1203,6 +1662,10 @@ def verify_lightning(
     sample(76)
     wave, flash = sorted(contacts(), key=lambda hit: g.half(hit + 56))
     assert [g.half(hit + 56) for hit in (wave, flash)] == [0, 90]
+    assert g.cpu.mem_read(wave + 58, 1)[0] == 18  # GU short tremor
+    assert g.cpu.mem_read(wave + 60, 1)[0] == 30 and g.cpu.mem_read(flash + 60, 1)[0] == 40
+    assert struct.unpack("<f", g.cpu.mem_read(wave + 96, 4))[0] == 18.
+    assert struct.unpack("<f", g.cpu.mem_read(flash + 96, 4))[0] == 18.
     for hit, radius in ((wave, 600.), (flash, 340.)):
         shape, = geometry(hit)
         assert abs(shape[1] - radius) < 0.01 and shape[2:5] == (1000., 456., 2400.), shape
@@ -1296,25 +1759,31 @@ def verify_lightning(
 
     begin(160)
     sample(110)
+    assert not contacts()
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))
+    sample(112)
     hits = contacts()
     assert len(hits) == 4 and all(geometry(h)[0][1] == 300 for h in hits)
     g.cpu.mem_write(clock + 104, struct.pack("<f", 4.0))
-    sample(112)
+    sample(116)
     assert len(contacts()) == 8
     assert len({geometry(h)[0][2:5] for h in contacts()}) == 5
     g.cpu.mem_write(clock + 104, struct.pack("<f", 100.0))
-    sample(112)
+    sample(116)
     contacts(True)
     g.put(clock + 104, 0)
 
-    # Replay every wave of the second fan. Isolate each pulse and measure
-    # its radius from the captured origin, including the final wave.
+    # Replay every wave of the second fan. Vita sub_81E18308 starts after 1 tick
+    # (age 2) and fires 24 waves (4 frames apart) over life 50.
     sample(206)
+    assert not contacts()
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))
+    sample(208)
     center = geometry(contacts()[0])[0][2:5]
     assert len(contacts(True)) == 4
     g.cpu.mem_write(clock + 104, struct.pack("<f", 4.0))
-    for wave in range(1, 25):
-        sample(206 + wave * 4)
+    for wave in range(1, 24):
+        sample(208 + wave * 4)
         hits = contacts()
         assert len(hits) == 4
         for hit in hits:
@@ -1323,7 +1792,7 @@ def verify_lightning(
             dist = ((shape[2] - center[0]) ** 2 + (shape[4] - center[2]) ** 2) ** 0.5
             assert abs(dist - 700 * wave) < 3, (wave, dist)
         contacts(True)
-    sample(306)
+    sample(304)
     assert not contacts()
     g.put(clock + 104, 0)
 
@@ -1340,10 +1809,14 @@ def verify_lightning(
     assert len({geometry(h)[0][2:5] for h in wall}) == 36
     begin(153)
     assert len(contacts()) == 36
-    sample(80)
-    assert len(contacts()) == 56 and dome.isdisjoint(stopped)
-    begin(147)
+    sample(19)
+    assert len(contacts()) == 36 and dome.isdisjoint(stopped)
+    sample(20)
     assert set(stopped) & dome == dome - {released}
+    ring_29 = [h for h in contacts() if g.half(h + 56) == 80 and geometry(h)[0][:2] == (1, 2070.0)]
+    assert len(ring_29) == 1 and len(contacts()) == 1
+    contacts(True)
+    sample(80)
     assert len(contacts()) == 20
     # With a ten-tick delay the first bolt is 15 units above the floor
     # after 45 ticks. One more tick replaces it with a new ground impact.
@@ -1385,21 +1858,42 @@ def verify_lightning(
             begin(g.cpu.reg_read(arm.UC_ARM_REG_R2))
         return phase_played
 
+    # First test 6400 facing target, then test 1:0 pre-turn before clip 177 when target is behind
+    # (yaw=0x8000, target=+Z) at 6399, then align yaw=0 for direct 177 playback checks.
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(status + 464, coords(1000))
+    g.put(status + 84, 0)
     g.put(status + 880, 6400)
     assert not choose()
+    g.put(status + 84, 0x8000)
     g.put(status + 880, 6399)
-    assert choose()
+    assert not choose()  # starts turn clip 37 instead of bare 177
+    assert observed[-1] == (37, 0.)
+    assert abs(struct.unpack("<f", g.cpu.mem_read(status + 920, 4))[0] - 1.25) < 1e-6
+    sample(30)
+    assert g.get(status + 84) == 0
+    g.cpu.mem_write(actor + 1206, b"\4")
+    sample(30)
+    g.cpu.mem_write(actor + 1206, b"\0")
+    assert observed[-1] == (177, 0.)
+    assert abs(struct.unpack("<f", g.cpu.mem_read(status + 920, 4))[0] - 1.0) < 1e-6
     initial = bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3))
     sample(314)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
     g.put(status + 880, 4000)
     assert not choose()
     g.put(status + 880, 3999)
     assert choose()
     sample(313)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
     assert choose()
     sample(314)
     assert tuple(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == (31, 8, 20)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
     begin(157)
     sample(58)
     assert any(geometry(h)[0][1] == 800 for h in contacts())
@@ -1445,6 +1939,8 @@ def verify_lightning(
     g.put(status + 880, 1600)
     assert not choose()
     g.put(status + 880, 1599)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
     assert choose()
     sample(314)
     g.put(clock + 104, 0)
@@ -1485,6 +1981,7 @@ def verify_lightning(
     g.cpu.mem_write(target + 64, coords(1000))
     sample(1)
     assert bytes(g.cpu.mem_read(status+64,12)) == coords(-1000)
+    assert all(val == 30.0 for val in seen_s0), seen_s0
     assert alert() == 1 and struct.unpack("<f", g.cpu.mem_read(status + 712, 4)) == (60.,)
     g.run(0xC9604, actor)  # GU's normal recognition countdown
     assert alert() == 1
@@ -1550,8 +2047,10 @@ def verify_lightning(
     sample(314)
     shock, = contacts()
     assert g.half(shock + 56) == 0 and g.half(shock + 54) & 0x10
+    assert g.cpu.mem_read(shock + 55, 1)[0] & 0x01 == 0x01  # unguardable
+    assert g.cpu.mem_read(shock + 60, 1)[0] == 30
     assert geometry(shock)[0][:5] == (1, 2000., *center)
-    assert struct.unpack("<2f", g.cpu.mem_read(shock + 92, 8)) == (8., 40.)
+    assert struct.unpack("<2f", g.cpu.mem_read(shock + 92, 8)) == (8., 38.)
     assert {row[3] for row in effects[before:] if 43 <= row[0] < 79} == {center}
     contacts(True)
     g.cpu.mem_write(actor + 64, previous_model)
@@ -1671,6 +2170,7 @@ def verify_lightning(
     assert len(insects) == 9
     bug, = contacts()
     assert g.half(bug + 56) == 65 and g.get(bug + 64) & 0x40
+    assert g.cpu.mem_read(bug + 55, 1)[0] & 0x01 == 0x01  # unguardable
     assert struct.unpack("<2f", g.cpu.mem_read(bug + 92, 8)) == (0., 8.)
     original = geometry(bug)[0][2:5]
     assert original == (0., 20., 0.)
@@ -1686,8 +2186,9 @@ def verify_lightning(
     bolt, = contacts()
     assert insects <= set(stopped)
     assert g.half(bolt + 56) == 120 and g.get(bolt + 64) & 0x40
-    assert struct.unpack("<2f", g.cpu.mem_read(bolt + 92, 8)) == (10., 16.)
-    assert geometry(bolt)[0][2:5] == (original[0], 50., original[2])
+    assert g.cpu.mem_read(bolt + 60, 1)[0] == 45
+    assert struct.unpack("<2f", g.cpu.mem_read(bolt + 92, 8)) == (10., 14.)
+    assert geometry(bolt) == [(2, 800., original[0], 50., original[2], original[0], 1050., original[2])], geometry(bolt)
     check_side_hit(bolt)
     floor_y = 0.
     g.put(status + 1460, saved_ground)
@@ -1707,6 +2208,164 @@ def verify_lightning(
     assert sorted(g.run(g.hooks[0x16DA88], manager, hit, 0, 0)
                   for hit in contacts() if g.half(hit + 56) == 120) == [3640, 5460]
     contacts(True)
+
+    # Pure-GU sScene active-area checks: suppress particles in other areas and
+    # stop retained OwnedEffects immediately when the hunter leaves, while keeping
+    # authoritative WorldAttacks alive for teammates in the monster's area.
+    scene_obj = g.alloc(96)
+    g.put(clock + 104, 0)
+    try:
+        g.put(0x188CA48, scene_obj)
+        for scene_mode, offset in ((0, 77), (5, 73), (6, 73), (8, 73)):
+            other = 73 if offset == 77 else 77
+            g.put(scene_obj + 28, scene_mode)
+            g.cpu.mem_write(scene_obj + offset, bytes([same[0] ^ 1]))
+            g.cpu.mem_write(scene_obj + other, same)
+            before_fx = len(effects)
+            begin(153)
+            sample(20)
+            assert len(effects) == before_fx and len(contacts()) == 1
+            contacts(True)
+
+            g.cpu.mem_write(scene_obj + offset, same)
+            g.cpu.mem_write(scene_obj + other, bytes([same[0] ^ 1]))
+            before_fx = len(effects)
+            begin(153)
+            sample(20)
+            assert len(effects) > before_fx and len(contacts()) == 1
+            contacts(True)
+
+        g.put(scene_obj + 28, 0)
+        g.cpu.mem_write(scene_obj + 77, bytes([same[0] ^ 1]))
+        before_fx = len(effects)
+        begin(151)
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 30.))
+        sample(62)
+        assert len(effects) == before_fx
+        g.put(clock + 104, 0)
+        contacts(True)
+
+        begin(152)
+        sample(70)
+        assert len(effects) == before_fx and len(contacts()) == 36
+        contacts(True)
+
+        g.cpu.mem_write(scene_obj + 77, same)
+        before_units = set(units)
+        before_fx = len(effects)
+        begin(152)
+        sample(70)
+        active_dome = set(units) - before_units
+        assert len(active_dome) == 25 and len(effects) > before_fx
+        g.cpu.mem_write(scene_obj + 77, bytes([same[0] ^ 1]))
+        sample(71)
+        assert active_dome <= set(stopped) and len(contacts()) == 36
+        contacts(True)
+
+        g.cpu.mem_write(scene_obj + 77, same)
+        begin(153)
+        before_units = set(units)
+        sample(80)
+        active_trails = set(units) - before_units
+        assert len(active_trails) > 0 and len(contacts()) == 20
+        g.cpu.mem_write(scene_obj + 77, bytes([same[0] ^ 1]))
+        before_fx = len(effects)
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
+        sample(82)
+        assert active_trails <= set(stopped) and len(effects) == before_fx
+        assert len(contacts()) == 20
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 200.))
+        sample(0)
+        g.run(0x16919C, contacts()[0]) if contacts() else None
+        contacts(True)
+        g.put(clock + 104, 0)
+    finally:
+        g.put(0x188CA48, 0)
+
+    # Clip 173(0) in 3:26 has zero lunge, unlike 173(18) in 3:35.
+    g.put(clock + 104, 0)
+    g.put(status + 84, 0)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(status + 464, coords(1000))
+    begin(147)
+    for f in range(50, 72, 2):
+        sample(f)
+    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
+    contacts(True)
+    begin(151)
+    for f in range(50, 72, 2):
+        sample(f)
+    assert abs(struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))[2] - 1000.) < 0.05
+    contacts(True)
+
+    # Clip 25 [32, 58) at 910/tick and clip 190 [8, 30) at 1820/tick (entering at 20).
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(status + 464, struct.pack("<3f", 1000., 0., 0.))
+    g.put(status + 84, 0)
+    begin(148)
+    sample(30)
+    assert g.get(status + 84) == 0
+    sample(32)
+    assert g.get(status + 84) == 910
+    sample(58)
+    assert g.get(status + 84) == 13 * 910
+    g.put(status + 84, 0)
+    begin(163)
+    assert g.get(status + 84) == 1820
+    sample(28)
+    assert g.get(status + 84) == 5 * 1820
+    sample(30)
+    assert g.get(status + 84) == 5 * 1820
+    contacts(True)
+
+    # Clip 27 -> 148 translates along yaw saved at 27 entry by 2500/38 on [0, 38).
+    saved_prev_action = bytes(g.cpu.mem_read(actor + 29666, 2))
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
+    begin(144)
+    g.put(status + 84, 0x4000)
+    g.cpu.mem_write(actor + 29666, bytes((3, 144)))
+    begin(145)
+    for f in range(10, 40, 2):
+        sample(f)
+    leap_x, _, leap_z = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+    assert abs(leap_x) < 0.05 and abs(leap_z - 14 * 2500. / 38.) < 0.1, (leap_x, leap_z)
+    g.cpu.mem_write(actor + 29666, saved_prev_action)
+
+    # Clip 183 turns -180 degrees over [0, 14).
+    g.put(status + 84, 0)
+    begin(167)
+    for f in range(2, 16, 2):
+        sample(f)
+    assert g.get(status + 84) == (-7 * 4681) & 0xFFFF
+    contacts(True)
+
+    # Clip 156 -> 164 spins and slides along frame-60 / frame-26 saved yaw.
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
+    begin(132)
+    for f in range(60, 102, 2):
+        sample(f)
+    assert g.get(status + 84) == 19 * 517
+    pos_156 = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+    assert abs(pos_156[2] + 58.0) < 0.05, pos_156
+    sample(110)
+    assert observed[-1] == (164, 0.)
+    yaw_26 = g.get(status + 84)
+    pivot_164 = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+    for f in range(26, 68, 2):
+        sample(f)
+    assert g.get(status + 84) == (yaw_26 - 19 * 1035) & 0xFFFF
+    cur_164 = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+    exp_164 = (
+        pivot_164[0] - 116. * math.sin(yaw_26 * math.tau / 65536),
+        0.,
+        pivot_164[2] - 116. * math.cos(yaw_26 * math.tau / 65536),
+    )
+    assert math.dist(cur_164, exp_164) < 0.1, (cur_164, exp_164)
+    contacts(True)
+    g.cpu.mem_write(status + 64, saved_sim)
+    g.cpu.mem_write(status + 464, saved_target)
     g.cpu.hook_del(g.traps.pop(0x49C68))
     g.airborne = 0
     g.put(roster + 28, 0)
@@ -1910,10 +2569,54 @@ def verify_templates(g):
         assert all(method(i) for i in range(count)) and not method(count)
 
 
+def verify_stage_native(g, mod):
+    """Execute MHGU 1.4 native camp-act (`0x319278`) and area-move (`0x807368`) checks on packed `m28a00d-info`."""
+    sis0 = member(mod / "loc/arc/stage/map_com/m28.arc", r"stage\m28d\m28a00d\m28a00d-info", 0x065375D5)
+    act_cnt = struct.unpack_from("<I", sis0, 24)[0]
+    move_start = 28 + act_cnt * 28 + 4
+    move_cnt = struct.unpack_from("<I", sis0, move_start - 4)[0]
+    act_rows = [struct.unpack_from("<I3f2H2f", sis0, 28 + i * 28) for i in range(act_cnt)]
+    move_rows = [struct.unpack_from("<I3fBBH2f", sis0, move_start + i * 28) for i in range(move_cnt)]
+
+    act_buf = g.alloc(80)
+    cyl_buf = g.alloc(40)
+    pt_buf = g.alloc(16)
+
+    def test_act(row, pt):
+        arr = [0.0] * 20
+        arr[1], arr[2], arr[3] = row[1], row[2], row[3]
+        arr[17], arr[18] = row[6], row[7]
+        g.cpu.mem_write(act_buf, struct.pack("<20f", *arr))
+        g.cpu.mem_write(pt_buf, struct.pack("<4f", pt[0], pt[1], pt[2], 0.0))
+        return g.run(0x319278, act_buf, pt_buf)
+
+    def test_move(row, pt):
+        _, cx, cy, cz, _, _, _, r, h = row
+        y0 = cy - 0.5 * h
+        g.cpu.mem_write(cyl_buf, struct.pack("<9f", cx, y0, cz, 0.0, cx, y0 + h, cz, 0.0, r))
+        g.cpu.mem_write(pt_buf, struct.pack("<4f", pt[0], pt[1], pt[2], 0.0))
+        return g.run(0x807368, cyl_buf, pt_buf)
+
+    assert [test_act(r, (1260.0, 0.0, -1750.0)) for r in act_rows] == [1, 0, 0]
+    for pt in ((1610.0, 0.0, -640.0), (1750.0, 0.0, -560.0)):
+        assert [test_act(r, pt) for r in act_rows] == [0, 1, 0], pt
+    assert [test_act(r, (595.0, 0.0, -560.0)) for r in act_rows] == [0, 0, 1]
+    assert [test_act(r, (1150.0, 0.0, -600.0)) for r in act_rows] == [0, 0, 0]
+
+    for step in range(20):
+        u = step / 19.0
+        px = -4219.2 + (-3629.2 - (-4219.2)) * u
+        pz = -176.9 + (2013.1 - (-176.9)) * u
+        assert any(test_move(r, (px, -15.0, pz)) == 1 for r in move_rows), (px, pz)
+    for tx, tz in ((-3205.0, 456.0), (-3497.0, 1421.0)):
+        assert all(test_move(r, (tx, -15.0, tz)) == 0 for r in move_rows), (tx, tz)
+
+
 def check(reverse, quest, *, selection_only=False):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     if not reverse:
         verify_templates(g)
+        verify_stage_native(g, MOD)
     # Initialize the parent DTI as GU does during static class registration.
     parent = g.get(0x1731E2C + 44 * 4)
     parent_name = g.alloc(32)

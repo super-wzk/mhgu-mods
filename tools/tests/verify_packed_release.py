@@ -95,7 +95,14 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         destination = release / MONSTERS_FOLDER / native
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em108_00.arc",
                  "GUI/frontier/species/em108.tex",
-                 "enemy/em108_00/main.emc"}
+                 "enemy/em108_00/main.emc",
+                 "arc/stage/m28d/a00.arc", "arc/stage/m28d/a01.arc", "arc/stage/m28d/m28d.arc",
+                 "loc/arc/stage/map_com/m28.arc",
+                 "sound/bgm/map/m28d/wav/m28a00d.opus", "sound/bgm/map/m28d/wav/m28a01d.opus"}
+        for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
+            files.update((f"{lang}/arc/stage/map_com/m28_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m28d/a00_ui_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m28d/a01_ui_{lang}.arc"))
         for quest in ("0010337", "0010775", "0011491"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))

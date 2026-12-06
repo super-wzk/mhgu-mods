@@ -25,8 +25,14 @@ impl Fan {
         } else {
             port::PARAM_FAN_LIFE_A
         } as u32;
-        let total = life / interval;
-        let end = (fan.age as u32 / (2 * interval) + 1).min(total);
+        let effective = life.saturating_sub(1);
+        let total = effective / interval;
+        let first_age = 2 * (effective % interval);
+        let end = if fan.age < first_age as f32 {
+            0
+        } else {
+            ((fan.age as u32 - first_age) / (2 * interval) + 1).min(total)
+        };
         self.next = end;
         let rays = port::PARAM_FAN_RAYS.max(2);
         let arc = port::PARAM_FAN_ARC.max(1);
@@ -46,7 +52,8 @@ impl Fan {
             )
         };
         for wave in fan.next..end {
-            let late = fan.age - (2 * wave * port::PARAM_FAN_INTERVAL.max(1) as u32) as f32;
+            let fire_age = first_age + 2 * wave * interval;
+            let late = fan.age - fire_age as f32;
             if late >= 2. + 2. * row.1 as f32 {
                 continue;
             }
@@ -64,7 +71,7 @@ impl Fan {
                     p[1] = floor;
                     ctx.world_attack_at(row.0, p, scale, 0., late);
                     if late < 2. {
-                        fx_yaw(route, p, 1., fan.yaw);
+                        fx_yaw(ctx, route, p, 1., fan.yaw);
                         if fan.second {
                             crate::sound::one_of(ctx, [32, 33], p);
                             crate::sound::one_of(ctx, [37, 34], p);
@@ -134,7 +141,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
                 handles.push(id);
             }
         }
-        let dome = (late < 2.).then(|| {
+        let dome = (late < 2. && ctx.in_active_area()).then(|| {
             OwnedEffect::emit(
                 port::FX_1233_0,
                 Anchor::ScaledWorld {
@@ -149,6 +156,15 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             s.storm.dome = dome;
             s.storm.center = center;
             core::mem::replace(&mut s.storm.wall, handles)
+        });
+        for old in previous.into_iter().flatten() {
+            ctx.cancel_world_attack(old);
+        }
+    }
+    if clip == 192 && frame == 20 {
+        let previous = state(ctx, |s| {
+            s.storm.dome = None;
+            core::mem::take(&mut s.storm.wall)
         });
         for old in previous.into_iter().flatten() {
             ctx.cancel_world_attack(old);
@@ -190,15 +206,19 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
                     elapsed: 0.,
                     damage_flags: 0,
                 });
-                drop.trail = OwnedEffect::emit(
-                    port::FX_1233_11,
-                    Anchor::ScaledWorld {
-                        position: drop.position,
-                        angles: [0, angle, 0],
-                        scale: 1.,
-                    },
-                )
-                .0;
+                drop.trail = if ctx.in_active_area() {
+                    OwnedEffect::emit(
+                        port::FX_1233_11,
+                        Anchor::ScaledWorld {
+                            position: drop.position,
+                            angles: [0, angle, 0],
+                            scale: 1.,
+                        },
+                    )
+                    .0
+                } else {
+                    OwnedEffect::default()
+                };
                 drops.push(drop);
             }
         }
@@ -232,14 +252,18 @@ impl FallingBolt {
                     late,
                 );
                 if late < 2. {
-                    fx(port::FX_1233_10, self.position, 1.);
+                    fx(ctx, port::FX_1233_10, self.position, 1.);
                     crate::sound::one_of(ctx, [32, 33], self.position);
                     crate::sound::one_of(ctx, [35, 36], self.position);
                 }
                 return false;
             }
         }
-        self.trail.move_to(self.position, None);
+        if !ctx.in_active_area() {
+            self.trail = OwnedEffect::default();
+        } else {
+            self.trail.move_to(self.position, None);
+        }
         if let Some(id) = self.handle {
             ctx.sustain_world_attack(id, self.position);
         }
@@ -263,7 +287,12 @@ impl Storm {
             }
             return false;
         }
-        if matches!(clip, Some(191 | 192)) {
+        let keep_wall = clip == Some(191)
+            || (clip == Some(192) && (ctx.entering_action() || ctx.motion_sample() < 20.));
+        if keep_wall {
+            if !ctx.in_active_area() {
+                self.dome = None;
+            }
             for &id in &self.wall {
                 ctx.sustain_world_attack(id, self.center);
             }

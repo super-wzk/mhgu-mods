@@ -113,8 +113,8 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 | 输入 | 产物与约束 |
 | --- | --- |
-| `[combat]` / `[[combat.attacks]]` | `sdt_family` 选取解包后 SDT 的家族。`name` 命名插件绑定，`source_row` 选取 40 字节攻击行，`duration` 为覆盖原值的 30 Hz 逻辑刻数，HDE 以两倍采样数写入。按攻击行内的形状组索引解析 32 字节目录，按 FSKL 重映射关节，生成 HDE 与 HTS。同组资源复用。支持绑骨形状、源锚点 127 的世界坐标形状和 121 的定向形状，同组可含多个胶囊。缺省持续时间来自 SDT，壳体倍率来自 SDT 参数表。转换器按小端 16 位读取 SDT +6 的受击反应。源值 1、2 可直接写入 HDE，其余源值须用 `gu_reaction` 显式选择 GU 对应反应。攻击属性支持物理和源行自带的雷属性，遇到其他编码会报错。SDT +33 的气绝基础值写入 GU HDE +29。SDT +20 含麻痹位 4 时，将该位和 +24 的剂量写入 HDE +16、+24。 |
-| `[combat.defense]` | `sphere_table` 是 Vita 身体表地址，`perception_table` 是当前变种的 Vita 感知表地址。DTT 将其默认行的最大距离、上/下高度和水平半角转换为 GU 原生视野行。当前支持从角色位置探测、最小距离为零且最大距离与两侧高度均有限的配置。`species`、`rank`、`zones`、`initial_bank`、`alternate_bank` 选取 EMD 体力、部位耐久及肉质。生成 BDD、DTB 与 DTT。GU 在 `4BD24` 成对绑定 DTB 与 DTT。DTB 将源模型的基础缩放设为 1，写入 GU 地面模式恢复用的位置行及 16 对中立反应方向参数。可选的 `part_staggers = true` 使 GU 在越过部位耐久阈值时请求原生硬直动作，默认关闭。`hunter_recognition_frames` 指定 GU 对单个猎人的识别保留时间，写入 `71304` 返回的 DTB 计时行，范围 0–32767，默认 0。DTT 提供源物种战斗参数。BDD 保留肉质区、硬直部位与可表示的破坏条件。进攻与受击可独立转换。 |
+| `[combat]` / `[[combat.attacks]]` | `sdt_family` 选取解包后 SDT 的家族。`name` 命名插件绑定，`source_row` 选取 40 字节攻击行，`duration` 为覆盖原值的 30 Hz 逻辑刻数，HDE 以两倍采样数写入；若置位 `spawn_tick_consumed = true`，转换器先扣除生成当刻已被消费的 1 个逻辑刻再乘 2 写入。按攻击行内的形状组索引解析 32 字节目录，按 FSKL 重映射关节，生成 HDE 与 HTS。同组资源复用。支持绑骨形状、源锚点 127 的世界坐标形状和 121 的定向形状，同组可含多个胶囊。缺省持续时间来自 SDT，壳体倍率来自 SDT 参数表。转换器按小端 16 位读取 SDT +6 的受击反应。源值 1、2 可直接写入 HDE，其余源值须用 `gu_reaction` 显式选择 GU 对应反应。攻击属性支持物理和源行自带的雷属性，遇到其他编码会报错。SDT +14 的防御击退分级写入 HDE +11；SDT +10 的防御位写入 HDE +8（`0x80` 对应位 `0x20` 强化防御可防）和 HDE +9（`0x200 \| 0x400` 对应位 `0x01` 不可防御）。SDT +33 的气绝基础值写入 GU HDE +29。SDT +20 含麻痹位 4 时，将该位和 +24 的剂量写入 HDE +16、+24。 |
+| `[combat.defense]` | `sphere_table` 是 Vita 身体表地址，`perception_table` 是当前变种的 Vita 感知表地址。可选的 `wall_sphere_table` 与 `push_sphere_table` 分别读取 `[x, y, z, radius]`，生成 GU DTB 偏移 `+132`（`712A4` / `A71AC` 墙体推回球，写入两行以覆盖不同任务组）与 `+136`（`712E8` 角色互推球）；省略时墙体行保持零半径且省略互推节。DTT 将默认视野行的最大距离、上/下高度和水平半角转换为 GU 原生视野行。当前支持从角色位置探测、最小距离为零且最大距离与两侧高度均有限的配置。`species`、`rank`、`zones`、`initial_bank`、`alternate_bank` 选取 EMD 体力、部位耐久及肉质。生成 BDD、DTB 与 DTT。GU 在 `4BD24` 成对绑定 DTB 与 DTT。DTB 将源模型的基础缩放设为 1 并提供 16 对中立反应方向参数。可选的 `part_staggers = true` 使 GU 在越过部位耐久阈值时请求原生硬直动作，默认关闭。`hunter_recognition_frames` 指定 GU 对单个猎人的识别保留时间，写入 `71304` 返回的 DTB 计时行，范围 0–32767，默认 0。DTT 提供源物种战斗参数。BDD 保留肉质区、硬直部位与可表示的破坏条件。进攻与受击可独立转换。 |
 | `[combat.action_parameters]` | `species` 选择 EMD 参数表，`fields` 按行和字节偏移导出有名的 `f32` 或 `i16` 常量。 |
 | `combat.placement_tables` | 从 Vita ELF 的 `address` 读取 `count` 对有符号 32 位整数。极吼用它转换落雷距离与延时。 |
 | `behavior.selector_action` | 可选的源动作组、槽对。转换器追踪其单片段结果，在加权选招前请求该动作。插件可调用 `resume_emc` 继续选择。 |
@@ -126,7 +126,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 短定义的 UV 模式 7 使用向量轨。当该轨的关键帧对应贴图图集中的各格时，可在路由启用 `stepped_uv_keys = true`，保持当前格直到下一个键。连续滚动的图层仍按原速率采样。
 
-攻击行转换读取 SDT +10 的方向标志。Vita `816F3816` 在位 `0x4` 有效且位 `0x2` 清除时用相交形状计算来袭角。转换器写入 HDE +8 位 `0x10`，由 GU `16DA88` 计算。生成的 `ATTACK_DIRECTIONS` 按 HDE 行号排列。位 `0x2` 记录创建接触体时的物种朝向，按 SDT +12 的有符号角度偏移。位 `0x100` 优先，使用命中时的猎人防御面向减 90°。物种通过 SDK 登记此表。Vita 按特定场景、玩家状态或物种另行改写角度的分支由对应内容处理。
+攻击行转换读取 SDT +10 的方向与防御标志。Vita `816F3816` 在位 `0x4` 有效且位 `0x2` 清除时用相交形状计算来袭角。转换器写入 HDE +8 位 `0x10`，由 GU `16DA88` 计算。生成的 `ATTACK_DIRECTIONS` 按 HDE 行号排列。位 `0x2` 记录创建接触体时的物种朝向，按 SDT +12 的有符号角度偏移。位 `0x100` 优先，使用命中时的猎人防御面向减 90°。同一字段中的位 `0x80` 写入 HDE +8 位 `0x20`（强壁可防），`0x200` 或 `0x400` 写入 HDE +9 位 `0x01`（不可防御），SDT +14 写入 HDE +11 防御击退分级。物种通过 SDK 登记方向表。Vita 按特定场景、玩家状态或物种另行改写角度的分支由对应内容处理。
 
 转换只读取 GU 武器包中的材质和粒子格式模板。所有怪物材质名、纹理引用和 EMC 表在构建时生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。对于原回调会读取壳体准备时间的世界攻击，设置 `shell_windup = true` 后，转换器将 SDT 壳体参数第 16 字节处的逻辑刻数换算为 GU 判定延迟。极吼的攻击和充电回调见[插件源代码](../../plugins/em108-howling-zinogre/src/combat.rs)。
 

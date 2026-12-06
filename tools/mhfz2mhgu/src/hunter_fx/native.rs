@@ -389,6 +389,7 @@ pub struct BankOptions {
     pub stepped_uv_keys: bool,
     pub isolated_uv_tiles: bool,
     pub native_depth_test: bool,
+    pub repeat_interval: Option<u32>,
 }
 
 pub struct Compiler {
@@ -412,6 +413,7 @@ pub struct Compiler {
     stepped_uv_keys: bool,
     isolated_uv_tiles: bool,
     native_depth_test: bool,
+    repeat_interval: Option<u32>,
 }
 impl Compiler {
     pub fn new(weapon: &[arc::Entry<'_>], mut proof: [u8; 160], namespace: &str) -> Result<Self> {
@@ -472,6 +474,7 @@ impl Compiler {
             stepped_uv_keys: false,
             isolated_uv_tiles: false,
             native_depth_test: false,
+            repeat_interval: None,
         })
     }
     fn layer(&mut self, mut layer: Layer, sheet: Option<Sheet>) -> Result<()> {
@@ -487,11 +490,22 @@ impl Compiler {
         let mut common = self.common.clone();
         // One native emission, with no LOD thinning of required feedback.
         put(&mut common, 8, word(&self.common, 8) | 4);
-        short(&mut common, 12, layer.count);
-        put(&mut common, 72, layer.count.into());
-        put(&mut common, 76, 1);
-        put(&mut common, 80, 1);
-        put(&mut common, 84, 0);
+        if let Some(interval) = self.repeat_interval {
+            ensure!(interval >= 1, "repeat_interval must be >= 1");
+            let max_live =
+                (u32::from(layer.life).div_ceil(interval) + 1) * u32::from(layer.count);
+            short(&mut common, 12, u16::try_from(max_live)?);
+            put(&mut common, 72, layer.count.into());
+            put(&mut common, 76, 0);
+            put(&mut common, 80, 1);
+            put(&mut common, 84, interval - 1);
+        } else {
+            short(&mut common, 12, layer.count);
+            put(&mut common, 72, layer.count.into());
+            put(&mut common, 76, 1);
+            put(&mut common, 80, 1);
+            put(&mut common, 84, 0);
+        }
         // Native box emission, independently randomized per particle.
         common[120] = u8::from(layer.spread != [0.; 3]);
         for (i, range) in layer.spread.into_iter().enumerate() {
@@ -791,6 +805,7 @@ impl Compiler {
             self.stepped_uv_keys,
             self.isolated_uv_tiles,
             self.native_depth_test,
+            self.repeat_interval,
         );
         self.native_delay |= options.native_delay;
         self.absolute_ground = options.absolute_ground;
@@ -798,6 +813,7 @@ impl Compiler {
         self.stepped_uv_keys = options.stepped_uv_keys;
         self.isolated_uv_tiles = options.isolated_uv_tiles;
         self.native_depth_test = options.native_depth_test;
+        self.repeat_interval = options.repeat_interval;
         let result = self.bank(data, bank, &[selector]);
         (
             self.native_delay,
@@ -806,6 +822,7 @@ impl Compiler {
             self.stepped_uv_keys,
             self.isolated_uv_tiles,
             self.native_depth_test,
+            self.repeat_interval,
         ) = previous;
         result
     }

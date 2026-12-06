@@ -39,12 +39,16 @@ struct Attack {
     bake_shell_radius: bool,
     #[serde(default)]
     callback_sets_scale: bool,
+    #[serde(default)]
+    spawn_tick_consumed: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Defense {
     base_hp: Option<i16>,
     sphere_table: u32,
+    wall_sphere_table: Option<u32>,
+    push_sphere_table: Option<u32>,
     perception_table: u32,
     #[serde(default)]
     part_staggers: bool,
@@ -120,6 +124,31 @@ fn attack_reaction(row: &[u8], gu_reaction: Option<u8>) -> Result<u8> {
         (None, source @ (1 | 2)) => Ok(source as u8),
         (None, source) => bail!("SDT reaction {source} requires a GU mapping"),
     }
+}
+
+fn active_duration(raw: u16, spawn_tick_consumed: bool) -> Result<u16> {
+    let duration = if spawn_tick_consumed {
+        raw.saturating_sub(1)
+    } else {
+        raw
+    };
+    ensure!(duration > 0, "attack has no lifetime");
+    Ok(duration)
+}
+
+fn attack_guard_fields(row: &[u8]) -> (u8, u8, u8) {
+    let flags = half(row, 10);
+    // Vita 816F3816 mode 4 -> GU 16DA88 HDE +8 bit 0x10 (mode 2 takes precedence).
+    let mut hde8 = if flags & 6 == 4 { 0x10 } else { 0 };
+    // Vita 8174277A: bit 0x80 requires Guard Up -> GU 2F2BA0 HDE +8 bit 0x20.
+    if flags & 0x80 != 0 {
+        hde8 |= 0x20;
+    }
+    // Vita 8174277A: bit 0x400 is completely unguardable; bit 0x200 is unblockable
+    // by all normal guards, Guard Up, and weapon GPs -> GU 2F2BA0 HDE +9 bit 0x01.
+    let hde9 = if flags & 0x600 != 0 { 0x01 } else { 0 };
+    // SDT +14 guard knockback -> GU 168BE8 / 2F0670 HDE +11.
+    (hde8, hde9, row[14])
 }
 
 struct Shape<'a> {
@@ -211,7 +240,28 @@ fn body_data(rows: &[Shape<'_>], zones: usize) -> Result<Vec<u8>> {
     data.extend([0; 40]);
     Ok(data)
 }
-fn base_parameters(defense: &Defense) -> Result<Vec<u8>> {
+fn collision_sphere_row(vita: &Vita<'_>, address: u32) -> Result<[u8; 52]> {
+    let source = vita
+        .at(address)?
+        .get(..16)
+        .context("short collision sphere row")?;
+    let floats: [f32; 4] =
+        core::array::from_fn(|i| f32::from_le_bytes(source[i * 4..i * 4 + 4].try_into().unwrap()));
+    ensure!(
+        floats.iter().all(|v| v.is_finite()) && floats[3] > 0.0,
+        "invalid collision sphere row at {address:#x}"
+    );
+    let mut row = [0u8; 52];
+    row[..12].copy_from_slice(&source[..12]);
+    row[48..52].copy_from_slice(&source[12..16]);
+    Ok(row)
+}
+
+fn base_parameters(
+    defense: &Defense,
+    wall_row: [u8; 52],
+    push_row: Option<[u8; 52]>,
+) -> Result<Vec<u8>> {
     // GU 538BC reads a packed stream, including the unaligned float at +21.
     // The exported MOD already uses Frontier model units. Keep its native size.
     let mut data = b"DTB\0".to_vec();
@@ -219,6 +269,7 @@ fn base_parameters(defense: &Defense) -> Result<Vec<u8>> {
     let mut sections = [0; 13];
     sections[0] = 16; // GU 9E454 indexes 16 direction/yaw pairs, including ground death at 11.
     sections[9] = 2; // 712A4 selects the second 52-byte row for set 103.
+    sections[10] = u8::from(push_row.is_some()); // 712E8 returns the 52-byte actor push sphere.
     sections[11] = 1; // GU C3144 and C8DDC read the pair returned by 71304
     data.extend(sections);
     data.extend(1.0f32.to_le_bytes());
@@ -227,7 +278,11 @@ fn base_parameters(defense: &Defense) -> Result<Vec<u8>> {
     data.extend([8, 3, 0, 0]);
     data.extend((u32::from(defense.part_staggers) << 1).to_le_bytes()); // 9CE0C -> status +936
     data.extend([0; 1 + 20]);
-    data.extend([0; 2 * 52]); // BC8B0 restores ground mode at the actor origin
+    data.extend(wall_row);
+    data.extend(wall_row);
+    if let Some(row) = push_row {
+        data.extend(row);
+    }
     let recognition = i16::try_from(defense.hunter_recognition_frames)
         .context("hunter recognition duration exceeds the GU signed frame field")?;
     data.extend(recognition.to_le_bytes()); // C4194: per-hunter recognition timer
@@ -501,10 +556,19 @@ pub(super) fn convert(
             name: format!(r"enemy\hit_data\{em}_00_bodydata"),
             data: body_data(&body, defense.zones)?,
         });
+        let wall_row = defense
+            .wall_sphere_table
+            .map(|addr| collision_sphere_row(vita, addr))
+            .transpose()?
+            .unwrap_or([0; 52]);
+        let push_row = defense
+            .push_sphere_table
+            .map(|addr| collision_sphere_row(vita, addr))
+            .transpose()?;
         assets.push(Asset {
             kind: 0x59d9c3da,
             name: format!(r"enemy\dt_base\{em}_00_dtbase"),
-            data: base_parameters(defense)?,
+            data: base_parameters(defense, wall_row, push_row)?,
         });
         assets.push(Asset {
             kind: 0x48e8ac29,
@@ -557,8 +621,8 @@ pub(super) fn convert(
         let at = word(family, 8)? + 40 * usize::from(atk.source_row);
         let s = sdt.get(at..at + 40).context("short SDT attack")?;
         directions.push(attack_direction(s));
-        let duration = atk.duration.unwrap_or(half(s, 2) / 2);
-        ensure!(duration > 0, "attack has no lifetime");
+        let raw_duration = atk.duration.unwrap_or(half(s, 2) / 2);
+        let duration = active_duration(raw_duration, atk.spawn_tick_consumed)?;
         writeln!(
             bindings,
             "pub const ATTACK_{}: (u16, u32) = ({index}, {duration});",
@@ -647,12 +711,10 @@ pub(super) fn convert(
         row[2..4].copy_from_slice(&i16::try_from(u32::from(duration) * 2)?.to_le_bytes());
         row[4..6].copy_from_slice(&s[4..6]);
         row[6] = reaction;
-        // Vita 816F3816 takes the direction between the intersecting shapes
-        // for mode 4. Mode 2 takes precedence when both bits are present.
-        // GU 16DA88 selects its equivalent with HDE +8 bit 0x10.
-        if half(s, 10) & 6 == 4 {
-            row[8] = 0x10;
-        }
+        let (hde8, hde9, hde11) = attack_guard_fields(s);
+        row[8] = hde8;
+        row[9] = hde9;
+        row[11] = hde11;
         // FZ 8183F4DE copies SDT +15 to the live strike at +119. GU
         // 178B00 reads the HDE damage flags and selects hunter resistance 24.
         let damage_flags = match s[15] {
@@ -704,7 +766,33 @@ pub(super) fn convert(
 
 #[cfg(test)]
 mod tests {
-    use super::{attack_direction, attack_reaction};
+    use super::{Defense, active_duration, attack_direction, attack_guard_fields, attack_reaction};
+
+    #[test]
+    fn attack_guard_fields_map_knockback_and_guard_bits() {
+        let mut row = [0u8; 40];
+        row[10] = 0x84; // mode 4 (0x04) + Guard Up (0x80)
+        row[14] = 45;
+        assert_eq!(attack_guard_fields(&row), (0x30, 0x00, 45));
+
+        row[10..12].copy_from_slice(&0x0214u16.to_le_bytes()); // SDT 9 / 29 (0x200 + 0x10 + 0x04)
+        row[14] = 30;
+        assert_eq!(attack_guard_fields(&row), (0x10, 0x01, 30));
+
+        row[10..12].copy_from_slice(&0x0414u16.to_le_bytes()); // SDT 22 (0x400 + 0x10 + 0x04)
+        assert_eq!(attack_guard_fields(&row), (0x10, 0x01, 30));
+
+        row[10..12].copy_from_slice(&0x0002u16.to_le_bytes()); // mode 2 overrides mode 4
+        assert_eq!(attack_guard_fields(&row), (0x00, 0x00, 30));
+    }
+
+    #[test]
+    fn active_duration_accounts_for_spawn_tick_consumption() {
+        assert_eq!(active_duration(10, false).unwrap(), 10);
+        assert_eq!(active_duration(10, true).unwrap(), 9);
+        assert!(active_duration(1, true).is_err());
+        assert!(active_duration(0, false).is_err());
+    }
 
     #[test]
     fn direction_modes_follow_vita_precedence_and_signed_rounding() {
@@ -728,5 +816,39 @@ mod tests {
         row[7] = 1;
         assert!(attack_reaction(&row, None).is_err());
         assert_eq!(attack_reaction(&row, Some(43)).unwrap(), 43);
+    }
+
+    #[test]
+    fn base_parameters_packs_wall_and_push_spheres_before_recognition() {
+        let defense = Defense {
+            base_hp: None,
+            sphere_table: 0,
+            wall_sphere_table: None,
+            push_sphere_table: None,
+            perception_table: 0,
+            part_staggers: true,
+            hunter_recognition_frames: 60,
+            species: 146,
+            rank: 7,
+            zones: 7,
+            initial_bank: 2,
+            alternate_bank: 3,
+        };
+        let mut wall_row = [0u8; 52];
+        wall_row[4..8].copy_from_slice(&160.0f32.to_le_bytes());
+        wall_row[48..52].copy_from_slice(&600.0f32.to_le_bytes());
+        let mut push_row = [0u8; 52];
+        push_row[4..8].copy_from_slice(&200.0f32.to_le_bytes());
+        push_row[48..52].copy_from_slice(&300.0f32.to_le_bytes());
+
+        let dtb = super::base_parameters(&defense, wall_row, Some(push_row)).unwrap();
+        assert_eq!(dtb.len(), 246);
+        assert_eq!(dtb[8 + 9], 2);
+        assert_eq!(dtb[8 + 10], 1);
+        assert_eq!(dtb[8 + 11], 1);
+        assert_eq!(&dtb[54..106], &wall_row);
+        assert_eq!(&dtb[106..158], &wall_row);
+        assert_eq!(&dtb[158..210], &push_row);
+        assert_eq!(&dtb[210..212], &60i16.to_le_bytes());
     }
 }

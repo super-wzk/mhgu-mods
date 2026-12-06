@@ -1,5 +1,5 @@
 //! Vita family 146 shell 7. The ball and its children have separate clocks.
-use super::{ACTORS, OwnedEffect, fx, fx_yaw, port, state};
+use super::{ACTORS, OwnedEffect, fx, port, state};
 use alloc::vec::Vec;
 use mhgu_sdk::monster::world::WorldAttack;
 use mhgu_sdk::{
@@ -21,6 +21,7 @@ pub(super) struct Swarm {
 
 struct Shot {
     core: OwnedEffect,
+    children: OwnedEffect,
     contact: Option<u32>,
     position: [f32; 3],
     heading: u16,
@@ -34,12 +35,7 @@ struct Shot {
 }
 
 impl Shot {
-    fn advance(
-        &mut self,
-        ctx: &MonsterContext<'_>,
-        delta: f32,
-        children: &mut Option<([f32; 3], u16)>,
-    ) -> bool {
+    fn advance(&mut self, ctx: &MonsterContext<'_>, delta: f32) -> bool {
         self.remainder += delta;
         while self.remainder >= 2. {
             if self.ticks_left == 0
@@ -61,10 +57,6 @@ impl Shot {
             self.position[0] += self.horizontal_step[0];
             self.position[1] += self.vertical;
             self.position[2] += self.horizontal_step[1];
-            let age = 2. * f32::from(self.ticks);
-            if port::CHILD_1230_3.pulse(age) != port::CHILD_1230_3.pulse(age - 2.) {
-                *children = Some((self.position, self.heading));
-            }
         }
         self.ticks_left > 0
     }
@@ -102,23 +94,25 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
     }
     let delta = mhgu_sdk::combat::collision::scene_frames();
     bugs.shots.retain_mut(|shot| {
-        let mut children = None;
         let before = shot.ticks;
-        if !shot.advance(ctx, delta, &mut children) {
+        if !shot.advance(ctx, delta) {
             if let Some(id) = shot.contact {
                 ctx.cancel_world_attack(id);
             }
             return false;
         }
-        if shot.ticks != before {
-            // Vita 81E1978E turns the shell that owns the 1230:3 effect.
+        if !ctx.in_active_area() {
+            shot.core = OwnedEffect::default();
+            shot.children = OwnedEffect::default();
+        } else if shot.ticks != before {
+            // Vita 81E1978E turns the shell that owns the 1230:3 effect and its attached 1230:4 child.
             shot.core.move_to(shot.position, Some(shot.heading));
-            if let Some(id) = shot.contact {
-                ctx.sustain_world_attack(id, shot.position);
-            }
+            shot.children.move_to(shot.position, Some(shot.heading));
         }
-        if let Some((p, yaw)) = children {
-            fx_yaw(port::CHILD_1230_3.route, p, 1., yaw);
+        if shot.ticks != before
+            && let Some(id) = shot.contact
+        {
+            ctx.sustain_world_attack(id, shot.position);
         }
         true
     });
@@ -130,7 +124,7 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
             return false;
         }
         if port::CHILD_1231_30.pulse(cloud.age) != port::CHILD_1231_30.pulse(before) {
-            fx(port::CHILD_1231_30.route, cloud.center, 1.);
+            fx(ctx, port::CHILD_1231_30.route, cloud.center, 1.);
         }
         true
     });
@@ -154,7 +148,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
     }
     if (clip, frame) == (177, 148) && port::CHILD_1231_30.pulse(late).is_some() {
         let center = ctx.position();
-        fx(port::CHILD_1231_30.route, center, 1.);
+        fx(ctx, port::CHILD_1231_30.route, center, 1.);
         state(ctx, |s| s.bugs.clouds.push(Cloud { center, age: late }));
         return;
     }
@@ -197,6 +191,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         let (turn_sin, turn_cos) = Angle::from_units(turn as u16).sin_cos();
         let mut shot = Shot {
             core: Default::default(),
+            children: Default::default(),
             contact: None,
             position,
             heading,
@@ -210,8 +205,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         };
         // Advance to the current pose *before* registering the contact or
         // allocating an emitter. Expired/grounded shells leave no stale hit.
-        let mut child = port::CHILD_1230_3.pulse(0.).map(|_| (position, heading));
-        if !shot.advance(ctx, late, &mut child) {
+        if !shot.advance(ctx, late) {
             return;
         }
         shot.contact = ctx.spawn_world_attack(&WorldAttack {
@@ -223,11 +217,18 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             delay: 0.,
             damage_flags: 0,
         });
-        shot.core =
-            OwnedEffect::emit(port::FX_1230_3, Anchor::World(shot.position, shot.heading)).0;
-        if let Some((p, yaw)) = child {
-            fx_yaw(port::CHILD_1230_3.route, p, 1., yaw);
-        }
+        (shot.core, shot.children) = if ctx.in_active_area() {
+            (
+                OwnedEffect::emit(port::FX_1230_3, Anchor::World(shot.position, shot.heading)).0,
+                OwnedEffect::emit(
+                    port::CHILD_1230_3.route,
+                    Anchor::World(shot.position, shot.heading),
+                )
+                .0,
+            )
+        } else {
+            (OwnedEffect::default(), OwnedEffect::default())
+        };
         shots.push(shot);
     };
     match clip {

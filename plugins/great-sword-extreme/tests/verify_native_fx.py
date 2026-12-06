@@ -73,13 +73,33 @@ def binding_stack(g, samples=((4, b"effect\\frontier_gs\\m2"), (5, b"effect\\fro
         g.put(ctx + 64, g.get(ctx + 64) + 4)
         return 9
 
+    save_calls = [0]
+    restore_calls = [0]
+    g.cpu.hook_add(UC_HOOK_CODE, lambda *_: save_calls.__setitem__(0, save_calls[0] + 1),
+                   begin=0x87A7AC, end=0x87A7AC)
+    g.cpu.hook_add(UC_HOOK_CODE, lambda *_: restore_calls.__setitem__(0, restore_calls[0] + 1),
+                   begin=0x87B778, end=0x87B778)
     g.stub(g.originals[draw], packet)
+
+    # Empty generators bypass binding save/restore even for a matching renderer.
+    g.put(gen + 176, 0)
+    g.cpu.mem_write(params + 80, samples[0][1] + b"\0")
+    g.put(ctx + 0x308E4, 4)
+    assert g.run(draw, gen, ctx, 256) == 9
+    assert save_calls == [0] and restore_calls == [0]
+    g.cpu.mem_write(ctx + 0xAC, bindings)
+    g.put(ctx + 64, 0)
+
+    g.put(gen + 176, 1)
     for depth, model in samples:
         g.cpu.mem_write(params + 80, model + b"\0")
         g.put(ctx + 0x308E4, depth)
         active = bytes(g.cpu.mem_read(ctx + 0xAC + size, depth * size))
         cursor = g.get(ctx + 64)
+        before_saves, before_restores = save_calls[0], restore_calls[0]
         assert g.run(draw, gen, ctx, 256) == 9
+        delta = (1, 1) if depth == 4 else (0, 0)
+        assert (save_calls[0] - before_saves, restore_calls[0] - before_restores) == delta
         assert g.get(ctx + 0x308E4) == depth and g.get(ctx + 64) == cursor + 4
         assert bytes(g.cpu.mem_read(ctx + 0xAC, size)) == bindings, (depth, model)
         assert bytes(g.cpu.mem_read(ctx + 0xAC + size, depth * size)) == active
@@ -451,11 +471,191 @@ def soft_particles(g):
     print("GU model submissions: RGB gain, blend isolation, depth and stable mirror passed")
 
 
+def batched_model_draws(elf):
+    # SDK-standalone: zero renderers registered -> all three render hooks pass directly through.
+    standalone = boot(elf, None, order=("registry",))
+    passthru = []
+    for addr in (0xC06E4C, 0x96AFCC, 0xBA62A8):
+        standalone.stub(standalone.originals[addr], lambda *_, a=addr: passthru.append(a) or 77)
+    assert standalone.run(0xC06E4C, standalone.alloc(64), standalone.alloc(64)) == 77
+    assert standalone.run(0x96AFCC, standalone.alloc(64), standalone.alloc(64)) == 77
+    assert standalone.run(0xBA62A8, standalone.alloc(64), 1) == 77
+    assert passthru == [0xC06E4C, 0x96AFCC, 0xBA62A8], passthru
+
+    # Registered renderer: batch state save/restore once per contiguous matching sequence.
+    g = boot(elf, None)
+    for addr in (0x13EFE30, 0x13EFDD0):
+        g.stub(addr, lambda dest, src, n, _: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, n))) or dest)
+    for addr in (0xCCB794, 0xCCB7C8, 0xB0087C, 0xB008C0):
+        g.stub(addr, lambda *_: 0)
+
+    ctx = g.alloc(0x308E8)
+    g.put(ctx + 4, 4096)
+    size = 344 + 4096 * 8
+    g.cpu.mem_write(ctx + 0xAC, bytes(range(251)) * (size // 251) + bytes(range(size % 251)))
+    g.put(ctx + 360, 0x00010000)
+    g.put(ctx + 364, 0)
+    bindings = bytes(g.cpu.mem_read(ctx + 0xAC, size))
+
+    params = g.alloc(320)
+    g.cpu.mem_write(params + 80, b"effect\\frontier_gs\\m2\0")
+
+    def make_gen(active_node, next_gen=0):
+        gen = g.alloc(192)
+        g.put(gen + 12, next_gen)
+        g.put(gen + 52, params)
+        g.cpu.mem_write(gen + 70, b"\x05")
+        g.put(gen + 176, active_node)
+        return gen
+
+    vtable_match = g.alloc(64)
+    g.put(vtable_match + 48, 0x9BA5B0)
+    vtable_other = g.alloc(64)
+    other_stub = g.alloc(4)
+    g.put(vtable_other + 48, other_stub)
+
+    def make_unit(vtable, first_gen, next_unit=0):
+        u = g.alloc(512)
+        g.put(u, vtable)
+        g.put(u + 12, 0x10000 | 0x4802)
+        g.put(u + 16, 1)
+        g.cpu.mem_write(u + 32, b"\0" * 8)
+        g.put(u + 20, next_unit)
+        g.put(u + 496, first_gen)
+        return u
+
+    g1 = make_gen(1)
+    g2_active = make_gen(1)
+    g2_empty = make_gen(0, g2_active)
+    g3 = make_gen(1)
+    u_other = make_unit(vtable_other, 0, 0)
+    u3 = make_unit(vtable_match, g3, u_other)
+    u2 = make_unit(vtable_match, g2_empty, u3)
+    u1 = make_unit(vtable_match, g1, u2)
+
+    drawn_gens = []
+    unmatched_calls = [0]
+    save_calls = [0]
+    restore_calls = [0]
+    g.cpu.hook_add(UC_HOOK_CODE, lambda *_: save_calls.__setitem__(0, save_calls[0] + 1),
+                   begin=0x87A7AC, end=0x87A7AC)
+    g.cpu.hook_add(UC_HOOK_CODE, lambda *_: restore_calls.__setitem__(0, restore_calls[0] + 1),
+                   begin=0x87B778, end=0x87B778)
+
+    def draw_pkt(gen, c, _gain, _):
+        drawn_gens.append(gen)
+        g.put(c + 0xAC, 55)
+        g.put(c + 0xAC + size - 4, 66)
+        g.put(c + 64, g.get(c + 64) + 4)
+        return 9
+
+    g.stub(g.originals[0xA956D8], draw_pkt)
+
+    bl_off = ((0xA956D8 - (0x9BA5B0 + 0x20 + 8)) >> 2) & 0xFFFFFF
+    g.cpu.mem_write(
+        0x9BA5B0,
+        struct.pack(
+            "<11I",
+            0xE92D4030,            # push {r4, r5, lr}
+            0xE1A05001,            # mov r5, r1
+            0xE59041F0,            # ldr r4, [r0, #496]
+            0xE3540000,            # cmp r4, #0
+            0x08BD8030,            # popeq {r4, r5, pc}
+            0xE1A00004,            # mov r0, r4
+            0xE1A01005,            # mov r1, r5
+            0xE3A02C01,            # mov r2, #256
+            0xEB000000 | bl_off,   # bl 0xA956D8
+            0xE594400C,            # ldr r4, [r4, #12]
+            0xEAFFFFF7,            # b loop
+        ),
+    )
+
+    def other_draw(_unit, c, *_):
+        assert bytes(g.cpu.mem_read(c + 0xAC, size)) == bindings
+        unmatched_calls[0] += 1
+
+    g.stub(other_stub, other_draw)
+
+    unit_mgr = g.alloc(0x640)
+    g.put(0x2126F48, unit_mgr)
+    g.put(unit_mgr + 0x61C, 1)
+    g.cpu.mem_write(unit_mgr + 36, b"\x04")
+    g.put(unit_mgr + 40, u1)
+
+    # 1. scene_unit_draw (0x96AFCC) at depth 4 and depth 5.
+    scene = g.alloc(256)
+    g.put(scene + 0xAC, 1)
+    g.put(scene + 0xB0, 1)
+    for depth, expect_sr in ((4, (1, 1)), (5, (0, 0))):
+        drawn_gens.clear()
+        unmatched_calls[0] = save_calls[0] = restore_calls[0] = 0
+        g.put(ctx + 0x308E4, depth)
+        g.run(0x96AFCC, scene, ctx)
+        assert drawn_gens == [g1, g2_empty, g2_active, g3], drawn_gens
+        assert unmatched_calls[0] == 1
+        assert (save_calls[0], restore_calls[0]) == expect_sr, (depth, save_calls[0], restore_calls[0])
+        assert g.get(ctx + 0x308E4) == depth
+        assert bytes(g.cpu.mem_read(ctx + 0xAC, size)) == bindings
+
+    # 2. sunit_draw (0xC06E4C) single-threaded path at depth 4 and depth 5.
+    mgr = g.alloc(0x38000)
+    g.put(0x2126764, mgr)
+    g.cpu.mem_write(mgr + 102, b"\x01")
+    g.put(mgr + 148, 1)
+    g.put(mgr + 228432 + 352, ctx)
+    sunit = g.alloc(3400)
+    g.cpu.mem_write(sunit + 36, b"\x04")
+    g.cpu.mem_write(sunit + 3376, b"\xff" * 8)
+    for depth, expect_sr in ((4, (1, 1)), (5, (0, 0))):
+        drawn_gens.clear()
+        unmatched_calls[0] = save_calls[0] = restore_calls[0] = 0
+        g.put(ctx + 0x308E4, depth)
+        g.run(0xC06E4C, sunit, ctx)
+        assert drawn_gens == [g1, g2_empty, g2_active, g3], drawn_gens
+        assert unmatched_calls[0] == 1
+        assert (save_calls[0], restore_calls[0]) == expect_sr, (depth, save_calls[0], restore_calls[0])
+        assert g.get(ctx + 0x308E4) == depth
+        assert bytes(g.cpu.mem_read(ctx + 0xAC, size)) == bindings
+
+    # 3. dispatch_jobs (0xBA62A8) + worker_run (0xBA64D0) job queue batching.
+    units = (u1, u2, u3, u_other)
+    for i, u in enumerate(units):
+        g.put(mgr + 204 + 12 * i, u)
+        g.put(mgr + 204 + 12 * i + 4, 48)
+        g.put(mgr + 204 + 12 * i + 8, 1)
+    g.put(mgr + 136, 4)
+    g.put(mgr + 140, 0)
+    g.put(mgr + 144, 1)
+    drawn_gens.clear()
+    unmatched_calls[0] = save_calls[0] = restore_calls[0] = 0
+    g.put(ctx + 0x308E4, 4)
+    g.run(0xBA62A8, mgr, 1)
+    assert drawn_gens == [g1, g2_empty, g2_active, g3], drawn_gens
+    assert unmatched_calls[0] == 1
+    assert (save_calls[0], restore_calls[0]) == (1, 1), (save_calls[0], restore_calls[0])
+    assert g.get(ctx + 0x308E4) == 4
+    assert bytes(g.cpu.mem_read(ctx + 0xAC, size)) == bindings
+
+    # Mixed job vtable offsets must not be rewritten.
+    g.put(mgr + 136, 2)
+    g.put(mgr + 204 + 0, u1)
+    g.put(mgr + 204 + 4, 48)
+    g.put(mgr + 204 + 8, 1)
+    g.put(mgr + 204 + 12, u_other)
+    g.put(mgr + 204 + 16, 44)
+    g.put(mgr + 204 + 20, 1)
+    g.stub(g.originals[0xBA62A8], lambda *_: 0)
+    g.run(0xBA62A8, mgr, 1)
+    assert (g.get(mgr + 204 + 4), g.get(mgr + 204 + 8)) == (48, 1)
+    print("GU model particle batching: standalone pass-through, 0x96AFCC, 0xC06E4C, and 0xBA62A8 passed")
+
+
 if __name__ == "__main__":
     elf = (REPO / "mhgu/main.elf").read_bytes()
     resources(Game(elf))
     binding_stack(boot(elf, None))
     print("GU draw at binding stack depths 4 and 5 preserves live and outer bindings")
+    batched_model_draws(elf)
     emission(boot(elf, character_save({0: 10})))
     soft_particles(boot(elf, None))
     draw(boot(elf, character_save({0: 10})))

@@ -348,7 +348,7 @@ def check_ground_burst(g, actor, begin, sample, observed, contacts, geometry):
         sample(4)
         hit, = contacts()
         assert g.half(hit + 56) == 90 and g.get(hit + 64) & 0x40
-        assert g.cpu.mem_read(hit + 96, 4) == struct.pack("<f", 12.)
+        assert g.cpu.mem_read(hit + 96, 4) == struct.pack("<f", 10.)
         shape, = geometry(hit)
         assert shape[:5] == (1, 1000., 128., 456., 355.), shape
         g.cpu.mem_write(matrix, bytes(12))
@@ -356,6 +356,10 @@ def check_ground_burst(g, actor, begin, sample, observed, contacts, geometry):
         contacts(True)
         begin(slots[128])
         sample(16)
+        assert len(contacts()) == 1  # (16 - 4) / 1.25 = 9.6 < 10.0 active frames
+        contacts(True)
+        begin(slots[128])
+        sample(17)
         assert not contacts(), "expired 128 ground burst"
     finally:
         g.put(status + 1460, ground_word)
@@ -366,7 +370,10 @@ def check_ground_burst(g, actor, begin, sample, observed, contacts, geometry):
 
 def combat_tick_address(lib):
     symbols = subprocess.check_output(["nm", str(lib)], text=True).splitlines()
-    tick, = (s for s in symbols if s.endswith("21em108_howling_zinogre6combat4tick"))
+    tick, = (
+        s for s in symbols
+        if s.split()[1] in ("t", "T") and s.endswith("21em108_howling_zinogre6combat4tick")
+    )
     return 0x5000000 + int(tick.split()[0], 16)
 
 
@@ -415,8 +422,8 @@ def check_timed_contacts(g, actor, begin, sample, observed, contacts, geometry, 
         g.run(0x16919C, hit)  # vtable+24 in GU's real collision pass
         g.put(clock + 104, 0)
 
-    for clip, frame, count, power, duration in ((172, 100, 17, 60, 16), (181, 100, 17, 60, 16),
-                                                (173, 142, 32, 100, 8), (195, 116, 32, 100, 8)):
+    for clip, frame, count, power, duration in ((172, 100, 17, 60, 14), (181, 100, 17, 60, 14),
+                                                (173, 142, 32, 100, 6), (195, 116, 32, 100, 6)):
         row = rows["BODY_BURST" if power == 100 else "TAIL_AND_LEGS"]
         first = 20 if clip == 195 else 0
         slot = (starts_at_20 if first else slots).get(clip)
@@ -432,8 +439,9 @@ def check_timed_contacts(g, actor, begin, sample, observed, contacts, geometry, 
             sample(frame - 1)
             assert not owning_hits()
             spawn_yaw = g.get(status + 84)
-            sample(frame + 1)  # compensate the late crossing on the HDE clock
-            sample(frame + 1)
+            step = 1.25 if clip in (172, 181) else 1.
+            sample(frame + step)  # compensate 1.0 scene frame on the HDE clock
+            sample(frame + step)
             hit, = owning_hits()
         finally:
             if hook is not None:
@@ -533,6 +541,9 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
     assert 183 in slots
     tick_address = combat_tick_address(lib)
     contact = g.get(actor + 5160) + 2456
+    old_clock = g.get(0x2126764)
+    clock = old_clock or g.alloc(128)
+    g.put(0x2126764, clock)
     # Current EMC only selects a subset of the b PAC. For the other valid
     # motions substitute just the clip argument at combat::tick's ARM entry.
     # The packaged marker clock, HDE, HTS, and GU open/close run unmodified.
@@ -553,12 +564,14 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
             assert len(hits) == count
             sample(frame)
             sample(frame)
-            assert hits[count:] == [(actor, 0, rows[name], 1)], (clip, hits[count:])
-            power, reaction, shapes = {
-                4: (80, 2, 31), 12: (85, 2, 7), 17: (0, 43, 1),
-                18: (60, 1, 14), 19: (60, 2, 17), 25: (80, 2, 31),
+            assert hits[count:] == [(actor, 0, rows[name], 5)], (clip, hits[count:])
+            power, reaction, shapes, kb = {
+                4: (80, 2, 31, 30), 12: (85, 2, 7, 40), 17: (0, 43, 1, 0),
+                18: (60, 1, 14, 35), 19: (60, 2, 17, 35), 25: (80, 2, 31, 30),
             }[source_row]
             assert g.half(contact + 56) == power and g.cpu.mem_read(contact + 58, 1)[0] == reaction
+            assert g.cpu.mem_read(contact + 60, 1)[0] == kb
+            assert g.cpu.mem_read(contact + 49, 1)[0] & 2 == 0  # scene-clock channel
             assert bool(g.get(contact + 64) & 0x40) == (source_row in (4, 25))
             group = g.get(contact + 136)
             n, at = struct.unpack_from("<II", hts, 16 + group * 8)
@@ -568,19 +581,16 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
                 assert struct.unpack_from("<f", hts, at + 12)[0] == 1000.
             if source_row in (12, 19):
                 assert struct.unpack_from("<5H", hts, at + 6 * 48) == (32, 65535, 1, 0, 1)
-            duration = ticks[clip, frame] * 2
+            duration = (ticks[clip, frame] - 1) * 2
             assert g.cpu.mem_read(contact + 96, 4) == struct.pack("<f", duration)
-            offset, = struct.unpack_from("<I", lmt, 8 + clip * 4)
-            assert offset
-            frames, = struct.unpack_from("<I", lmt, offset + 8)
-            end = frame + duration
-            sample(min(end - 1, frames - 1))
-            assert g.cpu.mem_read(contact + 5, 1)[0]
-            if end < frames:
-                sample(end)
-            else:
-                g.run(0x7E084, actor)  # GU action-switch cleanup for short clips
+            g.cpu.mem_write(clock + 104, struct.pack("<f", 1.))
+            for _ in range(duration):
+                g.run(0x16919C, contact)
+                assert g.cpu.mem_read(contact + 5, 1)[0]
+            assert struct.unpack("<f", g.cpu.mem_read(contact + 96, 4))[0] == 0.
+            g.run(0x16919C, contact)
             assert not g.cpu.mem_read(contact + 5, 1)[0]
+            g.put(clock + 104, 0)
         finally:
             if hook is not None:
                 g.cpu.hook_del(hook)
@@ -605,8 +615,8 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
         g.put(status + 84, 0x8200)
         sample(114)
         sample(114)
-        assert hits[count:] == [(actor, 0, rows["RUSH_150"], 1),
-                                (actor, 1, rows["RUSH_142_145"], 1)]
+        assert hits[count:] == [(actor, 0, rows["RUSH_150"], 5),
+                                (actor, 1, rows["RUSH_142_145"], 5)]
         new = g.half(second + 52)
         assert old != new and old == g.half(first + 52)
         scene = g.get(0x1857830)
@@ -614,8 +624,10 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
             assert g.run(g.hooks[0x16DA88], scene, hit, 0, 0) == yaw
         for hit, frame in ((first, 64), (second, 114)):
             assert g.half(hit + 56) == 80 and g.get(hit + 64) & 0x40
+            assert g.cpu.mem_read(hit + 60, 1)[0] == 30
+            assert g.cpu.mem_read(hit + 49, 1)[0] & 2 == 0
             assert g.get(hit + 136) == 0 and g.get(hit + 12) == actor
-            assert g.cpu.mem_read(hit + 96, 4) == struct.pack("<f", ticks[150, frame] * 2)
+            assert g.cpu.mem_read(hit + 96, 4) == struct.pack("<f", (ticks[150, frame] - 1) * 2)
         g.put(scene + 10288, 0)
         for hit in (first, second):
             assert g.run(0x1696FC, hit) == 31
@@ -630,16 +642,21 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
             width = 8 if a[0] == 2 else 5
             assert a[:width] == b[:width], (i, a, b)
         g.put(scene + 10288, 0)
-        sample(117)
-        assert all(g.cpu.mem_read(hit + 5, 1)[0] for hit in (first, second))
         sample(118)
-        assert not g.cpu.mem_read(first + 5, 1)[0]
-        assert g.cpu.mem_read(second + 5, 1)[0] and g.half(second + 52) == new
-        # The b motion ends at 146, before the second shell's nominal 156.
-        sample(146)
-        assert g.cpu.mem_read(second + 5, 1)[0]
-        g.run(0x7E084, actor)
+        assert all(g.cpu.mem_read(hit + 5, 1)[0] for hit in (first, second))
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 40.))
+        g.run(0x16919C, first)
+        g.run(0x16919C, second)
+        g.put(clock + 104, 0)
+        g.run(0x16919C, first)
+        g.run(0x16919C, second)
+        assert g.cpu.mem_read(first + 5, 1)[0] and g.half(first + 52) == old
         assert not g.cpu.mem_read(second + 5, 1)[0]
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 12.))
+        g.run(0x16919C, first)
+        g.run(0x16919C, first)
+        assert not g.cpu.mem_read(first + 5, 1)[0]
+        g.put(clock + 104, 0)
         # GU's action switch must also clear both when the overlap is interrupted.
         begin(slot)
         sample(64)
@@ -648,6 +665,7 @@ def check_gu(g, actor, begin, sample, hits, observed, lmt, hts):
         assert not any(g.cpu.mem_read(hit + 5, 1)[0] for hit in (first, second))
     finally:
         g.cpu.hook_del(hook)
+        g.put(0x2126764, old_clock)
     for clip in (163, 176):
         assert struct.unpack_from("<I", lmt, 8 + clip * 4)[0] == 0
 

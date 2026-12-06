@@ -212,7 +212,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
     g.put(parent, 0x17351C4)
     boot(g, sdk, 0x9000000)
-    assert 0x99DB8 not in g.hooks and g.run(0x50B64, 108) == 0xFFFFFFFF
+    assert 0x6FB14 not in g.hooks and g.run(0x50B64, 108) == 0xFFFFFFFF
     boot(g, plugin, 0x5000000)
     assert g.run(0x50B64, 108) == 137, g.logs
     key = f"{number:07d}"

@@ -15,11 +15,13 @@ ROOT = Path(__file__).resolve().parent
 QUESTS = ((10334, 10337, 4, 24), (10701, 10775, 5, 47), (11408, 11491, None, 80))
 QUEST_GROUPS = {
     10337: [0, 0, 0],
-    10775: [17, 0, 0],
+    10775: [0, 0, 0],  # Do not inherit template 10701's HR7 key-quest group (17).
     11491: [0, 0, 1],
 }
 EX_QUEST = 41016
 HOWLING = 108
+ANCIENT_RUINS_MAP = 28
+ANCIENT_RUINS_SPAWN = (0.0, 0.0, -800.0)
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
 TITLES = {
     "chS": ("极吼雷狼龙", "讨伐一头极吼雷狼龙"),
@@ -128,13 +130,18 @@ def build_data(native, dest):
         # First two reward lines and the side-objective reward. Keep the template supplies.
         rewards = {links[8 + 20 * i + 4:8 + 20 * i + 20].split(b"\0")[0].decode():
                    f"rem_{900000 + target + lane * 20000:06d}" for lane, i in enumerate((8, 9, 10))}
-        overrides = {"b_m16em072_00": "b_m16em108_00", **rewards}
+        overrides = {"b_m16em072_00": f"b_m{ANCIENT_RUINS_MAP:02d}em108_00", **rewards}
         seen = set()
         def encounter(name, kind, unpack):
             leaf = name.rsplit("\\", 1)[-1]
             if leaf in overrides:
                 seen.add(leaf)
-                data = struct.pack("<fI", 1., 1) + bytes(176) if leaf in rewards else unpack()
+                if leaf in rewards:
+                    data = struct.pack("<fI", 1., 1) + bytes(176)
+                else:
+                    data = bytearray(unpack())
+                    struct.pack_into("<3f", data, 0x14, *ANCIENT_RUINS_SPAWN)
+                    data = bytes(data)
                 return name.replace(leaf, overrides[leaf]), data
             if old not in name:
                 return None
@@ -145,6 +152,7 @@ def build_data(native, dest):
                     or struct.unpack_from("<I", data, 12)[0] != source or data[32] != 72 or data[100] != 72):
                     raise ValueError(f"unexpected Shagaru template {source}")
                 struct.pack_into("<I", data, 12, target)
+                data[20] = ANCIENT_RUINS_MAP
                 for field in (32, 100):
                     struct.pack_into("<H", data, field, HOWLING)
                 if data[214:219] != bytes((61, 0, 0, 0, 0)):
@@ -230,6 +238,26 @@ def main():
         assets = ROOT / "target/assets"
         assets.mkdir(parents=True, exist_ok=True)
         shutil.move(str(enemy.with_suffix(".bindings.rs")), assets / "bindings.rs")
+        subprocess.run(
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--release",
+                "--manifest-path",
+                str(repo / "tools/mhfz-stage-port/Cargo.toml"),
+                "--",
+                "--dat",
+                str(args.dat.resolve()),
+                "--romfs",
+                str(args.romfs.resolve()),
+                "--output",
+                str(native),
+            ],
+            cwd=repo,
+            env=env,
+            check=True,
+        )
         subprocess.run(
             ["cargo", "forge", "build", "--release"], cwd=ROOT, env=env, check=True
         )

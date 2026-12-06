@@ -29,7 +29,7 @@ pub(super) fn aura(ctx: &MonsterContext<'_>, clip: Option<u16>, delta: f32) {
             crate::sound::plus(ctx, cue, ctx.position());
         }
     }
-    if !due(9) && !due(15) && !(special && due(5)) {
+    if !ctx.in_active_area() || (!due(9) && !due(15) && !(special && due(5))) {
         return;
     }
     let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
@@ -82,16 +82,27 @@ pub(super) const fn visual_marker(f: u32) -> bool {
         || f == 438
         || periodic(f, 210, 300, 10)
 }
+pub(super) const fn telegraph_marker(f: u32) -> bool {
+    periodic(f, 10, 100, 10) || periodic(f, 12, 42, 10) || periodic(f, 18, 48, 10)
+}
 pub(super) fn visuals(ctx: &MonsterContext<'_>, clip: u16, f: u32) {
+    if !ctx.in_active_area() {
+        return;
+    }
     let joint = |id: i16, route| {
         if let Some(p) = ctx.joint_position(id as u16) {
-            fx(route, p, 1.);
+            fx(ctx, route, p, 1.);
         }
     };
     if clip == 173 && periodic(f, 62, 86, 4) || clip == 195 && periodic(f, 36, 60, 4) {
         joint(port::JOINT_4, port::FX_1231_24);
     }
-    if clip == 199 && periodic(f, 210, 300, 10) {
+    let telegraph_spark = (clip == 199 && periodic(f, 210, 300, 10))
+        || (clip == 174 && periodic(f, 10, 100, 10))
+        || (matches!(clip, 189 | 194) && periodic(f, 10, 40, 10))
+        || (clip == 126 && periodic(f, 12, 42, 10))
+        || (clip == 127 && periodic(f, 18, 48, 10));
+    if telegraph_spark {
         for id in [
             port::JOINT_8,
             port::JOINT_15,
@@ -107,15 +118,15 @@ pub(super) fn visuals(ctx: &MonsterContext<'_>, clip: u16, f: u32) {
     if periodic(f, 138, 178, 4)
         && let Some(p) = joint_on_owner_ground(ctx, port::JOINT_9)
     {
-        fx(port::FX_1231_23, p, 1.);
+        fx(ctx, port::FX_1231_23, p, 1.);
     }
     if f == 148 {
-        fx(port::FX_1231_30, ctx.simulation_position(), 1.);
+        fx(ctx, port::FX_1231_30, ctx.simulation_position(), 1.);
     }
     if f == 438
         && let Some(p) = joint_on_owner_ground(ctx, port::JOINT_4)
     {
-        fx(port::FX_1230_21, p, 1.);
+        fx(ctx, port::FX_1230_21, p, 1.);
     }
     if let Some(parent) = unsafe { particle::parent(ctx.actor_address()) } {
         for (due, route) in [

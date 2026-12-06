@@ -4,7 +4,7 @@ use alloc::{boxed::Box, ffi::CString};
 use core::{
     ffi::{CStr, c_char, c_void},
     ptr,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use mhgu_sdk::monster::species::{OnCreate, ResourceKeys};
 
@@ -136,6 +136,9 @@ fn for_row<T>(row: u32, read: impl FnOnce(&Data) -> T) -> Option<T> {
 #[forge::hook(offset = 0x152960)]
 unsafe fn resource(manager: u32, key: u32) -> u32 {
     if key & 0xffff0000 != PREFIX {
+        if let Some(resolved) = crate::stage::resolve_resource(key) {
+            return resolved;
+        }
         return original!(manager, key);
     }
     let row = (key >> 8) & 255;
@@ -242,9 +245,17 @@ unsafe extern "C" fn parameter(actor: u32) -> u64 {
     (u64::from(forge::mem::text_addr() + 0xacb28) << 32) | u64::from(index)
 }
 
+static RESOURCE_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn install_resource_hook() {
+    if !RESOURCE_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), resource);
+    }
+}
+
 pub(super) fn install() {
     let base = forge::mem::text_addr();
-    forge::install_hook!(base, resource);
+    install_resource_hook();
     forge::install_hook!(base, module_name);
     forge::install_hook!(base, module_ready);
     forge::install_hook!(base, module_load);

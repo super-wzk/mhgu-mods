@@ -282,7 +282,7 @@ def guest(plugin, arc, bindings, sdk, source_data):
             hit, power, delay, life, shapes = next(contact for contact in contacts
                 if math.dist(contact[4][0][2:5], pos) < 0.03)
             assert power == {13: 90, 21: 80, 24: 95}[row] and g.get(hit + 64) & 0x40
-            assert (delay, life) == (60. if row == 21 else 0., ticks * 2), (clip, delay, life)
+            assert (delay, life) == (60. if row == 21 else 0., (ticks - 1) * 2), (clip, delay, life)
             if row == 13:
                 assert len(shapes) == 1 and shapes[0][:2] == (1, 100 * scale)
             elif row == 21:
@@ -301,7 +301,7 @@ def guest(plugin, arc, bindings, sdk, source_data):
     (contact,) = world(True)
     check_fan(contact[4], fan[0x1800])
     g.put(status + 80, 0)
-    for clip, stamp, expiry in ((19, 280, 76), (22, 22, 40), (155, 84, 30), (178, 278, 8)):
+    for clip, stamp, expiry in ((19, 280, 93), (22, 22, 48), (155, 84, 35), (178, 278, 8)):
         begin(clip)
         sample(stamp - 1)
         world(True)

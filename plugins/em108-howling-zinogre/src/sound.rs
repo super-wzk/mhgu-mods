@@ -16,6 +16,10 @@ pub(super) fn begin(ctx: &MonsterContext<'_>, clip: u16, first: u32, end: Option
     sample(ctx, first as f32);
 }
 
+pub(super) fn active_clip(ctx: &MonsterContext<'_>) -> Option<u16> {
+    crate::lightning::with_audio(ctx, |clock| clock.clip)
+}
+
 pub(super) fn sample(ctx: &MonsterContext<'_>, frame: f32) {
     let Some(due) = crate::lightning::with_audio(ctx, |clock| {
         clock.sample(port::motion_sounds(clock.clip), frame)

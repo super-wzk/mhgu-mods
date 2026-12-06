@@ -531,7 +531,9 @@ pub enum Component<'a> {
     WordGroups(WordGroupsBlock<'a>),
     Rendering(RenderingBlock<'a>),
     BoneMap(IndexBlock<'a>),
-    /// Native 10003190/10003790 copy four floats; their semantic is unresolved.
+    /// Native 10003190/10003790 copy four floats; community FMOD tooling
+    /// (`Paxlord/mhfz-blender-plugin` `tpn_vec`) treats them as per-vertex
+    /// tangent + bitangent sign `(tx, ty, tz, sign)`.
     Attribute12(Vector4Block<'a>),
     Unknown(Block<'a>),
 }
@@ -719,6 +721,34 @@ impl<'a> Material<'a> {
             unknown_38: &data[0x38..256],
             trailing: &data[end..],
         })
+    }
+
+    pub const fn ambient_rgba(&self) -> [f32; 4] {
+        self.color_00
+    }
+
+    pub const fn diffuse_rgba(&self) -> [f32; 4] {
+        self.color_10
+    }
+
+    pub const fn specular_rgba(&self) -> [f32; 4] {
+        self.color_20
+    }
+
+    pub const fn specular_strength(&self) -> f32 {
+        self.parameter_30
+    }
+
+    pub fn diffuse_texture(&self) -> Option<u32> {
+        self.texture_indices.first().copied()
+    }
+
+    pub fn normal_texture(&self) -> Option<u32> {
+        self.texture_indices.get(1).copied()
+    }
+
+    pub fn specular_texture(&self) -> Option<u32> {
+        self.texture_indices.get(2).copied()
     }
 }
 

@@ -1,6 +1,8 @@
 # MHGU SDK 运行时
 
-Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器与风格。
+Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
+
+自定义地图服务（`stage.rs`，`STG2`）仅在首次注册自定义地图（`28..=99`）时安装钩子：拦截任务地图编号与出生区查询（`0x3A30F4`、`0x3BD2A8`、`0x3AD988`）、ARC 路径构造（`0x15339C`）、共享全局资源查找（`0x152960`，覆盖碰撞、场景模型/光照、区域信息、小地图 UI、采集、环境特效与区域关联表 `53872` `relation\m{m:02}\m{m:02}a{a:02}`）以及任务板地图名与底图显示（`0x61225C`、`0x613170`、`0x6135FC`、`0x614778`），按 `(map_id, area_id, is_night)` 自动合成该地图全部原生路径并支持夜晚回退到白天资源，无需原版模板或资源重定向表。离线验证见 [地图注册回放](tests/verify_stage.py)。
 
 从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。
 
@@ -155,7 +157,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 极之型武器使用同一个[预读入口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)。GU `29B7D4` 完成任务初始化后，注册器只调用本地猎人当前风格的预读回调。男女模型共用的三组动作库和私有命中形状同步准备，供入场后的首次攻击使用。PEL、SRQR 和 HUD TEX 交给 GU 资源加载线程，原生资源标记完成后才能使用。动作库在实际播放时绑定到猎人。
 
-内容插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 保存及恢复 GU 绘制状态，并派发粒子释放回调。没有匹配渲染器时，模型粒子沿用 GU 绘制。
+内容插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 在有匹配 `ModelRenderer` 时按 GU 渲染流程合批：跳过粒子链表为空的生成器（`generator + 176 == 0`），并在 GU `C06E4C`（单线程）、`96AFCC` 与 `BA62A8`（任务队列）绘制循环内对连续命中同一 `ModelRenderer` 的纯匹配 `uEffectUnit` 仅在首尾各执行一次全量状态保存与恢复（`87A7AC`/`87B778`，状态栈满时改用每上下文槽复用的堆缓冲），以及派发粒子释放回调。没有登记任何 `ModelRenderer` 时直接沿用 GU 原生入口，不产生批处理开销。
 
 ## 离线验证
 

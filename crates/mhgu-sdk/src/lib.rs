@@ -10,6 +10,7 @@ mod memory;
 pub mod monster;
 pub mod motion;
 pub mod quest;
+pub mod stage;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
 pub mod service;

@@ -388,6 +388,195 @@ pub fn static_colored(
     static_model(o, names, vb, StaticDraw::EFFECT)
 }
 
+/// Model-space static stage vertex (`IANonSkinBC`, 24 bytes).
+#[derive(Clone, Copy, Debug)]
+pub struct StageVertex {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub uv: Vec2,
+    /// GU stage vertex color (`[0x7f, 0x7f, 0x7f, 0xff]` = neutral 1.0x white).
+    pub color: [u8; 4],
+}
+
+impl StageVertex {
+    pub const NEUTRAL_COLOR: [u8; 4] = [0x7f, 0x7f, 0x7f, 0xff];
+
+    pub fn encode_rgba(rgba: [f32; 4]) -> [u8; 4] {
+        [
+            (127.0 * rgba[0].clamp(0.0, 1.0)).round() as u8,
+            (127.0 * rgba[1].clamp(0.0, 1.0)).round() as u8,
+            (127.0 * rgba[2].clamp(0.0, 1.0)).round() as u8,
+            (255.0 * rgba[3].clamp(0.0, 1.0)).round() as u8,
+        ]
+    }
+}
+
+/// Static stage draw group with per-vertex colors and pass-sort hint.
+pub struct StageMeshGroup {
+    pub vertices: Vec<StageVertex>,
+    pub strips: BTreeMap<u32, Vec<u16>>,
+    pub transparent: bool,
+}
+
+/// Unskinned stage terrain with multiple draw groups, using the native
+/// 24-byte `IANonSkinBC` (`0x207d603b`) static stage vertex declaration.
+pub fn static_stage(objects: &[MeshGroup], names: &[String]) -> Result<Vec<u8>> {
+    let colored: Vec<StageMeshGroup> = objects
+        .iter()
+        .map(|o| StageMeshGroup {
+            vertices: o
+                .vertices
+                .iter()
+                .map(|v| StageVertex {
+                    position: v.position,
+                    normal: v.normal,
+                    uv: v.uv,
+                    color: StageVertex::NEUTRAL_COLOR,
+                })
+                .collect(),
+            strips: o.strips.clone(),
+            transparent: false,
+        })
+        .collect();
+    static_stage_colored(&colored, names)
+}
+
+/// Encode unskinned stage meshes with per-vertex RGBA colors and opaque/transparent pass flags.
+pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Result<Vec<u8>> {
+    ensure!(!objects.is_empty(), "expected at least one stage draw group");
+    ensure!(
+        names.len() <= 4096,
+        "too many materials for a 12-bit MOD index"
+    );
+    let mut b = Bounds::default();
+    let mut vb = Vec::new();
+    let mut meshes = Vec::new();
+    let mut ib = Vec::new();
+    let mut env = Vec::new();
+    let mut total_verts = 0usize;
+    let mut mesh_count = 0usize;
+    let mut trans_rank = 0u32;
+    for o in objects {
+        ensure!(
+            !o.vertices.is_empty() && o.vertices.len() <= u16::MAX as usize,
+            "stage group vertex count does not fit a MOD draw"
+        );
+        let stream = u32::try_from(vb.len())?;
+        for v in &o.vertices {
+            b.add(v.position);
+            vb.floats(v.position.to_array());
+            let [x, y, z] = v
+                .normal
+                .to_array()
+                .map(|n| ((n.clamp(-1., 1.) + 1.) * 511.5).round() as u32);
+            vb.u32(x | y << 10 | z << 20 | 3 << 30);
+            vb.u16(f16::from_f32(v.uv.x).to_bits());
+            vb.u16(f16::from_f32(v.uv.y).to_bits());
+            vb.extend(v.color);
+        }
+        total_verts += o.vertices.len();
+        let fmt = if o.transparent {
+            StaticDraw::EFFECT
+        } else {
+            StaticDraw::STAGE
+        };
+        let draw_word = if o.transparent {
+            let sort_byte = 0x10 + trans_rank.min(0xdf);
+            trans_rank += 1;
+            (fmt.draw & 0xffff_00ff) | (sort_byte << 8)
+        } else {
+            fmt.draw
+        };
+        for (&material, strip) in &o.strips {
+            ensure!(
+                (material as usize) < names.len(),
+                "stage MOD material {material} out of range ({})",
+                names.len()
+            );
+            let mut mb = Bounds::default();
+            let verts = strip.iter().copied().filter(|&i| i != u16::MAX);
+            for i in verts.clone() {
+                mb.add(o.vertices[usize::from(i)].position);
+            }
+            let min = verts.clone().min().context("empty static stage draw")?;
+            let max = verts.max().unwrap();
+            mesh_count += 1;
+            meshes.u16(fmt.mesh_flags);
+            meshes.u16(o.vertices.len().try_into()?);
+            for n in [
+                0xff00_0000 | material << 12,
+                draw_word,
+                0,
+                stream,
+                fmt.vertex_layout,
+                (ib.len() / 2) as u32,
+                strip.len() as u32,
+                0,
+            ] {
+                meshes.u32(n);
+            }
+            meshes.extend([0, 1]);
+            meshes.u16(u16::try_from(env.len() / 144 + 1)?);
+            meshes.u16(min);
+            meshes.u16(max);
+            meshes.u32(0);
+            for &i in strip {
+                ib.u16(i);
+            }
+            ib.u16(u16::MAX);
+            envelope(&mut env, 255, mb);
+        }
+    }
+    let mut groups = vec![0; 16];
+    groups.floats(b.sphere());
+    let mut materials = Vec::with_capacity(128 * names.len());
+    for name in names {
+        let mut row = [0; 128];
+        ensure!(
+            name.len() < 128 && !name.as_bytes().contains(&0),
+            "material name cannot fit the 128-byte MOD field"
+        );
+        row[..name.len()].copy_from_slice(name.as_bytes());
+        materials.extend(row);
+    }
+    let mut out = b"MOD\0".to_vec();
+    out.u16(0xd4);
+    out.u16(0);
+    out.u16(mesh_count.try_into()?);
+    out.u16(names.len().try_into()?);
+    for v in [total_verts, ib.len() / 2, 0, vb.len(), 0, 1] {
+        out.u32(v.try_into()?);
+    }
+    out.u32(0);
+    let mut pos = 0x84usize;
+    for size in [
+        groups.len(),
+        materials.len(),
+        meshes.len() + env.len(),
+        vb.len(),
+        ib.len(),
+        0,
+    ] {
+        out.u32(pos.try_into()?);
+        pos += size;
+    }
+    out.floats(b.sphere());
+    b.write(&mut out);
+    for v in [
+        1000,
+        3000,
+        StaticDraw::STAGE.model_flags,
+        0,
+        mesh_count.try_into()?,
+    ] {
+        out.u32(v);
+    }
+    for data in [groups, materials, meshes, env, vb, ib] {
+        out.extend(data);
+    }
+    Ok(out)
+}
+
 struct StaticDraw {
     vertex_layout: u32,
     draw: u32,
@@ -409,6 +598,13 @@ impl StaticDraw {
         draw: 0x04189a01,
         mesh_flags: 0xe4c1,
         model_flags: 1,
+    };
+    // Retail stage terrain (e.g. m16a00d): unskinned IANonSkinBC with bones=0.
+    const STAGE: Self = Self {
+        vertex_layout: 0x207d603b,
+        draw: 0x04180101,
+        mesh_flags: 0xe5c5,
+        model_flags: 0x80000001,
     };
 }
 

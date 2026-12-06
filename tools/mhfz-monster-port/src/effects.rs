@@ -31,6 +31,8 @@ struct Route {
     #[serde(default)]
     looping_child: bool,
     #[serde(default)]
+    attached_child: bool,
+    #[serde(default)]
     absolute_ground: bool,
     #[serde(default)]
     animated_mesh: bool,
@@ -82,19 +84,56 @@ pub(super) fn convert(
     if profile.routes.iter().any(|r| r.looping_child) {
         names.push_str("#[derive(Clone,Copy)] pub struct ChildEmitter { pub route: usize, pub delay: u32, pub interval: u32, pub life: u32 }\n");
     }
+    let resolve_bank = |bank: u16| -> Result<Vec<u8>> {
+        let slot = directory
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|p| p[..2] == [1, 0] && p[2..] == bank.to_le_bytes())
+            .with_context(|| format!("missing FZ particle bank {bank}"))?;
+        pac::member(&banks, slot + 1)
+    };
+    let mut attached_intervals = std::collections::BTreeMap::<(u16, u16), u32>::new();
+    for r in &profile.routes {
+        if !r.attached_child {
+            continue;
+        }
+        ensure!(
+            r.looping_child,
+            "attached_child requires looping_child on {}:{}",
+            r.bank,
+            r.selector
+        );
+        let data = resolve_bank(r.bank)?;
+        let (child, delay, interval, _life) = looping_child(&data, r.selector)
+            .with_context(|| format!("extracting child of {}:{}", r.bank, r.selector))?;
+        ensure!(
+            delay == 0,
+            "attached_child {}:{} requires delay == 0, got {delay}",
+            r.bank,
+            r.selector
+        );
+        ensure!(
+            interval >= 1,
+            "attached_child {}:{} requires interval >= 1",
+            r.bank,
+            r.selector
+        );
+        if let Some(prev) = attached_intervals.insert((r.bank, child), interval) {
+            ensure!(
+                prev == interval,
+                "conflicting repeat_interval for {}:{child}: {prev} vs {interval}",
+                r.bank
+            );
+        }
+    }
     let mut seen = std::collections::BTreeSet::new();
     for (route, r) in profile.routes.iter().enumerate() {
         ensure!(
             seen.insert((r.bank, r.selector)),
             "duplicate FZ particle route"
         );
-        let slot = directory
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .position(|p| p[..2] == [1, 0] && p[2..] == r.bank.to_le_bytes())
-            .with_context(|| format!("missing FZ particle bank {}", r.bank))?;
-        let data = pac::member(&banks, slot + 1)?;
+        let data = resolve_bank(r.bank)?;
         if r.looping_child {
             let (child, delay, interval, life) = looping_child(&data, r.selector)
                 .with_context(|| format!("extracting child of {}:{}", r.bank, r.selector))?;
@@ -121,6 +160,7 @@ pub(super) fn convert(
                     stepped_uv_keys: r.stepped_uv_keys,
                     isolated_uv_tiles: r.isolated_uv_tiles,
                     native_depth_test: r.native_depth_test,
+                    repeat_interval: attached_intervals.get(&(r.bank, r.selector)).copied(),
                 },
             )
             .with_context(|| format!("FZ effect {}:{}", r.bank, r.selector))?;

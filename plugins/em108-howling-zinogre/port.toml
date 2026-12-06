@@ -66,20 +66,22 @@ sdt_family = 146
 placement_tables = [{name = "STORM", address = 0x82628c60, count = 20}]
 
 # SDT rows and lifetimes passed by the Vita clip callbacks to 81E17EEC.
+# Shells ticked by 81E1947A / 81E199D0 / 81E19B4E consume one life tick on spawn
+# via 81E1B136 -> 81EC71DA (`spawn_tick_consumed = true`).
 attacks = [
-    { name = "SLAM_151", source_row = 4, duration = 10 }, # 151
-    { name = "SLAM_156", source_row = 4, duration = 13 }, # 156
-    { name = "FOLLOWUP_164", source_row = 4, duration = 12 }, # 164
-    { name = "STEP_FIRST", source_row = 6, duration = 5 },  # 8, first foot
-    { name = "STEP_SECOND", source_row = 5, duration = 5 },  # 8, second foot
-    { name = "BODY_193", source_row = 25, duration = 20 }, # 193
-    { name = "BODY_BURST", source_row = 15, duration = 4 }, # 173 and 195
-    { name = "STEP_BURST", source_row = 14, duration = 4, gu_reaction = 24 },
-    { name = "LIGHTNING", source_row = 11, duration = 4 },
-    { name = "POUNCE_WAVE", source_row = 23, duration = 10, gu_reaction = 1 },
-    { name = "POUNCE_FLASH", source_row = 13, duration = 10 },
-    { name = "AFTERSHOCK", source_row = 13, duration = 4 },
-    { name = "PHASE_SHOCK", source_row = 22, duration = 20, gu_reaction = 2, shell_windup = true },
+    { name = "SLAM_151", source_row = 4, duration = 10, spawn_tick_consumed = true }, # 151
+    { name = "SLAM_156", source_row = 4, duration = 13, spawn_tick_consumed = true }, # 156
+    { name = "FOLLOWUP_164", source_row = 4, duration = 12, spawn_tick_consumed = true }, # 164
+    { name = "STEP_FIRST", source_row = 6, duration = 5, spawn_tick_consumed = true },  # 8, first foot
+    { name = "STEP_SECOND", source_row = 5, duration = 5, spawn_tick_consumed = true },  # 8, second foot
+    { name = "BODY_193", source_row = 25, duration = 20, spawn_tick_consumed = true }, # 193
+    { name = "BODY_BURST", source_row = 15, duration = 4, spawn_tick_consumed = true }, # 173 and 195
+    { name = "STEP_BURST", source_row = 14, duration = 4, gu_reaction = 24, spawn_tick_consumed = true },
+    { name = "LIGHTNING", source_row = 11, duration = 4, spawn_tick_consumed = true },
+    { name = "POUNCE_WAVE", source_row = 23, duration = 10, gu_reaction = 18, spawn_tick_consumed = true },
+    { name = "POUNCE_FLASH", source_row = 13, duration = 10, spawn_tick_consumed = true },
+    { name = "AFTERSHOCK", source_row = 13, duration = 4, spawn_tick_consumed = true },
+    { name = "PHASE_SHOCK", source_row = 22, duration = 20, gu_reaction = 2, shell_windup = true, spawn_tick_consumed = true },
     { name = "WALL", source_row = 26, duration = 5, gu_reaction = 2 },
     { name = "FALLING", source_row = 30, gu_reaction = 2 },
     { name = "IMPACT", source_row = 31, gu_reaction = 2 },
@@ -91,26 +93,26 @@ attacks = [
     { name = "FAN_35", source_row = 35, gu_reaction = 2 },
     { name = "SPECIAL_BOLT", source_row = 36 },
     { name = "THUNDERBUG", source_row = 9, duration = 4 },
-    { name = "THUNDERBUG_BOLT", source_row = 8, duration = 8, shell_windup = true },
+    { name = "THUNDERBUG_BOLT", source_row = 8, duration = 8, shell_windup = true, bake_shell_radius = true, spawn_tick_consumed = true },
     { name = "FLYING_BUG", source_row = 7, duration = 150, shell_turn = true }, # 81E1854A overrides shell lifetime per launch
     # Zero-power head sphere. 8183F4DE promotes FZ reaction 5 to 38 on this
     # variant. GU 43 selects its long ground roar reaction in 2EE508.
-    { name = "ROAR_112", source_row = 17, duration = 30, gu_reaction = 43 },
-    { name = "ROAR_183", source_row = 17, duration = 60, gu_reaction = 43 },
-    { name = "RUSH_135", source_row = 4, duration = 90 },
-    { name = "RUSH_136", source_row = 4, duration = 9 },
-    { name = "RUSH_142_145", source_row = 4, duration = 21 },
-    { name = "RUSH_153_175", source_row = 4, duration = 15 },
-    { name = "FOREBODY", source_row = 18, duration = 6 },
-    { name = "TAIL_SWEEP", source_row = 12, duration = 10 },
-    { name = "TAIL_AND_LEGS", source_row = 19, duration = 8 },
-    { name = "RUSH_150", source_row = 4, duration = 27 },
-    { name = "GROUND_BURST", source_row = 13, duration = 6 },
-    { name = "RUSH_178", source_row = 25, duration = 16 },
-    { name = "RADIAL_COLUMN", source_row = 21, duration = 8, shell_windup = true, bake_shell_radius = true },
-    { name = "ROOT_DISCHARGE", source_row = 13, duration = 20, callback_sets_scale = true },
-    { name = "TAIL_FAN", source_row = 24, duration = 15 },
-    { name = "GROUNDED_DISCHARGE", source_row = 13, duration = 8, callback_sets_scale = true },
+    { name = "ROAR_112", source_row = 17, duration = 30, gu_reaction = 43, spawn_tick_consumed = true },
+    { name = "ROAR_183", source_row = 17, duration = 60, gu_reaction = 43, spawn_tick_consumed = true },
+    { name = "RUSH_135", source_row = 4, duration = 90, spawn_tick_consumed = true },
+    { name = "RUSH_136", source_row = 4, duration = 9, spawn_tick_consumed = true },
+    { name = "RUSH_142_145", source_row = 4, duration = 21, spawn_tick_consumed = true },
+    { name = "RUSH_153_175", source_row = 4, duration = 15, spawn_tick_consumed = true },
+    { name = "FOREBODY", source_row = 18, duration = 6, spawn_tick_consumed = true },
+    { name = "TAIL_SWEEP", source_row = 12, duration = 10, spawn_tick_consumed = true },
+    { name = "TAIL_AND_LEGS", source_row = 19, duration = 8, spawn_tick_consumed = true },
+    { name = "RUSH_150", source_row = 4, duration = 27, spawn_tick_consumed = true },
+    { name = "GROUND_BURST", source_row = 13, duration = 6, spawn_tick_consumed = true },
+    { name = "RUSH_178", source_row = 25, duration = 16, spawn_tick_consumed = true },
+    { name = "RADIAL_COLUMN", source_row = 21, duration = 8, shell_windup = true, bake_shell_radius = true, spawn_tick_consumed = true },
+    { name = "ROOT_DISCHARGE", source_row = 13, duration = 20, callback_sets_scale = true, spawn_tick_consumed = true },
+    { name = "TAIL_FAN", source_row = 24, duration = 15, spawn_tick_consumed = true },
+    { name = "GROUNDED_DISCHARGE", source_row = 13, duration = 8, callback_sets_scale = true, spawn_tick_consumed = true },
 ]
 
 [combat.defense]
@@ -119,6 +121,10 @@ part_staggers = true
 hunter_recognition_frames = 60
 # Body geometry returned by 8168ED54.
 sphere_table = 0x8256f418
+# Stage wall pushback sphere (8257F4C4+4 -> 82573640: [0, 160, 0, r=600]) and
+# monster-vs-monster push sphere (8257F4C4+8 -> 82573700: [0, 200, 0, r=300]).
+wall_sphere_table = 0x82573640
+push_sphere_table = 0x82573700
 # 8168ED54 selects descriptor 8257F4C4 for species 146. Word 3 is
 # the sight table consumed by 81695866. The quest starts on row zero.
 perception_table = 0x82573c20
@@ -201,7 +207,7 @@ routes = [
     { bank = 1233, selector = 16 },
     { bank = 1233, selector = 17 },
     { bank = 1231, selector = 13, native_delay = true, looping_child = true },  # row 9, 82C79370 entry effect
-    { bank = 1230, selector = 3, looping_child = true, native_depth_test = true },   # shell 7 core and its child
+    { bank = 1230, selector = 3, looping_child = true, attached_child = true, native_depth_test = true },   # shell 7 core and its child
     { bank = 1230, selector = 4, native_delay = true, stepped_uv_keys = true, isolated_uv_tiles = true, native_depth_test = true },
     { bank = 1231, selector = 14, native_delay = true, animated_mesh = true }, # shell 9 child
     { bank = 1231, selector = 31 },  # clip 177, selector 30 child

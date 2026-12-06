@@ -11,7 +11,7 @@
 | [极之型磁斩锤](../plugins/magnet-spike/README.md) | MHF-Z 磁斩锤完整移植（近战/磁力双形态、磁界接近/脱离、磁缚、防御/反击），以及独立装备、模型、购买、制造与存档。 |
 | [极之型穿龙棍](../plugins/tonfa/README.md) | 双手分立模型、伸缩棍、地面和空中派生，以及独立装备回放。 |
 | [tools/mhfz2mhgu](../tools/mhfz2mhgu/README.md) | 宿主资源转换 CLI。`mhf-resource` 读 FZ 格式，`mhgu-resource` 读写 GU 格式，`src/hunter.rs` 等负责具体移植映射。 |
-| [tools/mhfz-monster-port](../tools/mhfz-monster-port/README.md) · [plugins/mhfz-quest](../plugins/mhfz-quest/README.md) | 怪物移植工具与数据驱动的边境任务注册插件 `mhfz-quest.nro`。 |
+| [tools/mhfz-monster-port](../tools/mhfz-monster-port/README.md) · [tools/mhfz-stage-port](../tools/mhfz-stage-port/README.md) · [plugins/mhfz-quest](../plugins/mhfz-quest/README.md) | 怪物移植工具、边境场地移植工具（古迹 `m28`）与数据驱动的边境任务注册插件 `mhfz-quest.nro`。 |
 | [tools/frontier_package.py](../tools/frontier_package.py) | 各插件 `package.py` 共用的 Forge 构建、ARC 解包与原子重建 `dist/` 辅助模块。 |
 | [tools/package_release.py](../tools/package_release.py) | 将 SDK 与武器、怪物模组组装到 `dist/mods`，可一并加入磁斩锤、穿龙棍和极吼雷狼龙。 |
 
@@ -92,7 +92,7 @@ python3 tools/package_release.py
 
 穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
 
-按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位禁足地任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、58 个文件。追加 `--7z` 可直接将 `dist/mods` 下的全部模组目录打成 `.7z` 整合包（优先使用 `7zz`/`7z`，否则回退到 `bsdtar` 的 LZMA2 7zip 格式）。
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位古迹（`m28`）任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、古迹场地资源、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、85 个文件。追加 `--7z` 可直接将 `dist/mods` 下的全部模组目录打成 `.7z` 整合包（优先使用 `7zz`/`7z`，否则回退到 `bsdtar` 的 LZMA2 7zip 格式）。
 
 ```sh
 python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre --7z
@@ -107,7 +107,8 @@ python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-to
 
 | 修改内容 | 优先检查 |
 | --- | --- |
-| 极吼讨伐与地面反应 | [禁足地狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
+| 自定义地图注册与场景资源 | [地图注册回放](../plugins/mhgu-sdk-runtime/tests/verify_stage.py)核对未注册时的原版透传、自定义 `MapId`（`28..=99`）的五路碰撞/模型/区域关联表（`53872`）路径合成、夜晚回退白天与切回原版地图；[极吼成品回放](../plugins/em108-howling-zinogre/tests/verify_identity.py)进一步校验古迹 `m28` 的 `SBC`、`SIS`、`rAreaInfo`、`MOD`/`MRL` 着色器与顶点色、七语言小地图 `TEX`/`.gui` 及无原版 `m16` 残留。 |
+| 极吼讨伐与地面反应 | [古迹狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |
 | 装备箱选择、快捷键与 GU 命令优先级 | [装备箱与保存](../plugins/great-sword-extreme/tests/verify_menu.py)、[聊天、目标切换与地图缩放](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py)、[大剑输入及动作生命周期](../plugins/great-sword-extreme/tests/verify_style.py)。 |
 | 枪手换装与防具兼容性 | 设置 `MHGU_ROMFS` 后运行 [枪手防具换装回放](../plugins/mhgu-sdk-runtime/tests/verify_armor_switch.py)。使用 GU 原版防具目录和弓、重弩、轻弩猎人，核对原版与扩展武器的跨类别警告、取消、候选对比、卸甲、装备箱及切回后重新穿戴。 |

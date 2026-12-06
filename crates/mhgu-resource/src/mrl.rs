@@ -113,6 +113,7 @@ struct Template<'a> {
     row: &'a [u8],
     block: &'a [u8],
     slots: Vec<(usize, u32)>,
+    has_cb_material: bool,
 }
 
 fn templates(src: &[u8]) -> Result<[Option<Template<'_>>; 2]> {
@@ -145,7 +146,12 @@ fn templates(src: &[u8]) -> Result<[Option<Template<'_>>; 2]> {
             && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR))
         {
             let cut = ((word(row, 28)? >> 24) & 1) as usize;
-            variants[cut].get_or_insert(Template { row, block, slots });
+            variants[cut].get_or_insert(Template {
+                row,
+                block,
+                slots,
+                has_cb_material: false,
+            });
         }
     }
     Ok(variants)
@@ -205,4 +211,670 @@ pub fn encode(
         }
     }
     Ok(out)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StageBlendMode {
+    Opaque,
+    Cutout,
+    AlphaBlend,
+    Additive,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StageUvAnim {
+    #[default]
+    None,
+    Scroll {
+        duration: u32,
+        delta_u: i32,
+        delta_v: i32,
+    },
+    Flipbook {
+        duration: u32,
+        grid_cols: u8,
+        grid_rows: u8,
+        phase_cell: u8,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct StageMaterial {
+    pub name: String,
+    pub albedo: usize,
+    pub blend: StageBlendMode,
+    pub unlit: bool,
+    pub two_sided: bool,
+    pub wrap_uv: bool,
+    pub uv_anim: StageUvAnim,
+}
+
+const MAT_STAGE_STD: u32 = 0x5fb0_ebe4; // nDraw::MaterialStd (lit stage terrain)
+const MAT_STAGE_CONSTANT: u32 = 0x2382_3d1b; // nDraw::MaterialConstant (unlit, no fog)
+const MAT_STAGE_CONSTANT_FOG: u32 = 0x3c89_94e1; // nDraw::MaterialConstantFog (unlit + fog fallback)
+
+const CB_MATERIAL_HASH: u32 = 0x6c80_1214; // CBMaterial constant buffer (floats 8..15 = UV0 matrix)
+const UV_ANIM_HEADER_BITS: u32 = 0x0004_0007; // 1 CB, 1 track, loop + auto-play (`rMaterial::load`)
+const UV_ANIM_NAME_HASH: u32 = 0xf05c_f980;
+const UV_ANIM_TARGET_UV0: u32 = 0x8500_8d01;
+
+const BS_SOLID: u32 = 0x62b2_d186; // BSSolid (opaque / alpha-cutout)
+const BS_BLEND_ALPHA: u32 = 0x23ba_f188; // BSBlendAlpha (SRC_ALPHA, INV_SRC_ALPHA)
+const BS_ADD_ALPHA: u32 = 0xd3b1_d18e; // BSAddAlpha (SRC_ALPHA, ONE)
+
+const DS_ZTEST_WRITE: u32 = 0xb813_91b9; // DSZTestWrite (Z-test + Z-write)
+const DS_ZTEST: u32 = 0x7d2f_61bb; // DSZTest (Z-test, Z-write OFF)
+
+const RS_MESH: u32 = 0x108c_f1c2; // RSMesh (cull back)
+const RS_MESH_BIAS4: u32 = 0x6d68_41c6; // RSMeshBias4 (cull back + bias)
+const RS_MESH_CN: u32 = 0x9233_31d0; // RSMeshCN (cull none / two-sided)
+
+const SAMPLER_ALBEDO_HASH: u32 = 0xcaa7_9222; // SSAlbedoMap (wrap)
+const SAMPLER_ALBEDO_CLAMP_HASH: u32 = 0x9238_8223; // SSAlbedoMapClamp (clamp)
+
+const FEAT_TRANSPARENCY_ALPHA: u32 = 0x8e54_a573; // FTransparencyAlpha (MaterialStd)
+const FEAT_CONSTANT_COLOR: u32 = 0x36da_5770; // FConstantColor (vertex color enabled)
+const FEAT_TRANSPARENCY_ALPHA_CONST: u32 = 0x3ef6_6776; // FTransparencyAlphaConstant (MaterialConstant*)
+
+fn encode_uv_anim_block(anim: StageUvAnim) -> Result<Option<Vec<u8>>> {
+    match anim {
+        StageUvAnim::None => Ok(None),
+        StageUvAnim::Scroll {
+            duration,
+            delta_u,
+            delta_v,
+        } => {
+            ensure!(
+                duration > 0 && (delta_u != 0 || delta_v != 0),
+                "invalid StageUvAnim::Scroll(duration={duration}, du={delta_u}, dv={delta_v})"
+            );
+            let mut out = Vec::with_capacity(44 + 2 * 24);
+            for w in [
+                1u32,
+                8u32,
+                duration,
+                UV_ANIM_HEADER_BITS,
+                28u32,
+                UV_ANIM_NAME_HASH,
+                32u32,
+                CB_MATERIAL_HASH,
+                CB_MATERIAL_HASH,
+                (2u32 << 8) | (1u32 << 4) | 6u32,
+                UV_ANIM_TARGET_UV0,
+            ] {
+                out.u32(w);
+            }
+            out.u32(0);
+            out.floats([0.0, 0.0, 1.0, 1.0, 0.0]);
+            out.u32(duration);
+            out.floats([delta_u as f32, delta_v as f32, 1.0, 1.0, 0.0]);
+            Ok(Some(out))
+        }
+        StageUvAnim::Flipbook {
+            duration,
+            grid_cols,
+            grid_rows,
+            phase_cell,
+        } => {
+            let cols = u32::from(grid_cols);
+            let rows = u32::from(grid_rows);
+            let cells = cols * rows;
+            ensure!(
+                duration > 0 && cols > 0 && rows > 0 && (2..=255).contains(&cells),
+                "invalid StageUvAnim::Flipbook(duration={duration}, grid={grid_cols}x{grid_rows})"
+            );
+            let mut out = Vec::with_capacity(44 + cells as usize * 24);
+            for w in [
+                1u32,
+                8u32,
+                duration,
+                UV_ANIM_HEADER_BITS,
+                28u32,
+                UV_ANIM_NAME_HASH,
+                32u32,
+                CB_MATERIAL_HASH,
+                CB_MATERIAL_HASH,
+                (cells << 8) | 6u32,
+                UV_ANIM_TARGET_UV0,
+            ] {
+                out.u32(w);
+            }
+            let phase = u32::from(phase_cell) % cells;
+            for i in 0..cells {
+                let frame =
+                    ((u64::from(i) * u64::from(duration) + u64::from(cells / 2)) / u64::from(cells))
+                        as u32;
+                let cell = (i + phase) % cells;
+                let u_off = (cell % cols) as f32 / cols as f32;
+                let v_off = (cell / cols) as f32 / rows as f32;
+                out.u32(frame);
+                out.floats([u_off, v_off, 1.0, 1.0, 0.0]);
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
+/// Encode a stage MRL (`v0x22`) supporting lit terrain, alpha-cutout foliage,
+/// unlit sky domes, alpha-blended clouds/water/decals, additive light shafts,
+/// and native `CBMaterial` UV0 scroll/flipbook animation blocks.
+pub fn encode_stage(
+    template_sources: &[&[u8]],
+    paths: &[String],
+    materials: &[StageMaterial],
+    specular: Option<usize>,
+) -> Result<Vec<u8>> {
+    ensure!(!template_sources.is_empty(), "expected at least one stage MRL template");
+    ensure!(!materials.is_empty(), "expected at least one stage material");
+    if let Some(sp) = specular {
+        ensure!(sp < paths.len(), "specular texture index out of range");
+    }
+
+    let mut lit_opaque: Option<Template<'_>> = None;
+    let mut lit_cutout: Option<Template<'_>> = None;
+    let mut unlit_base: Option<Template<'_>> = None;
+    let mut unlit_fog_base: Option<Template<'_>> = None;
+    let mut header_word16 = None;
+
+    for &src in template_sources {
+        ensure!(src.starts_with(b"MRL\0\x22\0\0\0"), "expected GU MRL v0x22");
+        header_word16.get_or_insert(word(src, 16)?);
+        let count = word(src, 8)? as usize;
+        let start = word(src, 24)? as usize;
+        for row in src
+            .get(start..start + 60 * count)
+            .context("invalid MRL material table")?
+            .as_chunks::<60>()
+            .0
+            .iter()
+        {
+            if word(row, 48)? != 0 {
+                continue;
+            }
+            let mat_class = word(row, 0)?;
+            if !matches!(
+                mat_class,
+                MAT_STAGE_STD | MAT_STAGE_CONSTANT | MAT_STAGE_CONSTANT_FOG
+            ) {
+                continue;
+            }
+            let bstart = word(row, 52)? as usize;
+            let block = src
+                .get(bstart..bstart + word(row, 8)? as usize)
+                .context("invalid MRL parameter block")?;
+            let n = (word(row, 24)? & 0xfff) as usize;
+            let mut slots = Vec::new();
+            let mut has_std_alpha = false;
+            let mut has_const_color = false;
+            let mut has_const_alpha = false;
+            let mut has_cb_material = false;
+            for i in 0..n {
+                let cmd = word(block, 12 * i)? & 15;
+                let val = word(block, 12 * i + 4)?;
+                let h = word(block, 12 * i + 8)?;
+                if cmd == 3 {
+                    slots.push((12 * i + 4, h));
+                } else if cmd == 1 && h == CB_MATERIAL_HASH {
+                    has_cb_material = true;
+                } else if cmd == 0 {
+                    if val == FEAT_TRANSPARENCY_ALPHA {
+                        has_std_alpha = true;
+                    } else if val == FEAT_CONSTANT_COLOR {
+                        has_const_color = true;
+                    } else if val == FEAT_TRANSPARENCY_ALPHA_CONST {
+                        has_const_alpha = true;
+                    }
+                }
+            }
+            if !slots.iter().any(|&(_, h)| h == ALBEDO)
+                || !slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR))
+            {
+                continue;
+            }
+            let tmpl = Template {
+                row,
+                block,
+                slots,
+                has_cb_material,
+            };
+            match mat_class {
+                MAT_STAGE_STD if has_std_alpha => {
+                    if ((word(row, 28)? >> 24) & 1) != 0 {
+                        lit_cutout.get_or_insert(tmpl);
+                    } else {
+                        lit_opaque.get_or_insert(tmpl);
+                    }
+                }
+                MAT_STAGE_CONSTANT if has_const_color && has_const_alpha => {
+                    unlit_base.get_or_insert(tmpl);
+                }
+                MAT_STAGE_CONSTANT_FOG if has_const_color && has_const_alpha => {
+                    unlit_fog_base.get_or_insert(tmpl);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let lit_opaque = lit_opaque.context("missing static stage lit opaque MRL template")?;
+    let unlit_tmpl = unlit_base.or(unlit_fog_base);
+    let mat_start = 28 + 76 * paths.len();
+    let mut out = b"MRL\0".to_vec();
+    for n in [
+        0x22,
+        materials.len().try_into()?,
+        paths.len().try_into()?,
+        header_word16.unwrap_or(0),
+        28,
+        mat_start.try_into()?,
+    ] {
+        out.u32(n);
+    }
+    for p in paths {
+        ensure!(
+            p.len() < 64 && p.is_ascii() && !p.contains('\0'),
+            "invalid MRL texture path {p:?}"
+        );
+        out.u32(TEXTURE);
+        out.u32(0);
+        out.u32(0);
+        out.extend(p.bytes());
+        out.resize(out.len() + 64 - p.len(), 0);
+    }
+    out.resize(mat_start + 60 * materials.len(), 0);
+
+    for (i, m) in materials.iter().enumerate() {
+        ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
+        let t = if m.unlit {
+            unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
+        } else if m.blend == StageBlendMode::Cutout {
+            lit_cutout.as_ref().unwrap_or(&lit_opaque)
+        } else {
+            &lit_opaque
+        };
+
+        let is_trans_depth = matches!(m.blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
+        let bs = match m.blend {
+            StageBlendMode::Opaque | StageBlendMode::Cutout => BS_SOLID,
+            StageBlendMode::AlphaBlend => BS_BLEND_ALPHA,
+            StageBlendMode::Additive => BS_ADD_ALPHA,
+        };
+        let ds = if is_trans_depth {
+            DS_ZTEST
+        } else {
+            DS_ZTEST_WRITE
+        };
+        let rs = if m.two_sided {
+            RS_MESH_CN
+        } else if is_trans_depth {
+            RS_MESH_BIAS4
+        } else {
+            RS_MESH
+        };
+        let pass_word = match m.blend {
+            StageBlendMode::Opaque => 0x8c80_0000,
+            StageBlendMode::Cutout => 0x8d90_8000,
+            StageBlendMode::AlphaBlend | StageBlendMode::Additive => {
+                if m.two_sided {
+                    0x8f90_0000
+                } else {
+                    0x8f94_0000
+                }
+            }
+        };
+
+        let row = mat_start + i * 60;
+        out[row..row + 60].copy_from_slice(t.row);
+        out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
+        out.patch(row + 12, bs);
+        out.patch(row + 16, ds);
+        out.patch(row + 20, rs);
+        out.patch(row + 28, pass_word);
+
+        out.resize(out.len().next_multiple_of(16), 0);
+        let pos = out.len();
+        out.patch(row + 52, pos.try_into()?);
+        out.patch(row + 56, 0);
+        out.extend(t.block);
+
+        for &(off, h) in &t.slots {
+            let one_based = if h == ALBEDO {
+                (m.albedo + 1) as u32
+            } else {
+                specular.map_or(0, |sp| (sp + 1) as u32)
+            };
+            out.patch(pos + off, one_based);
+        }
+
+        let pcnt = (word(t.row, 24)? & 0xfff) as usize;
+        for pi in 0..pcnt {
+            let p = pos + 12 * pi;
+            if word(&out, p)? & 15 == 2 && word(&out, p + 8)? == SAMPLER_ALBEDO_HASH {
+                out.patch(
+                    p + 4,
+                    if m.wrap_uv {
+                        SAMPLER_ALBEDO_HASH
+                    } else {
+                        SAMPLER_ALBEDO_CLAMP_HASH
+                    },
+                );
+            }
+        }
+
+        if let Some(anim_bytes) = encode_uv_anim_block(m.uv_anim)? {
+            ensure!(
+                t.has_cb_material,
+                "stage MRL template for {} missing CBMaterial (0x6c801214)",
+                m.name
+            );
+            out.resize(out.len().next_multiple_of(16), 0);
+            let anim_pos = out.len();
+            out.patch(row + 48, u32::try_from(anim_bytes.len())?);
+            out.patch(row + 56, u32::try_from(anim_pos)?);
+            out.extend_from_slice(&anim_bytes);
+        } else {
+            out.patch(row + 48, 0);
+            out.patch(row + 56, 0);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_template_mrl(
+        rows: &[(u32, u32, &[u32], bool)],
+    ) -> Vec<u8> {
+        let tex_path = "dummy\\tex";
+        let mat_start = 28 + 76;
+        let mut out = b"MRL\0".to_vec();
+        for n in [
+            0x22,
+            rows.len() as u32,
+            1,
+            0,
+            28,
+            mat_start as u32,
+        ] {
+            out.u32(n);
+        }
+        out.u32(TEXTURE);
+        out.u32(0);
+        out.u32(0);
+        out.extend(tex_path.bytes());
+        out.resize(28 + 76, 0);
+        out.resize(mat_start + 60 * rows.len(), 0);
+        for (i, &(mat_class, pass_word, feats, include_spec)) in rows.iter().enumerate() {
+            let pcnt = feats.len() + 3 + usize::from(include_spec);
+            let bsize = pcnt * 12;
+            out.resize(out.len().next_multiple_of(16), 0);
+            let bstart = out.len();
+            let row = mat_start + i * 60;
+            out.patch(row, mat_class);
+            out.patch(row + 8, bsize as u32);
+            out.patch(row + 12, BS_SOLID);
+            out.patch(row + 16, DS_ZTEST_WRITE);
+            out.patch(row + 20, RS_MESH);
+            out.patch(row + 24, 0x200dc000 | pcnt as u32);
+            out.patch(row + 28, pass_word);
+            out.patch(row + 52, bstart as u32);
+
+            for &fval in feats {
+                out.u32(0);
+                out.u32(fval);
+                out.u32(0);
+            }
+            out.u32(1);
+            out.u32(0xa0);
+            out.u32(CB_MATERIAL_HASH);
+            out.u32(3);
+            out.u32(1);
+            out.u32(ALBEDO);
+            if include_spec {
+                out.u32(3);
+                out.u32(0);
+                out.u32(SPECULAR);
+            }
+            out.u32(2);
+            out.u32(SAMPLER_ALBEDO_HASH);
+            out.u32(SAMPLER_ALBEDO_HASH);
+        }
+        out
+    }
+
+    #[test]
+    fn encodes_stage_blend_depth_raster_and_unlit_classes() {
+        let tpl = synthetic_template_mrl(&[
+            (MAT_STAGE_STD, 0x8c80_0000, &[FEAT_TRANSPARENCY_ALPHA], true),
+            (MAT_STAGE_STD, 0x8d90_8000, &[FEAT_TRANSPARENCY_ALPHA], true),
+            (MAT_STAGE_CONSTANT_FOG, 0x8c80_0000, &[FEAT_CONSTANT_COLOR, FEAT_TRANSPARENCY_ALPHA_CONST], false),
+            (MAT_STAGE_CONSTANT, 0x8c80_0000, &[FEAT_CONSTANT_COLOR, FEAT_TRANSPARENCY_ALPHA_CONST], false),
+        ]);
+        let paths = vec!["stage\\t0".to_string(), "stage\\t1".to_string()];
+        let mats = vec![
+            StageMaterial {
+                name: "lit_opaque".into(),
+                albedo: 0,
+                blend: StageBlendMode::Opaque,
+                unlit: false,
+                two_sided: false,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "lit_cutout".into(),
+                albedo: 0,
+                blend: StageBlendMode::Cutout,
+                unlit: false,
+                two_sided: true,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "lit_alpha".into(),
+                albedo: 1,
+                blend: StageBlendMode::AlphaBlend,
+                unlit: false,
+                two_sided: true,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "unlit_sky".into(),
+                albedo: 0,
+                blend: StageBlendMode::Opaque,
+                unlit: true,
+                two_sided: true,
+                wrap_uv: false,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "unlit_cloud".into(),
+                albedo: 1,
+                blend: StageBlendMode::AlphaBlend,
+                unlit: true,
+                two_sided: true,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "unlit_shaft".into(),
+                albedo: 1,
+                blend: StageBlendMode::Additive,
+                unlit: true,
+                two_sided: true,
+                wrap_uv: false,
+                uv_anim: StageUvAnim::None,
+            },
+        ];
+
+        let encoded = encode_stage(&[&tpl], &paths, &mats, None).unwrap();
+        let mat_start = word(&encoded, 24).unwrap() as usize;
+        let row_tuple = |idx: usize| -> (u32, u32, u32, u32, u32, u32) {
+            let r = mat_start + idx * 60;
+            let bstart = word(&encoded, r + 52).unwrap() as usize;
+            let pcnt = (word(&encoded, r + 24).unwrap() & 0xfff) as usize;
+            let samp = (0..pcnt)
+                .find_map(|pi| {
+                    let p = bstart + 12 * pi;
+                    ((word(&encoded, p).unwrap() & 15) == 2
+                        && word(&encoded, p + 8).unwrap() == SAMPLER_ALBEDO_HASH)
+                        .then(|| word(&encoded, p + 4).unwrap())
+                })
+                .unwrap();
+            (
+                word(&encoded, r).unwrap(),
+                word(&encoded, r + 12).unwrap(),
+                word(&encoded, r + 16).unwrap(),
+                word(&encoded, r + 20).unwrap(),
+                word(&encoded, r + 28).unwrap(),
+                samp,
+            )
+        };
+
+        assert_eq!(
+            row_tuple(0),
+            (MAT_STAGE_STD, BS_SOLID, DS_ZTEST_WRITE, RS_MESH, 0x8c80_0000, SAMPLER_ALBEDO_HASH)
+        );
+        assert_eq!(
+            row_tuple(1),
+            (MAT_STAGE_STD, BS_SOLID, DS_ZTEST_WRITE, RS_MESH_CN, 0x8d90_8000, SAMPLER_ALBEDO_HASH)
+        );
+        assert_eq!(
+            row_tuple(2),
+            (MAT_STAGE_STD, BS_BLEND_ALPHA, DS_ZTEST, RS_MESH_CN, 0x8f90_0000, SAMPLER_ALBEDO_HASH)
+        );
+        assert_eq!(
+            row_tuple(3),
+            (MAT_STAGE_CONSTANT, BS_SOLID, DS_ZTEST_WRITE, RS_MESH_CN, 0x8c80_0000, SAMPLER_ALBEDO_CLAMP_HASH)
+        );
+        assert_eq!(
+            row_tuple(4),
+            (MAT_STAGE_CONSTANT, BS_BLEND_ALPHA, DS_ZTEST, RS_MESH_CN, 0x8f90_0000, SAMPLER_ALBEDO_HASH)
+        );
+        assert_eq!(
+            row_tuple(5),
+            (MAT_STAGE_CONSTANT, BS_ADD_ALPHA, DS_ZTEST, RS_MESH_CN, 0x8f90_0000, SAMPLER_ALBEDO_CLAMP_HASH)
+        );
+    }
+
+    #[test]
+    fn encodes_stage_uv_scroll_and_flipbook_anim_blocks() {
+        let tpl = synthetic_template_mrl(&[
+            (MAT_STAGE_STD, 0x8c80_0000, &[FEAT_TRANSPARENCY_ALPHA], true),
+            (
+                MAT_STAGE_CONSTANT,
+                0x8f90_0000,
+                &[FEAT_CONSTANT_COLOR, FEAT_TRANSPARENCY_ALPHA_CONST],
+                false,
+            ),
+        ]);
+        let paths = vec!["stage\\t0".to_string()];
+        let mats = vec![
+            StageMaterial {
+                name: "static_row".into(),
+                albedo: 0,
+                blend: StageBlendMode::Opaque,
+                unlit: false,
+                two_sided: false,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::None,
+            },
+            StageMaterial {
+                name: "scroll_cloud".into(),
+                albedo: 0,
+                blend: StageBlendMode::AlphaBlend,
+                unlit: true,
+                two_sided: true,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::Scroll {
+                    duration: 21250,
+                    delta_u: -1,
+                    delta_v: 0,
+                },
+            },
+            StageMaterial {
+                name: "flip_torch".into(),
+                albedo: 0,
+                blend: StageBlendMode::Additive,
+                unlit: false,
+                two_sided: true,
+                wrap_uv: true,
+                uv_anim: StageUvAnim::Flipbook {
+                    duration: 32,
+                    grid_cols: 4,
+                    grid_rows: 4,
+                    phase_cell: 6,
+                },
+            },
+        ];
+
+        let encoded = encode_stage(&[&tpl], &paths, &mats, None).unwrap();
+        let mat_start = word(&encoded, 24).unwrap() as usize;
+
+        // Row 0: static -> anim_size = 0, anim_offset = 0
+        assert_eq!(word(&encoded, mat_start + 48).unwrap(), 0);
+        assert_eq!(word(&encoded, mat_start + 56).unwrap(), 0);
+
+        // Row 1: Scroll -> 92B, 16-byte aligned
+        let s_size = word(&encoded, mat_start + 60 + 48).unwrap() as usize;
+        let s_off = word(&encoded, mat_start + 60 + 56).unwrap() as usize;
+        assert_eq!(s_size, 92);
+        assert_eq!(s_off % 16, 0);
+        assert_eq!(word(&encoded, s_off).unwrap(), 1);
+        assert_eq!(word(&encoded, s_off + 4).unwrap(), 8);
+        assert_eq!(word(&encoded, s_off + 8).unwrap(), 21250);
+        assert_eq!(word(&encoded, s_off + 12).unwrap(), UV_ANIM_HEADER_BITS);
+        assert_eq!(word(&encoded, s_off + 16).unwrap(), 28);
+        assert_eq!(word(&encoded, s_off + 20).unwrap(), UV_ANIM_NAME_HASH);
+        assert_eq!(word(&encoded, s_off + 24).unwrap(), 32);
+        assert_eq!(word(&encoded, s_off + 28).unwrap(), CB_MATERIAL_HASH);
+        assert_eq!(word(&encoded, s_off + 32).unwrap(), CB_MATERIAL_HASH);
+        assert_eq!(word(&encoded, s_off + 36).unwrap(), 0x0000_0216);
+        assert_eq!(word(&encoded, s_off + 40).unwrap(), UV_ANIM_TARGET_UV0);
+        let f = |at: usize| f32::from_bits(word(&encoded, at).unwrap());
+        assert_eq!(word(&encoded, s_off + 44).unwrap(), 0);
+        assert_eq!((f(s_off + 48), f(s_off + 52), f(s_off + 56), f(s_off + 60)), (0.0, 0.0, 1.0, 1.0));
+        assert_eq!(word(&encoded, s_off + 68).unwrap(), 21250);
+        assert_eq!((f(s_off + 72), f(s_off + 76), f(s_off + 80), f(s_off + 84)), (-1.0, 0.0, 1.0, 1.0));
+
+        // Row 2: Flipbook -> 428B, 16-byte aligned, phase_cell = 6 -> cell 6 = (0.5, 0.25)
+        let f_size = word(&encoded, mat_start + 120 + 48).unwrap() as usize;
+        let f_off = word(&encoded, mat_start + 120 + 56).unwrap() as usize;
+        assert_eq!(f_size, 428);
+        assert_eq!(f_off % 16, 0);
+        assert_eq!(word(&encoded, f_off + 36).unwrap(), 0x0000_1006);
+        for i in 0..16usize {
+            let k = f_off + 44 + i * 24;
+            assert_eq!(word(&encoded, k).unwrap(), (i * 2) as u32);
+            let cell = (i + 6) % 16;
+            assert_eq!(f(k + 4), (cell % 4) as f32 * 0.25);
+            assert_eq!(f(k + 8), (cell / 4) as f32 * 0.25);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_uv_anim_parameters() {
+        assert!(encode_uv_anim_block(StageUvAnim::Scroll {
+            duration: 0,
+            delta_u: 1,
+            delta_v: 0,
+        })
+        .is_err());
+        assert!(encode_uv_anim_block(StageUvAnim::Scroll {
+            duration: 100,
+            delta_u: 0,
+            delta_v: 0,
+        })
+        .is_err());
+        assert!(encode_uv_anim_block(StageUvAnim::Flipbook {
+            duration: 32,
+            grid_cols: 1,
+            grid_rows: 1,
+            phase_cell: 0,
+        })
+        .is_err());
+    }
 }

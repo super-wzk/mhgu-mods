@@ -68,10 +68,12 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     turn::advance_bug_bursts(ctx);
     if port::source_action(action) == Some((0, 18)) {
         turn::opening(ctx);
+        breaks::set_hidden(ctx, turn::opening_hidden(ctx));
         return;
     }
     let bound = port::motion(action);
     if bound.is_some() && turn::recover_target(ctx, bound.is_some_and(|m| m.0 == 1)) {
+        breaks::set_hidden(ctx, false);
         lightning::update(ctx, None);
         return;
     }
@@ -83,6 +85,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     };
     let clip = motion.map(|(clip, ..)| clip);
     let hold = turn::update(ctx, clip);
+    breaks::set_hidden(ctx, clip == Some(182));
     lightning::update(ctx, clip);
     if reaction::tick(ctx, action) {
         return;
@@ -102,10 +105,24 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if turn_request && motion.is_none() {
         resume(ctx);
     } else if let Some((clip, start, incoming, outgoing)) = motion {
-        if clip == 177 && ctx.entering_action() && ctx.locally_owned() && !lightning::phase(ctx) {
-            resume(ctx);
+        if clip == 177 {
+            if ctx.entering_action() {
+                if ctx.locally_owned() && !lightning::phase(ctx) {
+                    resume(ctx);
+                    return;
+                }
+                turn::begin_phase_turn(ctx);
+            }
+            let phase_turn = turn::active_phase_turn(ctx);
+            if !ctx.entering_action()
+                && phase_turn.is_some()
+                && sound::active_clip(ctx) == phase_turn
+            {
+                turn::steer_phase_turn(ctx);
+            }
+            combat::tick(ctx, clip, start, incoming, outgoing, false, phase_turn);
         } else {
-            combat::tick(ctx, clip, start, incoming, outgoing, false);
+            combat::tick(ctx, clip, start, incoming, outgoing, false, None);
         }
     }
 }
@@ -128,8 +145,29 @@ extern "C" fn bind() {
     }
 }
 
+extern "C" fn bind_stage() {
+    let Some(mgr) = mhgu_sdk::stage::StageManager::current() else {
+        return;
+    };
+    let names = [
+        Some(c"古跡"),
+        Some(c"Historical Site"),
+        Some(c"Site historique"),
+        Some(c"Sitio histórico"),
+        Some(c"Historische Stätte"),
+        Some(c"Sito storico"),
+        Some(c"고적"),
+        Some(c"古跡"),
+        Some(c"古迹"),
+    ];
+    if let Err(error) = mgr.register(mhgu_sdk::stage::MapId(28), 2, names) {
+        forge::log::prelude::error!("em108-howling-zinogre stage register: {error:?}");
+    }
+}
+
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
 fn start() {
+    mhgu_sdk::stage::when_ready(bind_stage);
     monster::when_ready(bind);
 }

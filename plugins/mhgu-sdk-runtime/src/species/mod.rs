@@ -30,6 +30,10 @@ fn retail(id: u32) -> Option<u32> {
         .map(|entry| entry[1])
 }
 
+pub(crate) fn install_resource_hook() {
+    custom::install_resource_hook();
+}
+
 pub(crate) fn registered(id: MonsterKind) -> bool {
     DEFINITIONS.with(|defs| defs.contains_key(&id))
 }

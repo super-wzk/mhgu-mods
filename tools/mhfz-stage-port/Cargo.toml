@@ -1,0 +1,12 @@
+[package]
+name = "mhfz-stage-port"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+glam = "0.33"
+mhf-resource = { path = "../mhfz2mhgu/crates/mhf-resource" }
+mhgu-resource = { path = "../../crates/mhgu-resource" }

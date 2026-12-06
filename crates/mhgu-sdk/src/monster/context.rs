@@ -81,6 +81,31 @@ unsafe extern "C" fn play_motion(
     core::arch::naked_asm!("vldr s0,[sp]", "vmov s1,r2", "bx r3");
 }
 
+// GU B0870 reads the speed multiplier from hard-float s0 and updates status+920,
+// actor+1292 (rescaling active blends via 53A0F8), and actor+1612 (53A154).
+#[unsafe(naked)]
+unsafe extern "C" fn set_speed(_actor: u32, _speed_bits: u32, _entry: usize) {
+    core::arch::naked_asm!("vmov s0, r1", "bx r2");
+}
+
+// GU 49C68 -> 1835B8 adds hard-float s0 to the segment Y height.
+// GU EMC 0x71 (8959C -> 89624) loads 30.0f into s0 before calling 49C68.
+#[unsafe(naked)]
+unsafe extern "C" fn query_terrain_segment(
+    _actor: u32,
+    _from: *const f32,
+    _to: *const f32,
+    _area: u32,
+    _point: *mut f32,
+    _normal: *mut f32,
+    _hit: *mut u32,
+    _flags: u32,
+    _height_bits: u32,
+    _entry: usize,
+) -> u32 {
+    core::arch::naked_asm!("vldr s0, [sp, #16]", "ldr r12, [sp, #20]", "bx r12");
+}
+
 impl<'a> MonsterContext<'a> {
     /// Wrap a raw GU `uEnemy` pointer on the game thread.
     ///
@@ -143,6 +168,20 @@ impl<'a> MonsterContext<'a> {
 
     pub fn area(&self) -> u8 {
         self.actor.get(AREA)
+    }
+
+    /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
+    pub fn active_area() -> Option<u8> {
+        let scene = unsafe { singleton(0x188ca48) }?;
+        let mode = scene.get::<u32>(Field::at(28));
+        let offset = if matches!(mode, 5 | 6 | 8) { 73 } else { 77 };
+        Some(scene.get::<u8>(Field::at(offset)))
+    }
+
+    /// Whether this actor belongs to GU's active scene area (`255` matches any area).
+    pub fn in_active_area(&self) -> bool {
+        let area = self.area();
+        area == 255 || Self::active_area().is_none_or(|active| active == area)
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).
@@ -365,19 +404,9 @@ impl<'a> MonsterContext<'a> {
         let mut point = [0f32; 4];
         let mut normal = [0f32; 4];
         let mut hit = [0u32; 12];
-        let query: unsafe extern "C" fn(
-            u32,
-            *const f32,
-            *const f32,
-            u32,
-            *mut f32,
-            *mut f32,
-            *mut u32,
-            u32,
-        ) -> u32 = unsafe { core::mem::transmute(entry(0x49c68)) };
         Some(
             unsafe {
-                query(
+                query_terrain_segment(
                     self.actor_address(),
                     from.as_ptr(),
                     to.as_ptr(),
@@ -386,6 +415,8 @@ impl<'a> MonsterContext<'a> {
                     normal.as_mut_ptr(),
                     hit.as_mut_ptr(),
                     0,
+                    30.0f32.to_bits(),
+                    entry(0x49c68),
                 )
             } != 0,
         )
@@ -468,6 +499,13 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Apply a motion playback speed multiplier via GU B0870 (`status+920`, `actor+1292`, `actor+1612`).
+    pub fn set_motion_speed(&mut self, speed: f32) {
+        if speed.is_finite() && speed > 0.0 {
+            unsafe { set_speed(self.actor.addr(), speed.to_bits(), entry(0xb0870)) };
+        }
+    }
+
     /// Open a primary HDE row on channel zero for this actor's simulation owner.
     pub fn open_attack(&mut self, row: u16) {
         self.open_attack_with_flags(row, 0);
@@ -479,19 +517,55 @@ impl<'a> MonsterContext<'a> {
 
     /// Open a fresh serial on the selected GU channel, with its own HDE/HTS row.
     pub fn open_attack_channel(&mut self, channel: AttackChannel, row: u16, flags: u32) {
-        if self.locally_owned() {
-            let open: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
-                unsafe { core::mem::transmute(entry(0x7dc2c)) };
-            unsafe {
-                if open(self.actor.addr(), channel as u32, row.into(), 1) != 0 {
-                    let hit = self.status.embedded(2456 + 184 * channel as usize);
-                    if hit.get::<u8>(Field::at(5)) != 0 {
-                        if flags != 0 {
-                            let field = Field::<u32>::at(64);
-                            hit.set(field, hit.get(field) | flags);
+        self.open_attack_channel_with(channel, row, flags, 1, 0.0);
+    }
+
+    /// Open a fresh serial on the selected GU channel clocked by pure scene time (`7DC2C` `a4 = 5`),
+    /// trimming `elapsed` scene frames from its initial delay and active duration.
+    pub fn open_attack_channel_scene_clock(
+        &mut self,
+        channel: AttackChannel,
+        row: u16,
+        flags: u32,
+        elapsed: f32,
+    ) {
+        self.open_attack_channel_with(channel, row, flags, 5, elapsed);
+    }
+
+    fn open_attack_channel_with(
+        &mut self,
+        channel: AttackChannel,
+        row: u16,
+        flags: u32,
+        a4: u32,
+        elapsed: f32,
+    ) {
+        if !self.locally_owned() {
+            return;
+        }
+        let open: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x7dc2c)) };
+        unsafe {
+            if open(self.actor.addr(), channel as u32, row.into(), a4) != 0 {
+                let hit = self.status.embedded(2456 + 184 * channel as usize);
+                if hit.get::<u8>(Field::at(5)) != 0 {
+                    if elapsed.is_finite() && elapsed > 0.0 {
+                        let delay: f32 = hit.get(Field::at(92));
+                        let dur: f32 = hit.get(Field::at(96));
+                        let remaining = delay - elapsed;
+                        let duration = dur + remaining.min(0.0);
+                        if duration <= 0.0 {
+                            hit.set(Field::<u8>::at(5), 0);
+                            return;
                         }
-                        super::direction::record_channel(self, row, hit.addr());
+                        hit.set(Field::at(92), remaining.max(0.0));
+                        hit.set(Field::at(96), duration);
                     }
+                    if flags != 0 {
+                        let field = Field::<u32>::at(64);
+                        hit.set(field, hit.get(field) | flags);
+                    }
+                    super::direction::record_channel(self, row, hit.addr());
                 }
             }
         }
