@@ -40,7 +40,7 @@ SET_STYLE_HOOKS |= {0x277848, 0x718084, 0x1418E0, 0x144C04, 0x1440C8,
 
 SET_STYLE_HOOKS |= {0x26E964, 0x5B90A8, 0x143390, 0x1437E0, 0x143A14, 0x14426C, 0x144DAC, 0x144F94,
                     0x1450F0, 0x14526C, 0x1454A8, 0x1456BC, 0x148340, 0x72C7E0, 0x72CEC4}
-SET_STYLE_HOOKS |= {0x62A408, 0x62A7DC}
+SET_STYLE_HOOKS |= {0x62A408, 0x62A7DC, 0x282624, 0x57EDAC}
 
 PROFILE_HOOKS = {0x202640, 0x202764, 0x202894, 0x274400, 0x2776D4, 0x273BE0}
 PROFILE_HOOKS |= {0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2875C0, 0x288D10, 0x288954, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
@@ -265,7 +265,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         0x169548,
         0x17885C,
     } | PROFILE_HOOKS | SET_STYLE_HOOKS | WEAPON_HUD_HOOKS
-    g.grid_hooks.add(0x288954)  # Copy both ARM prologue instructions for the part updater.
+    g.grid_hooks.update((0x288954, 0x282624, 0x57EDAC))  # Copy both ARM prologue instructions.
     g.originals = {}
     install = g.hook
 

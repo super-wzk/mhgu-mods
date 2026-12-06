@@ -519,6 +519,13 @@ def replay():
                 g.stub(native_resolve, lambda manager, *_: manager)
                 assert g.run(g.hooks[0x16B15C], 42) == 42
                 g.cpu.hook_del(g.traps.pop(native_resolve))
+                fx_obj, fx_vt, fx_fn = g.alloc(340), g.alloc(340), g.alloc(4)
+                g.put(fx_obj, fx_vt)
+                g.put(fx_vt + 336, fx_fn)
+                g.put(stock + 9780, fx_obj)
+                g.stub(fx_fn, lambda obj, eff, pos_ptr, flag, *_: (eff << 16) | flag)
+                assert g.run(0x282624, stock, 5, stock + 9552, 1) == ((5 << 16) | 1)
+                g.cpu.hook_del(g.traps.pop(fx_fn))
                 register = g.get(api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7"))
                 g.cpu.hook_add(
                     UC_HOOK_CODE,
@@ -705,6 +712,34 @@ def replay():
             g.cpu.mem_write(actor + 1268, struct.pack("<f", 0.))
             pad.poll(0)
             pad.dispatch()
+    # Sheathed R+X+A enters draw-guard; moving R+A draws short (frame 0);
+    # moving X draws long (frame 65); standing R+A enters drawn idle without changing form.
+    draw_meter = g.alloc(1024)
+    for buttons, strength, expect, expect_frame in (
+        (r | x | a, 0, (32, 0), None),
+        (r | a, 100, (16, 0x8000), 0),
+        (x, 100, (16, 0x8000), 65),
+        (r | a, 100, (16, 0x8000), 0),
+        (r | a, 0, (1, 1), 0),
+    ):
+        set_action(1, 0)
+        g.put(actor + 10057, 0)
+        pad.poll(0)
+        pad.dispatch()
+        for _ in range(4):
+            pad.poll(buttons, strength=strength)
+            pad.dispatch()
+            if (g.half(actor + 9478), g.half(actor + 9482)) != (1, 0):
+                break
+        actual = g.half(actor + 9478), g.half(actor + 9482)
+        assert actual == expect, (buttons, strength, actual, expect)
+        if expect_frame is not None:
+            g.run(callbacks[b"WeaponMeter"], draw_meter, actor)
+            assert g.half(draw_meter + 64) == expect_frame, (buttons, strength, g.half(draw_meter + 64))
+    set_action(1, 0)
+    g.put(actor + 10057, 1)
+    pad.poll(0)
+    pad.dispatch()
     meter, contact = g.alloc(1024), g.alloc(64)
 
     def charge():
@@ -1285,6 +1320,18 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
                for _, unit in emits[-6:])
     assert all(struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12)) == (34., 115., -27.)
                for _, unit in emits)
+    fx_obj, fx_vt, fx_fn = g.alloc(340), g.alloc(340), g.alloc(4)
+    g.put(fx_obj, fx_vt)
+    g.put(fx_vt + 336, fx_fn)
+    g.put(actor + 9780, fx_obj)
+    shell_fx = []
+    stub(fx_fn, lambda obj, eff, pos_ptr, flag, *_: shell_fx.append((obj, eff, pos_ptr, flag)) or 0x1234)
+    assert g.run(0x282624, actor, 5, actor + 9552, 1) == 0 and not shell_fx
+    assert g.run(0x282624, actor, 4, actor + 9552, 1) == 0x1234 and shell_fx == [(fx_obj, 4, actor + 9552, 1)]
+    g.put(actor + 1204, 0)
+    assert g.run(0x282624, actor, 5, actor + 9552, 1) == 0x1234 and shell_fx[-1] == (fx_obj, 5, actor + 9552, 1)
+    g.put(actor + 9780, 0)
+    g.cpu.hook_del(g.traps.pop(fx_fn))
     emits.clear()
     g.cpu.mem_write(joint, saved_joint)
     stub(0xC1628, lambda *_: joint)

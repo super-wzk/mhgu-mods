@@ -95,6 +95,10 @@ fn register() -> Result<(), RegisterError> {
     }) || !part_motion::bind(STYLE.id, &motion::PRIMARY)
         || !unsafe { preload::bind(STYLE.id, motion::preload) }
         || !fx::bind_charge(STYLE.id)
+        || !mhgu_sdk::weapon::style::particle::bind_shell_effect_filter(
+            STYLE.id,
+            fx::allow_shell_effect,
+        )
         || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, media::contact_stop)
         || !mhgu_sdk::weapon::style::hud::bind_meter(STYLE.id, gauge::meter)
         || !mhgu_sdk::weapon::style::action::melee::bind_part_impact(STYLE.id, gauge::impact)

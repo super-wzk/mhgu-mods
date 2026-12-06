@@ -99,10 +99,12 @@ def replay():
     g.put(a + 13096, 4)
     g.put(a + 13104, float_bits(80))
     g.run(0x1168EEC, a)
+    g.put(sword + 56, 0)
     tick(0)
-    assert (g.half(sword + 56), g.get(sword + 132)) == (31, shapes["blade_6"])
-    assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (24, 8)
+    assert g.half(sword + 56) == 0  # Queued until blend completes and frame reaches 24.
     tick(24)
+    assert (g.half(sword + 56), g.get(sword + 132)) == (31, shapes["blade_6"])
+    assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 8)
     resolve(sword, 31, (0, 0, 50))
     waves = []
     s.stub(0x1696E4, lambda hit, *_: waves.append(hit))
@@ -133,6 +135,7 @@ def replay():
         g.put(a + 10336, 0)
         g.run(0x1168EEC, a)
         tick(0)
+        tick(24)
         tick(30)
         waves.clear()
         g.run(g.hooks[0x16ABAC], collision)
@@ -153,6 +156,7 @@ def replay():
         g.run(s.controller, 0, 0)
         s.action(16, 0x8037)
         tick(0)
+        tick(24)
         tick(30)
         waves.clear()
         g.run(g.hooks[0x16ABAC], collision)
@@ -352,6 +356,57 @@ def replay():
     print(
         "Aerial travel: half horizontal root and inherited momentum, full vertical motion and ground sprint travel passed"
     )
+
+    # Blended strikes (S35 clip 1429) wait until blend ends, S12 preserves
+    # its strike across clip 1417->1406, and S10/S1 keep event 16 deflectable.
+    s.stub(load, resource)
+    s.stub(0xB49E54, lambda *_: 1)
+    shield = a + 12504
+    g.run(s.controller, 0, 0)
+    s.action(16, 0x8023)  # S35: clip 1429 start=28 blend=14, p=131 start=32 dur=10
+    g.put(sword + 56, 0)
+    g.put(a + 1268, float_bits(16))
+    tick(28)
+    assert g.half(sword + 56) == 0
+    tick(31)
+    assert g.half(sword + 56) == 0
+    g.put(a + 1268, float_bits(0))
+    tick(32)
+    assert (g.half(sword + 56), g.get(sword + 132)) == (21, shapes["blade_6"])
+    assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 10)
+    assert g.get(sword + 48) & 0x100
+
+    g.run(s.controller, 0, 0)
+    s.action(16, 0x800C)  # S12: clip 1417 frame 18, p=100 start=0 dur=6
+    g.put(sword + 56, 0)
+    g.put(sword + 116, 0)
+    tick(0)
+    assert g.half(sword + 56) == 0
+    tick(18)
+    assert (g.half(sword + 56), g.get(sword + 132)) == (20, shapes["blade_6"])
+    assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 6)
+    assert (g.get(sword + 48) & 0x100) == 0 and g.get(sword + 116) == 0
+
+    g.run(s.controller, 0, 0)
+    s.action(16, 0x800A)  # S10: clip 1437 blend=4, p=179 (start=4 dur=14) + p=22 (start=28 dur=6)
+    g.put(a + 10340, 0)
+    g.put(a + 13108, 0)
+    g.put(sword + 56, 0)
+    g.put(shield + 56, 0)
+    g.put(a + 1268, float_bits(6))
+    tick(0)
+    assert g.half(sword + 56) == 0 and g.half(shield + 56) == 0
+    g.put(a + 1268, float_bits(0))
+    tick(4)
+    assert g.half(shield + 56) == 13 and g.half(sword + 56) == 0
+    tick(28)
+    assert g.half(sword + 56) == 21
+    assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 6)
+    assert g.get(shield + 48) & 0x08000000
+    g.put(ratio, float_bits(0.1))
+    g.run(g.hooks[0x178030], 0, sword, monster, part, 0, a, ratio, ratio)
+    tick(28)
+    assert g.half(a + 9482) == 0x8005
 
     assert bytes(g.cpu.mem_read(data, len(hdp))) == hdp
     print(

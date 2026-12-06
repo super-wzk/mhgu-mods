@@ -62,6 +62,7 @@ pub(super) struct Entry {
     monster_strikes: AtomicPtr<action::melee::MonsterStrikes>,
     world_strike_power: AtomicPtr<()>,
     particle_release: AtomicPtr<()>,
+    shell_effect_filter: AtomicPtr<()>,
     prepare: AtomicPtr<()>,
     pub(super) part_motion: AtomicPtr<part_motion::Motions>,
     pub(super) meter: AtomicPtr<()>,
@@ -151,6 +152,7 @@ pub(super) unsafe fn register_entry(
             monster_strikes: AtomicPtr::new(ptr::null_mut()),
             world_strike_power: AtomicPtr::new(ptr::null_mut()),
             particle_release: AtomicPtr::new(ptr::null_mut()),
+            shell_effect_filter: AtomicPtr::new(ptr::null_mut()),
             prepare: AtomicPtr::new(ptr::null_mut()),
             part_motion: AtomicPtr::new(ptr::null_mut()),
             meter: AtomicPtr::new(ptr::null_mut()),
@@ -285,6 +287,36 @@ pub(super) unsafe fn local_entry(actor: u32) -> Option<&'static Entry> {
 
 unsafe fn local_style(actor: u32) -> Option<&'static Style> {
     Some(unsafe { local_entry(actor) }?.style)
+}
+
+pub(super) fn bind_shell_effect_filter(
+    style: u32,
+    filter: mhgu_sdk::weapon::style::particle::ShellEffectFilter,
+) -> bool {
+    let Some(entry) = registered_entry(style) else {
+        return false;
+    };
+    entry
+        .shell_effect_filter
+        .store(filter as *mut (), Ordering::Release);
+    true
+}
+
+pub(super) unsafe fn shell_effect_filter(
+    actor: u32,
+) -> Option<mhgu_sdk::weapon::style::particle::ShellEffectFilter> {
+    if actor == 0 || !unsafe { hunter::is_quest(actor) } {
+        return None;
+    }
+    let entry = unsafe {
+        if actor == local_hunter() {
+            actor_entry(actor)
+        } else {
+            multiplayer::advertised_entry(actor).or_else(|| actor_entry(actor))
+        }
+    }?;
+    let ptr = entry.shell_effect_filter.load(Ordering::Acquire);
+    (!ptr.is_null()).then(|| unsafe { core::mem::transmute(ptr) })
 }
 
 impl Entry {

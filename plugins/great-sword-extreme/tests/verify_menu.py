@@ -1426,10 +1426,122 @@ def verify():
     assert not remaining.get("decorations")
     assert bytes(g.cpu.mem_read(native_save, 0x3A000)) == original_save
 
+    # Exercise live Equipment Box details (0x72AB38 -> local_equipment() Handicraft)
+    # and comparison (0x72C6CC reading session slot from 0x188CA48, not 0x18843F0).
+    old_session = g.get(0x188CA48)
+    old_net = g.get(0x18843F0)
+    session_box = g.alloc(64)
+    g.put(session_box + 48, 2)
+    g.put(0x188CA48, session_box)
+    g.put(0x18843F0, 0)
+    assert press_inventory(0x4000) == 0
+    open_inventory()
+    if g.run(equipped) != 0x10010:
+        g.cpu.mem_write(box + 392, bytes([0, 0]))
+        press_inventory(0x2000)
+        press_inventory(0)
+        press_inventory(0x2000)
+        press_inventory(0)
+        press_inventory(0)
+    assert g.run(equipped) == 0x10010
+    player_mgr = g.get(0x1885B58)
+    cur_eq = g.run(0x275A30, player_mgr)
+    actor_ptr = g.run(0x276278, player_mgr)
+    expected_local_eq = (g.get(actor_ptr + 5060) if actor_ptr else 0) or cur_eq
+    cur_panel = g.alloc(320)
+    cand_panel = g.alloc(320)
+    g.put(cur_panel + 248, 1)
+    g.put(cand_panel + 248, 1)
+    g.stub(0x65CBE8, lambda _o, idx, *_: cur_panel if idx == 3 else cand_panel)
+    g.stub(0x65CC0C, lambda *_: 0)
+    saved_cur_skills = g.get(cur_eq + 396)
+    g.put(cur_eq + 396, 0)
+    g.put(pad + 27644, 0)
+    g.put(box + 824, 100)
+    for addr in (0x56FE88, 0x56EDB0, 0x550534, 0x56EA08, 0x56E808, 0x56E528,
+                 0x56E530, 0x13F03C, 0x56E6A8, 0x56E6FC, 0x560E90, 0x54533C,
+                 0x55BC4C, 0x56FDE0, 0x586398, 0x586574, 0x545C78, 0x545CE8,
+                 0x546AFC, 0x56FFAC, 0x552988, 0x57F468):
+        trap = g.traps.pop(addr, None)
+        if trap is not None:
+            g.cpu.hook_del(trap)
+        g.stub(addr, lambda *_: 0)
+
+    from unicorn import UC_HOOK_CODE
+    from unicorn.arm_const import UC_ARM_REG_PC
+
+    def redirect_call(addr, target, a0, a1, a2):
+        code = g.alloc(48)
+        g.cpu.mem_write(
+            code,
+            struct.pack(
+                "<12I",
+                0xE92D4010,  # push {r4, lr}
+                0xE59F0014,  # ldr r0, [pc, #20]  -> +0x20 (a0)
+                0xE59F1014,  # ldr r1, [pc, #20]  -> +0x24 (a1)
+                0xE59F2014,  # ldr r2, [pc, #20]  -> +0x28 (a2)
+                0xE59F3014,  # ldr r3, [pc, #20]  -> +0x2c (target)
+                0xE12FFF33,  # blx r3
+                0xE3A00001,  # mov r0, #1
+                0xE8BD8010,  # pop {r4, pc}
+                a0, a1, a2, target,
+            ),
+        )
+        return g.cpu.hook_add(
+            UC_HOOK_CODE,
+            lambda c, *_: c.reg_write(UC_ARM_REG_PC, code),
+            begin=addr,
+            end=addr,
+        )
+
+    h1 = redirect_call(g.originals[0x718084], 0x72AB38, box, 0, 0)
+    g.run(0x718084, box)
+    assert (g.get(cur_panel + 80) & 0x8000) and g.get(cur_panel + 184) == expected_local_eq, (
+        hex(g.get(cur_panel + 80)),
+        hex(g.get(cur_panel + 184)),
+        hex(expected_local_eq),
+    )
+    compared_slots = []
+    g.put(0x1896C20, g.alloc(16))
+    for addr in (0x4D0720, 0x26E354, 0x26E580, 0x26FC24):
+        trap = g.traps.pop(addr, None)
+        if trap is not None:
+            g.cpu.hook_del(trap)
+    g.stub(0x4D0720, lambda _ui, slot, _copy, *_: compared_slots.append(slot) or 0)
+    g.stub(0x26E354, lambda ptr, *_: ptr)
+    g.stub(0x26E580, lambda *_: 0)
+    g.stub(0x26FC24, lambda *_: 0)
+    g.put(cur_eq + 396, g.alloc(1100))
+    if 0x3F8398 in g.traps:
+        g.cpu.hook_del(g.traps.pop(0x3F8398))
+    h2 = redirect_call(g.originals[0x72AB38], 0x72C6CC, 0, g.alloc(1376), 100)
+    g.run(0x718084, box)
+    assert compared_slots == [2], compared_slots
+    g.stub(0x3F8398, lambda *_: 0)
+    g.cpu.hook_del(h1)
+    g.cpu.hook_del(h2)
+    g.put(cur_eq + 396, saved_cur_skills)
+    g.put(0x188CA48, old_session)
+    g.put(0x18843F0, old_net)
+    assert press_inventory(0x4000) == 0
+
     without_mod = boot(elf, g.files[SAVE])
     hunters(without_mod)
     api = api_for(without_mod, b"mhgu::WeaponRegistryV7", b"WPN7")
     assert without_mod.run(without_mod.get(api + 4)) == 0
+    standalone_record = without_mod.alloc(44)
+    without_mod.put(standalone_record + 4, (5 << 16) | 7)
+    without_mod.stub(without_mod.originals[0x57EDAC], lambda rec, cmp_rec, flags, *_: (rec, cmp_rec, flags)[0])
+    assert without_mod.run(0x57EDAC, standalone_record, 0, 0x20) == standalone_record
+    standalone_actor = without_mod.alloc(10000)
+    fx_obj, fx_vt, fx_fn = without_mod.alloc(340), without_mod.alloc(340), without_mod.alloc(4)
+    without_mod.put(fx_obj, fx_vt)
+    without_mod.put(fx_vt + 336, fx_fn)
+    without_mod.put(standalone_actor + 9780, fx_obj)
+    without_mod.stub(fx_fn, lambda obj, eff, pos_ptr, flag, *_: (eff << 16) | flag)
+    assert without_mod.run(0x282624, standalone_actor, 5, standalone_actor + 9552, 1) == ((5 << 16) | 1)
+
+    verify_status_sharpness_and_pages(elf)
 
     old = json.loads(character_save({0: 10}))
     old["data"]["custom_weapons"] = [16]
@@ -1440,6 +1552,122 @@ def verify():
     print(
         "GU equipment-box entry, native style panel, expansion inventory, My Set, status and single-file reload passed"
     )
+
+
+def verify_status_sharpness_and_pages(elf):
+    from verify_style import STYLE_IDS
+
+    save = json.loads(character_save({0: STYLE_IDS["great-sword-extreme"]}))
+    m = boot(elf, json.dumps(save).encode())
+    api = api_for(m, b"mhgu::WeaponRegistryV7", b"WPN7")
+    desc, type_name, wname = m.alloc(8), m.alloc(16), m.alloc(16)
+    m.cpu.mem_write(desc, struct.pack("<H?B", 18, False, 13))
+    m.cpu.mem_write(type_name, b"TestWeapon\0")
+    m.cpu.mem_write(wname, b"Blade 18\0")
+    assert m.run(m.get(api), desc, style_descriptor(m, 45, 0x10012), type_name, wname, 0) == 0
+    model, levels = m.alloc(12), m.alloc(12)
+    m.cpu.mem_write(model, struct.pack("<HH5BxH", 18, 18, 1, 0, 0, 0, 0, 0))
+    m.cpu.mem_write(levels, struct.pack("<3hBbbBBx", 220, 0, 0, 0, 15, 2, 2, 10))
+    assert m.run(m.get(api + 20), model, levels, 1, wname, wname, 0, 0) == 0
+    save["data"]["inventory"] = {
+        "instances": {"1": {"equipment": 18, "upgrade": 0}},
+        "equipped": 1,
+        "sets": {},
+    }
+    m.files[SAVE] = json.dumps(save).encode()
+    select_character(m, 0)
+
+    # Set up sharpness tables, detail panel widgets, local hunter and online room slot.
+    tables, curves, entries = m.alloc(256), m.alloc(112), m.alloc(20 * 4)
+    m.put(0x1856B18, tables)
+    m.put(tables + 252, curves)
+    m.put(curves + 100, 4)
+    m.put(curves + 108, entries)
+    m.cpu.mem_write(entries + 20 * 2 + 4, struct.pack("<7H", 60, 100, 146, 306, 356, 410, 450))
+    manager = m.alloc(40032)
+    m.put(0x1885B58, manager)
+    session = m.alloc(64)
+    m.put(session + 48, 2)
+    m.put(0x188CA48, session)
+    m.put(0x18843F0, 0)
+    assert m.run(m.get(api + 4)) == 0x10012
+
+    detail = m.alloc(320)
+    layout, groups, group, parts = (m.alloc(n) for n in (668, 12, 220, 84))
+    m.put(detail + 36, layout)
+    m.put(detail + 192, struct.unpack("<I", struct.pack("<f", 450.0))[0])
+    m.put(layout + 248, groups)
+    m.put(layout + 664, 3)
+    m.put(groups + 8, group)
+    m.put(group + 216, parts)
+    for part in (9, 10, 12):
+        m.put(parts + 4 * part, m.alloc(132))
+    msg = m.alloc(8)
+    m.cpu.mem_write(msg, b"%d\0")
+    m.put(0x1899220, m.alloc(4))
+    m.stub(0x55BC4C, lambda *_: msg)
+    for addr in (0x56E808, 0x56EA08, 0x56E528, 0x56E530, 0x56E6FC, 0x560E90, 0x560E5C,
+                 0x56EDB0, 0x56FE88, 0x56FFAC, 0x56FDE0, 0x54533C, 0x545C78, 0x545CE8,
+                 0x550534, 0x585910, 0x585E98, 0x586398, 0x586574, 0x58565C,
+                 0x552C8C, 0x26FC24, 0x26E580, 0xE1964):
+        m.stub(addr, lambda *_: 0)
+    widths = {}
+    m.stub(0x546AFC, lambda _, _g, part, *__: widths.update({part: struct.unpack("<f", struct.pack("<I", m.cpu.reg_read(UC_ARM_REG_S0)))[0]}))
+    m.stub(0x26FE08, lambda *_: 0)
+    native_sharpness = []
+    m.stub(m.originals[0x5859F4], lambda panel, rec, *_: native_sharpness.append(rec) or 0)
+
+    # Online Hub local room slot resolves extended weapon sharpness, while another room slot stays native.
+    room_eq = manager + 7004 + 1376 * 2
+    peer_eq = manager + 7004 + 1376 * 1
+    m.put(room_eq + 28, (5 << 16) | 7)
+    m.put(peer_eq + 28, (5 << 16) | 7)
+    widths.clear()
+    native_sharpness.clear()
+    m.run(0x5859F4, detail, room_eq + 24)
+    assert widths.get(18) == 400.0 and not native_sharpness, (widths, native_sharpness)
+    widths.clear()
+    m.run(0x5859F4, detail, peer_eq + 24)
+    assert not widths and native_sharpness == [peer_eq + 24], (widths, native_sharpness)
+
+    # 0xDADF0 propagates identity into temp buffers, clears on native overwrite, and skips save box slots.
+    temp, temp2, native_src, save_buf = m.alloc(44), m.alloc(44), m.alloc(44), m.alloc(0x3A000)
+    m.put(native_src + 4, (5 << 16) | 7)
+    m.put(0x1856FE8, save_buf)
+    m.run(0xDADF0, temp, room_eq + 24)
+    m.run(0xDADF0, temp2, room_eq + 24)
+    widths.clear()
+    native_sharpness.clear()
+    m.run(0x5859F4, detail, temp)
+    assert widths.get(18) == 400.0 and not native_sharpness
+    m.run(0xDADF0, temp, native_src)
+    widths.clear()
+    native_sharpness.clear()
+    m.run(0x5859F4, detail, temp)
+    assert not widths and native_sharpness == [temp]
+    m.run(0xDADF0, save_buf + 28, room_eq + 24)
+    native_sharpness.clear()
+    m.run(0x5859F4, detail, save_buf + 28)
+    assert native_sharpness == [save_buf + 28]
+
+    # 0x57EDAC neutralizes both records (clearing ranged category & transmog) and passes native untouched.
+    seen_pages = []
+    def fake_page_count(r1, r2, flags, *_):
+        seen_pages.append((
+            m.get(r1 + 4) if r1 else 0,
+            m.get(r1 + 8) if r1 else 0,
+            m.get(r2 + 4) if r2 else 0,
+            flags,
+        ))
+        return 2 if (m.get(r1 + 4) & 31) == 7 and (m.get(r1 + 4) >> 16) != 0 and (m.get(r1 + 8) & 0xFFFF) == 0 else 4
+    m.stub(m.originals[0x57EDAC], fake_page_count)
+    m.run(0xDADF0, temp, room_eq + 24)
+    m.put(temp + 4, 19)  # ranged category & id == 0
+    m.put(temp + 8, 0x1234)  # transmog bits set
+    assert m.run(0x57EDAC, temp, temp2, 0x20) == 2
+    assert seen_pages[-1] == (0xFFFF0007, 0, 0xFFFF0007, 0x20), seen_pages[-1]
+    assert m.run(0x57EDAC, native_src, 0, 0x20) == 2 and seen_pages[-1][0] == ((5 << 16) | 7)
+    print("Online Hub local room sharpness, DADF0 temp/save-box guard and 57EDAC page count passed")
 
 
 if __name__ == "__main__":

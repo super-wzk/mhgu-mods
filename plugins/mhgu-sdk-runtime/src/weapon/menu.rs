@@ -12,11 +12,30 @@ pub(super) unsafe fn details(
     level: u32,
     jewels: crate::weapon::decorations::Jewels,
 ) {
+    unsafe { details_for_equipment(panel, entry, level, jewels, 0) }
+}
+
+pub(super) unsafe fn details_for_equipment(
+    panel: u32,
+    entry: Option<inventory::RegisteredEquipment>,
+    level: u32,
+    jewels: crate::weapon::decorations::Jewels,
+    equipment: u32,
+) {
     if panel != 0 {
         unsafe {
             gu!(0x57f468, panel, 0, 0, 0, 0, 0, 0, 0);
             set(panel, 80, 0u32);
-            details_with_stats(panel, entry, level, jewels, DetailStats::default());
+            details_with_stats(
+                panel,
+                entry,
+                level,
+                jewels,
+                DetailStats {
+                    equipment,
+                    ..DetailStats::default()
+                },
+            );
         }
     }
 }
@@ -663,6 +682,11 @@ unsafe fn equipment_overview(ui: u32) -> u32 {
     out
 }
 
+#[forge::hook(offset = 0x57edac)]
+unsafe fn detail_page_count(record: u32, compared: u32, flags: u32) -> u32 {
+    unsafe { records::with_neutral_pair(record, compared, |a, b| original!(a, b, flags)) }
+}
+
 // 674880 (pause menu) and 72AB38 (change equipment) pass a weapon record
 // and separate cEquip copies for skill-adjusted values.
 #[forge::hook(offset = 0x57f468)]
@@ -677,32 +701,10 @@ unsafe fn status_weapon_details(
     other_player: u32,
 ) -> u32 {
     let weapon = unsafe { records::for_record(record) };
-    let out = if let Some(weapon) = weapon {
-        unsafe {
-            records::with_neutral_record(record, weapon, |ptr| {
-                original!(
-                    panel,
-                    ptr,
-                    compared,
-                    equipment,
-                    other,
-                    flags,
-                    player,
-                    other_player
-                )
-            })
-        }
-    } else {
-        original!(
-            panel,
-            record,
-            compared,
-            equipment,
-            other,
-            flags,
-            player,
-            other_player
-        )
+    let out = unsafe {
+        records::with_neutral_pair(record, compared, |a, b| {
+            original!(panel, a, b, equipment, other, flags, player, other_player)
+        })
     };
     unsafe {
         let page = read::<u32>(panel, 248);
@@ -830,6 +832,7 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, sharpness_detail);
     forge::install_hook!(base, equipment_name);
     forge::install_hook!(base, equipment_overview);
+    forge::install_hook!(base, detail_page_count);
     forge::install_hook!(base, status_weapon_details);
     forge::install_hook!(base, init_status_list);
     forge::install_hook!(base, load_status_list);

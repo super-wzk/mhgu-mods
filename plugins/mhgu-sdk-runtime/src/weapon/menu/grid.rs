@@ -479,8 +479,9 @@ unsafe fn compare_weapon(arg: u32, copy: u32, slot: u32) -> u32 {
                 crate::weapon::records::remember(copy, crate::weapon::records::DisplayEquipment::owned(item));
                 gu!(0x26e580, copy, 1);
                 gu!(0x26fc24, copy);
-                return gu!(0x4d0720, read::<u32>(forge::mem::text_addr(), 0x1896c20),
-                    gu!(0x3f8398, read::<u32>(forge::mem::text_addr(), 0x18843f0)), copy);
+                let session: u32 = read(forge::mem::text_addr(), 0x188ca48);
+                let slot = if session != 0 { gu!(0x3f8398, session) } else { 0 };
+                return gu!(0x4d0720, read::<u32>(forge::mem::text_addr(), 0x1896c20), slot, copy);
             }
         }
         return 0;
@@ -510,11 +511,12 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
             if let Some((item, _)) = inventory::selected()
                 && let Some((_, equipment)) = inventory::definition(item.equipment.get())
             {
-                crate::weapon::menu::details(
+                crate::weapon::menu::details_for_equipment(
                     current_panel,
                     Some(equipment),
                     u32::from(item.upgrade) + 1,
                     crate::weapon::decorations::installed(item.id),
+                    inventory::local_equipment(),
                 );
             } else {
                 let equipment = inventory::local_equipment();

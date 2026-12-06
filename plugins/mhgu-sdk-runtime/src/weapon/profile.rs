@@ -58,6 +58,7 @@ pub(super) unsafe fn native_status_entry(equipment: u32) -> Option<&'static Entr
     unsafe {
         if equipment != 0
             && (inventory::is_native_local(equipment)
+                || inventory::is_local_room(equipment)
                 || equipment == inventory::actor_equipment(local_hunter()))
         {
             return active_equipment(equipment);

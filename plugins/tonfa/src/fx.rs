@@ -20,6 +20,11 @@ const JOINTS: [u8; 19] = [
 pub unsafe fn preload() {
     unsafe { FX.preload() }
 }
+
+/// Suppress GU's Great Sword sharpen shine during Tonfa's whetstone clip 1210.
+pub unsafe extern "C" fn allow_shell_effect(actor: u32, effect: u32) -> bool {
+    !(effect == 5 && unsafe { crate::motion::current_clip(actor) } == Some(1210))
+}
 #[derive(Default)]
 pub struct Timeline {
     pub clock: MotionClock,

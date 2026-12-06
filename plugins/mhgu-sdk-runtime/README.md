@@ -70,7 +70,7 @@ SDK 加载后，按下右摇杆（R3）使用 GU 原生目标选择，循环切�
 
 任务中装备扩展武器时，SDK 会跳过只包含回退武器专用槽的 HUD 布局绘制。生命值、斩味和狩技等共用界面继续由 GU 绘制。扩展武器可通过 `weapon::style::hud::bind_meter` 在斩味旁显示自己的资源槽，SDK 在 `hud0.gui` 的主组下创建 GU 多边形及可选的闪光贴图，图元随任务布局回收。SDK 在原生状态控件更新后检查 HUD0 主组和 GU 的任务状态显示条件，任一关闭时隐藏所有自定义图元。武器也可提供整套 FZ 图集帧，由原生贴图对象绘制槽框、图标、准星和游标。临时提示从同一个回调读取，用 `hud0.gui` 原生文字和条形图元在屏幕中央显示。斗技大会等使用原版固定装备时，GU 会照常显示该装备的武器槽。
 
-装备身份统一由 [records.rs](src/weapon/records.rs) 解析。整套配装用 `records::display`，单件武器记录用 `records::for_record`。插件临时创建的展示记录用 `records::with_record` 限定关联的生命周期。整套装备经 GU 复制后继承来源的武器、等级和珠子。
+装备身份统一由 [records.rs](src/weapon/records.rs) 解析。整套配装用 `records::display`（同时识别本地集会所房间槽位 `manager + 7004 + 1376 * slot`），单件武器记录用 `records::for_record`。插件临时创建的展示记录用 `records::with_record` 限定关联的生命周期。整套装备经 GU 复制（`E175C`）以及临时部件复制（`DADF0`，跳过原生存档箱范围）后继承来源的武器、等级和珠子；状态页与页数查询（`57EDAC`、`57F468`）会对扩展武器及对比栏使用中立的大剑临时记录并清除幻化字段，避免显示错页或沿用回退武器斩味。
 
 任务队友姓名旁的武器图标按联机槽位更新。扩展装备资料或贴图晚于姓名行到达时，在原生面板更新时替换图标，队友切回原版武器时恢复原版图标。绘制保留 GU 的玩家颜色。[联机图标回放](../magnet-spike/tests/verify_magnet_spike.py)
 
@@ -157,7 +157,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 极之型武器使用同一个[预读入口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)。GU `29B7D4` 完成任务初始化后，注册器只调用本地猎人当前风格的预读回调。男女模型共用的三组动作库和私有命中形状同步准备，供入场后的首次攻击使用。PEL、SRQR 和 HUD TEX 交给 GU 资源加载线程，原生资源标记完成后才能使用。动作库在实际播放时绑定到猎人。
 
-内容插件通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 在有匹配 `ModelRenderer` 时按 GU 渲染流程合批：跳过粒子链表为空的生成器（`generator + 176 == 0`），并在 GU `C06E4C`（单线程）、`96AFCC` 与 `BA62A8`（任务队列）绘制循环内对连续命中同一 `ModelRenderer` 的纯匹配 `uEffectUnit` 仅在首尾各执行一次全量状态保存与恢复（`87A7AC`/`87B778`，状态栈满时改用每上下文槽复用的堆缓冲），以及派发粒子释放回调。没有登记任何 `ModelRenderer` 时直接沿用 GU 原生入口，不产生批处理开销。
+内容插件可通过 [ParticleModelV1](../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 在有匹配 `ModelRenderer` 时按 GU 渲染流程合批：跳过粒子链表为空的生成器（`generator + 176 == 0`），并在 GU `C06E4C`（单线程）、`96AFCC` 与 `BA62A8`（任务队列）绘制循环内对连续命中同一 `ModelRenderer` 的纯匹配 `uEffectUnit` 仅在首尾各执行一次全量状态保存与恢复（`87A7AC`/`87B778`，状态栈满时改用每上下文槽复用的堆缓冲），以及派发粒子释放回调。没有登记任何 `ModelRenderer` 时直接沿用 GU 原生入口，不产生批处理开销。同一模块还提供 `mhgu::NativeShellEffectV1`（`particle::bind_shell_effect_filter`），在 GU `282624` 决定是否生成猎人原生随身特效；未绑定或未匹配注册风格时直接走 GU 原生入口。
 
 ## 离线验证
 

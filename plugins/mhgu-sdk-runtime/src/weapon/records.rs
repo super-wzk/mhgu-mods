@@ -126,12 +126,23 @@ unsafe fn copy_stats(dest: u32, src: u32) -> u32 {
     result
 }
 
+unsafe fn is_save_box(record: u32) -> bool {
+    let save: u32 = unsafe { read(forge::mem::text_addr(), 0x1856fe8) };
+    save != 0 && record >= save + 28 && record < save + 88028
+}
+
 #[forge::hook(offset = 0xdadf0)]
 unsafe fn replace_part(dest: u32, src: u32) -> u32 {
+    let weapon = if dest != src && !unsafe { is_save_box(dest) } {
+        unsafe { for_record(src) }
+    } else {
+        None
+    };
+    let out = original!(dest, src);
     if dest != src {
-        assign(dest, None);
+        assign(dest, weapon);
     }
-    original!(dest, src)
+    out
 }
 
 #[forge::hook(offset = 0x553b5c)]
@@ -180,11 +191,31 @@ pub(super) unsafe fn with_neutral_record<T>(
 ) -> T {
     let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
     copy[1] = (copy[1] & !31) | 7 | (0xffff << 16);
+    copy[2] &= !0xffff;
     let ptr = copy.as_mut_ptr() as u32;
     unsafe {
         ((ptr + 10) as *mut [u16; 3]).write_unaligned(weapon.jewels);
     }
     with_record(ptr, weapon, || f(ptr))
+}
+
+pub(super) unsafe fn with_neutral_pair<T>(
+    first: u32,
+    second: u32,
+    f: impl FnOnce(u32, u32) -> T,
+) -> T {
+    let neutral_second = |first_ptr: u32| {
+        if let Some(weapon) = (second != 0).then(|| unsafe { for_record(second) }).flatten() {
+            unsafe { with_neutral_record(second, weapon, |second_ptr| f(first_ptr, second_ptr)) }
+        } else {
+            f(first_ptr, second)
+        }
+    };
+    if let Some(weapon) = (first != 0).then(|| unsafe { for_record(first) }).flatten() {
+        unsafe { with_neutral_record(first, weapon, neutral_second) }
+    } else {
+        neutral_second(first)
+    }
 }
 
 pub(super) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
@@ -202,7 +233,13 @@ unsafe fn identity(equipment: u32) -> Option<Identity> {
     if unsafe { inventory::is_native_local(equipment) } {
         return DisplayEquipment::owned(inventory::selected()?.0).map(Identity::Display);
     }
-    copied(equipment).or_else(|| unsafe { profile::room(equipment)?.1.map(Identity::Display) })
+    copied(equipment)
+        .or_else(|| unsafe { profile::room(equipment)?.1.map(Identity::Display) })
+        .or_else(|| {
+            unsafe { inventory::is_local_room(equipment) }
+                .then(|| DisplayEquipment::owned(inventory::selected()?.0).map(Identity::Display))
+                .flatten()
+        })
 }
 
 pub(super) fn install(base: u32) {

@@ -384,6 +384,19 @@ pub(super) unsafe fn is_native_local(equipment: u32) -> bool {
     native_hunter() && equipment == manager() + 124
 }
 
+pub(super) unsafe fn is_local_room(equipment: u32) -> bool {
+    if !native_hunter() {
+        return false;
+    }
+    let mgr = manager();
+    let session: u32 = unsafe { read(forge::mem::text_addr() + 0x188ca48) };
+    if mgr == 0 || session == 0 {
+        return false;
+    }
+    let slot = unsafe { gu!(0x3f8398, session) };
+    slot < 4 && equipment == mgr + 7004 + 1376 * slot
+}
+
 pub(super) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
     if !native_hunter() {
         return None;

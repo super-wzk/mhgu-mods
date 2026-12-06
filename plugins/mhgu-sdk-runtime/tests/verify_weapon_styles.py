@@ -224,7 +224,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
 
     if weapon_id == 1:
         set_action(16, 0x8002)
-        for sample in (0, 4, 4, 14):
+        for sample in (0, 4, 4, 14, 24):
             frame(sample)
         assert g.half(actor + 1204) == clip
         assert queued == [(resources[sounds[2]], 4102), (resources[sounds[2]], 4101)], queued

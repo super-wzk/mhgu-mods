@@ -47,14 +47,16 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         let (template, flags) = if aerial_finisher {
             (14, 0x8007)
         } else {
-            let flags = if id == 179 {
+            // Keep S12 (p=100) active across its same-tick transition from clip 1417 to 1406.
+            let keep_clip = if id == 100 { 0x8000 } else { 0 };
+            let flags = (if id == 179 {
                 // 1437 opens the blade and shield windows together.
                 Attack::SECONDARY
             } else if deflect {
                 Attack::DEFLECTABLE
             } else {
                 0
-            };
+            }) | keep_clip;
             if shield {
                 // FZ 81DBE87E feeds the shield rows through 81EC7692,
                 // which applies weapon elements and calls 81EC73F0 for affinity.

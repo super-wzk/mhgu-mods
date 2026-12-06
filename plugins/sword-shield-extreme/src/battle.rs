@@ -45,6 +45,7 @@ struct Battle {
     roll_branch: Option<(u8, i16)>,
     attack_direction: DeferredAttack<Option<u16>>,
     peer_round_force: bool,
+    pending_strikes: [Option<u16>; 2],
 }
 static PEERS: PeerStates<Battle> = PeerStates::new();
 static LOCAL: Shared<Option<Battle>> = Shared::new(None);
@@ -80,6 +81,15 @@ unsafe fn wave_power(actor: u32, index: usize) -> Option<u16> {
     }
 }
 
+fn can_bounce(state: u8, deflectable: bool) -> bool {
+    match state {
+        1 | 7 | 9 | 10 => deflectable,
+        2 => true,
+        0 | 3 | 4 | 6 | 8 | 11 | 12 | 14 | 21..=30 | 33 | 37..=39 => true,
+        _ => false,
+    }
+}
+
 impl Battle {
     fn begin(&mut self, id: u8, turn: i16) -> bool {
         let a = self.actor;
@@ -108,6 +118,7 @@ impl Battle {
         self.deflectable = false;
         self.roll_branch = None;
         self.evade_yaw = None;
+        self.pending_strikes = [None; 2];
         self.resume.set(false);
         unsafe {
             write(a, 5, 1u8);
@@ -141,6 +152,7 @@ impl Battle {
     fn finish(&mut self) {
         self.trail.clear();
         self.cursor = None;
+        self.pending_strikes = [None; 2];
         if self.index == 0 {
             unsafe {
                 native!(0x2b6e5c, self.actor);
@@ -148,6 +160,7 @@ impl Battle {
         }
     }
     fn play_step(&mut self) {
+        self.pending_strikes = [None; 2];
         let Some(c) = self.cursor.as_mut() else {
             return;
         };
@@ -231,13 +244,22 @@ impl Battle {
                         }
                     }
                     12 => {
-                        let can_bounce = match c.state {
-                            1 | 7 | 9 | 10 => self.deflectable,
-                            2 => true,
-                            0 | 3 | 4 | 6 | 8 | 11 | 12 | 14 | 21..=30 | 33 | 37..=39 => true,
-                            _ => false,
-                        };
-                        collision::strike(a, c.state, param, c.time.frame, late, can_bounce);
+                        if program::strike(param).is_some_and(|row| row.start != 0) {
+                            if let Some(slot) =
+                                self.pending_strikes.iter_mut().find(|slot| slot.is_none())
+                            {
+                                *slot = Some(param);
+                            }
+                        } else {
+                            collision::strike(
+                                a,
+                                c.state,
+                                param,
+                                c.time.frame,
+                                late,
+                                can_bounce(c.state, self.deflectable),
+                            );
+                        }
                     }
                     13 if c.state == VACUUM => {
                         if let Some(power) = wave_power(a, self.index) {
@@ -248,6 +270,23 @@ impl Battle {
                     15 => self.trail.start(self.index, a, frames),
                     16 => self.deflectable = true,
                     _ => {}
+                }
+            }
+        }
+        // Delay clip-indexed strikes (row.start != 0) until any transition blend finishes,
+        // matching FZ 81DBE87E and preserving same-frame event 16 deflectable flags.
+        if let Some(c) = self.cursor.as_ref()
+            && c.time.blend <= 0.
+        {
+            let bounce = can_bounce(c.state, self.deflectable);
+            for slot in &mut self.pending_strikes {
+                if let Some(id) = *slot
+                    && program::strike(id).is_some_and(|row| c.time.frame >= f32::from(row.start))
+                {
+                    *slot = None;
+                    unsafe {
+                        collision::strike(a, c.state, id, c.time.frame, 0., bounce);
+                    }
                 }
             }
         }
