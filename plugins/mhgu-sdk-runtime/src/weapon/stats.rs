@@ -82,6 +82,9 @@ unsafe fn special(record: u32) -> u32 {
 }
 #[forge::hook(offset = 0xde1c0)]
 unsafe fn frenzy_affinity(record: u32) -> bool {
+    if crate::equipment::traits::has_chaotic_affinity(record) {
+        return true;
+    }
     if let Some(s) = unsafe { records::for_record(record) } {
         return s.definition.equipment.special_skill == 3;
     }

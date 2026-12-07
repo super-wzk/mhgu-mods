@@ -76,6 +76,12 @@ unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
 
 #[forge::hook(offset = 0x288d10)]
 unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
+    if slot <= 4 {
+        if let Some(res) = unsafe { crate::equipment::prepare_native_part(actor, slot, part) } {
+            return res;
+        }
+        return original!(actor, slot, part);
+    }
     if !(7..=8).contains(&slot) {
         return original!(actor, slot, part);
     }
@@ -90,7 +96,10 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
             let mesh = match request_mesh(model) {
                 Load::Ready(mesh) => mesh,
                 Load::Pending => return 0,
-                Load::Missing => return original!(actor, slot, part),
+                Load::Missing => {
+                    return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
+                        .unwrap_or_else(|| original!(actor, slot, part));
+                }
             };
             // The Great Sword template requests only its primary slot. Wait
             // for both models before 289670 binds the primary and adds the
@@ -104,13 +113,16 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
             unsafe { supply(part, mesh) };
             return 0;
         }
-        return original!(actor, slot, part);
+        return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
+            .unwrap_or_else(|| original!(actor, slot, part));
     }
     if role != 2 {
-        return original!(actor, slot, part);
+        return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
+            .unwrap_or_else(|| original!(actor, slot, part));
     }
     if REQUESTS.with(|jobs| jobs[index]) != Some((actor, part)) {
-        return original!(actor, slot, part);
+        return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
+            .unwrap_or_else(|| original!(actor, slot, part));
     }
     let state = unsafe { selection(actor) }.map_or(Load::Missing, |w| {
         if let Some(model) = w.part_model(index) {

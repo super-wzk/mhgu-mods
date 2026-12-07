@@ -160,7 +160,7 @@ impl Catalogue {
                         2u8
                     },
                 );
-                put(row + 8, offer.recipe.zenny);
+                put(row + 8, offer.zenny);
                 let label = self.labels[first + i].as_ptr() as u32;
                 put(row + 16, label);
                 put(row + 20, label);
@@ -173,7 +173,7 @@ impl Catalogue {
                 };
                 super::super::menu::details(gu!(0x65cb3c, self.owner, 5), Some(entry), level, [0; 3]);
                 put(header, entry.equipment.rarity - 1);
-                let (count, room) = super::super::menu::owned_count(offer.equipment, 0);
+                let (count, room) = super::super::menu::owned_count(offer.equipment);
                 put(header + 1, if room { 0u8 } else { 4 });
                 put(header + 6, count as u16);
             }

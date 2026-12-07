@@ -1,6 +1,21 @@
+use alloc::{boxed::Box, ffi::CString, vec::Vec};
+use core::{
+    ffi::CStr,
+    sync::atomic::{AtomicU32, Ordering},
+};
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
-use mhgu_sdk::weapon::style::action::MotionFrame;
-use mhgu_sdk::weapon::style::sound::{Bank, ContactSound, contact};
+use mhgu_sdk::{
+    equipment_effect::{
+        EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
+        ParamType, ParamView, TemplateId,
+    },
+    sync::Shared,
+    weapon::style::{
+        RegisterError,
+        action::MotionFrame,
+        sound::{Bank, ContactSound, contact},
+    },
+};
 
 static BANKS: [Bank; 5] = [
     Bank::new(c"sound\\se\\pl\\frontier_tf\\blade"),
@@ -10,10 +25,82 @@ static BANKS: [Bank; 5] = [
     Bank::new(c"sound\\se\\pl\\frontier_tf\\voice_f"),
 ];
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_tf_sound.flse");
-static TRIAL: Bank = Bank::new(cr"sound\se\pl\frontier_tf\trial");
+
+#[derive(Clone, Copy)]
+struct SoundOverride {
+    slot: u8,
+    bank: &'static Bank,
+}
+
+static OVERRIDES: Shared<Vec<SoundOverride>> = Shared::new(Vec::new());
+static SOUND_TEMPLATE_ID: AtomicU32 = AtomicU32::new(0);
+
+static SOUND_SCHEMA: [ParamField; 2] = [
+    ParamField::required(c"srqr", ParamType::ResourcePath),
+    ParamField::optional(c"slot", ParamType::Int)
+        .with_int_range(0, 4)
+        .with_default_int(2),
+];
+
+unsafe extern "C" fn sound_instantiate(
+    _target: EquipmentTarget,
+    params: *const ParamView,
+) -> InstanceHandle {
+    let Some(view) = (unsafe { params.as_ref() }) else {
+        return 0;
+    };
+    let Some(srqr) = view.get_cstr(c"srqr") else {
+        return 0;
+    };
+    let slot = view.get_int(c"slot").unwrap_or(2);
+    if !(0..=4).contains(&slot) {
+        return 0;
+    }
+    let path: &'static CStr = Box::leak(CString::from(srqr).into_boxed_c_str());
+    let bank: &'static Bank = Box::leak(Box::new(Bank::new(path)));
+    OVERRIDES.with(|list| {
+        list.push(SoundOverride {
+            slot: slot as u8,
+            bank,
+        });
+        list.len()
+    })
+}
+
+unsafe extern "C" fn sound_preload(handle: InstanceHandle, _actor: u32) {
+    let bank = OVERRIDES.with(|list| list.get(handle.checked_sub(1)?).map(|ov| ov.bank));
+    if let Some(bank) = bank {
+        unsafe { bank.preload() };
+    }
+}
+
+static SOUND_TEMPLATE: EffectTemplate = {
+    let mut t = EffectTemplate::new(c"frontier_tf:sound_bank", &SOUND_SCHEMA, sound_instantiate);
+    t.on_preload = Some(sound_preload);
+    t
+};
+
+pub(super) fn register_effect_template() -> Result<(), RegisterError> {
+    let fx = EquipmentEffectRegistry::current().ok_or(RegisterError::Invalid)?;
+    let tid = fx
+        .register_template(&SOUND_TEMPLATE)
+        .map_err(|_| RegisterError::Invalid)?;
+    SOUND_TEMPLATE_ID.store(tid.get(), Ordering::Release);
+    Ok(())
+}
+
+fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
+    let tid = TemplateId::new(SOUND_TEMPLATE_ID.load(Ordering::Acquire))?;
+    let fx = EquipmentEffectRegistry::current()?;
+    let handle = unsafe { fx.resolve_for_actor(actor, tid)? };
+    OVERRIDES.with(|list| {
+        list.get(handle.checked_sub(1)?)
+            .filter(|ov| ov.slot == slot)
+            .map(|ov| ov.bank)
+    })
+}
 
 pub(super) unsafe fn preload() {
-    unsafe { TRIAL.preload() };
     for shape in &SHAPES {
         unsafe { shape.preload() };
     }
@@ -49,12 +136,9 @@ pub(super) unsafe fn sample(
                     BANKS[3 + usize::from(female)].play(actor, cue);
                 }
                 2 | 5 | 6 => {
-                    let bank = if mhgu_sdk::weapon::style::hunter::uses_primary_model(actor, cr"weapon\frontier\tonfa\wi010") {
-                        &TRIAL
-                    } else {
-                        &BANKS[2]
-                    };
-                    bank.play(actor, cue);
+                    override_bank(actor, 2)
+                        .unwrap_or(&BANKS[2])
+                        .play(actor, cue);
                 }
                 0..=1 => BANKS[usize::from(bank)].play(actor, cue),
                 _ => {}

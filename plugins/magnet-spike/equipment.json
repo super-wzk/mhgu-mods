@@ -1,34 +1,50 @@
-[
-  {
-    "id": 4097,
-    "rarity": 1,
-    "name": "试作型磁斩锤－α",
-    "details": "运用西方流传的技术打造的第一把磁斩锤。能够操纵磁力的全新力量。",
-    "model": "weapon\\frontier\\magnet_spike\\wk400",
-    "purchase_price": 100,
-    "forge_recipe": { "zenny": 0, "materials": [[9, 1]] },
-    "levels": [
-      { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "native_row": [7, 1, 4], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "native_row": [7, 1, 5], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "native_row": [7, 1, 6], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "native_row": [7, 1, 7], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "native_row": [7, 1, 8], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 240, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "native_row": [7, 1, 9], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 270, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "native_row": [7, 1, 10], "upgrade_recipe": { "zenny": 0, "materials": [[9, 1]] } },
-      { "attack": 300, "sharpness_type": 129, "sharpness_level": 10, "slots": 3, "native_row": [7, 1, 11] }
-    ]
+{
+  "weapon": 16,
+  "archive": "arc\\frontier\\magnet_spike",
+  "effect_presets": {
+    "frontier_ms:trial_sound": {
+      "template": "frontier_ms:sound_bank",
+      "params": {
+        "slot": 2,
+        "srqr": "sound\\se\\pl\\frontier_ms\\trial"
+      }
+    }
   },
-  {
-    "id": 4098,
-    "rarity": 9,
-    "name": "幻影神威",
-    "details": "运用在天廊发现的未知技术制成的武器。扩展性出色。≪天廊武器≫",
-    "model": "weapon\\frontier\\magnet_spike\\wk451",
-    "forge_recipe": { "zenny": 30000, "materials": [[331, 5], [333, 1], [428, 1]] },
-    "levels": [
-      { "attack": 300, "sharpness_type": 68, "sharpness_level": 9, "slots": 3, "sale_price": 15000, "upgrade_recipe": { "zenny": 45000, "materials": [[331, 8], [333, 2], [428, 2]] } },
-      { "attack": 320, "sharpness_type": 68, "sharpness_level": 10, "slots": 3, "sale_price": 22500, "upgrade_recipe": { "zenny": 60000, "materials": [[331, 10], [333, 3], [428, 3]] } },
-      { "attack": 335, "sharpness_type": 68, "sharpness_level": 10, "slots": 3, "sale_price": 30000 }
-    ]
-  }
-]
+  "equipments": [
+    {
+      "id": 4097,
+      "rarity": 1,
+      "name": "试作型磁斩锤－α",
+      "details": "运用西方流传的技术打造的第一把磁斩锤。能够操纵磁力的全新力量。",
+      "model": "weapon\\frontier\\magnet_spike\\wk400",
+      "price": 100,
+      "shop": true,
+      "forge_recipe": { "materials": [[9, 1]] },
+      "effects": ["frontier_ms:trial_sound"],
+      "levels": [
+        { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 240, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 270, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 300, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+      ]
+    },
+    {
+      "id": 4098,
+      "rarity": 9,
+      "name": "幻影神威",
+      "details": "运用在天廊发现的未知技术制成的武器。扩展性出色。≪天廊武器≫",
+      "model": "weapon\\frontier\\magnet_spike\\wk451",
+      "price": 20000,
+      "forge_recipe": { "materials": [[331, 5], [333, 1], [428, 1]] },
+      "levels": [
+        { "attack": 300, "sharpness_type": 68, "sharpness_level": 9, "slots": 3, "upgrade_recipe": { "materials": [[331, 8], [333, 2], [428, 2]] } },
+        { "attack": 320, "sharpness_type": 68, "sharpness_level": 10, "slots": 3, "upgrade_recipe": { "materials": [[331, 10], [333, 3], [428, 3]] } },
+        { "attack": 335, "sharpness_type": 68, "sharpness_level": 10, "slots": 3 }
+      ]
+    }
+  ]
+}

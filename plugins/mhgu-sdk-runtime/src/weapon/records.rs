@@ -222,6 +222,13 @@ pub(super) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
     unsafe { super::menu::grid::projected(record).or_else(|| display(record.checked_sub(24)?)) }
 }
 
+pub(crate) unsafe fn extended_equipment_info(
+    record: u32,
+) -> Option<(mhgu_sdk::weapon::EquipmentId, bool)> {
+    let ext = unsafe { for_record(record)? };
+    Some((ext.definition.equipment.id, ext.definition.kind.ranged))
+}
+
 pub(super) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {
     unsafe { identity(equipment) }?.resolve()
 }

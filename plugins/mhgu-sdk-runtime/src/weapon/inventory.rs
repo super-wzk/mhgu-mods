@@ -7,8 +7,11 @@ use crate::save::{CHARACTER, INVENTORY_LIMIT, OwnedWeapon};
 use alloc::collections::BTreeMap;
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
+use alloc::boxed::Box;
 use mhgu_sdk::weapon::{
-    EquipmentLevel, Weapon, WeaponEquipment, WeaponInstance, registry, style::Style,
+    EquipmentId, EquipmentLevel, EquipmentModel, Weapon, WeaponEquipment, WeaponId, WeaponInstance,
+    registry,
+    style::{Style, part_motion::{Offhand, OffhandTemplate}},
 };
 
 unsafe extern "C" fn register(
@@ -23,20 +26,28 @@ unsafe extern "C" fn register(
         return 1;
     };
     if style.weapon != weapon.id.style_key()
-        || weapon.id.get() == 0
+        || !WeaponId::is_custom(weapon.id.get())
         || name.is_null()
         || weapon_name.is_null()
     {
         return 1;
     }
-    unsafe {
+    let rc = unsafe {
         register_entry(
             style,
             Some((weapon, CStr::from_ptr(weapon_name))),
             name,
             details,
         )
+    };
+    if rc == 0 {
+        crate::equipment::on_custom_weapon_registered(weapon.id);
     }
+    rc
+}
+
+pub(crate) fn is_weapon_type_registered(id: WeaponId) -> bool {
+    weapon_type(id.get()).is_some()
 }
 
 pub(super) fn weapon_type(id: u16) -> Option<(&'static Entry, Weapon)> {
@@ -59,6 +70,31 @@ pub(super) struct RegisteredEquipment {
 }
 
 static EQUIPMENT: Shared<BTreeMap<u16, RegisteredEquipment>> = Shared::new(BTreeMap::new());
+static OFFHAND_TEMPLATES: Shared<BTreeMap<u16, &'static OffhandTemplate>> =
+    Shared::new(BTreeMap::new());
+static OFFHAND_MODELS: Shared<BTreeMap<u16, (u16, &'static CStr)>> = Shared::new(BTreeMap::new());
+
+pub(crate) fn register_equipment_parsed(
+    equipment: &'static WeaponEquipment,
+    levels: &'static [EquipmentLevel],
+    name: &'static CStr,
+    details: &'static CStr,
+    model: Option<EquipmentModel>,
+) -> u32 {
+    let archive = model.map_or(core::ptr::null(), |m| m.archive.as_ptr());
+    let mesh = model.map_or(core::ptr::null(), |m| m.model.as_ptr());
+    unsafe {
+        register_equipment(
+            equipment,
+            levels.as_ptr(),
+            levels.len() as u32,
+            name.as_ptr(),
+            details.as_ptr(),
+            archive,
+            mesh,
+        )
+    }
+}
 
 unsafe extern "C" fn register_equipment(
     raw: *const WeaponEquipment,
@@ -72,15 +108,21 @@ unsafe extern "C" fn register_equipment(
     let Some(equipment) = (unsafe { raw.as_ref() }) else {
         return 1;
     };
+    if !WeaponId::is_custom(equipment.weapon.get()) {
+        return 1;
+    }
     let Some((entry, kind)) = weapon_type(equipment.weapon.get()) else {
         return 1;
     };
-    if equipment.id.get() == 0 || name.is_null() || details.is_null() {
+    if !EquipmentId::is_custom(equipment.id.get()) || name.is_null() || details.is_null() {
         return 1;
     }
     if !(1..=255).contains(&count)
         || levels.is_null()
         || !(1..=11).contains(&equipment.rarity)
+        || equipment.price > mhgu_sdk::weapon::trade::MAX_ZENNY
+        || equipment.price_change_level == 1
+        || u32::from(equipment.limit_level) >= count
         || equipment.elements.iter().any(|e| e.id() > 9)
     {
         return 1;
@@ -115,7 +157,7 @@ unsafe extern "C" fn register_equipment(
         }
         _ => return 1,
     };
-    EQUIPMENT.with(|models| match models.entry(equipment.id.get()) {
+    let result = EQUIPMENT.with(|models| match models.entry(equipment.id.get()) {
         alloc::collections::btree_map::Entry::Vacant(slot) => {
             slot.insert(RegisteredEquipment {
                 entry,
@@ -130,10 +172,14 @@ unsafe extern "C" fn register_equipment(
             0
         }
         _ => 2,
-    })
+    });
+    if result == 0 {
+        crate::equipment::on_equipment_registered(equipment.weapon);
+    }
+    result
 }
 
-pub(super) extern "C" fn bind_offhand(id: u16, part: &'static mhgu_sdk::weapon::style::part_motion::Offhand) -> bool {
+pub(super) extern "C" fn bind_offhand(id: u16, part: &'static Offhand) -> bool {
     EQUIPMENT.with(|rows| {
         let Some(row) = rows.get_mut(&id) else { return false };
         if row.model.is_none() || !(1..64).contains(&part.model.to_bytes().len())
@@ -143,6 +189,65 @@ pub(super) extern "C" fn bind_offhand(id: u16, part: &'static mhgu_sdk::weapon::
         row.offhand = Some(part);
         true
     })
+}
+
+pub(crate) fn bind_offhand_model(
+    id: EquipmentId,
+    weapon: WeaponId,
+    model: &'static CStr,
+) -> bool {
+    if !(1..64).contains(&model.to_bytes().len()) {
+        return false;
+    }
+    OFFHAND_MODELS.with(|m| {
+        m.insert(id.get(), (weapon.get(), model));
+    });
+    let tpl = OFFHAND_TEMPLATES.with(|t| t.get(&weapon.get()).copied());
+    if let Some(tpl) = tpl {
+        let offhand: &'static Offhand = Box::leak(Box::new(Offhand {
+            model,
+            motions: tpl.motions,
+            overlay: tpl.overlay,
+        }));
+        return bind_offhand(id.get(), offhand);
+    }
+    true
+}
+
+pub(super) extern "C" fn bind_offhand_template(
+    weapon_id: u16,
+    template: &'static OffhandTemplate,
+) -> bool {
+    if !WeaponId::is_custom(weapon_id)
+        || !(1..=8).contains(&template.motions.banks.len())
+        || template
+            .motions
+            .banks
+            .iter()
+            .any(|p| !(1..64).contains(&p.to_bytes().len()))
+    {
+        return false;
+    }
+    OFFHAND_TEMPLATES.with(|t| {
+        t.insert(weapon_id, template);
+    });
+    let matching: alloc::vec::Vec<(u16, &'static CStr)> = OFFHAND_MODELS.with(|m| {
+        m.iter()
+            .filter_map(|(&eq_id, &(wid, model))| (wid == weapon_id).then_some((eq_id, model)))
+            .collect()
+    });
+    for (eq_id, model) in matching {
+        let already = EQUIPMENT.with(|rows| rows.get(&eq_id).is_some_and(|r| r.offhand.is_some()));
+        if !already {
+            let offhand: &'static Offhand = Box::leak(Box::new(Offhand {
+                model,
+                motions: template.motions,
+                overlay: template.overlay,
+            }));
+            bind_offhand(eq_id, offhand);
+        }
+    }
+    true
 }
 
 pub(crate) fn is_model_archive(path: &CStr) -> bool {
@@ -186,6 +291,14 @@ extern "C" fn model_path(equipment: u16, archive: bool) -> *const c_char {
                 resource.model.as_ptr()
             }
         })
+}
+
+pub(crate) fn is_equipment_registered(id: u16) -> bool {
+    definition(id).is_some()
+}
+
+pub(crate) fn is_ranged_equipment(id: u16) -> Option<bool> {
+    definition(id).map(|(_, reg)| reg.kind.ranged)
 }
 
 pub(super) fn definition(id: u16) -> Option<(&'static Entry, RegisteredEquipment)> {
@@ -238,13 +351,25 @@ extern "C" fn upgrade(id: u32) -> bool {
         true
     });
     if upgraded {
-        notify_equipped_upgrade(id);
+        notify_equipped_upgrade(id, false);
     }
     upgraded
 }
 
-pub(super) fn notify_equipped_upgrade(id: u32) {
+pub(super) fn notify_equipped_upgrade(id: u32, derived: bool) {
     if CHARACTER.with(|prefs| prefs.inventory.equipped == Some(id)) {
+        if derived {
+            unsafe {
+                let actor = local_hunter();
+                let eq = actor_equipment(actor);
+                if eq != 0 && (7..=21).contains(&(read::<u16>(eq + 28) & 31)) {
+                    let dirty: unsafe extern "C" fn(u32, u32) =
+                        core::mem::transmute(forge::mem::text_addr() + 0x2861c4);
+                    dirty(actor, eq + 24);
+                }
+                super::decorations::refresh();
+            }
+        }
         profile::selection_changed();
     }
 }

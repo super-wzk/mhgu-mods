@@ -62,7 +62,7 @@ python3 tools/package_release.py
 
 铳枪打包还从本地 `mhfz/eboot.bin.elf` 读取边境炮击的判定形状与持续帧。武器打包脚本先把源数据转换到插件的 `target/assets/`，再构建 NRO 并组装 `dist/<插件名>/romfs/nativeNX`。动作程序和部分事件表由 `include_bytes!` 编入 NRO，LMT、命中、粒子、音效和贴图先以开发散文件生成，供单武器回放读取。每种武器的男女模型共用 `0.lmt`、`2.lmt`、`4.lmt` 三个动作库。
 
-`tools/package_release.py` 从各插件开发目录组装发布版 `dist/mods`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`；`1-frontier-weapons/` 统一收录共用贴图与音频去重后的 `arc/frontier/common.arc`，以及六把基础极之型武器的独立 NRO 和 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。基础整合包共 2 个模组目录、14 个文件；加选磁斩锤和穿龙棍时均收入 `1-frontier-weapons/`，合计 8 种武器、20 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
+`tools/package_release.py` 从各插件开发目录组装发布版 `dist/mods`。`0-mhgu-sdk/` 提供 `mhgu-sdk.nro`；`1-frontier-weapons/` 统一收录共用贴图与音频去重后的 `arc/frontier/common.arc`，以及六把基础极之型武器的独立 NRO 和 `arc/frontier/<武器>.arc`。武器插件为各自路径登记私有 ARC 和共用 ARC 的依赖。基础整合包共 2 个模组目录、14 个文件；加选磁斩锤和穿龙棍时均收入 `1-frontier-weapons/`（各自携带 NRO、武器 ARC、图标 TEX 与 `table/equipment/weapon/wXX/*.json` 清单），合计 8 种武器、22 个文件。打包器按内容去重共用贴图和音频样本，并重写 MRL 和 SBKR 引用。
 
 已有匹配的资源且本次仅改 Rust 时，可以增量构建。离线脚本通常读取 `dist` 中的 NRO，需同步本次产物再运行。以下以双剑为例。
 
@@ -82,15 +82,15 @@ python3 tools/package_release.py
 
 新增 SDK 接口优先接收值类型或经 SDK 验证的借用句柄，并在 SDK 内完成原生指针读写与调用。碰撞展开等时机敏感的接口可接收模组返回的形状参数，由 SDK 在原生回调内校验并提交。直接挂接原生回调时，原始地址到借用句柄的转换仍须确认对象、线程和生命周期。
 
-运行时通过版本化函数表向内容 NRO 提供服务。模组在 Cargo 中依赖 `crates/mhgu-sdk`，可在各自的 Forge 入口用 `weapon::style::registry::when_ready` 登记风格初始化函数，自定义武器用 `weapon::registry::when_ready`。未发布的内部服务在同一开发周期沿用固定标识。已发布接口出现不兼容的函数签名或布局变更时，再为新接口分配一个版本。修改共用接口后，一起重建并安装运行时和使用该接口的插件。
+运行时通过版本化函数表向内容 NRO 提供服务。模组在 Cargo 中依赖 `crates/mhgu-sdk`，可在各自的 Forge 入口用 `weapon::style::registry::when_ready` 登记风格初始化函数，自定义武器用 `weapon::registry::when_ready`，装备特效模板用 `equipment_effect::when_ready`，装备战斗/数值词条用 `equipment_trait::when_ready`。未发布的内部服务在同一开发周期沿用固定标识。已发布接口出现不兼容的函数签名或布局变更时，再为新接口分配一个版本。修改共用接口后，一起重建并安装运行时和使用该接口的插件。
 
 ## 安装和确认
 
 启用 Forge 后，把打包输出的 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 装入 MHGURecomp 的模组目录，保留完整的 `romfs/nativeNX` 层级。使用开发散文件版时，可以使用 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。同一游戏只需一份 SDK，武器可在 SDK 前后加载。升级时移除旧的 `style-registry` 及旧版分拆武器目录，保留原有存档。共用钩子或资源布局变化时，整目录更新 `0-mhgu-sdk/` 和 `1-frontier-weapons/`，保证 NRO、`common.arc` 和武器 ARC 来自同一包。仅修改代码且资源匹配时可以只更新对应的 NRO。
 
-完整极之型合包包含 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 两个模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_release.py --include-magnet-spike` 将磁斩锤 NRO、模型 ARC 和专用图标 TEX 一并打入 `1-frontier-weapons/`（合计 17 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。需要生成压缩归档时可追加 `--7z [路径]`，未指定路径时默认输出到 `dist/mhgu边境-YYYYMMDDHHMM.7z`。
+完整极之型合包包含 `0-mhgu-sdk/` 和 `1-frontier-weapons/` 两个模组目录。验证磁斩锤时，先用 `python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"` 构建，再用 `python3 tools/package_release.py --include-magnet-spike` 将磁斩锤 NRO、模型 ARC、专用图标 TEX 及 `table/equipment/weapon/w16/magnet_spike.json` 一并打入 `1-frontier-weapons/`（合计 18 个文件）。打包回归 `tools/tests/verify_packed_release.py` 同样传入 `--include-magnet-spike`。归档前核对每个目录的 NRO 和配套资源。需要生成压缩归档时可追加 `--7z [路径]`，未指定路径时默认输出到 `dist/mhgu边境-YYYYMMDDHHMM.7z`。
 
-穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 20 个文件。
+穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 22 个文件。
 
 按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组，并构建 `python3 plugins/mhfz-quest/package.py` 后，可在整合包中加入下位、上位和 G 位古迹（`m28`）任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、古迹场地资源、`mhfz-quest.nro`、任务清单 `quests.bin` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、85 个文件。追加 `--7z` 可直接将 `dist/mods` 下的全部模组目录打成 `.7z` 整合包（优先使用 `7zz`/`7z`，否则回退到 `bsdtar` 的 LZMA2 7zip 格式）。
 
@@ -107,6 +107,9 @@ python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-to
 
 | 修改内容 | 优先检查 |
 | --- | --- |
+| 约定目录装备清单与原生装备表 | [约定目录装备回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py)核对零注册时原生直通、`weapon/`·`armor/`·`amulet/` 目录载体隔离、单文件单类别隔离（禁止在同一清单混写武器、防具与护石）与统一完整字段名（拒绝旧别名与 `deny_unknown_fields` 未知键）、武器类型仅由清单顶层 `"weapon"` 字段决定（拒绝 `weapon/` 顶层数组 `[...]`、缺省顶层 `"weapon"` 及 `equipments[]`/`derivations[]` 单条 `"weapon"`；不依目录名推断，`weapon/w00/` 下顶层声明 `"weapon": 18` 可正常注册）、**强制显式稳定 `id` 及原版武器类型/装备编号双重保护**（拒绝省略/`null`/`0` `id`、`0..=15` 原版武器类型与超限索引、全武器统一拒绝旧版 `purchase_price`/`sale_price`/`recipe.zenny` 与无效 `price`/`price_change_level`/`limit_level`、扩展武器 `id` `0..=255`、原生武器各武器种 `0..native_weapon_count(kind)`、防具 `0..=1286`、护石 `0..=10` 及其 `NWP1`/`ARM1`/`AML1`/`WPN8`/`WTR3`（含移除的 `SALE`）C ABI 保护）、**只追加不覆盖原版**（拒绝显式 `w14 < 150` / 其余武器 `< 200` / 防具 `< 800` 模型与 PWL 覆盖、带自定义资源时显式 `model_id: 0`，跳过碰撞索引及原版已有武器的派生修补）、省略或填 `null` 的自定义资源运行时 `model_id` 自动分配、防具数字 `part`（`0..=4`）扁平声明、同 `id` 跨文件合并与 `levels[]` 自动推导 `rArmorSeriesData`/`rArmorBuildData`（`0x12875C` + 原生 `0xDA2F8`/`0xDA244`/`0xCF4F0` 验证）、`nativeNX/table/equipment/` 多 JSON 清单扫描（内联/顶层/子武器反向 `derived_from` 延迟挂接，含乱序清单与代码晚注册父武器）、原生武器/防具/护石表与 `sub_13DDB0`/`sub_13DAC4`、九语言 GMD 查询、模型与 ARC 前缀解析，以及 `WOFT` 副手模板动态绑定。[武器派生回放](../plugins/mhgu-sdk-runtime/tests/verify_weapon_derivation.py)核对非 `wXX` 目录下扩展武器正向与反向 `derived_from` 派生的等级锁定提示、目标预览/对比、超槽珠子返还道具箱、实例原地转换、存档重载及纯派生满级武器分支。 |
+| 装备特效模板、预设与内建模板 | [装备特效回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py)核对零绑定与纯预设清单不安装惰性特效钩子、仅新增装备与 `srqr_no >= 200` 及 `"mhgu:"` 命名空间保留保护、全部 5 个内建模板（`mhgu:draw_group`、`mhgu:material_anim`、`mhgu:bone_gimmick`、`mhgu:sound_bank`、`mhgu:particle`）与粒子提前释放回收、防具系列/部位/幻化外观解析、第三方 `EEF1` 模板的 9 种 `ParamType`、跨清单嵌套预设链（含显式 `null` 清空复原默认值）、自定义 `bind_state_provider` 与参数校验错误码。扩展武器独立音库预设切换亦由[磁斩锤战斗与音效回放](../plugins/magnet-spike/tests/verify_battle.py)覆盖。 |
+| 装备战斗/数值词条与内建词条 | [装备词条回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py)核对 `ETR1` 发布及无词条/仅 `trait_presets` 时零惰性钩子直通（兼由[约定目录装备回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py)校验零注册）、只追加与 `"mhgu:"` 保护（含禁止狂龙词条绑防具）、全部 5 个可调参内建 `mhgu:*` 词条（`mhgu:bladescale`、`mhgu:evade_reload`、`mhgu:chaotic_affinity`、`mhgu:deviant_gauge`、`mhgu:enhanced_close_coating`）的默认与调参行为、防具按 `record + 6` 实际装备绑定且隔离 `record + 8` 幻化外观、多词条叠加不重复结算、第三方 `ETR1` 插件模板的跨清单预设链、`on_evade`/`on_art_gauge`/`on_crit_roll`/`on_stats` 与数值染色校验，以及 [运行时示例清单与插件模板](../plugins/mhgu-sdk-runtime/examples/README.md) 的宿主机解析与 ARM32 实机加载验收。 |
 | 自定义地图注册与场景资源 | [地图注册回放](../plugins/mhgu-sdk-runtime/tests/verify_stage.py)核对未注册时的原版透传、自定义 `MapId`（`28..=99`）的五路碰撞/模型/区域关联表（`53872`）路径合成、夜晚回退白天与切回原版地图；[极吼成品回放](../plugins/em108-howling-zinogre/tests/verify_identity.py)进一步校验古迹 `m28` 的 `SBC`、`SIS`、`rAreaInfo`、`MOD`/`MRL` 着色器与顶点色、七语言小地图 `TEX`/`.gui` 及无原版 `m16` 残留。 |
 | 极吼讨伐与地面反应 | [古迹狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |

@@ -43,6 +43,7 @@ class Game:
         self.next, self.allocs, self.hooks = HEAP, {}, {}
         self.trampolines = {}
         self.traps, self.files, self.romfs, self.opened = {}, {}, {}, {}
+        self.dirs, self.open_dirs = set(), {}
         self.logs = []
         self.write_success, self.io_mount = True, False
         self.mount_available = True
@@ -91,6 +92,13 @@ class Game:
         self.next += (max(n, 1) + 15) & ~15
         assert self.next < STOP
         self.allocs[p] = n
+        return p
+
+    def calloc(self, count, size, *_):
+        n = count * size
+        p = self.alloc(n)
+        if n:
+            self.cpu.mem_write(p, bytes(n))
         return p
 
     def resize(self, p, n, *_):
@@ -296,6 +304,90 @@ class Game:
         bind(0x13F0430, "rename", rename)
         bind(0x13F0DB4, "commit", commit)
 
+        def collect_dir_entries(dir_path, mode):
+            is_romfs = dir_path.startswith("app:/")
+            if not is_romfs:
+                assert self.io_mount
+            prefix = dir_path.rstrip("/") + "/"
+            source = dict(self.files)
+            if is_romfs:
+                source.update(self.romfs)
+            entries = {}
+            found = dir_path.rstrip("/") in self.dirs or dir_path in self.dirs
+            for p, data in source.items():
+                if not p.startswith(prefix):
+                    continue
+                found = True
+                rest = p[len(prefix):]
+                if not rest:
+                    continue
+                if "/" in rest:
+                    name = rest.split("/", 1)[0]
+                    entries.setdefault(name, (True, 0))
+                else:
+                    entries[rest] = (False, len(data))
+            for d in self.dirs:
+                if not d.startswith(prefix):
+                    continue
+                found = True
+                rest = d[len(prefix):].rstrip("/")
+                if rest:
+                    entries.setdefault(rest.split("/", 1)[0], (True, 0))
+            if not found:
+                return None
+            out = []
+            for name in sorted(entries):
+                is_dir, length = entries[name]
+                if (is_dir and (mode & 1)) or (not is_dir and (mode & 2)):
+                    out.append((name, is_dir, length))
+            return out
+
+        def open_directory(out, path, mode, _):
+            path = self.string(path)
+            entries = collect_dir_entries(path, mode)
+            if entries is None:
+                return 0x202
+            handle = self.alloc(4)
+            self.open_dirs[handle] = [path, entries, 0]
+            self.put(out, handle)
+            return 0
+
+        def get_dir_entry_count(out, handle, *_):
+            _, entries, cursor = self.open_dirs[handle]
+            self.cpu.mem_write(out, struct.pack("<q", max(0, len(entries) - cursor)))
+            return 0
+
+        def read_directory(out, buf, handle, _pad):
+            path, entries, cursor = self.open_dirs[handle]
+            if not path.startswith("app:/"):
+                assert self.io_mount
+            sp = self.cpu.reg_read(arm.UC_ARM_REG_SP)
+            max_entries = struct.unpack("<q", self.cpu.mem_read(sp, 8))[0]
+            count = 0
+            while count < max_entries and cursor < len(entries):
+                name, is_dir, length = entries[cursor]
+                cursor += 1
+                raw_name = name.encode("utf-8")[:768] + b"\0"
+                rec = bytearray(784)
+                rec[:len(raw_name)] = raw_name
+                rec[772] = 0 if is_dir else 1
+                struct.pack_into("<q", rec, 776, length)
+                self.cpu.mem_write(buf + 784 * count, bytes(rec))
+                count += 1
+            self.open_dirs[handle][2] = cursor
+            self.cpu.mem_write(out, struct.pack("<q", count))
+            return 0
+
+        def close_directory(handle, *_):
+            path, _, _ = self.open_dirs.pop(handle)
+            if not path.startswith("app:/"):
+                assert self.io_mount
+
+        bind(0x13F0478, "open_dir", open_directory, require_mount=False)
+        bind(0x13F0484, "dir_count", get_dir_entry_count, require_mount=False)
+        bind(0x13F0490, "read_dir", read_directory, require_mount=False)
+        bind(0x13F03E8, "close_dir", close_directory, require_mount=False)
+
     def mount(self, *_):
         assert not self.io_mount
         if not self.mount_available:
@@ -321,9 +413,19 @@ class Game:
                         f"app:/nativeNX/loc/frontier/{manifest.name}",
                         manifest.read_bytes(),
                     )
+            equip_dir = path.parents[1] / "table/equipment"
+            if equip_dir.is_dir():
+                for manifest in sorted(equip_dir.rglob("*.json")):
+                    rel = manifest.relative_to(path.parents[1]).as_posix()
+                    self.romfs.setdefault(
+                        f"app:/nativeNX/{rel}",
+                        manifest.read_bytes(),
+                    )
         b = path.read_bytes()
         c = self.cpu
-        c.mem_map(base, 0x100000)
+        bss = struct.unpack_from("<I", b, 0x38)[0] if len(b) >= 0x3C else 0
+        span = max(0x100000, (len(b) + bss + 0xFFFF) & ~0xFFFF)
+        c.mem_map(base, span)
         c.mem_write(base, b)
         mod = self.get(base + 4)
         d = base + mod + self.get(base + mod + 4)
@@ -344,6 +446,7 @@ class Game:
                 (level, self.string(msg))
             ),
             "malloc": self.alloc,
+            "calloc": self.calloc,
             "realloc": self.resize,
             "free": lambda *_: 0,
             "forge_mem_getMainTextAddr": lambda *_: 0,

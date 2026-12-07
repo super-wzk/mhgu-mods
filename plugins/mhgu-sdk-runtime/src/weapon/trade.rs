@@ -5,7 +5,10 @@ use crate::save::{CHARACTER, character_loaded};
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{
     sync::Shared,
-    weapon::trade::{self, Material, Recipe},
+    weapon::{
+        WeaponInstance,
+        trade::{self, Material, Recipe},
+    },
 };
 
 unsafe fn read<T: Copy>(address: u32) -> T {
@@ -32,27 +35,64 @@ enum Kind {
     Purchase,
     Forge,
     Upgrade(u16),
+    Derive { min_upgrade: u16, target: u16 },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Derivation {
+    pub min_upgrade: u16,
+    pub target: u16,
+    pub recipe: Recipe,
+}
+
+static SHOP_ENTRIES: Shared<BTreeMap<u16, (i32, i32)>> = Shared::new(BTreeMap::new());
 static RECIPES: Shared<BTreeMap<(u16, Kind), Recipe>> = Shared::new(BTreeMap::new());
+static DERIVATIONS: Shared<BTreeMap<u16, Vec<Derivation>>> = Shared::new(BTreeMap::new());
+
+fn valid_recipe(recipe: &Recipe) -> bool {
+    !recipe.materials.iter().enumerate().any(|(i, m)| {
+        if m.item == 0 {
+            m.quantity != 0
+        } else {
+            m.quantity == 0
+                || m.quantity > 255
+                || recipe.materials[..i]
+                    .iter()
+                    .any(|other| other.item == m.item)
+        }
+    })
+}
+
+/// Mirrors GU `0x5614C0` unlock evaluation for weapon shop entries.
+fn shop_flag_open(flag: i32) -> bool {
+    match flag {
+        1 => false,
+        2..=11 => {
+            let progress = global(0x18979f0);
+            progress != 0 && i32::from(unsafe { read::<u16>(progress + 992) }) >= flag - 1
+        }
+        12..=24 => {
+            let progress = global(0x18979f0);
+            progress != 0 && i32::from(unsafe { read::<u16>(progress + 994) }) >= flag - 11
+        }
+        25 => {
+            let player = wallet();
+            player != 0 && (unsafe { read::<u8>(player + 2394) } & 0x10) != 0
+        }
+        _ => true,
+    }
+}
+
+fn shop_entry_open(open_flag: i32, open_flag2: i32) -> bool {
+    shop_flag_open(open_flag) || shop_flag_open(open_flag2)
+}
 
 fn register(equipment: u16, kind: Kind, recipe: Recipe) -> u32 {
     let Some((_, definition)) = inventory::definition(equipment) else {
         return 1;
     };
-    if recipe.zenny > 9_999_999
+    if !valid_recipe(&recipe)
         || matches!(kind, Kind::Upgrade(level) if level >= definition.max_upgrade())
-        || recipe.materials.iter().enumerate().any(|(i, m)| {
-            if m.item == 0 {
-                m.quantity != 0
-            } else {
-                m.quantity == 0
-                    || m.quantity > 255
-                    || recipe.materials[..i]
-                        .iter()
-                        .any(|other| other.item == m.item)
-            }
-        })
     {
         return 1;
     }
@@ -65,15 +105,51 @@ fn register(equipment: u16, kind: Kind, recipe: Recipe) -> u32 {
     })
 }
 
-extern "C" fn purchase(equipment: u16, zenny: u32) -> u32 {
-    register(
-        equipment,
-        Kind::Purchase,
-        Recipe {
-            zenny,
-            materials: [Material::EMPTY; 4],
-        },
-    )
+extern "C" fn derive(equipment: u16, min_upgrade: u16, target: u16, recipe: Recipe) -> u32 {
+    let (Some((_, from_def)), Some((_, to_def))) =
+        (inventory::definition(equipment), inventory::definition(target))
+    else {
+        return 1;
+    };
+    if equipment == target
+        || from_def.equipment.weapon != to_def.equipment.weapon
+        || min_upgrade > from_def.max_upgrade()
+        || !valid_recipe(&recipe)
+    {
+        return 1;
+    }
+    DERIVATIONS.with(|rows| {
+        let list = rows.entry(equipment).or_default();
+        if let Some(existing) = list.iter().find(|d| d.target == target) {
+            return if existing.min_upgrade == min_upgrade && existing.recipe == recipe {
+                0
+            } else {
+                2
+            };
+        }
+        if list.len() >= trade::MAX_DERIVATIONS {
+            return 1;
+        }
+        list.push(Derivation {
+            min_upgrade,
+            target,
+            recipe,
+        });
+        0
+    })
+}
+
+extern "C" fn shop(equipment: u16, open_flag: i32, open_flag2: i32) -> u32 {
+    if inventory::definition(equipment).is_none() {
+        return 1;
+    }
+    SHOP_ENTRIES.with(|entries| match entries.entry(equipment) {
+        alloc::collections::btree_map::Entry::Vacant(slot) => {
+            slot.insert((open_flag, open_flag2));
+            0
+        }
+        alloc::collections::btree_map::Entry::Occupied(_) => 2,
+    })
 }
 
 extern "C" fn forge(equipment: u16, recipe: Recipe) -> u32 {
@@ -85,104 +161,207 @@ extern "C" fn upgrade(equipment: u16, level: u16, recipe: Recipe) -> u32 {
 }
 
 #[derive(Clone, Copy)]
-struct Offer {
+pub(super) struct Offer {
     equipment: u16,
     kind: Kind,
     instance: Option<u32>,
-    recipe: Recipe,
+    zenny: u32,
+    materials: [Material; 4],
 }
 
 fn has_offers(smith: bool, weapon: u16) -> bool {
-    let kind = if smith { Kind::Forge } else { Kind::Purchase };
     let matches_weapon = |equipment| {
         inventory::definition(equipment)
             .is_some_and(|(_, entry)| entry.equipment.weapon.get() == weapon)
     };
-    RECIPES.with(|recipes| {
-        recipes
-            .keys()
-            .any(|&(equipment, action)| action == kind && matches_weapon(equipment))
-    })
+    if smith {
+        RECIPES.with(|recipes| {
+            recipes
+                .keys()
+                .any(|&(equipment, action)| action == Kind::Forge && matches_weapon(equipment))
+        })
+    } else {
+        SHOP_ENTRIES.with(|entries| {
+            entries
+                .iter()
+                .any(|(&equipment, &(f1, f2))| shop_entry_open(f1, f2) && matches_weapon(equipment))
+        })
+    }
 }
 
 fn offers(smith: bool) -> Vec<Offer> {
-    let kind = if smith { Kind::Forge } else { Kind::Purchase };
-    RECIPES.with(|recipes| {
-        recipes
-            .iter()
-            .filter_map(|(&(equipment, action), &recipe)| {
-                if action != kind {
-                    return None;
-                }
-                inventory::definition(equipment)?;
-                Some(Offer {
-                    equipment,
-                    kind,
-                    instance: None,
-                    recipe,
+    if smith {
+        RECIPES.with(|recipes| {
+            recipes
+                .iter()
+                .filter_map(|(&(equipment, action), &recipe)| {
+                    if action != Kind::Forge {
+                        return None;
+                    }
+                    let (_, def) = inventory::definition(equipment)?;
+                    Some(Offer {
+                        equipment,
+                        kind: Kind::Forge,
+                        instance: None,
+                        zenny: trade::forge_price(def.equipment),
+                        materials: recipe.materials,
+                    })
                 })
-            })
-            .collect()
-    })
+                .collect()
+        })
+    } else {
+        SHOP_ENTRIES.with(|entries| {
+            entries
+                .iter()
+                .filter_map(|(&equipment, &(f1, f2))| {
+                    if !shop_entry_open(f1, f2) {
+                        return None;
+                    }
+                    let (_, def) = inventory::definition(equipment)?;
+                    Some(Offer {
+                        equipment,
+                        kind: Kind::Purchase,
+                        instance: None,
+                        zenny: trade::shop_price(def.equipment),
+                        materials: [Material::EMPTY; 4],
+                    })
+                })
+                .collect()
+        })
+    }
 }
 
-fn upgrade_offer(item: mhgu_sdk::weapon::WeaponInstance) -> Option<Offer> {
+fn upgrade_offer(item: WeaponInstance) -> Option<Offer> {
     let equipment = item.equipment.get();
+    let (_, def) = inventory::definition(equipment)?;
     let kind = Kind::Upgrade(item.upgrade);
     let recipe = RECIPES.with(|recipes| recipes.get(&(equipment, kind)).copied())?;
-    Some(Offer { equipment, kind, instance: Some(item.id), recipe })
+    Some(Offer {
+        equipment,
+        kind,
+        instance: Some(item.id),
+        zenny: trade::upgrade_price(def.equipment, def.levels.len(), item.upgrade),
+        materials: recipe.materials,
+    })
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum SalePrice { Fixed(u32), Native(u32) }
-static SALE_PRICES: Shared<BTreeMap<(u16, u16), SalePrice>> = Shared::new(BTreeMap::new());
-
-extern "C" fn register_sale(id: u16, level: u16, zenny: u32) -> u32 {
-    if zenny > 9_999_999 { return 1; }
-    register_price(id, level, SalePrice::Fixed(zenny))
+pub(super) fn derivations(equipment: u16) -> Vec<Derivation> {
+    DERIVATIONS.with(|rows| rows.get(&equipment).cloned().unwrap_or_default())
 }
 
-extern "C" fn register_native_sale(id: u16, level: u16, header: u32) -> u32 {
-    if !(7..=21).contains(&(header & 31)) || header >> 16 == 0 || header & 0xfc00 != 0 { return 1; }
-    register_price(id, level, SalePrice::Native(header))
+pub(super) fn derivation_zenny(target: u16) -> u32 {
+    inventory::definition(target).map_or(0, |(_, def)| trade::derivation_price(def.equipment))
 }
 
-fn register_price(id: u16, level: u16, price: SalePrice) -> u32 {
-    if !inventory::definition(id).is_some_and(|(_, d)| level <= d.max_upgrade()) {
-        return 1;
+pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Offer> {
+    let (_, target_def) = inventory::definition(d.target)?;
+    Some(Offer {
+        equipment: item.equipment.get(),
+        kind: Kind::Derive {
+            min_upgrade: d.min_upgrade,
+            target: d.target,
+        },
+        instance: Some(item.id),
+        zenny: trade::derivation_price(target_def.equipment),
+        materials: d.recipe.materials,
+    })
+}
+
+pub(super) fn has_any_derivations() -> bool {
+    DERIVATIONS.with(|rows| rows.values().any(|list| !list.is_empty()))
+}
+
+pub(super) fn has_unlocked_derivation(equipment: u16, upgrade: u16) -> bool {
+    DERIVATIONS.with(|rows| {
+        rows.get(&equipment).is_some_and(|list| {
+            list.iter()
+                .any(|d| upgrade >= d.min_upgrade && inventory::definition(d.target).is_some())
+        })
+    })
+}
+
+pub(super) fn decoration_overflow_for(
+    jewels: super::decorations::Jewels,
+    target: u16,
+) -> Option<super::decorations::Jewels> {
+    if jewels == [0; 3] {
+        return None;
     }
-    SALE_PRICES.with(|rows| match rows.entry((id, level)) {
-        alloc::collections::btree_map::Entry::Vacant(entry) => { entry.insert(price); 0 }
-        alloc::collections::btree_map::Entry::Occupied(entry) => if *entry.get() == price { 0 } else { 2 }
-    })
+    let target_slots = inventory::definition(target)
+        .and_then(|(_, d)| d.levels.first())
+        .map_or(0, |lvl| lvl.slots);
+    let used: u16 = jewels
+        .iter()
+        .filter(|&&j| j != 0)
+        .map(|&j| u16::from(super::decorations::cost(j).unwrap_or(3)))
+        .sum();
+    (used > u16::from(target_slots)).then_some(jewels)
 }
 
-pub(super) fn native_level_header(equipment: u16, upgrade: u16) -> Option<u32> {
-    SALE_PRICES.with(|rows| match rows.get(&(equipment, upgrade)) {
-        Some(SalePrice::Native(header)) => Some(*header),
-        _ => None,
-    })
+pub(super) fn decoration_overflow(
+    item: WeaponInstance,
+    target: u16,
+) -> Option<super::decorations::Jewels> {
+    decoration_overflow_for(super::decorations::installed(item.id), target)
+}
+
+fn item_box_can_receive(jewels: super::decorations::Jewels) -> bool {
+    let item_box = global(0x1858438);
+    if item_box == 0 || wallet() == 0 {
+        return false;
+    }
+    let mut unique = [(0u16, 0u32); 3];
+    let mut len = 0usize;
+    for j in jewels.into_iter().filter(|&j| j != 0) {
+        if let Some(slot) = unique[..len].iter_mut().find(|entry| entry.0 == j) {
+            slot.1 += 1;
+        } else {
+            unique[len] = (j, 1);
+            len += 1;
+        }
+    }
+    let needed: u32 = unique[..len]
+        .iter()
+        .map(|&(j, count)| {
+            u32::from(unsafe { gu!(0x1999b4, item_box, u32::from(j), count) } != 0)
+        })
+        .sum();
+    needed == 0 || unsafe { gu!(0x199934, item_box) } >= needed
+}
+
+pub(crate) fn register_shop_parsed(equipment: u16, open_flag: i32, open_flag2: i32) -> u32 {
+    shop(equipment, open_flag, open_flag2)
+}
+
+pub(crate) fn register_forge_parsed(equipment: u16, recipe: Recipe) -> u32 {
+    forge(equipment, recipe)
+}
+
+pub(crate) fn register_upgrade_parsed(equipment: u16, level: u16, recipe: Recipe) -> u32 {
+    upgrade(equipment, level, recipe)
+}
+
+pub(crate) fn register_derivation_parsed(
+    equipment: u16,
+    min_upgrade: u16,
+    target: u16,
+    recipe: Recipe,
+) -> u32 {
+    derive(equipment, min_upgrade, target, recipe)
 }
 
 pub(super) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
-    let source = SALE_PRICES.with(|rows| rows.get(&(item.equipment.get(), item.upgrade)).copied())?;
-    let mut price = match source {
-        SalePrice::Fixed(price) => price,
-        SalePrice::Native(header) => {
-            let mut record = [0u32; 11];
-            record[1] = header;
-            let save = global(0x1856fe8);
-            if save == 0 { return None; }
-            unsafe { gu!(0x1434e4, save, record.as_ptr() as u32) }
-        }
-    };
+    let (_, def) = inventory::definition(item.equipment.get())?;
+    let mut price = trade::base_sale_price(def.equipment, def.levels.len(), item.upgrade);
     // GU 1434E4 includes the item sale price of each installed decoration.
     for jewel in super::decorations::installed(item.id).into_iter().filter(|&j| j != 0) {
         let record = item_record(jewel);
-        if record == 0 { return None; }
+        if record == 0 {
+            return None;
+        }
         price = price.saturating_add(unsafe { read::<u32>(record + 28) });
     }
-    Some(price.min(9_999_999))
+    Some(price.min(trade::MAX_ZENNY))
 }
 
 pub(super) fn sell(item: mhgu_sdk::weapon::WeaponInstance, quote: u32) -> bool {
@@ -234,8 +413,8 @@ pub(super) fn available(item: u16) -> u32 {
     unsafe { (gu!(0x54fe8c, u32::from(item)) as i32).max(0) as u32 }
 }
 
-fn materials(recipe: &Recipe) -> impl Iterator<Item = Material> + '_ {
-    recipe.materials.iter().copied().filter(|m| m.item != 0)
+fn materials(mats: &[Material; 4]) -> impl Iterator<Item = Material> + '_ {
+    mats.iter().copied().filter(|m| m.item != 0)
 }
 
 #[derive(Clone, Copy)]
@@ -250,18 +429,34 @@ enum Blocked {
 impl Offer {
     fn check(self, bag: &crate::save::Inventory) -> Result<(), Blocked> {
         if let Some(id) = self.instance {
-            if !bag.instances.get(&id).is_some_and(|item| {
-                item.equipment == self.equipment && self.kind == Kind::Upgrade(item.upgrade)
-            }) {
+            let Some(item) = bag.instances.get(&id).copied() else {
                 return Err(Blocked::Changed);
+            };
+            if item.equipment != self.equipment {
+                return Err(Blocked::Changed);
+            }
+            match self.kind {
+                Kind::Upgrade(level) if item.upgrade == level => {}
+                Kind::Derive {
+                    min_upgrade,
+                    target,
+                } if item.upgrade >= min_upgrade && inventory::definition(target).is_some() => {
+                    let jewels = bag.decorations.get(&id).copied().unwrap_or_default();
+                    if let Some(overflow) = decoration_overflow_for(jewels, target)
+                        && !item_box_can_receive(overflow)
+                    {
+                        return Err(Blocked::Space);
+                    }
+                }
+                _ => return Err(Blocked::Changed),
             }
         } else if inventory::next_id(bag).is_none() {
             return Err(Blocked::Space);
         }
-        if wallet() == 0 || balance() < self.recipe.zenny {
+        if wallet() == 0 || balance() < self.zenny {
             return Err(Blocked::Money);
         }
-        if materials(&self.recipe)
+        if materials(&self.materials)
             .any(|m| item_record(m.item) == 0 || available(m.item) < u32::from(m.quantity))
         {
             return Err(Blocked::Material);
@@ -273,32 +468,60 @@ impl Offer {
         if !character_loaded() {
             return Err(Blocked::Changed);
         }
+        let mut returned_jewels = None;
         let id = CHARACTER.with(|data| {
             let bag = &mut data.inventory;
             self.check(bag)?;
-            if !spend_checked(&self.recipe, spend) {
+            let overflow =
+                if let (Some(id), Kind::Derive { target, .. }) = (self.instance, self.kind) {
+                    let jewels = bag.decorations.get(&id).copied().unwrap_or_default();
+                    decoration_overflow_for(jewels, target)
+                } else {
+                    None
+                };
+            if !spend_checked(self.zenny, &self.materials, spend) {
                 return Err(Blocked::Deduction);
             }
             if let Some(id) = self.instance {
-                bag.instances.get_mut(&id).unwrap().upgrade += 1;
+                let entry = bag.instances.get_mut(&id).unwrap();
+                match self.kind {
+                    Kind::Upgrade(_) => entry.upgrade += 1,
+                    Kind::Derive { target, .. } => {
+                        entry.equipment = target;
+                        entry.upgrade = 0;
+                        if overflow.is_some() {
+                            bag.decorations.remove(&id);
+                            returned_jewels = overflow;
+                        }
+                    }
+                    Kind::Purchase | Kind::Forge => return Err(Blocked::Changed),
+                }
                 Ok(id)
             } else {
                 Ok(inventory::insert(bag, self.equipment).unwrap())
             }
         })?;
+        if let Some(jewels) = returned_jewels {
+            let item_box = global(0x1858438);
+            if item_box != 0 {
+                for j in jewels.into_iter().filter(|&j| j != 0) {
+                    unsafe { gu!(0x1990dc, item_box, u32::from(j), 1, 0) };
+                }
+            }
+        }
         if self.instance.is_some() {
-            inventory::notify_equipped_upgrade(id);
+            inventory::notify_equipped_upgrade(id, matches!(self.kind, Kind::Derive { .. }));
         }
         Ok(id)
     }
 }
 
-fn spend_checked(recipe: &Recipe, spend: impl FnOnce()) -> bool {
+fn spend_checked(zenny: u32, mats: &[Material; 4], spend: impl FnOnce()) -> bool {
     let money = balance();
-    if materials(recipe).next().is_none() {
+    if materials(mats).next().is_none() {
         spend();
         let remaining = balance();
-        if remaining == money - recipe.zenny {
+        if remaining == money - zenny {
             return true;
         }
         unsafe { gu!(0x523150, wallet(), money.wrapping_sub(remaining)) };
@@ -311,7 +534,7 @@ fn spend_checked(recipe: &Recipe, spend: impl FnOnce()) -> bool {
     unsafe {
         let pouch_before = core::slice::from_raw_parts(pouch, 50 * 4).to_vec();
         let box_before = core::slice::from_raw_parts(item_box, 2300 * 4).to_vec();
-        let counts = recipe.materials.map(|m| {
+        let counts = mats.map(|m| {
             if m.item == 0 {
                 0
             } else {
@@ -319,9 +542,8 @@ fn spend_checked(recipe: &Recipe, spend: impl FnOnce()) -> bool {
             }
         });
         spend();
-        if balance() == money - recipe.zenny
-            && recipe
-                .materials
+        if balance() == money - zenny
+            && mats
                 .iter()
                 .zip(counts)
                 .all(|(m, count)| m.item == 0 || available(m.item) == count)
@@ -337,12 +559,11 @@ fn spend_checked(recipe: &Recipe, spend: impl FnOnce()) -> bool {
 
 pub(super) fn install(base: u32) {
     static API: trade::Service = trade::Service {
-        purchase,
+        shop,
         forge,
         upgrade,
+        derive,
     };
-    static SALE: trade::SaleRegistration = trade::SaleRegistration { price: register_sale, native_row: register_native_sale };
-    unsafe { trade::publish_sale(&SALE); }
     if unsafe { trade::publish(&API) } {
         menu::install(base);
     }

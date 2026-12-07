@@ -361,13 +361,19 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
 unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
     let result = original!(part, actor, kind);
     unsafe { track(part, actor) };
+    unsafe { crate::equipment::effects::on_extended_weapon_part_update(part, actor) };
     result
 }
 
 pub(super) fn install(base: u32) {
     static OFFHAND: part_motion::OffhandService =
         part_motion::OffhandService(inventory::bind_offhand);
-    unsafe { part_motion::publish_offhand(&OFFHAND) };
+    static OFFHAND_TEMPLATE: part_motion::OffhandTemplateService =
+        part_motion::OffhandTemplateService(inventory::bind_offhand_template);
+    unsafe {
+        part_motion::publish_offhand(&OFFHAND);
+        part_motion::publish_offhand_template(&OFFHAND_TEMPLATE);
+    }
     if unsafe { part_motion::publish(&SERVICE) } {
         forge::install_hook!(base, update);
         forge::install_hook!(base, advance_layer);

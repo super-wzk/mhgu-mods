@@ -45,20 +45,13 @@ def attach_details(g, facility):
 
 
 def observe_badge(g, facility):
-    # Execute the w07 catalogue vtable and GU's DBD74 / level colour logic.
-    # Raw row 1 starts after the header and the 33-byte empty row.
-    base = g.alloc(40)
-    g.put(base, 0x1739A4C)
-    limits = bytes([8, 3])
-    if os.environ.get("MHGU_ROMFS"):
-        table = Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table/weapon07BaseData.w07d"
-        assert table.read_bytes()[50:52] == limits
-    g.cpu.mem_write(base + 13, limits)
-    g.put(0x1856B18, g.alloc(512))
-    g.cpu.hook_del(g.traps.pop(0x13C208))
-    g.stub(0x13C208, lambda _, tag, series, *args: base if (tag, series) == (14, 1) else 0)
     panel = g.get(g.get(facility.owner + 52) + 20)
-    g.put(panel + 36, g.alloc(64))
+    layout, groups, group = g.alloc(668), g.alloc(20), g.alloc(96)
+    g.put(panel + 36, layout)
+    g.put(layout + 248, groups)
+    g.put(layout + 664, 5)
+    for idx in range(5):
+        g.put(groups + 4 * idx, group)
     g.stub(0x546AFC, lambda *args: 0)
     badges = []
     if 0x56EDB0 in g.traps:
@@ -155,17 +148,14 @@ def verify(sdk_last, preview_only=False):
             g.run(exports[callback], MANAGER)
     select_character(g, 0)
 
-    api = api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7")
+    api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
     assert g.half(g.run(base, 0x1001) + 2) == 16
+    assert g.get(g.run(base, 0x1001) + 12) == 100
+    assert g.get(g.run(base, 0x1002) + 12) == 20000
     progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
                    (210, 1, 18, 9), (240, 2, 68, 9), (270, 2, 14, 10), (300, 3, FINAL_CURVE, 10)]
-    sale = api_for(g, b"mhgu::EquipmentSale", b"SALE")
-    native_price = g.get(sale + 4)
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
-        header = (1 << 16) | ((i + 3) << 5) | 14
-        assert g.run(native_price, 0x1001, i, header + (1 << 16)) == 2
-        assert g.run(native_price, 0x1001, i, header) == 0
         record = g.run(level, 0x1001, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(record, 12)) == (
             attack, 0, 0, 0, 0, slots, curve, sharpness)
@@ -184,7 +174,7 @@ def verify(sdk_last, preview_only=False):
     g.put(0x188C670, g.alloc(27704))
     verify_manual(g)
     wallet = g.get(0x1897F78)
-    g.put(wallet + 36, 200)
+    g.put(wallet + 36, 4050)
     pouch, _, _ = setup_items(g)
     records = g.get(g.get(g.get(0x18583A8) + 28) + 108)
     potion_record = records + 56 * POTION
@@ -226,11 +216,11 @@ def verify(sdk_last, preview_only=False):
     assert g.get(shop_viewer + 88) == 1
     assert badges[-1] == (0, 0)
     assert values[2, 2] == 100 and values[2, 28] == 0
-    assert NAME in shop.rows[0] and g.get(shop.header+24)==100
+    assert NAME in shop.rows[0] and g.get(shop.header+24)==300
     assert g.get(shop.header + 16) == rarity_color and g.half(shop.header + 20) == ICON
     shop.press(A)
     shop.press(A)
-    assert g.get(wallet + 36) == 100 and g.half(pouch + 28) == 2
+    assert g.get(wallet + 36) == 3750 and g.half(pouch + 28) == 2
     assert (0, 10) in shop.sounds
     shop.answer_equip(True)
     assert g.run(instance, 0, out) and g.get(out) == 1
@@ -248,7 +238,7 @@ def verify(sdk_last, preview_only=False):
     smith.press()
     assert g.get(smith_viewer + 88) == 1
     assert set(preview_calls) == {0x6ED600, 0x6FC2C8}
-    assert smith.rows == {0: NAME, 1: PHANTOM} and g.get(smith.header+24)==0
+    assert smith.rows == {0: NAME, 1: PHANTOM} and g.get(smith.header+24)==150
     assert g.get(smith.header + 16) == rarity_color and g.half(smith.header + 20) == ICON
     if preview_only:
         from verify_trade import preview_meshes
@@ -267,7 +257,7 @@ def verify(sdk_last, preview_only=False):
     assert g.string(g.get(smith.owner+11828))=="回复药"
     assert g.half(smith.owner+11820)==1 and g.half(smith.owner+11822)==2
     smith.press(A)
-    assert g.get(wallet + 36) == 100 and g.half(pouch + 28) == 1, (
+    assert g.get(wallet + 36) == 3600 and g.half(pouch + 28) == 1, (
         g.get(wallet + 36), g.half(pouch + 28), g.cpu.mem_read(smith.owner + 4, 2)
     )
     assert (1, 117) in smith.sounds
@@ -300,8 +290,9 @@ def verify(sdk_last, preview_only=False):
     g.put(pouch + 26, (1 << 16) | POTION)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
+    funds = 3600
     for target in range(2, 9):
-        assert badges[-1] == (int(target == 8), int(target >= 5)), (target, badges[-3:])
+        assert badges[-1] == (0, 0), (target, badges[-3:])
         assert g.half(smith.owner + 10464) == 1
         assert g.string(g.get(smith.owner + 11828)) == "回复药"
         assert g.half(smith.owner + 11820) == 1
@@ -321,7 +312,8 @@ def verify(sdk_last, preview_only=False):
             smith.press(A)
             assert g.run(instance, 0, out) and g.get(out) == 1
         assert (1, 118) in smith.sounds
-        assert g.get(wallet + 36) == 100 and g.half(pouch + 28) == 0
+        funds -= 100 * target
+        assert g.get(wallet + 36) == funds and g.half(pouch + 28) == 0
         assert g.run(instance, 2, out) and g.half(out + 6) == 0
         g.put(pouch + 26, (1 << 16) | POTION)
         smith.press()
@@ -330,7 +322,7 @@ def verify(sdk_last, preview_only=False):
     smith.press(0x20)
     assert badges[-1] == (0, 0)
     smith.press(LEFT)
-    assert badges[-1] == (1, 1)
+    assert badges[-1] == (0, 0)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 5, 1) == bytes([1])
     smith.press(B)

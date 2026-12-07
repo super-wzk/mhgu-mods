@@ -1,5 +1,6 @@
 //! Native weapon identity and optional SDK weapon extensions.
 
+pub mod native;
 pub mod style;
 pub mod trade;
 
@@ -24,14 +25,27 @@ impl WeaponKind {
     }
 }
 
-/// Stable SDK identity of a custom weapon. Zero is reserved for native weapons.
+/// Stable SDK identity of a custom weapon.
+///
+/// `0..=15` are reserved for GU's native weapon types; custom weapons start at
+/// `16` ([`WeaponId::FIRST_CUSTOM`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct WeaponId(u16);
 
 impl WeaponId {
+    pub const FIRST_CUSTOM: u16 = 16;
+
+    pub const fn is_custom(id: u16) -> bool {
+        id >= Self::FIRST_CUSTOM
+    }
+
     pub const fn new(id: u16) -> Option<Self> {
-        if id == 0 { None } else { Some(Self(id)) }
+        if id < Self::FIRST_CUSTOM {
+            None
+        } else {
+            Some(Self(id))
+        }
     }
 
     pub const fn style_key(self) -> u32 {
@@ -54,14 +68,27 @@ pub struct Weapon {
     pub icon: u8,
 }
 
-/// Stable ID of a registered weapon equipment definition.
+/// Stable ID of a registered custom weapon equipment definition.
+///
+/// `0..=255` are reserved for GU's native weapon `mIndex` values; custom extended
+/// weapon equipment IDs start at `256` ([`EquipmentId::FIRST_CUSTOM`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct EquipmentId(u16);
 
 impl EquipmentId {
+    pub const FIRST_CUSTOM: u16 = native::MAX_NATIVE_WEAPON_INDEX + 1;
+
+    pub const fn is_custom(id: u16) -> bool {
+        id >= Self::FIRST_CUSTOM
+    }
+
     pub const fn new(id: u16) -> Option<Self> {
-        if id == 0 { None } else { Some(Self(id)) }
+        if id < Self::FIRST_CUSTOM {
+            None
+        } else {
+            Some(Self(id))
+        }
     }
     pub const fn get(self) -> u16 {
         self.0
@@ -82,7 +109,7 @@ pub struct EquipmentModel {
 pub struct WeaponEquipment {
     pub id: EquipmentId,
     pub weapon: WeaponId,
-    /// Display rarity (1-based), applied to the weapon type's icon.
+    /// Display rarity (1-based, 1..=11), applied to the weapon type's icon.
     pub rarity: u8,
     /// GU mElement and, for dual-element equipment, mElement2.
     pub elements: [Element; 2],
@@ -90,6 +117,12 @@ pub struct WeaponEquipment {
     pub special_skill: u8,
     pub sound_material: u8,
     pub sound_request: u16,
+    /// GU mPrice base value (0..=9_999_999).
+    pub price: u32,
+    /// GU mPriceChangeLv (0 = none, >= 2 = 1-based level for +10x jump).
+    pub price_change_level: u8,
+    /// GU mMaxLvForLimit (number of trailing G-rank limit-break levels; 0 = none).
+    pub limit_level: u8,
 }
 
 /// One of the two element/status channels in a GU weapon definition.
@@ -147,3 +180,47 @@ pub enum EquippedWeapon {
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod registry;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weapon_id_protects_native_range() {
+        for raw in 0..WeaponId::FIRST_CUSTOM {
+            assert!(WeaponId::new(raw).is_none(), "expected {raw} to be rejected");
+            assert!(!WeaponId::is_custom(raw));
+        }
+        for raw in [WeaponId::FIRST_CUSTOM, 17, 18, u16::MAX] {
+            let id = WeaponId::new(raw).expect("custom id should be accepted");
+            assert!(WeaponId::is_custom(raw));
+            assert_eq!(id.get(), raw);
+            assert_eq!(id.style_key(), 0x10000 | u32::from(raw));
+        }
+    }
+
+    #[test]
+    fn equipment_id_protects_native_range() {
+        for raw in 0..EquipmentId::FIRST_CUSTOM {
+            assert!(
+                EquipmentId::new(raw).is_none(),
+                "expected native equipment id {raw} to be rejected"
+            );
+            assert!(!EquipmentId::is_custom(raw));
+        }
+        for raw in [EquipmentId::FIRST_CUSTOM, 257, 4097, u16::MAX] {
+            let id = EquipmentId::new(raw).expect("custom equipment id should be accepted");
+            assert!(EquipmentId::is_custom(raw));
+            assert_eq!(id.get(), raw);
+        }
+    }
+
+    #[test]
+    fn weapon_equipment_layout_matches_c_abi() {
+        assert_eq!(core::mem::size_of::<WeaponEquipment>(), 20);
+        assert_eq!(core::mem::align_of::<WeaponEquipment>(), 4);
+        assert_eq!(core::mem::offset_of!(WeaponEquipment, price), 12);
+        assert_eq!(core::mem::offset_of!(WeaponEquipment, price_change_level), 16);
+        assert_eq!(core::mem::offset_of!(WeaponEquipment, limit_level), 17);
+    }
+}

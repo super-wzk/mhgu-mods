@@ -310,7 +310,7 @@ def replay_load_order(repo, elf):
     for paths in (ordered, [p for p in ordered if p != PROVIDER] + [PROVIDER]):
         g = boot(elf, config, ())
         for i, path in enumerate(paths):
-            exports = g.load(path, 0x9000000 + i * 0x100000)
+            exports = g.load(path, 0x9000000 + i * 0x200000)
             for callback in ("forge_onLoad", "forge_onInit"):
                 g.run(exports[callback], MANAGER)
         _, selected = service(g)

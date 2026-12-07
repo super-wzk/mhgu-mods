@@ -72,10 +72,10 @@ unsafe fn rows(catalogue: &Catalogue) {
             });
             put(record, status);
             if catalogue.place == Place::Shop {
-                put(record + 8, offer.recipe.zenny);
+                put(record + 8, offer.zenny);
             } else {
-                put(record + 16, offer.recipe.zenny);
-                for (index, material) in offer.recipe.materials.iter().enumerate() {
+                put(record + 16, offer.zenny);
+                for (index, material) in offer.materials.iter().enumerate() {
                     put(record + 20 + 4 * index as u32, material.item);
                     put(record + 22 + 4 * index as u32, material.quantity as u8);
                 }

@@ -61,7 +61,7 @@ impl Inventory {
             && self
                 .instances
                 .iter()
-                .all(|(&id, item)| id != 0 && item.equipment != 0)
+                .all(|(&id, item)| id != 0 && mhgu_sdk::weapon::EquipmentId::is_custom(item.equipment))
             && self
                 .equipped
                 .is_none_or(|id| self.instances.contains_key(&id))
@@ -99,13 +99,16 @@ impl GuildCard {
 
     fn valid(&self) -> bool {
         self.equipment
-            .is_none_or(|entry| entry.weapon.equipment != 0)
+            .is_none_or(|entry| mhgu_sdk::weapon::EquipmentId::is_custom(entry.weapon.equipment))
             && self
                 .usage
                 .iter()
                 .all(|(&id, counts)| id != 0 && counts.iter().all(|&n| n <= 9999))
             && self.diary.len() <= 10
-            && self.diary.values().all(|entry| entry.equipment != 0)
+            && self
+                .diary
+                .values()
+                .all(|entry| mhgu_sdk::weapon::EquipmentId::is_custom(entry.equipment))
     }
 }
 
@@ -191,7 +194,7 @@ mod tests {
         save.data.inventory.instances.insert(
             1,
             OwnedWeapon {
-                equipment: 17,
+                equipment: 0x1001,
                 upgrade: 3,
             },
         );
@@ -210,6 +213,11 @@ mod tests {
         save.data.inventory.equipped = Some(2);
         assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
         save.data.inventory.equipped = Some(1);
+        for bad_eq in [17, 255] {
+            save.data.inventory.instances.get_mut(&1).unwrap().equipment = bad_eq;
+            assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
+        }
+        save.data.inventory.instances.get_mut(&1).unwrap().equipment = 0x1001;
         save.data.weapons[0] = Some(6);
         assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
         assert_eq!(custom_id(65536), None);

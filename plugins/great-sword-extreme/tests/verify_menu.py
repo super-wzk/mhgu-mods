@@ -20,9 +20,14 @@ GREAT_SWORD_DETAILS = (
 )
 
 
+def equip_id(weapon_id: int) -> int:
+    return (weapon_id << 8) | 1
+
+
 def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0,
-                    weapon_name="Custom weapon", icon=13, controller=0, request=0, actions=0, max_slots=0):
-    api = api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7")
+                    weapon_name="Custom weapon", icon=13, controller=0, request=0, actions=0, max_slots=0,
+                    price=0, price_change_level=0, limit_level=0):
+    api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
     register = g.get(api)
     descriptor, name, type_name = g.alloc(8), g.alloc(16), g.alloc(48)
     g.cpu.mem_write(type_name, weapon_name.encode() + b"\0")
@@ -39,9 +44,13 @@ def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0
     other = g.alloc(8)
     g.cpu.mem_write(other, struct.pack("<H?B", ident, ranged, icon))
     assert g.run(register, other, style_descriptor(g, 43, 0x10000 | ident), type_name, name, 0) == 2
-    model, levels = g.alloc(12), g.alloc(12 * (limit + 1))
+    model, levels = g.alloc(20), g.alloc(12 * (limit + 1))
     g.cpu.mem_write(levels + 12 * limit + 8, bytes([max_slots]))
-    g.cpu.mem_write(model, struct.pack("<HH5BxH", ident, ident, 1, 0, 0, 0, 0, 0))
+    eq = equip_id(ident)
+    g.cpu.mem_write(
+        model,
+        struct.pack("<HH5BxHIBB2x", eq, ident, 1, 0, 0, 0, 0, 0, price, price_change_level, limit_level),
+    )
     assert g.run(g.get(api + 20), model, levels, limit + 1, name, name, 0, 0) == 0
     return tuple(g.get(api + i * 4) for i in range(1, 5))
 
@@ -124,7 +133,7 @@ def verify_expansion_controls(g):
     register_weapon(g, controller=controller, request=request, actions=1, art_slots=3)
     saved = json.loads(character_save({}))
     saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 16, "upgrade": 0}}, "equipped": 1, "sets": {},
+        "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
     }
     g.files[SAVE] = json.dumps(saved).encode()
     select_character(g, 0)
@@ -303,7 +312,7 @@ def verify_status(g):
     # The packet identifies the specific equipment while preserving the native fallback.
     equipped, grant, upgrade, instance = register_weapon(g)
     data = json.loads(character_save({0: 10}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 16, "upgrade": 2}}, "equipped": 1, "sets": {}, "decorations":{"1":[2638,0,0]}}
+    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}, "decorations":{"1":[2638,0,0]}}
     g.files[SAVE] = json.dumps(data).encode()
     select_character(g, 0)
     assert g.cpu.mem_read(local + 1236, 1) == b"\x01"
@@ -321,7 +330,7 @@ def verify_status(g):
     assert (17, 3) not in labels
     g.run(0x202640, process, local, 0)
     assert struct.unpack_from("<3H",sent[-1],8+34)==(2638,0,0) and g.half(local+34)==0
-    assert struct.unpack_from("<I", sent[-1], 1400)[0] == 0x98040020
+    assert struct.unpack_from("<I", sent[-1], 1400)[0] == (0x98000000 | (2 << 17) | (0x1001 << 1))
     assert sent[-1][8 + 1236] == 1 and g.cpu.mem_read(local + 1236, 1) == b"\x01"
     g.cpu.mem_write(packet, sent[-1])
     g.run(0x202894, process, packet, 1)
@@ -344,7 +353,7 @@ def verify_guild(g):
     g.put(view + 80, card)
     g.stub(0x166A30, lambda _, viewed, mine, *_rest: viewed == mine)
     data = json.loads(character_save({0: 10}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 16, "upgrade": 2}}, "equipped": 1, "sets": {}}
+    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}}
     data["data"]["guild_card"] = {"equipment": None, "usage": {"16": [99, 0, 0]}, "diary": {}}
     g.files[SAVE] = json.dumps(data).encode()
     select_character(g, 0)
@@ -400,9 +409,9 @@ def verify_guild(g):
 
     save_character(g)
     saved = json.loads(g.files[SAVE])["data"]["guild_card"]
-    assert saved["equipment"]["weapon"] == {"equipment": 16, "upgrade": 2}
+    assert saved["equipment"]["weapon"] == {"equipment": 0x1001, "upgrade": 2}
     assert saved["usage"] == {"16": [100, 0, 0]}
-    assert list(saved["diary"].values()) == [{"equipment": 16, "milestone": 100}]
+    assert list(saved["diary"].values()) == [{"equipment": 0x1001, "milestone": 100}]
     select_character(g, 0)
     labels.clear()
     g.run(0x5A41A0, view)
@@ -649,10 +658,10 @@ def verify_set_styles(g):
 
     # Custom weapon registration survives My Set independently of the stock style.
     data = json.loads(character_save({}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 16, "upgrade": 2}}, "equipped": 1, "sets": {}}
+    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}}
     g.files[SAVE] = json.dumps(data).encode()
     select_character(g, 0)
-    equipped = g.get(api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7") + 4)
+    equipped = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8") + 4)
     g.cpu.mem_write(worn + 1236, b"\x01")
     g.cpu.mem_write(worn + 28, struct.pack("<HH", 8, 9))
     g.cpu.mem_write(my_set + 42, struct.pack("<H", 9))
@@ -902,7 +911,7 @@ def verify():
         assert len(lines) == 5 and lines[-1] == MANUAL_HINT
         assert all(effect in details for effect in effects)
 
-    equipped, grant, upgrade, instance = register_weapon(g, art_slots=3, max_slots=3)
+    equipped, grant, upgrade, instance = register_weapon(g, art_slots=3, max_slots=3, price=150)
     g.cpu.mem_write(eq + 1236, b"\0")
     g.cpu.mem_write(eq + 28, struct.pack("<HH", 7, 8))
     native = bytes(g.cpu.mem_read(eq, 1376))
@@ -1121,7 +1130,7 @@ def verify():
     assert press_inventory(0x4000) == 0  # The original child close returns to the box.
 
     assert g.run(grant, 999) == 0
-    first, second = g.run(grant, 16), g.run(grant, 16)
+    first, second = g.run(grant, 0x1001), g.run(grant, 0x1001)
     assert (first, second) == (1, 2)
     assert [g.run(upgrade, first) for _ in range(4)] == [1, 1, 1, 0]
     assert g.run(upgrade, 99) == 0
@@ -1252,12 +1261,12 @@ def verify():
     g.cpu.mem_write(eq + 576, bytes(8))
     out = g.alloc(8)
     assert g.run(instance, 0, out) == 1
-    assert bytes(g.cpu.mem_read(out, 8)) == struct.pack("<IHH", first, 16, 3)
+    assert bytes(g.cpu.mem_read(out, 8)) == struct.pack("<IHH", first, 0x1001, 3)
     assert bytes(g.cpu.mem_read(eq, 1376)) == native
     save_character(g)
     inventory = json.loads(g.files[SAVE])["data"]["inventory"]
-    assert inventory == {"instances": {"1": {"equipment": 16, "upgrade": 3},
-                                       "2": {"equipment": 16, "upgrade": 0}},
+    assert inventory == {"instances": {"1": {"equipment": 0x1001, "upgrade": 3},
+                                       "2": {"equipment": 0x1001, "upgrade": 0}},
                          "equipped": 1, "sets": {}, "slots": [2, 1]}
     select_character(g, 1)
     assert g.run(instance, first, out) == 0 and g.run(equipped) == 0
@@ -1299,7 +1308,7 @@ def verify():
     assert g.run(equipped) == 1
 
     _, grant_gunner, _, _ = register_weapon(g, ident=17, ranged=True, style=44)
-    gunner = g.run(grant_gunner, 17)
+    gunner = g.run(grant_gunner, 0x1101)
     assert gunner == 3
     assert press_inventory(0x4000) == 0
     open_inventory()
@@ -1321,7 +1330,7 @@ def verify():
     # Draw page two through the shipped grid hook with 102 distinct instances.
     assert press_inventory(0x4000) == 0
     for ident in range(4, 103):
-        assert g.run(grant, 16) == ident
+        assert g.run(grant, 0x1001) == ident
     open_inventory()
     assert g.half(box + 398) == 2
     assert press_inventory(g.run(0x65F914)) == 1
@@ -1388,17 +1397,6 @@ def verify():
     press_inventory(0x20)
     press_inventory(0x20)
     # Quote and cancel, then sell the same duplicate and verify wallet and reload.
-    sale = api_for(g,b"mhgu::EquipmentSale",b"SALE")
-    # GU 1434E4 resolves the source series and calls its level-specific price.
-    catalog, vt, kind_fn, price_fn = (g.alloc(n) for n in (4,352,4,4))
-    g.put(catalog,vt)
-    g.put(vt+24,kind_fn)
-    g.put(vt+348,price_fn)
-    g.stub(kind_fn,lambda *args:14)
-    g.stub(price_fn,lambda _,level,*args:level * 100)
-    g.cpu.hook_del(g.traps.pop(0x13c208))
-    g.stub(0x13c208,lambda _,kind,series,*args:catalog if (kind,series)==(14,1) else 0)
-    assert g.run(g.get(sale+4),16,3,(1<<16) | (6<<5) | 14) == 0
     drawn = []
     g.stub(g.originals[0x5b90a8],lambda _,name,price,*args:drawn.append((g.string(name),price)))
     g.run(0x5B68FC,grid)
@@ -1527,7 +1525,7 @@ def verify():
 
     without_mod = boot(elf, g.files[SAVE])
     hunters(without_mod)
-    api = api_for(without_mod, b"mhgu::WeaponRegistryV7", b"WPN7")
+    api = api_for(without_mod, b"mhgu::WeaponRegistryV8", b"WPN8")
     assert without_mod.run(without_mod.get(api + 4)) == 0
     standalone_record = without_mod.alloc(44)
     without_mod.put(standalone_record + 4, (5 << 16) | 7)
@@ -1559,18 +1557,18 @@ def verify_status_sharpness_and_pages(elf):
 
     save = json.loads(character_save({0: STYLE_IDS["great-sword-extreme"]}))
     m = boot(elf, json.dumps(save).encode())
-    api = api_for(m, b"mhgu::WeaponRegistryV7", b"WPN7")
+    api = api_for(m, b"mhgu::WeaponRegistryV8", b"WPN8")
     desc, type_name, wname = m.alloc(8), m.alloc(16), m.alloc(16)
     m.cpu.mem_write(desc, struct.pack("<H?B", 18, False, 13))
     m.cpu.mem_write(type_name, b"TestWeapon\0")
     m.cpu.mem_write(wname, b"Blade 18\0")
     assert m.run(m.get(api), desc, style_descriptor(m, 45, 0x10012), type_name, wname, 0) == 0
-    model, levels = m.alloc(12), m.alloc(12)
-    m.cpu.mem_write(model, struct.pack("<HH5BxH", 18, 18, 1, 0, 0, 0, 0, 0))
+    model, levels = m.alloc(20), m.alloc(12)
+    m.cpu.mem_write(model, struct.pack("<HH5BxHIBB2x", 0x1201, 18, 1, 0, 0, 0, 0, 0, 0, 0, 0))
     m.cpu.mem_write(levels, struct.pack("<3hBbbBBx", 220, 0, 0, 0, 15, 2, 2, 10))
     assert m.run(m.get(api + 20), model, levels, 1, wname, wname, 0, 0) == 0
     save["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 18, "upgrade": 0}},
+        "instances": {"1": {"equipment": 0x1201, "upgrade": 0}},
         "equipped": 1,
         "sets": {},
     }

@@ -109,7 +109,7 @@ def load_hunter(elf, plugin, weapon, vtable):
     if plugin:
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")
         if equipment_id:
-            register = g.get(api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7"))
+            register = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8"))
             descriptors = []
             hook = g.cpu.hook_add(
                 UC_HOOK_CODE, lambda cpu, *_: descriptors.append(cpu.reg_read(UC_ARM_REG_R1)),

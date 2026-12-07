@@ -1,6 +1,8 @@
 //! MHF-Z Extreme Tonfa on GU's registered weapon and action services.
 #![no_std]
 
+extern crate alloc;
+
 mod battle;
 mod controls;
 mod dragon;
@@ -75,6 +77,7 @@ mod entry {
 
 fn register() -> Result<(), RegisterError> {
     let registry = WeaponRegistry::current().ok_or(RegisterError::Invalid)?;
+    media::register_effect_template()?;
     registry.register_icon(254, cr"GUI\frontier_tonfa\icon")?;
     registry.register(
         &Weapon {
@@ -87,7 +90,7 @@ fn register() -> Result<(), RegisterError> {
         c"极之型穿龙棍",
         c"双腕操纵的打击武器。",
     )?;
-    equipment::register(&registry)?;
+    equipment::register()?;
     if !archive::bind(archive::Route {
         namespace: c"frontier_tf",
         archive: ARCHIVE,

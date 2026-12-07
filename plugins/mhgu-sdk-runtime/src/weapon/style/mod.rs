@@ -417,6 +417,9 @@ unsafe fn init_hunter(actor: u32) -> u32 {
             unsafe { prepare(actor) };
         }
     }
+    if actor != 0 && unsafe { local_hunter() == actor && hunter::is_quest(actor) } {
+        unsafe { crate::equipment::effects::on_quest_preload(actor) };
+    }
     result
 }
 

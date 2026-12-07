@@ -16,3 +16,8 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 [target.'cfg(all(target_arch = "arm", target_endian = "little"))'.dependencies]
 mhgu-forge = "1.5.0"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1

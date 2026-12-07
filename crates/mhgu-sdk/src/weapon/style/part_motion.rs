@@ -97,6 +97,13 @@ pub struct Offhand {
     pub overlay: Option<extern "C" fn(Pose, bool) -> Layer>,
 }
 
+/// Reusable offhand motion template shared across all manifest-registered
+/// equipment entries belonging to one custom [`WeaponId`](crate::weapon::WeaponId).
+pub struct OffhandTemplate {
+    pub motions: &'static Motions,
+    pub overlay: Option<extern "C" fn(Pose, bool) -> Layer>,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Layer {
@@ -110,12 +117,33 @@ const OFFHAND_SERVICE: service::Endpoint<OffhandService> =
 #[repr(C)]
 pub struct OffhandService(pub extern "C" fn(u16, &'static Offhand) -> bool);
 
+const OFFHAND_TEMPLATE_SERVICE: service::Endpoint<OffhandTemplateService> =
+    service::Endpoint::new(c"mhgu::WeaponOffhandTemplate", *b"WOFT");
+#[doc(hidden)]
+#[repr(C)]
+pub struct OffhandTemplateService(pub extern "C" fn(u16, &'static OffhandTemplate) -> bool);
+
 #[doc(hidden)]
 pub unsafe fn publish_offhand(api: &'static OffhandService) -> bool {
     unsafe { OFFHAND_SERVICE.publish(api) }
 }
 
+#[doc(hidden)]
+pub unsafe fn publish_offhand_template(api: &'static OffhandTemplateService) -> bool {
+    unsafe { OFFHAND_TEMPLATE_SERVICE.publish(api) }
+}
+
 pub fn bind_offhand(equipment: crate::weapon::EquipmentId, part: &'static Offhand) -> bool {
     unsafe { OFFHAND_SERVICE.find_on_game_thread() }
         .is_some_and(|api| (api.0)(equipment.get(), part))
+}
+
+/// Bind a default offhand motion/overlay template for all equipment entries of `weapon`
+/// that supply an offhand model path in their manifest.
+pub fn bind_offhand_template(
+    weapon: crate::weapon::WeaponId,
+    template: &'static OffhandTemplate,
+) -> bool {
+    unsafe { OFFHAND_TEMPLATE_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| (api.0)(weapon.get(), template))
 }

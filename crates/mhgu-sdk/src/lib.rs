@@ -3,7 +3,11 @@
 
 extern crate alloc;
 
+pub mod amulet;
+pub mod armor;
 pub mod combat;
+pub mod equipment_effect;
+pub mod equipment_trait;
 pub mod geometry;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod memory;

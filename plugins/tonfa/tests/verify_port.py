@@ -350,7 +350,7 @@ def verify_smithy(g, api):
     assert not g.run(level, 0x1101, len(trial))
 
     wallet = g.get(0x1897F78)
-    g.put(wallet + 36, 600000)
+    g.put(wallet + 36, 850000)
     g.put(0x188C670, g.alloc(27704))
     pouch, _, _ = setup_items(g)
     entries = g.get(g.get(0x18583A8) + 28)
@@ -403,6 +403,7 @@ def verify_smithy(g, api):
     g.cpu.mem_write(records + 56 * 9 + 14, bytes([10]))
     g.put(pouch + 26, 9 | 7 << 16)
     smith.press(A)
+    trial_funds = 100000
     for upgrade in range(1, len(trial)):
         assert g.half(smith.owner + 10464) == 1
         assert g.half(smith.owner + 11820) == 1
@@ -413,7 +414,8 @@ def verify_smithy(g, api):
             upgrade, g.half(out + 6), bytes(g.cpu.mem_read(smith.owner + 4, 4)),
             g.half(smith.owner + 11822), g.half(pouch + 28),
         )
-        assert g.half(pouch + 28) == 7 - upgrade and g.get(wallet + 36) == 100000
+        trial_funds -= 100 * (upgrade + 1)
+        assert g.half(pouch + 28) == 7 - upgrade and g.get(wallet + 36) == trial_funds
         if g.cpu.mem_read(smith.owner + 6, 1) == bytes([10]):
             smith.press(LEFT)
             smith.press(A)
@@ -422,9 +424,9 @@ def verify_smithy(g, api):
     # The existing trial occupies slot 0. The newly forged Tigrex is in slot 1.
     smith.press(0x20)
     upgrades = [
-        (1500000, [(1385, 3), (1388, 2), (1377, 4)]),
-        (3000000, [(1388, 4), (1380, 4), (1390, 1)]),
-        (5000000, [(1391, 1), (1385, 5), (1388, 3), (1390, 2)]),
+        (1000000, [(1385, 3), (1388, 2), (1377, 4)]),
+        (1500000, [(1388, 4), (1380, 4), (1390, 1)]),
+        (2000000, [(1391, 1), (1385, 5), (1388, 3), (1390, 2)]),
     ]
     funds = sum(cost for cost, _ in upgrades)
     g.put(wallet + 36, funds)
@@ -526,7 +528,7 @@ def replay():
                 g.stub(fx_fn, lambda obj, eff, pos_ptr, flag, *_: (eff << 16) | flag)
                 assert g.run(0x282624, stock, 5, stock + 9552, 1) == ((5 << 16) | 1)
                 g.cpu.hook_del(g.traps.pop(fx_fn))
-                register = g.get(api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7"))
+                register = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8"))
                 g.cpu.hook_add(
                     UC_HOOK_CODE,
                     lambda cpu, *_: callbacks.update(
@@ -560,7 +562,7 @@ def replay():
             "registration failed" in message.lower() for _, message in g.logs
         ), g.logs
         select_character(g, 0)
-        api = api_for(g, b"mhgu::WeaponRegistryV7", b"WPN7")
+        api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
         assert g.half(g.run(g.get(api + 24), 0x1101) + 2) == 17
         if order[0] == PLUGIN:
             verify_guide(g)

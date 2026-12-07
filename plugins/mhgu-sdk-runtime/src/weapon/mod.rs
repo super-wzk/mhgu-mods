@@ -3,17 +3,17 @@ mod decorations;
 mod guild;
 mod hud;
 pub(crate) mod icon;
-mod inventory;
+pub(crate) mod inventory;
 mod menu;
-mod model;
+pub(crate) mod model;
 mod profile;
 mod quest_equipment;
-mod records;
-mod resource;
+pub(crate) mod records;
+pub(crate) mod resource;
 mod sets;
 mod stats;
 pub(super) mod style;
-mod trade;
+pub(crate) mod trade;
 
 pub(super) unsafe fn read<T: Copy>(p: u32, offset: u32) -> T {
     unsafe { ((p + offset) as *const T).read_unaligned() }

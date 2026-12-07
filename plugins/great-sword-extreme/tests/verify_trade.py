@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
 
-from verify_menu import register_weapon
+from verify_menu import equip_id, register_weapon
 from verify_style import MANAGER, REPO, SAVE, api_for, boot, character_save, save_character, select_character
 
 SHOP, SMITH = 0x6E8558, 0x6F1AE8
@@ -193,9 +193,10 @@ class Facility:
 
     def render_category(self):
         self.rows.clear()
+        self.visible.clear()
         update = self.g.get(self.g.get(self.panel) + PANEL_UPDATE)
         self.g.run(update, self.panel)
-        return dict(self.rows)
+        return {row: text for row, text in self.rows.items() if self.visible.get(row, 1)}
 
     def open(self, name="Custom weapon", icon=13):
         g = self.g
@@ -243,12 +244,12 @@ def setup_items(g):
 
 def verify():
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
-    grant, _, instance = register_weapon(g)[1:]
+    grant, _, instance = register_weapon(g, price=200)[1:]
     result = g.alloc(8)
     assert not g.run(instance, 1, result)
     g.put(0x188C670, g.alloc(27704))
     wallet = g.get(0x1897F78)
-    g.put(wallet + 36, 1000)
+    g.put(wallet + 36, 1400)
     pouch, item_box, locked = setup_items(g)
     g.stub(0xB84114,lambda *_:0)
     native_calls = []
@@ -261,17 +262,16 @@ def verify():
         (cpu.reg_read(UC_ARM_REG_R2), cpu.reg_read(UC_ARM_REG_R3))),
         begin=0x1421B4, end=0x1421B4)
 
-    api = api_for(g, b"mhgu::WeaponTradeV2", b"WTR2")
-    purchase, forge, upgrade = (g.get(api + i * 4) for i in range(3))
+    api = api_for(g, b"mhgu::WeaponTradeV3", b"WTR3")
+    shop_reg, forge, upgrade = (g.get(api + i * 4) for i in range(3))
     item = lambda ident, qty: (qty << 16) | ident
-    assert g.run(purchase, 17, 200) == 1
-    assert g.run(purchase, 16, 10_000_000) == 1
-    assert g.run(purchase, 16, 200) == 0
-    assert g.run(purchase, 16, 100) == 2
-    assert g.run(forge, 16, 300, item(100, 2), item(100, 1), 0, 0) == 1
-    assert g.run(forge, 16, 300, item(100, 3), item(101, 2), 0, 0) == 0
-    assert g.run(upgrade, 16, 3, 400, item(100, 1), 0, 0, 0) == 1
-    assert g.run(upgrade, 16, 0, 400, item(100, 1), 0, 0, 0) == 0
+    assert g.run(shop_reg, equip_id(17), 0, 0) == 1
+    assert g.run(shop_reg, equip_id(16), 0, 0) == 0
+    assert g.run(shop_reg, equip_id(16), 1, 1) == 2
+    assert g.run(forge, equip_id(16), item(100, 2), item(100, 1), 0, 0) == 1
+    assert g.run(forge, equip_id(16), item(100, 3), item(101, 2), 0, 0) == 0
+    assert g.run(upgrade, equip_id(16), 3, item(100, 1), 0, 0, 0) == 1
+    assert g.run(upgrade, equip_id(16), 0, item(100, 1), 0, 0, 0) == 0
 
     shop = Facility(g, False)
     shop.connect()
@@ -279,12 +279,12 @@ def verify():
     g.run(0x557D90, shop.cursor, 13)
     assert shop.render_category()[6].startswith("Native ") and not shop.native
     shop.open()
-    assert g.get(shop.header+24)==200 and 1 not in shop.rows
+    assert g.get(shop.header+24)==600 and 1 not in shop.rows
     shop.press(A)
-    assert g.get(wallet+36)==1000
+    assert g.get(wallet+36)==1400
     shop.press(B)
     shop.press(B)  # Native Yes/No first moves to No, then dismisses.
-    assert g.get(wallet + 36) == 1000 and not g.run(instance, 1, result)
+    assert g.get(wallet + 36) == 1400 and not g.run(instance, 1, result)
     shop.press(A)
     shop.press(A)
     assert g.run(instance, 1, result) and g.half(result + 6) == 0
@@ -372,7 +372,7 @@ def verify():
 
     # A full SDK box still permits upgrades, but crafting and buying cannot spend.
     for ident in range(3, 129):
-        assert g.run(grant, 16) == ident
+        assert g.run(grant, equip_id(16)) == ident
     smith.press(B)
     shop = Facility(g, False)
     shop.connect()
@@ -393,8 +393,8 @@ def verify():
 
     shop = Facility(g, False)
     shop.connect()
-    register_weapon(g, ident=17, style=44, weapon_name="Second type", icon=27)
-    assert g.run(purchase, 17, 321) == 0
+    register_weapon(g, ident=17, style=44, weapon_name="Second type", icon=27, price=107)
+    assert g.run(shop_reg, equip_id(17), 0, 0) == 0
     g.run(0x557D90, shop.cursor, 13)
     shop.press(DOWN)
     shop.press(DOWN)
@@ -405,8 +405,8 @@ def verify():
     shop.press(UP)
     assert shop.render_category()[0] == "Custom weapon" and shop.icons[0, 11] == 13
     for ident in range(18, 24):
-        register_weapon(g, ident=ident, style=ident + 40, weapon_name=f"Type {ident}")
-        assert g.run(purchase, ident, 321) == 0
+        register_weapon(g, ident=ident, style=ident + 40, weapon_name=f"Type {ident}", price=107)
+        assert g.run(shop_reg, equip_id(ident), 0, 0) == 0
     assert shop.page_counter() == (3, 4)
     assert shop.render_category()[6] == "Type 22"
     shop.press(RIGHT)
@@ -425,6 +425,14 @@ def verify():
     assert partial.render_category()[6] == "Custom weapon" and partial.highlights[6] == 4
     partial.press(DOWN)
     assert partial.render_category()[0] == "Second type"
+
+    # Locked shop open_flag stays hidden from shop categories.
+    register_weapon(g, ident=24, style=64, weapon_name="Locked Type", price=107)
+    assert g.run(shop_reg, equip_id(24), 1, 1) == 0
+    locked_shop = Facility(g, False)
+    locked_shop.connect()
+    locked_shop.press(LEFT)
+    assert locked_shop.page_counter() == (4, 4) and locked_shop.render_category() == {0: "Type 23"}
 
     assert {0x6EA28C, 0x6F31D8, 0x6FBCFC} <= set(native_calls)
     assert 0x143160 not in native_calls
@@ -524,14 +532,14 @@ def verify_save_and_quit():
     assert not g.files  # SDK alone with an unmodified character.
 
     _, grant, upgrade, instance = register_weapon(g)
-    assert g.run(grant, 16) == 1
+    assert g.run(grant, equip_id(16)) == 1
     prepare_write()
     complete_write()
     assert len(launches) == 5  # Failed start, then system and system_backup twice.
     slot_save = SAVE.replace("-0.json", "-2.json")
     assert set(g.files) == {slot_save}
     assert json.loads(g.files[slot_save])["data"]["inventory"]["instances"] == {
-        "1": {"equipment": 16, "upgrade": 0},
+        "1": {"equipment": equip_id(16), "upgrade": 0},
     }
     # Ordinary menu save (20 -> 21), after upgrading an existing instance.
     # GU's 3E0980 stamps +7 in the newly serialized buffer just before I/O.

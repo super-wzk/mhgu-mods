@@ -368,9 +368,12 @@ unsafe fn resolve_affinity(
     actor: u32,
     affinity: *mut f32,
 ) -> u32 {
-    let result = original!(manager, hit, target, part, actor, affinity);
-    unsafe { stun::contact(actor, hit, target, part) };
-    unsafe { notify_contact(actor, hit, target, part, affinity) };
+    let mut result = original!(manager, hit, target, part, actor, affinity);
+    unsafe {
+        crate::equipment::traits::on_crit_roll(actor, target, hit, part, affinity, &mut result);
+        stun::contact(actor, hit, target, part);
+        notify_contact(actor, hit, target, part, affinity);
+    }
     result
 }
 

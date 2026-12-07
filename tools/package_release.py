@@ -166,8 +166,16 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
         if enabled:
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
+            equip_dir = root / "table/equipment"
+            manifests = sorted(
+                p.relative_to(root).as_posix()
+                for p in equip_dir.rglob("*.json")
+                if p.is_file()
+            ) if equip_dir.is_dir() else []
+            if not manifests:
+                raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
             for relative in (f"plugins/{tag}.nro", f"arc/frontier/{tag}.arc",
-                             f"GUI/frontier_{tag}/icon.tex", f"loc/frontier/{tag}_equipment.bin"):
+                             f"GUI/frontier_{tag}/icon.tex", *manifests):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")

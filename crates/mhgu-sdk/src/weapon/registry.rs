@@ -8,7 +8,7 @@ use crate::service;
 use core::ffi::{CStr, c_char};
 
 const SERVICE: service::Endpoint<Service> =
-    service::Endpoint::new(c"mhgu::WeaponRegistryV7", *b"WPN7");
+    service::Endpoint::new(c"mhgu::WeaponRegistryV8", *b"WPN8");
 
 #[doc(hidden)]
 #[repr(C)]
@@ -169,7 +169,7 @@ impl WeaponRegistry {
     pub fn equipped(&self) -> Option<EquippedWeapon> {
         match (self.0.equipped)() {
             raw @ 0..=14 => Some(EquippedWeapon::Native(WeaponKind::from_gu(raw as u8)?)),
-            raw @ 0x10001..=0x1ffff => Some(EquippedWeapon::Custom(WeaponId::new(raw as u16)?)),
+            raw @ 0x10010..=0x1ffff => Some(EquippedWeapon::Custom(WeaponId::new(raw as u16)?)),
             _ => None,
         }
     }

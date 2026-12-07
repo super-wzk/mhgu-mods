@@ -135,6 +135,7 @@ unsafe fn read_archive(resource: u32, stream: u32) -> u32 {
         let name = CStr::from_ptr((resource + 8) as *const c_char);
         if archives().any(|archive| name == archive.path)
             || crate::weapon::inventory::is_model_archive(name)
+            || crate::equipment::is_model_archive(name)
         {
             // Registered archives are in dependency order. Use GU's sequential parser.
             let flags = (resource + 77) as *mut u8;

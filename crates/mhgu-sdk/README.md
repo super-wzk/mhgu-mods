@@ -10,26 +10,45 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 `stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。宿主机离线场景资源编解码（`SBC\xff` 碰撞、`SIS\0`、`rAreaInfo`、`rSetItemData`、静态场景 `MOD`/`MRL`）位于 [mhgu-resource](../mhgu-resource/src/lib.rs)，边境古迹转换示例见 [mhfz-stage-port](../../tools/mhfz-stage-port/README.md)。未注册任何自定义地图或当前任务使用原版地图时，所有入口均走 GU 原生路径。
 
-## 武器类型
+## 武器类型与装备注册
 
-用 `WeaponId` 登记武器类型，用 `EquipmentId` 登记一件可制造的武器。磁斩锤类型是 16，试作型磁斩锤－α装备是 `0x1001`。`weapon::WeaponEquipment` 是武器专用数据结构，防具和护石继续使用 GU 原版装备系统。同一类型的多件武器共用风格，每件都有自己的名称、模型和等级表。武器插件通过 `weapon::registry::when_ready` 初始化，调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`，风格的 `weapon` 填武器类型的 `style_key()`。购买和生产类别显示 `weapon_name` 和 `Weapon.icon` 指定的图标。 `style::hunter::uses_primary_model` 可按猎人已绑定的主手模型选择装备专属反馈，也适用于同场队友。
+用 `WeaponId`（`WeaponId::FIRST_CUSTOM = 16` 起）登记自定义扩展武器类型，用 `EquipmentId`（`EquipmentId::FIRST_CUSTOM = 256` 起）登记一件可制造的扩展武器。`0..=15` 的 GU 原版武器类型与 `0..=255` 的原版武器装备编号均受保护：`WeaponId::new`、`EquipmentId::new`、`WeaponRegistry::register` 与 `register_equipment` 会拒绝原版武器类型和受保护装备编号。同一自定义类型的多件装备共用风格，每件都有自己的名称、模型和等级表（磁斩锤类型是 16，穿龙棍类型是 17）。武器插件通过 `weapon::registry::when_ready` 初始化，调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`，风格的 `weapon` 填武器类型的 `style_key()`。购买和生产类别显示 `weapon_name` 和 `Weapon.icon` 指定的图标。`style::hunter::uses_primary_model` 可按猎人已绑定的主手模型选择装备专属反馈，也适用于同场队友。
+
+针对 **GU 原生装备体系** 的扩展提供独立入口：`weapon::native`（`mhgu::NativeWeaponRegistry` / `NWP1`，覆盖 `w00..w14`，跳过未使用槽 `w05`）、`armor`（`mhgu::ArmorRegistry` / `ARM1`，扩展防具系列及 `armorBuildData`/`armorCreate`/`armorProcess`/`shop`/GMD/男女模型与物理链）以及 `amulet`（`mhgu::AmuletRegistry` / `AML1`，扩展护石等级表及技能池、孔数池与 GMD）。三组接口（C ABI 与约定目录 JSON 均相同）**强制要求显式填写稳定 `id` 并且严格只追加**（拒绝 `0` 或落入 GU 原版范围：`weapon::native::{native_weapon_count, is_valid_extended_index}` 保护各武器种原版 `0..native_weapon_count(kind)`，防具需 `1287..=65535`，护石需 `11..=255`；内置 `model_limit` 分别为武器 `native_model_limit`：`w14` 计 `150`、其余 `200`，防具 `NATIVE_ARMOR_MODEL_LIMIT = 800`；防具防御成长表内置 `NATIVE_ARMOR_BUILD_COUNT = 22` 行），禁止覆盖、改写或修补 GU 原版已有装备、GMD 文本、PWL、模型或派生槽位。防具三维模型槽（`body/arm/wst/leg/helm`）与配置表部位序号（`0..=4` 对应 `Head/Body/Arm/Waist/Leg`）的映射由 `armor::ArmorPart::{model_slot, from_model_slot}` 统一处理。三组接口均可在游戏线程通过 Rust 调用，也可由运行时扫描 RomFS 的 `nativeNX/table/equipment/**/*.json` 多清单自动登记：按 `weapon/`、`armor/`、`amulet/` 与统一格式解析规范字段（防具支持扁平 `part` 单件声明、同 `id` 多部位合并、`levels[]` 自动生成 `rArmorBuildData` 成长曲线，以及省略/`null` 的自定义模型/资源自动分配 `model_id`，附带自定义资源时显式小于上限含 `0` 将被拒绝；武器类型仅由清单顶层 `weapon` 字段决定，禁用单条 `"weapon"` 覆盖与 `weapon/` 顶层数组，禁止同一清单文件混写武器、防具与护石，不依目录名推断）。
+
+### 装备特效、预设与内建模板（`equipment_effect`）
+
+[equipment_effect](src/equipment_effect.rs) 通过版本化服务 `mhgu::EquipmentEffectV1`（`EEF1`）及启动队列 `mhgu::EquipmentEffectStartupV1`（`EES1`，经 `equipment_effect::when_ready` 订阅初始化）为**新增装备**（追加的原生武器、追加的防具系列/部位及 `WeaponId >= 16` 扩展武器）提供可扩展的特效、机关动画、粒子与音效模板登记机制。
+
+- **插件自定 Schema 与只读参数视图**：内容插件无需引入 JSON 解析器，只需声明常驻静态 `ParamField` 数组（支持 `Bool`、`Int`、`Float`、`Str`、`ResourcePath`、`IntArray`、`FloatArray`、`StrArray`、`RawJson` 九种 `ParamType` 及范围/默认值），用 `EffectTemplate::new(name, schema, instantiate)` 构造描述符，并通过 `EquipmentEffectRegistry::register_template` 注册一次。运行时在解析 JSON 清单与预设链并完成类型、范围校验及默认值填充后，将只读 `ParamView`（含字段读取与 `raw_json()`）交由 `instantiate(target, params)` 消费。公共注册入口禁止占用保留的 `"mhgu:"` 命名空间，且拒绝绑定到 GU 原版内置装备。
+- **生命周期与自定义武器状态**：模板按需填写真选回调 `on_preload`、`on_attach`、`on_part_update`（接收 `PartUpdateContext`，含 `native_state` 位标、`motion_id`、`delta_frames` 与 `custom_states`）、`on_detach`、`on_particle_release` 及 `resolve_arc`。扩展武器插件可通过 `bind_state_provider(weapon_id, StateProviderFn)` 提交自定义武器状态掩码，并在动作或音效回调中用 `resolve_for_actor` / `resolve_for_target` 查询当前绑定的模板实例句柄。
+- **共用原生部件原语（`part_fx`）**：内置模板与第三方插件共用 `equipment_effect::part_fx`，覆盖绘制组开关（`set_draw_group` / `get_draw_group`）、MRL 材质动画与跳转末尾（`play_material_anim`）、部件 LMT 运动层管理（`ensure_motion_layers`、`bind_lmt_bank`、`play_motion_layer`、`stop_motion_layer`）、原生/外部 SRQR 音效挂载与触发（`bind_native_sound_request`、`play_native_weapon_se`、`play_srqr_cue`）以及 PEL 显式选择器粒子发射（`emit_pel_selectors`）。运行时亦可通过 `attach_json` 与 `register_preset_json` 动态追加预设与绑定。
+
+### 装备战斗与数值词条（`equipment_trait`）
+
+[equipment_trait](src/equipment_trait.rs) 通过版本化服务 `mhgu::EquipmentTraitV1`（`ETR1`）与启动队列 `mhgu::EquipmentTraitStartupV1`（`ETS1`，经 `equipment_trait::when_ready` 订阅初始化）为**新增装备**（追加原生武器、追加防具系列/部位及 `WeaponId >= 16` 扩展武器）提供独立于外观特效的战斗与面板词条扩展。
+
+- **严格绑定实际装备（不跟幻化）**：词条只认实际穿戴的装备编号（`record + 6` 及扩展武器注册记录），**忽略防具幻化字段（`record + 8`）**；公共 `register_template` 禁止使用 `"mhgu:"` 命名空间，且拒绝绑定到 GU 原版内置装备。
+- **插件自定义参数与事件回调**：复用 `equipment_effect` 的 `ParamField` / `ParamType` / `ParamView` 与 `EquipmentTarget`、`InstanceHandle`。插件构造常驻 `TraitTemplate::new(name, schema, instantiate)` 并按需挂接 `on_evade`（`TraitEvadeContext`）、`on_art_gauge`（`TraitArtGaugeContext`，含 `ArtGaugeSource::{Hit, Other, Alchemy}`）、`on_crit_roll`（`TraitCritContext`）、`on_stats`（`TraitStatsContext`）、`query_chaotic_affinity` 与 `query_named`；在游戏线程经 `EquipmentTraitRegistry::{register_template, resolve_for_actor, resolve_for_target, attach_json, register_preset_json}` 注册与查询，或用 `equipment_trait::combat_fx` 复用 GU 原生斩味恢复、回避装填、猎技槽增加、技能查询与音效反馈原语。
 
 自定义图标通过 `register_icon(slot, texture)` 把 128–255 的全局槽位绑定到一张独立的 64×64 GU TEX。路径相对于 `nativeNX`，使用 GU 反斜杠且省略 `.tex`。同一类型的装备均继承 `Weapon.icon`，运行时按各自的稀有度应用 GU 颜色。原生图集槽位仍可直接使用。
 
-`register_equipment(&EQUIPMENT, LEVELS, name, description, model)` 接收常驻数据。`WeaponEquipment` 对应 GU 基础表中的稀有度、两路属性或异常类型、固有技能号、音效请求号和打击音色。`EquipmentModel` 指定 ARC 和 MOD 的无扩展名资源路径。每个 `EquipmentLevel` 对应一个强化等级，依次声明攻击、防御、会心、属性值、孔数、斩味表编号和斩味等级。第 0 行为游戏里的 Lv.1，最后一行决定强化上限。
+`register_equipment(&EQUIPMENT, LEVELS, name, description, model)` 接收常驻数据。`WeaponEquipment` 对应 GU 基础表中的稀有度、基准价值字段（`price`、`price_change_level`、`limit_level`）、两路属性或异常类型、固有技能号、音效请求号和打击音色。`EquipmentModel` 指定 ARC 和 MOD 的无扩展名资源路径。每个 `EquipmentLevel` 对应一个强化等级，依次声明攻击、防御、会心、属性值、孔数、斩味表编号和斩味等级。第 0 行为游戏里的 Lv.1，最后一行决定强化上限。
 
 GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能可以由游戏的命中与装备逻辑消费。音效请求号、音色目前可通过装备定义查询。自定义招式的刀光、粒子和时间点由风格的动作事件提供。
 
 在游戏线程用 `registry.equipment(id)`、`registry.level(id, upgrade)`、`registry.model(id)` 查询注册值。用 `grant(equipment_id)` 发放实例，`upgrade(instance_id)` 提升强化等级，`equipped_instance()` 查询当前实例。存档仅保存装备 ID、实例号和强化等级。[磁斩锤注册示例](../../plugins/magnet-spike/src/lib.rs)
 
-在同一次初始化回调中，给已注册的装备登记获取途径。三类登记相互独立，每把武器可有一条购买价格、一条制造配方，以及每个起始等级一条强化配方。商店购买与工房制造会生成一个未强化实例。强化配方的起始等级从 0 计，对应游戏显示的 Lv.1。工房首页的「扩展装备强化」从装备格中读取所选实例，按其实有等级查询配方。
+在同一次初始化回调中，给已注册的装备登记商店上架与纯材料配方。四类登记相互独立，每把武器可登记一条商店上架项（`trade::register_shop` 或带 GU 解锁标志的 `trade::register_shop_with_flags(id, open_flag, open_flag2)`）、一条制造配方、每个起始等级一条强化配方，以及最多 `trade::MAX_DERIVATIONS`（5）条正向派生配方。商店购买价（`3 * price`）、工房制造费（`price + price / 2`）、各等级强化费（GU `calcLevelPrice(next_upgrade)`）、派生费（`target.price`）及出售基础价（`calcLevelPrice(cur_upgrade)`，再叠加已镶嵌装饰珠卖价）均按 GU 原生公式由 `WeaponEquipment` 的基准价值字段自动推导；SDK 亦提供 `trade::{level_price, shop_price, forge_price, upgrade_price, derivation_price, base_sale_price}` 供查询。商店购买与工房制造会生成一个未强化实例。强化配方的起始等级与派生的最低要求等级 `min_upgrade` 均从 0 计，对应游戏显示的 Lv.1。派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明；工房首页的「扩展装备强化」从装备格中读取所选实例，同时投影当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览），确认派生后将当前实例替换为目标装备的 Lv.1 并返还超槽装饰珠；新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
 
 ```rust
 use mhgu_sdk::weapon::trade::{self, Material, Recipe};
 
-trade::register_purchase(EQUIPMENT.id, 1800)?;
+trade::register_shop(EQUIPMENT.id)?;
+// 或按 GU 原生村/集会所进度条件上架：
+// trade::register_shop_with_flags(EQUIPMENT.id, 2, 0)?;
+
 trade::register_recipe(EQUIPMENT.id, Recipe {
-    zenny: 1200,
     materials: [
         Material { item: 100, quantity: 3 },
         Material::EMPTY,
@@ -38,7 +57,6 @@ trade::register_recipe(EQUIPMENT.id, Recipe {
     ],
 })?;
 trade::register_upgrade(EQUIPMENT.id, 0, Recipe {
-    zenny: 2000,
     materials: [
         Material { item: 101, quantity: 2 },
         Material::EMPTY,
@@ -46,11 +64,26 @@ trade::register_upgrade(EQUIPMENT.id, 0, Recipe {
         Material::EMPTY,
     ],
 })?;
+trade::register_derivation(EQUIPMENT.id, 2, TARGET_EQUIPMENT.id, Recipe {
+    materials: [
+        Material { item: 102, quantity: 1 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
+// 或从子装备侧反向声明来源父武器：
+trade::register_derived_from(TARGET_EQUIPMENT.id, EQUIPMENT.id, 2, Recipe {
+    materials: [
+        Material { item: 102, quantity: 1 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
 ```
 
-每个可出售的强化等级通过 `trade::register_sale_price` 登记基础卖价，或通过 `trade::register_native_level` 指定 GU 武器类型、数据行和从 1 起算的原版等级。原版参考行同时决定该级的售价、冠标与等级文字颜色。售价与购买、生产和强化配方独立。
-
-材料填写 GU 道具编号，每项数量为 1–255，同一配方内编号不重复。金额为 0–9,999,999z。运行时在确认页用游戏的道具表检查编号，同时检查角色的余额、持有量和装备箱容量。
+材料填写 GU 道具编号，每项数量为 1–255，同一配方内编号不重复。`WeaponEquipment::price` 范围为 0–9,999,999z（超出上限、`price_change_level == 1` 或 `limit_level >= levels.len()` 均会被拒绝）。运行时在确认页用游戏的道具表检查编号，同时检查角色的余额、持有量和装备箱容量。
 
 ## 武器风格插件
 
@@ -161,7 +194,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 `guard::bind_in_place` 让私有防御姿势在生效时提供格挡半角和确认格挡后的结算回调。回调收到相对正面的来袭角、GU 有效防御威力及命中伤害，返回剩余的削血。攻击排除和防御强化资格由 GU 运行时检查。
 
 
-扩展装备可通过 `part_motion::bind_offhand` 指定副手模型与动作库，并为两手分别选择附加层。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
+扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
 
 `Monster::stun_parts` 返回受击肉质含气绝系数的部位掩码，`part_has_cut_break` 读取当前破坏阶段是否使用 GU 的切断通道。`Monster::stagger_limit` 读取 GU 任务和怪物倍率计算后的部位硬直上限。`queue_cut_buildup` 调用怪物的切断积蓄入口。`grant_hit_stun` 为指定怪物开启限时零眩晕补值，由该怪物的模拟端结算。`hunter::apply_attack_bonus` 和 `restore_sharpness` 分别使用 GU 的限时攻击加成和斩味恢复入口。
 

@@ -149,6 +149,13 @@ pub(in crate::weapon) fn upgraded(item: WeaponInstance) {
     GRID.with(|grid| {
         if let Some(row) = grid.as_mut().and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id)) {
             row.instance = item;
+            if let Some((_, equipment)) = inventory::definition(item.equipment.get()) {
+                row.equipment = equipment;
+            }
+            let [a, b, c] = crate::weapon::decorations::installed(item.id);
+            row.record[2] = u32::from(a) << 16;
+            row.record[3] = u32::from(b) | u32::from(c) << 16;
+            row.record[7] = u32::from(item.equipment.get());
             row.record[8] = u32::from(item.upgrade);
         }
     });
@@ -561,8 +568,8 @@ unsafe fn icon(panel: u32, group: u32, part: u32, record: u32, style: u32, flag:
 
 #[forge::hook(offset = 0x5b973c)]
 unsafe fn name(panel: u32, record: u32, kind: u32) -> u32 {
-    if let Some((entry, upgrade)) = row_display(panel, record) {
-        let (count, room) = crate::weapon::menu::owned_count(entry.equipment.id.get(), upgrade);
+    if let Some((entry, _)) = row_display(panel, record) {
+        let (count, room) = crate::weapon::menu::owned_count(entry.equipment.id.get());
         return unsafe { gu!(0x5b8f38, panel, entry.name.as_ptr() as u32, 1, count, u32::from(room), 0) };
     }
     original!(panel, record, kind)

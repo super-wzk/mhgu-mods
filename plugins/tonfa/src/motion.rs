@@ -4,7 +4,7 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::style::{
     PASS, action::NO_MOTION,
-    part_motion::{Clip, Motions, Offhand, Pose, Socket},
+    part_motion::{Clip, Motions, OffhandTemplate, Pose, Socket},
 };
 
 pub static SHEATHE: mhgu_sdk::weapon::style::remote::Sheathe =
@@ -32,11 +32,10 @@ static OFFHAND_MOTIONS: Motions = Motions {
     select,
     socket: Some(offhand_socket),
 };
-const fn offhand(model: &'static core::ffi::CStr) -> Offhand {
-    Offhand { model, motions: &OFFHAND_MOTIONS, overlay: Some(crate::piston::layer) }
-}
-pub static TRIAL_OFFHAND: Offhand = offhand(cr"weapon\frontier\tonfa\wi010_off");
-pub static TIGREX_OFFHAND: Offhand = offhand(cr"weapon\frontier\tonfa\wk007_off");
+pub static OFFHAND_TEMPLATE: OffhandTemplate = OffhandTemplate {
+    motions: &OFFHAND_MOTIONS,
+    overlay: Some(crate::piston::layer),
+};
 
 fn source(request: u32) -> Option<u16> {
     Some(match request {

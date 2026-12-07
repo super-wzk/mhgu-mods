@@ -72,7 +72,7 @@ unsafe fn details_with_stats(
                 .checked_sub(1)
                 .filter(|&i| (i as usize) < entry.levels.len())
             {
-                level_badge(panel, entry.equipment.id.get(), upgrade as u16);
+                clear_level_badge(panel);
                 if read::<u32>(panel, 248) == 5 {
                     gu!(0x56e528, panel, 6, 1);
                     gu!(0x56e808, panel, 6, 1, entry.details.as_ptr() as u32);
@@ -92,48 +92,27 @@ unsafe fn details_with_stats(
         }
     }
 }
-// 58565C and 142DE4 use the same three stages for the header and owned count.
-fn crown(equipment: u16, upgrade: u16) -> (u32, u32) {
-    let mut record = [0u32; 11];
-    let Some(header) = super::trade::native_level_header(equipment, upgrade) else { return (0, 0) };
-    record[1] = header;
-    unsafe {
-        let catalog = read::<u32>(forge::mem::text_addr(), 0x1856b18);
-        if catalog == 0 { return (0, 0); }
-        let row = gu!(0x13f03c, catalog, record.as_ptr() as u32);
-        if row == 0 { return (0, 0); }
-        let vtable = read::<u32>(row, 0);
-        let show: unsafe extern "C" fn(u32, u32) -> u32 =
-            core::mem::transmute(read::<u32>(vtable, 128));
-        if show(row, (header >> 5) & 31) != 1 { return (0, 0); }
-        (1 + gu!(0xdbd74, record.as_ptr() as u32), header)
+unsafe fn clear_level_badge(panel: u32) {
+    if unsafe { read::<u32>(panel, 36) } == 0 {
+        return;
     }
-}
-
-unsafe fn level_badge(panel: u32, equipment: u16, upgrade: u16) {
-    if unsafe { read::<u32>(panel, 36) } == 0 { return; }
-    let (stage, header) = crown(equipment, upgrade);
-    let mut record = [0u32; 11];
-    record[1] = header;
     unsafe {
-        gu!(0x56edb0, panel, 17, 1, stage.saturating_sub(1), u32::from(stage != 0));
-        let color = gu!(0x550534, if header == 0 { 0 } else { record.as_ptr() as u32 });
+        gu!(0x56edb0, panel, 17, 1, 0, 0);
+        let color = gu!(0x550534, 0);
         gu!(0x56e6fc, panel, 17, 7, color);
     }
 }
 
-pub(super) fn owned_count(equipment: u16, upgrade: u16) -> (u32, bool) {
-    let (counts, room) = crate::save::CHARACTER.with(|save| {
-        let mut counts = alloc::collections::BTreeMap::<u16, u32>::new();
-        for item in save.inventory.instances.values().filter(|i| i.equipment == equipment) {
-            *counts.entry(item.upgrade).or_default() += 1;
-        }
-        (counts, save.inventory.instances.len() < crate::save::INVENTORY_LIMIT)
-    });
-    let stage = crown(equipment, upgrade).0;
-    let count = counts.into_iter().filter(|(level, _)| crown(equipment, *level).0 == stage)
-        .map(|(_, quantity)| quantity).sum();
-    (count, room)
+pub(super) fn owned_count(equipment: u16) -> (u32, bool) {
+    crate::save::CHARACTER.with(|save| {
+        let count = save
+            .inventory
+            .instances
+            .values()
+            .filter(|i| i.equipment == equipment)
+            .count() as u32;
+        (count, save.inventory.instances.len() < crate::save::INVENTORY_LIMIT)
+    })
 }
 
 fn affinity(base: i32, equipment: u32) -> (i32, bool) {

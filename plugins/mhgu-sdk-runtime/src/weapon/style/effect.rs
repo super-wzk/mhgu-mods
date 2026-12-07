@@ -516,6 +516,7 @@ unsafe fn release_unit(unit: u32) -> u32 {
         (node.callback)(unit);
         current = node.next;
     }
+    crate::equipment::effects::on_particle_release(unit);
     original!(unit)
 }
 

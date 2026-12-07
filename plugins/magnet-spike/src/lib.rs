@@ -32,8 +32,6 @@ static WEAPON: Weapon = Weapon {
     icon: MAGNET_SPIKE_ICON,
 };
 
-const EQUIPMENT_MANIFEST: &core::ffi::CStr = c"nativeNX/loc/frontier/magnet_spike_equipment.bin";
-
 static STYLE: Style = Style {
     id: 16,
     weapon: MAGNET_SPIKE.style_key(),
@@ -97,6 +95,7 @@ mod entry {
 
 fn register_weapon() -> Result<(), RegisterError> {
     let registry = WeaponRegistry::current().ok_or(RegisterError::Invalid)?;
+    sound::register_effect_template()?;
     registry.register_icon(MAGNET_SPIKE_ICON, c"GUI\\frontier_magnet_spike\\icon")?;
     registry.register(
         &WEAPON,
@@ -104,12 +103,6 @@ fn register_weapon() -> Result<(), RegisterError> {
         c"磁斩锤",
         c"极之型磁斩锤",
         c"磁斩锤专属极之型。",
-    )?;
-    mhfz_sdk::equipment::register_manifest(
-        EQUIPMENT_MANIFEST,
-        WEAPON.id,
-        cr"arc\frontier\magnet_spike",
-        &registry,
     )?;
     if !unsafe { mhgu_sdk::weapon::style::preload::bind(STYLE.id, motion::preload) } {
         return Err(RegisterError::Invalid);

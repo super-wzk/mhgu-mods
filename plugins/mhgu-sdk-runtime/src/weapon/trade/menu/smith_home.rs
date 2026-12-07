@@ -15,14 +15,16 @@ fn availability() -> Option<bool> {
         .then(|| {
             CHARACTER.with(|data| {
                 RECIPES.with(|recipes| {
-                    recipes
+                    (recipes
                         .keys()
                         .any(|(_, kind)| matches!(kind, Kind::Upgrade(_)))
-                        .then(|| {
-                            data.inventory.instances.values().any(|i| {
-                                recipes.contains_key(&(i.equipment, Kind::Upgrade(i.upgrade)))
-                            })
+                        || super::super::has_any_derivations())
+                    .then(|| {
+                        data.inventory.instances.values().any(|i| {
+                            recipes.contains_key(&(i.equipment, Kind::Upgrade(i.upgrade)))
+                                || super::super::has_unlocked_derivation(i.equipment, i.upgrade)
                         })
+                    })
                 })
             })
         })

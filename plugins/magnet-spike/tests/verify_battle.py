@@ -335,7 +335,7 @@ def replay(*, inputs_only=False):
                      + [rf"player\hit\frontier_ms\melee_{i}" for i in range(1, 9)]
                      + [r"player\hit\frontier_ms\bind_finisher", r"player\hit\frontier_ms\shock"]
                      + [pel_name, flash_name, panel_name, reticle_name]
-                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("feedback", "trial", "blade", "common", "weapon", "voice_m", "voice_f")])
+                     + [rf"sound\se\pl\frontier_ms\{name}" for name in ("feedback", "blade", "common", "weapon", "voice_m", "voice_f", "trial")])
     contact = []
     def native_contact(_engine, _actor, _request, _joint):
         sp = g.cpu.reg_read(UC_ARM_REG_SP)

@@ -1,5 +1,6 @@
 """Exercise every packaged w13 sound row and every executable motion particle row."""
 from collections import defaultdict, Counter
+import json
 from pathlib import Path
 import struct
 import math
@@ -12,6 +13,8 @@ ASSETS = ROOT / "target/assets"
 
 
 def verify_audio(g, actor, sounds, contact):
+    from verify_style import SAVE, select_character
+
     symbols = subprocess.check_output(["nm", str(ROOT / "target/armv7a-none-eabi/release/libmagnet_spike.so")], text=True)
     address, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
                 if line.split()[-1].endswith("5sound6sample")]
@@ -22,59 +25,72 @@ def verify_audio(g, actor, sounds, contact):
     g.stub(rng, lambda *_: rolls[0])
     equipment = g.get(actor + 5060)
     old_sex = bytes(g.cpu.mem_read(equipment + 1240, 1))
-    old_part = g.get(actor + 9120)
-    part, mesh = g.alloc(256), g.alloc(100)
-    g.put(actor + 9120, part)
-    g.put(part + 240, mesh)
+    orig_save = g.files[SAVE]
+    saved_json = json.loads(orig_save)
+    saved_json["data"]["inventory"] = {
+        "instances": {
+            "1": {"equipment": 0x1001, "upgrade": 0},
+            "2": {"equipment": 0x1002, "upgrade": 0},
+        },
+        "equipped": 2,
+        "sets": {},
+    }
+    alt_save = json.dumps(saved_json).encode()
     tested, clips = 0, 0
-    for index in range(500):
-        offset, count = struct.unpack_from("<HH", tracks, 4 * index)
-        if not count:
-            continue
-        clip = 1000 + index
-        clips += 1
-        by_frame = defaultdict(list)
-        for i in range(count):
-            frame, bank, variants, *pairs = struct.unpack_from("<H10B", tracks, offset + 12 * i)
-            by_frame[frame].append((bank, list(zip(pairs[::2], pairs[1::2]))[:variants]))
-        for frame, events in by_frame.items():
-            total = max(sum(weight for _, weight in choices) for _, choices in events)
-            for roll in range(total):
-                rolls[0] = roll
-                for sex in (0, 1):
-                    trial = (clip + sex) % 2
-                    model = "wk400" if trial else "wk451"
-                    g.cpu.mem_write(mesh + 8, rf"weapon\frontier\magnet_spike\{model}".encode() + b"\0")
-                    g.cpu.mem_write(equipment + 1240, bytes([sex]))
-                    g.cpu.mem_write(clock, bytes(16))
-                    first, floor = len(sounds), len(contact)
-                    g.cpu.mem_write(pose, struct.pack("<5fI", frame, frame + 1, 999., 0., 1., 0))
-                    g.run(address, clock, actor, clip, pose)
-                    assert (len(sounds), len(contact)) == (first, floor)
-                    g.put(pose + 16, 0)
-                    g.run(address, clock, actor, clip, pose)
-                    g.run(address, clock, actor, clip, pose)
-                    expected, native = [], []
-                    for bank, choices in events:
-                        draw = roll % sum(weight for _, weight in choices)
-                        for cue, weight in choices:
-                            if draw < weight:
-                                break
-                            draw -= weight
-                        if cue == 255:
+    for pass_idx, (trial_mode, save_bytes) in enumerate(((1, None), (0, alt_save))):
+        if save_bytes is not None:
+            g.files[SAVE] = save_bytes
+            select_character(g, 0)
+        for index in range(500):
+            offset, count = struct.unpack_from("<HH", tracks, 4 * index)
+            if not count:
+                continue
+            clip = 1000 + index
+            if pass_idx == 0:
+                clips += 1
+            by_frame = defaultdict(list)
+            for i in range(count):
+                frame, bank, variants, *pairs = struct.unpack_from("<H10B", tracks, offset + 12 * i)
+                by_frame[frame].append((bank, list(zip(pairs[::2], pairs[1::2]))[:variants]))
+            for frame, events in by_frame.items():
+                total = max(sum(weight for _, weight in choices) for _, choices in events)
+                for roll in range(total):
+                    rolls[0] = roll
+                    for sex in (0, 1):
+                        if (clip + sex) % 2 != trial_mode:
                             continue
-                        if bank in (3, 4):
-                            native.append((9, cue) if bank == 3 else (5, 2 if cue == 4 else 0))
-                        else:
-                            name = ("blade", "common", "trial" if trial else "weapon")[bank]
-                            if bank == 2 and cue >= 32:
-                                name = ("voice_m", "voice_f")[sex]
-                            expected.append((name, cue))
-                    assert [(b, c) for _, b, c, _ in sounds[first:]] == expected, (clip, frame, roll, sex, expected)
-                    assert contact[floor:] == native, (clip, frame, native)
-            tested += len(events)
+                        g.cpu.mem_write(equipment + 1240, bytes([sex]))
+                        g.cpu.mem_write(clock, bytes(16))
+                        first, floor = len(sounds), len(contact)
+                        g.cpu.mem_write(pose, struct.pack("<5fI", frame, frame + 1, 999., 0., 1., 0))
+                        g.run(address, clock, actor, clip, pose)
+                        assert (len(sounds), len(contact)) == (first, floor)
+                        g.put(pose + 16, 0)
+                        g.run(address, clock, actor, clip, pose)
+                        g.run(address, clock, actor, clip, pose)
+                        expected, native = [], []
+                        for bank, choices in events:
+                            draw = roll % sum(weight for _, weight in choices)
+                            for cue, weight in choices:
+                                if draw < weight:
+                                    break
+                                draw -= weight
+                            if cue == 255:
+                                continue
+                            if bank in (3, 4):
+                                native.append((9, cue) if bank == 3 else (5, 2 if cue == 4 else 0))
+                            else:
+                                name = ("blade", "common", "trial" if trial_mode else "weapon")[bank]
+                                if bank == 2 and cue >= 32:
+                                    name = ("voice_m", "voice_f")[sex]
+                                expected.append((name, cue))
+                        assert [(b, c) for _, b, c, _ in sounds[first:]] == expected, (clip, frame, roll, sex, expected)
+                        assert contact[floor:] == native, (clip, frame, native)
+                if pass_idx == 0:
+                    tested += len(events)
+    g.files[SAVE] = orig_save
+    select_character(g, 0)
     g.cpu.mem_write(equipment + 1240, old_sex)
-    g.put(actor + 9120, old_part)
     g.cpu.hook_del(g.traps.pop(rng))
     assert tested == 1325, tested
     print(f"{tested} sound rows in {clips} clips matched both actors, all weighted choices, blend and repeat", flush=True)

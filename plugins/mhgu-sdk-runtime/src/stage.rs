@@ -44,6 +44,13 @@ impl StageEntry {
 
 static STAGES: Shared<BTreeMap<u8, StageEntry>> = Shared::new(BTreeMap::new());
 static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+static ARC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn install_arc_path_hook() {
+    if !ARC_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), arc_path_builder);
+    }
+}
 
 fn map_base_and_night(raw: u8) -> Option<(u8, bool)> {
     if raw == 0 || raw >= 200 {
@@ -559,6 +566,9 @@ unsafe fn arc_path_builder(a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 {
     {
         return original!(a1, a2, a3, u32::from(custom_id), a5);
     }
+    if unsafe { crate::equipment::rewrite_arc_path(a2, a3, a4, a5) } {
+        return 1;
+    }
     original!(a1, a2, a3, a4, a5)
 }
 
@@ -654,10 +664,10 @@ unsafe extern "C" fn register(raw: *const StageRegistration) -> i32 {
     if rc == 0 && !HOOKS_INSTALLED.swap(true, Ordering::AcqRel) {
         let base = forge::mem::text_addr();
         crate::species::install_resource_hook();
+        install_arc_path_hook();
         forge::install_hook!(base, quest_map_id);
         forge::install_hook!(base, quest_entry_map_id);
         forge::install_hook!(base, quest_spawn_table);
-        forge::install_hook!(base, arc_path_builder);
         forge::install_hook!(base, board_row);
         forge::install_hook!(base, board_detail);
         forge::install_hook!(base, board_icon);

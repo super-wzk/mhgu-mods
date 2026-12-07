@@ -10,20 +10,20 @@ unsafe fn read(addr: u32) -> u32 {
     unsafe { (addr as *const u32).read_unaligned() }
 }
 
-pub(super) enum Load {
+pub(crate) enum Load {
     Pending,
     Ready(u32),
     Missing,
 }
 
-pub(super) fn load(kind: u32, path: &'static CStr) -> Option<u32> {
+pub(crate) fn load(kind: u32, path: &'static CStr) -> Option<u32> {
     match request(kind, path) {
         Load::Ready(ptr) => Some(ptr),
         _ => None,
     }
 }
 
-pub(super) fn request(kind: u32, path: &'static CStr) -> Load {
+pub(crate) fn request(kind: u32, path: &'static CStr) -> Load {
     let base = forge::mem::text_addr();
     let cached = RESOURCES.with(|r| r.get(&(kind, path)).copied());
     let ptr = match cached {

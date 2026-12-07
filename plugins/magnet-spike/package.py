@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parents[1] / "tools"))
-from frontier_package import CONVERTER, build_forge, encode_equipment_manifest, stage_overlay
+from frontier_package import CONVERTER, build_forge, stage_overlay
 
 
 def package(dat, romfs):
@@ -46,10 +46,11 @@ def package(dat, romfs):
             ):
                 dest.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
-            loc = nx / "loc/frontier"
-            loc.mkdir(parents=True, exist_ok=True)
-            manifest = json.loads((ROOT / "equipment.json").read_text())
-            (loc / "magnet_spike_equipment.bin").write_bytes(encode_equipment_manifest(manifest))
+            equip = nx / "table/equipment/weapon/w16"
+            equip.mkdir(parents=True, exist_ok=True)
+            manifest_path = ROOT / "equipment.json"
+            json.loads(manifest_path.read_text(encoding="utf-8"))
+            shutil.copy2(manifest_path, equip / "magnet_spike.json")
 
         return stage_overlay(ROOT / "dist/magnet-spike", populate) / "romfs/nativeNX"
 

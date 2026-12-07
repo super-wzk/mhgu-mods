@@ -58,6 +58,17 @@ unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEqu
     }
 }
 
+pub(crate) unsafe fn active_extended_equipment(actor: u32) -> Option<(u16, u16)> {
+    if actor == 0 {
+        return None;
+    }
+    let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
+    if manager == 0 {
+        return None;
+    }
+    unsafe { equipment(manager, actor) }.map(|e| (e.equipment.id.get(), e.equipment.weapon.get()))
+}
+
 // GU reapplies the copied equipment while constructing its preview hunter.
 #[forge::hook(offset = 0x276478)]
 unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
@@ -190,14 +201,16 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
             }
             0
         };
+        let primary_slot = binding[0] as u8;
         binding[5..].fill(0);
         let result = original!(part, &binding);
-        if part_motion::registered(definition, binding[0] as usize).is_some() {
+        if part_motion::registered(definition, usize::from(primary_slot)).is_some() {
             // The registered track runs after 3078B8. Skip the fallback
             // weapon's track and visual effects in the rest of 3077F0.
             enable_part_motion(part, definition);
         }
-        if binding[0] == 0
+        crate::equipment::effects::on_part_rebound(actor, part, primary_slot);
+        if primary_slot == 0
             && let Some(model) = definition.part_model(1)
             && let Some(ready) = mesh(model)
         {
@@ -208,6 +221,7 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
                 original!(other, &binding);
                 enable_part_motion(other, definition);
                 gu!(0x306e98, other, 7);
+                crate::equipment::effects::on_part_rebound(actor, other, 1);
             }
         }
         result

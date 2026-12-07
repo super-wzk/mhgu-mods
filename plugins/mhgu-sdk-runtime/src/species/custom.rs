@@ -139,6 +139,9 @@ unsafe fn resource(manager: u32, key: u32) -> u32 {
         if let Some(resolved) = crate::stage::resolve_resource(key) {
             return resolved;
         }
+        if let Some(resolved) = crate::equipment::resolve_resource(key) {
+            return resolved;
+        }
         return original!(manager, key);
     }
     let row = (key >> 8) & 255;

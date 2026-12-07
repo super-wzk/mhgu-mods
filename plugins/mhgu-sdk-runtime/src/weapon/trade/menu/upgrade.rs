@@ -1,12 +1,18 @@
 //! Project SDK-owned instances into GU's phase 7 equipment upgrade controller.
-use super::super::{Blocked, balance, upgrade_offer};
+use super::super::{
+    Blocked, Derivation, Offer, balance, decoration_overflow, derivation_offer, derivation_zenny,
+    derivations, upgrade_offer,
+};
 use super::{global, inventory, native, put, read};
 use crate::save::CHARACTER;
 use crate::weapon::{
+    decorations::installed,
     icon,
     menu::{details as display, grid},
     model,
 };
+use alloc::{format, vec::Vec};
+use core::ffi::CStr;
 use mhgu_sdk::weapon::WeaponInstance;
 
 pub(super) use grid::{smith_active as active, smith_open as opened};
@@ -48,9 +54,88 @@ unsafe fn selection(owner: u32) -> Option<WeaponInstance> {
     }
 }
 
-unsafe fn show(owner: u32, panel: u32, item: Option<WeaponInstance>, next: bool) {
-    let entry = item.and_then(|item| inventory::definition(item.equipment.get()).map(|(_, e)| e));
-    let level = item.map_or(0, |item| 1 + u32::from(item.upgrade) + u32::from(next));
+#[derive(Clone, Copy)]
+enum UpgradeRow {
+    LevelUp(Offer),
+    Derive {
+        derivation: Derivation,
+        offer: Offer,
+        unlocked: bool,
+    },
+}
+
+fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
+    let mut rows = Vec::new();
+    if let Some(offer) = upgrade_offer(item) {
+        rows.push(UpgradeRow::LevelUp(offer));
+    }
+    let valid: Vec<Derivation> = derivations(item.equipment.get())
+        .into_iter()
+        .filter(|d| inventory::definition(d.target).is_some())
+        .collect();
+    for &d in &valid {
+        if item.upgrade >= d.min_upgrade
+            && let Some(offer) = derivation_offer(item, d)
+        {
+            rows.push(UpgradeRow::Derive {
+                derivation: d,
+                offer,
+                unlocked: true,
+            });
+        }
+    }
+    for &d in &valid {
+        if item.upgrade < d.min_upgrade
+            && let Some(offer) = derivation_offer(item, d)
+        {
+            rows.push(UpgradeRow::Derive {
+                derivation: d,
+                offer,
+                unlocked: false,
+            });
+        }
+    }
+    rows
+}
+
+unsafe fn write_locked_label(owner: u32, slot: usize, req_lv: u16) -> u32 {
+    let buf = (owner + 9810 + (slot as u32).min(9) * 64) as *mut u8;
+    let messages = global(0x1899220);
+    let fmt = if messages != 0 {
+        let p = unsafe { gu!(0x55bc7c, messages, 14, 54) };
+        if p != 0 {
+            unsafe { CStr::from_ptr(p as *const core::ffi::c_char) }.to_bytes()
+        } else {
+            b""
+        }
+    } else {
+        b""
+    };
+    let lv_text = format!("{req_lv}");
+    let mut out = Vec::with_capacity(64);
+    if let Some(pos) = fmt.windows(2).position(|w| w == b"%d" || w == b"%u") {
+        out.extend_from_slice(&fmt[..pos]);
+        out.extend_from_slice(lv_text.as_bytes());
+        out.extend_from_slice(&fmt[pos + 2..]);
+    } else {
+        out.extend_from_slice(b"Lv.");
+        out.extend_from_slice(lv_text.as_bytes());
+    }
+    let len = out.len().min(63);
+    unsafe {
+        core::ptr::copy_nonoverlapping(out.as_ptr(), buf, len);
+        *buf.add(len) = 0;
+    }
+    buf as u32
+}
+
+unsafe fn show(
+    owner: u32,
+    panel: u32,
+    target: Option<(u16, u32, crate::weapon::decorations::Jewels)>,
+) {
+    let entry = target.and_then(|(id, _, _)| inventory::definition(id).map(|(_, e)| e));
+    let (level, jewels) = target.map_or((0, [0; 3]), |(_, lvl, j)| (lvl, j));
     unsafe {
         let view = gu!(0x65cb3c, owner, panel);
         if view == 0 {
@@ -71,7 +156,6 @@ unsafe fn show(owner: u32, panel: u32, item: Option<WeaponInstance>, next: bool)
         put(view + 180, global(colours + 4));
         let description = read::<u8>(owner + 8085) != 0;
         put(view + 248, if description { 5u32 } else { 1 });
-        let jewels = item.map_or([0; 3], |i| crate::weapon::decorations::installed(i.id));
         display(view, entry, level, jewels);
     }
 }
@@ -93,20 +177,62 @@ unsafe fn box_details(
         );
     }
     let item = grid::smith_instance(page * 100 + slot);
-    let flags = match item.and_then(upgrade_offer) {
-        Some(offer) if CHARACTER.with(|d| offer.check(&d.inventory)).is_ok() => 1 | 8,
-        Some(_) => 1,
-        None => 0x400,
-    };
+    let mut flags = 0u32;
+    if let Some(offer) = item.and_then(upgrade_offer) {
+        flags |= 1;
+        if CHARACTER.with(|d| offer.check(&d.inventory).is_ok()) {
+            flags |= 8;
+        }
+    }
     unsafe {
         // Retail 70A5FC rebuilds the branch rows read by cUIOShopSmithStreng.
-        // An SDK upgrade only advances its own level and has no branch rows.
+        core::ptr::write_bytes((owner + 9810) as *mut u8, 0, 0x280);
         core::ptr::write_bytes((owner + 11952) as *mut u8, 0, 10 * 24);
+        for branch_slot in 0..10u32 {
+            put(owner + 11952 + branch_slot * 24 + 14, 0x7FFFu16);
+        }
+        if let Some(item) = item {
+            let mut written = 0usize;
+            for d in derivations(item.equipment.get()).into_iter().take(5) {
+                let Some((_, target_entry)) = inventory::definition(d.target) else {
+                    continue;
+                };
+                let Some(offer) = derivation_offer(item, d) else {
+                    continue;
+                };
+                let unlocked = item.upgrade >= d.min_upgrade;
+                let craftable = unlocked && CHARACTER.with(|data| offer.check(&data.inventory).is_ok());
+                let branch = owner + 11952 + written as u32 * 24;
+                put(branch, icon::equipment_color(target_entry));
+                put(branch + 4, u16::from(target_entry.kind.icon));
+                put(branch + 6, if unlocked { 2u16 } else { 0x82u16 });
+                put(branch + 8, if craftable { 1u16 } else { 2u16 });
+                put(branch + 10, d.min_upgrade + 1);
+                put(branch + 12, d.target);
+                put(branch + 14, written as u16);
+                put(branch + 16, offer.zenny);
+                let label = if unlocked {
+                    target_entry.name.as_ptr() as u32
+                } else {
+                    write_locked_label(owner, written, d.min_upgrade + 1)
+                };
+                put(branch + 20, label);
+                written += 1;
+                flags |= 2;
+            }
+        }
+        if flags == 0 {
+            flags = 0x400;
+        }
         put(owner + 11808, flags);
         if init != 0 {
             gu!(0x54edec, owner + 8072, 2, 2, 0);
         }
-        show(owner, 5, item, false);
+        show(
+            owner,
+            5,
+            item.map(|i| (i.equipment.get(), 1 + u32::from(i.upgrade), installed(i.id))),
+        );
     }
     0
 }
@@ -115,10 +241,39 @@ pub(super) unsafe fn details(owner: u32) -> u32 {
     unsafe {
         let item = selection(owner);
         let comparing = read::<u8>(owner + 57) != 0;
-        let next = item.and_then(upgrade_offer).is_some();
-        show(owner, 5, item, !comparing && next);
-        if comparing {
-            show(owner, 6, item, next);
+        let row_idx = usize::from(if comparing {
+            read::<u8>(owner + 68)
+        } else {
+            read::<u8>(owner + 8049)
+        });
+        let src = item.map(|i| (i.equipment.get(), 1 + u32::from(i.upgrade), installed(i.id)));
+        let dst = item
+            .and_then(|i| match upgrade_rows(i).get(row_idx).copied() {
+                Some(UpgradeRow::LevelUp(_)) => Some((
+                    i.equipment.get(),
+                    2 + u32::from(i.upgrade),
+                    installed(i.id),
+                )),
+                Some(UpgradeRow::Derive {
+                    derivation,
+                    unlocked: true,
+                    ..
+                }) => Some((
+                    derivation.target,
+                    1,
+                    if decoration_overflow(i, derivation.target).is_some() {
+                        [0; 3]
+                    } else {
+                        installed(i.id)
+                    },
+                )),
+                _ => src,
+            });
+        if !comparing {
+            show(owner, 5, dst);
+        } else {
+            show(owner, 5, src);
+            show(owner, 6, dst);
         }
     }
     0
@@ -129,20 +284,49 @@ pub(super) unsafe fn preview(owner: u32) -> u32 {
         return 0;
     };
     let viewer = unsafe { read::<u32>(owner + 12816) };
-    if viewer != 0 {
-        let (category, id) = native::preview_pose(item.equipment.get());
-        unsafe {
-            let changed = model::select_trade_preview(viewer, item.equipment.get());
-            put(viewer + 72, u32::from(category));
-            put(viewer + 76, u32::from(id));
-            put(viewer + 53, 0u8);
-            put(viewer + 55, 0u8);
-            put(viewer + 84, 0u32);
-            if changed || read::<u8>(owner + 59) == 0 {
-                put(owner + 59, 1u8);
-                put(viewer + 60, 1u32);
-                gu!(0x65cba0, owner, 24);
+    if viewer == 0 {
+        return 0;
+    }
+    let preview_eq = if unsafe { read::<u8>(owner + 5) } == 25 {
+        let comparing = unsafe { read::<u8>(owner + 57) } != 0;
+        let row_idx = usize::from(unsafe {
+            if comparing {
+                read::<u8>(owner + 68)
+            } else {
+                read::<u8>(owner + 8049)
             }
+        });
+        match upgrade_rows(item).get(row_idx).copied() {
+            Some(UpgradeRow::Derive { unlocked: false, .. }) => {
+                unsafe {
+                    put(owner + 59, 0u8);
+                    gu!(0x4af894, viewer);
+                    gu!(0x65cbc4, owner, 24);
+                }
+                return 0;
+            }
+            Some(UpgradeRow::Derive {
+                derivation,
+                unlocked: true,
+                ..
+            }) => derivation.target,
+            _ => item.equipment.get(),
+        }
+    } else {
+        item.equipment.get()
+    };
+    let (category, id) = native::preview_pose(preview_eq);
+    unsafe {
+        let changed = model::select_trade_preview(viewer, preview_eq);
+        put(viewer + 72, u32::from(category));
+        put(viewer + 76, u32::from(id));
+        put(viewer + 53, 0u8);
+        put(viewer + 55, 0u8);
+        put(viewer + 84, 0u32);
+        if changed || read::<u8>(owner + 59) == 0 {
+            put(owner + 59, 1u8);
+            put(viewer + 60, 1u32);
+            gu!(0x65cba0, owner, 24);
         }
     }
     0
@@ -155,52 +339,131 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
     }
     unsafe {
         let item = selection(owner);
-        let offer = item.and_then(upgrade_offer);
         let record = owner + 10452;
         let row = owner + 11616;
         core::ptr::write_bytes(record as *mut u8, 0, 48 * 8);
         core::ptr::write_bytes(row as *mut u8, 0, 24 * 8);
-        put(owner + 100, 1u16);
-        put(record, 0x200u16);
-        put(row + 6, 2u8);
-        if let Some(item) = item
-            && let Some((_, entry)) = inventory::definition(item.equipment.get())
-        {
-            put(row, icon::equipment_color(entry));
-            put(row + 4, u16::from(entry.kind.icon));
-            put(row + 20, entry.name.as_ptr() as u32);
-            let messages = global(0x1899220);
-            put(
-                row + 16,
-                gu!(
-                    0x55bc7c,
-                    messages,
-                    14,
-                    if offer.is_some() { 51 } else { 197 }
-                ),
-            );
-        }
-        if let Some(offer) = offer {
-            let status = CHARACTER.with(|d| match offer.check(&d.inventory) {
-                Ok(()) => 0u16,
-                Err(Blocked::Money) => 4,
-                Err(Blocked::Material) => 8,
-                Err(_) => 0x200,
-            });
-            put(record, status);
-            put(record + 2, offer.equipment);
-            put(record + 12, 1u16);
-            put(record + 16, offer.recipe.zenny);
-            put(row + 8, offer.recipe.zenny);
-            put(row + 6, if status == 0 { 1u8 } else { 2 });
-            for (i, mat) in offer.recipe.materials.iter().enumerate() {
-                put(record + 20 + i as u32 * 4, mat.item);
-                put(record + 22 + i as u32 * 4, mat.quantity as u8);
+        core::ptr::write_bytes((owner + 9810) as *mut u8, 0, 0x280);
+
+        let rows = if page == 0 {
+            item.map(upgrade_rows).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let messages = global(0x1899220);
+
+        let count = if rows.is_empty() {
+            put(record, 0x200u16);
+            put(row + 6, 2u8);
+            if let Some(item) = item
+                && let Some((_, entry)) = inventory::definition(item.equipment.get())
+            {
+                put(row, icon::equipment_color(entry));
+                put(row + 4, u16::from(entry.kind.icon));
+                put(row + 20, entry.name.as_ptr() as u32);
+                let msg = if messages != 0 {
+                    gu!(0x55bc7c, messages, 14, 197)
+                } else {
+                    0
+                };
+                put(row + 16, msg);
             }
-        }
+            1usize
+        } else {
+            let mut locked_slot = 0usize;
+            for (idx, upgrade_row) in rows.iter().take(8).enumerate() {
+                let rec = record + idx as u32 * 48;
+                let rw = row + idx as u32 * 24;
+                match *upgrade_row {
+                    UpgradeRow::LevelUp(offer) => {
+                        let status = CHARACTER.with(|d| match offer.check(&d.inventory) {
+                            Ok(()) => 0u16,
+                            Err(Blocked::Money) => 4,
+                            Err(Blocked::Material) => 8,
+                            Err(_) => 0x200,
+                        });
+                        put(rec, status);
+                        put(rec + 2, offer.equipment);
+                        put(rec + 12, 1u16);
+                        put(rec + 16, offer.zenny);
+                        for (i, mat) in offer.materials.iter().enumerate() {
+                            put(rec + 20 + i as u32 * 4, mat.item);
+                            put(rec + 22 + i as u32 * 4, mat.quantity as u8);
+                        }
+                        if let Some((_, entry)) = inventory::definition(offer.equipment) {
+                            put(rw, icon::equipment_color(entry));
+                            put(rw + 4, u16::from(entry.kind.icon));
+                            put(rw + 20, entry.name.as_ptr() as u32);
+                        }
+                        put(rw + 6, if status == 0 { 1u8 } else { 2u8 });
+                        put(rw + 8, offer.zenny);
+                        let msg = if messages != 0 {
+                            gu!(0x55bc7c, messages, 14, 51)
+                        } else {
+                            0
+                        };
+                        put(rw + 16, msg);
+                    }
+                    UpgradeRow::Derive {
+                        derivation,
+                        offer,
+                        unlocked: true,
+                    } => {
+                        let status = CHARACTER.with(|d| match offer.check(&d.inventory) {
+                            Ok(()) => 0u16,
+                            Err(Blocked::Space) => 2,
+                            Err(Blocked::Money) => 4,
+                            Err(Blocked::Material) => 8,
+                            Err(_) => 0x200,
+                        });
+                        put(rec, status);
+                        put(rec + 2, derivation.target);
+                        put(rec + 12, 2u16);
+                        put(rec + 16, offer.zenny);
+                        for (i, mat) in offer.materials.iter().enumerate() {
+                            put(rec + 20 + i as u32 * 4, mat.item);
+                            put(rec + 22 + i as u32 * 4, mat.quantity as u8);
+                        }
+                        if let Some((_, entry)) = inventory::definition(derivation.target) {
+                            put(rw, icon::equipment_color(entry));
+                            put(rw + 4, u16::from(entry.kind.icon));
+                            let name_ptr = entry.name.as_ptr() as u32;
+                            put(rw + 16, name_ptr);
+                            put(rw + 20, name_ptr);
+                        }
+                        put(rw + 6, if status == 0 { 1u8 } else { 2u8 });
+                        put(rw + 8, offer.zenny);
+                    }
+                    UpgradeRow::Derive {
+                        derivation,
+                        unlocked: false,
+                        ..
+                    } => {
+                        let locked_zenny = derivation_zenny(derivation.target);
+                        put(rec, 0x210u16);
+                        put(rec + 2, derivation.target);
+                        put(rec + 12, 2u16);
+                        put(rec + 16, locked_zenny);
+                        if let Some((_, entry)) = inventory::definition(derivation.target) {
+                            put(rw, icon::equipment_color(entry));
+                            put(rw + 4, u16::from(entry.kind.icon));
+                        }
+                        let label =
+                            write_locked_label(owner, locked_slot, derivation.min_upgrade + 1);
+                        locked_slot += 1;
+                        put(rw + 6, 2u8);
+                        put(rw + 8, locked_zenny);
+                        put(rw + 16, label);
+                        put(rw + 20, label);
+                    }
+                }
+            }
+            rows.len().min(8)
+        };
+        put(owner + 100, count as u16);
         if init != 0 {
             gu!(0x54edec, owner + 8036, 8, 1, 0);
-            gu!(0x54ee34, owner + 8036, 1, 3);
+            gu!(0x54ee34, owner + 8036, count.max(1) as u32, 3);
             gu!(0x54edec, owner + 8072, 2, 2, 0);
             gu!(0x54ecc0, owner + 8072, 0);
             gu!(0x54edec, owner + 8108, 10, 1, 0);
@@ -211,24 +474,35 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
 }
 
 // GU normally writes a retail equipment record at 70301C. Use its same
-// 6FBCFC debit and apply the level only to the selected SDK instance.
+// 6FBCFC debit and apply the level or derivation only to the selected SDK instance.
 #[forge::hook(offset = 0x702d9c)]
 unsafe fn finish(owner: u32) -> u32 {
     if !active(owner) {
         return original!(owner);
     }
     unsafe {
-        let offer = selection(owner).and_then(upgrade_offer);
-        if let Some(id) = offer.and_then(|o| {
-            o.complete(|| {
+        let item = selection(owner);
+        let row_idx = usize::from(read::<u8>(owner + 68));
+        let chosen = item.and_then(|i| match upgrade_rows(i).get(row_idx).copied()? {
+            UpgradeRow::LevelUp(offer) => Some((offer, false)),
+            UpgradeRow::Derive {
+                offer,
+                unlocked: true,
+                ..
+            } => Some((offer, true)),
+            UpgradeRow::Derive {
+                unlocked: false, ..
+            } => None,
+        });
+        if let Some((offer, is_derive)) = chosen
+            && let Ok(id) = offer.complete(|| {
                 gu!(0x6fbcfc, owner);
             })
-            .ok()
-        }) {
-            if let Some((item, _)) = inventory::owned_equipment(id) {
-                grid::upgraded(item);
+        {
+            if let Some((updated, _)) = inventory::owned_equipment(id) {
+                grid::upgraded(updated);
             }
-            gu!(0x54f260, 1, 118);
+            gu!(0x54f260, 1, if is_derive { 117 } else { 118 });
             gu!(0x65cbc4, owner, 13);
             let funds = gu!(0x65cb3c, owner, 3);
             if funds != 0 {
