@@ -188,6 +188,17 @@ impl Overlay {
     }
 }
 
+fn quick_reload_color(remaining: f32) -> u32 {
+    // Pulse the HUD shell indicator between warm gold and bright amber-white while MHF-Z's
+    // quick-reload buff (`actor + 3582 > 0`) is active, matching `8177E48E` / `81790DA0`.
+    let phase = (remaining * 2.0) % 1.0;
+    let pulse = 1.0 - (2.0 * phase - 1.0).abs();
+    let r = 255u32;
+    let g = (205.0 + 45.0 * pulse) as u32;
+    let b = (48.0 + 140.0 * pulse) as u32;
+    0xff00_0000 | (b << 16) | (g << 8) | r
+}
+
 #[forge::hook(offset = 0x6487cc)]
 unsafe fn heat_hud(widget: u32) -> u32 {
     if let Some(previous) = HUD.with(Option::take) {
@@ -201,9 +212,15 @@ unsafe fn heat_hud(widget: u32) -> u32 {
             && let Some(actor) = hunter::local().filter(|&actor| crate::active(actor))
             && let Some(nodes) = heat_nodes(widget)
         {
-            let meter = battle::ignition_hud(actor, read(actor, 5060));
+            let equipment = read(actor, 5060);
+            let meter = battle::ignition_hud(actor, equipment);
             let overlay = Overlay::apply(nodes, full_width as f32, meter);
             HUD.with(|saved| *saved = Some(overlay));
+            let quick_reload = battle::quick_reload_hud(actor, equipment);
+            if quick_reload > 0. {
+                // GU 6487CC resets group 0 member 3 (shell count) color every frame before this point.
+                native!(0x56e6fc, widget, 0, 3, quick_reload_color(quick_reload));
+            }
         }
     }
     result

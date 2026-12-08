@@ -72,7 +72,7 @@ def verify_stage_assets(mod):
     # 1. Common stage logic & collision package (`loc/arc/stage/map_com/m28.arc`).
     m28_com = arc_dict(mod / "loc/arc/stage/map_com/m28.arc")
     kinds = {k for _, k in m28_com}
-    assert 0x02DD067F not in kinds and 0x6B41A2F9 not in kinds
+    assert 0x02DD067F in kinds and 0x6B41A2F9 not in kinds
     assert all("m16" not in name and "map16" not in name for name, _ in m28_com)
 
     for area in (0, 1):
@@ -82,7 +82,8 @@ def verify_stage_assets(mod):
             assert sbc[:4] == b"SBC\xff"
             ver, top_k, obj_k, objs, stages, pairs, faces, verts = struct.unpack_from("<3I2H3I", sbc, 4)
             assert ver == 2015021600 and top_k == 0 and obj_k == 2
-            assert objs == 1 and faces > 0 and verts > 0 and stages >= 1
+            expected_objs = 7 if (area == 1 and suffix in ("w00", "w00-shell", "cam")) else 1
+            assert objs == expected_objs and faces > 0 and verts > 0 and stages >= 1
             bvhc_off = 84 + objs * 80 + pairs * 28
             assert sbc[bvhc_off : bvhc_off + 4] == b"BVHC"
             bvh_nodes = struct.unpack_from("<I", sbc, bvhc_off + 48)[0]
@@ -135,7 +136,6 @@ def verify_stage_assets(mod):
                 assert has_floor
             elif area == 1 and suffix == "w00":
                 assert faces > 343, faces
-                tris = [struct.unpack_from("<3H", sbc, face_off + i * 32 + 12) for i in range(faces)]
                 pillars = (
                     ("0x0636", -4300.0, -2700.0, -1400.0, 1000.0),
                     ("0x0637", -3400.0, -1500.0, -3400.0, -1700.0),
@@ -144,10 +144,15 @@ def verify_stage_assets(mod):
                     ("0x0660", 2700.0, 4100.0, -1800.0, 400.0),
                     ("0x0665", 2800.0, 3700.0, 200.0, 1500.0),
                 )
-                for pname, x0, x1, z0, z1 in pillars:
+                for oi, (pname, x0, x1, z0, z1) in enumerate(pillars, start=1):
+                    _, _, _, _, _, f_start, f_cnt, v_start, v_cnt, gid, _, _ = struct.unpack_from(
+                        "<12I", sbc, 84 + oi * 80 + 32
+                    )
+                    assert gid == oi and f_cnt > 0 and v_cnt > 0, (pname, gid, f_cnt, v_cnt)
                     found = False
-                    for a, b, c in tris:
-                        pts = (vert_pts[a], vert_pts[b], vert_pts[c])
+                    for fi in range(f_start, f_start + f_cnt):
+                        a, b, c = struct.unpack_from("<3H", sbc, face_off + fi * 32 + 12)
+                        pts = (vert_pts[v_start + a], vert_pts[v_start + b], vert_pts[v_start + c])
                         cx = (pts[0][0] + pts[1][0] + pts[2][0]) / 3.0
                         cz = (pts[0][2] + pts[1][2] + pts[2][2]) / 3.0
                         min_y = min(p[1] for p in pts)
@@ -199,20 +204,23 @@ def verify_stage_assets(mod):
     assert [in_act_cylinder(r, (595.0, 0.0, -560.0)) for r in act_rows] == [False, False, True]
     assert [in_act_cylinder(r, (1150.0, 0.0, -600.0)) for r in act_rows] == [False, False, False]
 
-    # Verify the 4-cylinder walk-in exit curtain along `w[0]` covers the whole corridor mouth without hitting Torch Pair 2.
+    # Verify the 4-cylinder walk-in exit curtain along `w[0]` covers the whole corridor mouth
+    # right up to Torch Pair 2 without triggering prematurely in the camp courtyard.
     move_rows = [struct.unpack_from("<I3fBBH2f", sis0, s0_move + i * 28) for i in range(4)]
     for row in move_rows:
         mhdr, mx, my, mz, link_flag, to_area, _, mr, mh = row
         assert mhdr == 0 and link_flag == 0 and to_area == 1
         assert mr == 520.0 and mh == 800.0 and -25.0 <= my <= 25.0
-        assert math.hypot(s0_pos[0] - mx, s0_pos[2] - mz) > 5800.0
+        assert math.hypot(s0_pos[0] - mx, s0_pos[2] - mz) > 5500.0
     for step in range(20):
         u = step / 19.0
         px = -4219.2 + (-3629.2 - (-4219.2)) * u
         pz = -176.9 + (2013.1 - (-176.9)) * u
         assert any((px - r[1]) ** 2 + (pz - r[3]) ** 2 <= r[7] ** 2 for r in move_rows), (px, pz)
-    for tx, tz in ((-3205.0, 456.0), (-3497.0, 1421.0)):
-        assert not any((tx - r[1]) ** 2 + (tz - r[3]) ** 2 <= r[7] ** 2 for r in move_rows), (tx, tz)
+    # Torch Pair 2 threshold triggers transition; outer courtyard stays clear.
+    assert any((-3351.0 - r[1]) ** 2 + (938.5 - r[3]) ** 2 <= r[7] ** 2 for r in move_rows)
+    for cx, cz in ((-2400.0, 900.0), (-2600.0, 400.0)):
+        assert not any((cx - r[1]) ** 2 + (cz - r[3]) ** 2 <= r[7] ** 2 for r in move_rows), (cx, cz)
 
     s1_pos, s1_yaw, s1_counts, _ = parse_sis_counts(sis1)
     assert s1_pos == (-64.0, 0.0, 1925.0) and s1_yaw == 0x8000
@@ -229,15 +237,35 @@ def verify_stage_assets(mod):
     set_item = m28_com[(r"table\stage\setItemData\m28d", 0x0C6D4399)]
     assert struct.unpack_from("<II", set_item, 0) == (0x3F800000, 2)
 
-    # 2. Stage visuals, camp item MRL, lighting SDL, and BGM/SE (`arc/stage/m28d/*.arc`).
+    # Verify `rKowareObjData` and multi-object destructible SBC groups (6 arena pillars).
+    koware = m28_com[(r"table\stage\kowareObjData\m28d", 0x02DD067F)]
+    kver, kcnt = struct.unpack_from("<fI", koware, 0)
+    assert abs(kver - 1.1) < 1e-4 and kcnt == 6 and len(koware) == 8 + 6 * 6
+    for ki in range(kcnt):
+        ka, kid, ksync, kflag, khp = struct.unpack_from("<BBBBH", koware, 8 + ki * 6)
+        assert (ka, kid, ksync, kflag, khp) == (1, ki + 1, ki, 0, 200)
+    for sbc_suffix in ("-a-w00", "-a-w00-shell", "-a-cam"):
+        sbc_raw = m28_com[(rf"stage\m28d\m28a01d\collision\m28a01d{sbc_suffix}", 0x51FC779F)]
+        num_objs = struct.unpack_from("<H", sbc_raw, 16)[0]
+        assert num_objs == 7, (sbc_suffix, num_objs)
+        gids = [struct.unpack_from("<I", sbc_raw, 84 + oi * 80 + 68)[0] for oi in range(num_objs)]
+        assert gids == [0, 1, 2, 3, 4, 5, 6], (sbc_suffix, gids)
+
+    # 2. Stage visuals, camp item MRL, destructible pillars, lighting SDL, and BGM/SE (`arc/stage/m28d/*.arc`).
     m28d = arc_dict(mod / "arc/stage/m28d/m28d.arc")
-    assert all("-k01" not in name and "-rock" not in name for name, _ in m28d)
+    assert all("-rock" not in name for name, _ in m28d)
+    for k in range(1, 7):
+        sdl_key = (rf"stage\m28d\m28a01d\sdl\m28a01d-k{k:02}", 0x4C0DB839)
+        mod_key = (rf"stage\m28d\m28a01d\m28a01d-k{k:02}m01", 0x58A15856)
+        mrl_key = (rf"stage\m28d\m28a01d\m28a01d-k{k:02}m01", 0x2749C8A8)
+        assert sdl_key in m28d and mod_key in m28d and mrl_key in m28d, k
+        assert b"m16" not in m28d[sdl_key] and struct.unpack_from("<I", m28d[sdl_key], 1760)[0] == k
     assert b"m16" not in m28d[(r"stage\m28d\m28d-item\m28d-item", 0x2749C8A8)]
     assert b"m16" not in m28d[(r"sound\bgm\map\m28d\bgm_m28d", 0x167DBBFF)]
     for opus in ("m28a00d.opus", "m28a01d.opus"):
         assert (mod / "sound/bgm/map/m28d/wav" / opus).stat().st_size > 1000
 
-    for area, min_meshes in ((0, 25), (1, 90)):
+    for area, min_meshes in ((0, 25), (1, 30)):
         vis = arc_dict(mod / f"arc/stage/m28d/a0{area}.arc")
         assert (rf"stage\m28d\m28a0{area}d\sdl\m28a0{area}d-f", 0x4C0DB839) in vis
         for (name, kind), payload in vis.items():
@@ -2756,8 +2784,9 @@ def verify_stage_native(g, mod):
         px = -4219.2 + (-3629.2 - (-4219.2)) * u
         pz = -176.9 + (2013.1 - (-176.9)) * u
         assert any(test_move(r, (px, -15.0, pz)) == 1 for r in move_rows), (px, pz)
-    for tx, tz in ((-3205.0, 456.0), (-3497.0, 1421.0)):
-        assert all(test_move(r, (tx, -15.0, tz)) == 0 for r in move_rows), (tx, tz)
+    assert any(test_move(r, (-3351.0, -15.0, 938.5)) == 1 for r in move_rows)
+    for cx, cz in ((-2400.0, 900.0), (-2600.0, 400.0)):
+        assert all(test_move(r, (cx, -15.0, cz)) == 0 for r in move_rows), (cx, cz)
 
 
 def check(reverse, quest, *, selection_only=False):

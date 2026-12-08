@@ -294,11 +294,11 @@ fn resolve_stage_key(
                 return StageLookup::Suppress;
             }
             let crc = hash_fmt(|b| {
-                write!(b, "stage\\m{id:02}{tod}\\m{id:02}a{a:02}{tod}\\sdl\\m{id:02}a{a:02}{tod}-k0{k}")
+                write!(b, "stage\\m{id:02}{tod}\\m{id:02}a{a:02}{tod}\\sdl\\m{id:02}a{a:02}{tod}-k{k:02}")
             });
             let day_fallback_crc = if night {
                 Some(hash_fmt(|b| {
-                    write!(b, "stage\\m{id:02}d\\m{id:02}a{a:02}d\\sdl\\m{id:02}a{a:02}d-k0{k}")
+                    write!(b, "stage\\m{id:02}d\\m{id:02}a{a:02}d\\sdl\\m{id:02}a{a:02}d-k{k:02}")
                 }))
             } else {
                 None
@@ -309,6 +309,33 @@ fn resolve_stage_key(
                 kind: 0x4c0db839,
             };
         }
+    }
+
+    // Synthetic keys for extra per-area `-k05`..`-k16` destructible SDLs on custom stages.
+    if key >= EXTRA_KOWARE_KEY_BASE
+        && key < EXTRA_KOWARE_KEY_BASE + u32::from(MAX_STAGE_AREAS) * MAX_EXTRA_KOWARE_SLOT
+    {
+        let rel = key - EXTRA_KOWARE_KEY_BASE;
+        let a = rel / MAX_EXTRA_KOWARE_SLOT;
+        let k = (rel % MAX_EXTRA_KOWARE_SLOT) + 1;
+        if a >= ac {
+            return StageLookup::Suppress;
+        }
+        let crc = hash_fmt(|b| {
+            write!(b, "stage\\m{id:02}{tod}\\m{id:02}a{a:02}{tod}\\sdl\\m{id:02}a{a:02}{tod}-k{k:02}")
+        });
+        let day_fallback_crc = if night {
+            Some(hash_fmt(|b| {
+                write!(b, "stage\\m{id:02}d\\m{id:02}a{a:02}d\\sdl\\m{id:02}a{a:02}d-k{k:02}")
+            }))
+        } else {
+            None
+        };
+        return StageLookup::Asset {
+            crc,
+            day_fallback_crc,
+            kind: 0x4c0db839,
+        };
     }
 
     // Stage terrain MOD (day and night)
@@ -624,6 +651,26 @@ unsafe fn board_icon(a1: u32, a2: u32, desc: u32, a4: u32, a5: u32) -> u32 {
     with_carrier_desc(desc, || original!(a1, a2, desc, a4, a5)).1
 }
 
+const EXTRA_KOWARE_KEY_BASE: u32 = 0x7f00_0000;
+const MAX_EXTRA_KOWARE_SLOT: u32 = 16;
+
+#[forge::hook(offset = 0x4fe9c0)]
+unsafe fn load_stage_koware_sdls(stage: u32) -> u32 {
+    let ret = original!(stage);
+    if let Some((_, area_count, _, _)) = active_custom_map() {
+        let base = forge::mem::text_addr();
+        let load_sdl: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(base + 0x500bb4) };
+        for area in 0..u32::from(area_count) {
+            for k in 5..=MAX_EXTRA_KOWARE_SLOT {
+                let key = EXTRA_KOWARE_KEY_BASE + area * MAX_EXTRA_KOWARE_SLOT + (k - 1);
+                unsafe { load_sdl(stage, area, k, key, 1, 0) };
+            }
+        }
+    }
+    ret
+}
+
 #[forge::hook(offset = 0x614778)]
 unsafe fn board_info(a1: u32, desc: u32) -> u32 {
     with_carrier_desc(desc, || original!(a1, desc)).1
@@ -672,6 +719,7 @@ unsafe extern "C" fn register(raw: *const StageRegistration) -> i32 {
         forge::install_hook!(base, board_detail);
         forge::install_hook!(base, board_icon);
         forge::install_hook!(base, board_info);
+        forge::install_hook!(base, load_stage_koware_sdls);
     }
     rc
 }

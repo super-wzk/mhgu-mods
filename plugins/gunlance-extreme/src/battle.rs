@@ -133,6 +133,7 @@ struct IgnitionHud {
     active: f32,
     cooldown: f32,
     cooldown_total: f32,
+    quick_reload: f32,
 }
 
 pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
@@ -147,6 +148,12 @@ pub(super) fn ignition_hud(actor: u32, equipment: u32) -> (bool, f32) {
         let remaining = state.cooldown / state.cooldown_total.max(1.);
         (false, (1. - remaining).clamp(0., 1.))
     }
+}
+
+pub(super) fn quick_reload_hud(actor: u32, equipment: u32) -> f32 {
+    IGNITION_HUD
+        .with(|state| state.filter(|s| s.owner == (actor, equipment)))
+        .map_or(0., |state| state.quick_reload)
 }
 
 pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const CommandSet {
@@ -1792,6 +1799,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 active: battle.heat_blade,
                 cooldown: battle.ignition_cooldown,
                 cooldown_total: battle.ignition_cooldown_total,
+                quick_reload: battle.quick_reload,
             });
             IGNITION_HUD.with(|current| *current = hud);
             handled

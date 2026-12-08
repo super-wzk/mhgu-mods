@@ -20,7 +20,7 @@ use mhgu_resource::{
     sbc::{
         self, CAMERA_STAGE, CAMERA_SURFACE_ATTR, GROUND_STAGE_DIRT, GROUND_STAGE_GRASS,
         GROUND_STAGE_STONE, GROUND_STAGE_WOOD, GROUND_SURFACE_ATTR, SHELL_GROUND_STAGE,
-        SHELL_WALL_STAGE, StageCollisionTriangle, WALL_STAGE, WALL_SURFACE_ATTR,
+        SHELL_WALL_STAGE, SbcObjectGroup, StageCollisionTriangle, WALL_STAGE, WALL_SURFACE_ATTR,
     },
     stage::{
         AREA_INFO, ActKind, AreaInfo, AreaRecord, GUI_RESOURCE, ITEM_POP_LIST, ITEM_POP_SET,
@@ -359,13 +359,104 @@ fn extrude_hull_outward_walls(hull: &[[f32; 2]], y_bot: f32, y_top: f32) -> Vec<
     walls
 }
 
-/// Generate solid convex-hull perimeter walls for intact destructible ruin/pillar NSOs (`chunk 13`),
-/// whose interiors are omitted from MHF-Z's static `HITS[0]`.
-fn extract_nso_obstacle_walls(pac: &StagePac, shift: [f32; 3]) -> Result<Vec<[[f32; 3]; 3]>> {
+struct DestructibleObstacle {
+    nso_id: u32,
+    group_id: u32,
+    center_xz: [f32; 2],
+    min_y: f32,
+    max_y: f32,
+    radius: f32,
+    walls: Vec<[[f32; 3]; 3]>,
+}
+
+struct KowareObjEntry {
+    area: u8,
+    id: u8,
+    sync_idx: u8,
+    flag: u8,
+    hp: u16,
+}
+
+fn encode_koware_obj_data(entries: &[KowareObjEntry]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + entries.len() * 6);
+    out.extend_from_slice(&1.1f32.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        out.push(e.area);
+        out.push(e.id);
+        out.push(e.sync_idx);
+        out.push(e.flag);
+        out.extend_from_slice(&e.hp.to_le_bytes());
+    }
+    out
+}
+
+fn patch_koware_sdl_template(
+    template: &[u8],
+    map_id: u8,
+    area_idx: u8,
+    obs: &DestructibleObstacle,
+) -> Result<Vec<u8>> {
+    ensure!(
+        template.len() >= 3163,
+        "unexpected koware SDL template size {}",
+        template.len()
+    );
+    let mut data = template.to_vec();
+    let k = obs.group_id;
+    let [cx, cz] = obs.center_xz;
+    let base_y = obs.min_y + 150.0;
+    let at_radius = obs.radius.clamp(160.0, 420.0);
+    let at_top_y = (obs.max_y - obs.min_y - 200.0).clamp(120.0, 400.0);
+
+    let write_f32s = |buf: &mut [u8], off: usize, vals: &[f32]| {
+        for (i, &v) in vals.iter().enumerate() {
+            buf[off + i * 4..off + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    let write_u32s = |buf: &mut [u8], off: usize, vals: &[u32]| {
+        for (i, &v) in vals.iter().enumerate() {
+            buf[off + i * 4..off + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+
+    // Verified fixed offsets in retail `stage\m16d\m16a01d\sdl\m16a01d-k01` (3163 bytes).
+    write_f32s(&mut data, 1696, &[cx, base_y, cz, 0.0]); // mBasePos
+    write_u32s(&mut data, 1760, &[k]); // mId
+    write_f32s(&mut data, 1840, &[at_radius]); // mAtRadius
+    write_f32s(&mut data, 1856, &[0.0, 0.0, 0.0, 0.0]); // mAtPos0
+    write_f32s(&mut data, 1888, &[0.0, at_top_y, 0.0, 0.0]); // mAtPos1
+    write_f32s(&mut data, 2128, &[cx, 0.0, cz, 0.0]); // mPos[0] (intact)
+    write_f32s(&mut data, 2144, &[cx, -2000.0, cz, 0.0]); // mPos[1] (broken)
+    write_f32s(&mut data, 2480, &[cx, base_y + 50.0, cz, 0.0]); // mCameraCheckPos
+    write_f32s(&mut data, 2544, &[cx, 0.0, cz, 0.0]); // mSdlSeReqPos[0]
+    write_f32s(&mut data, 2560, &[cx, 0.0, cz, 0.0]); // mSdlSeReqPos[1]
+    write_u32s(&mut data, 2592, &[u32::from(area_idx), u32::from(area_idx)]); // mSdlSeReqArea
+
+    let short_name = format!("m{map_id:02}a{area_idx:02}d-k{k:02}m01");
+    let full_path = format!(
+        "stage\\m{map_id:02}d\\m{map_id:02}a{area_idx:02}d\\{short_name}"
+    );
+    data = retarget_fixed_ascii(
+        data,
+        &[
+            ("stage\\m16d\\m16a01d\\m16a01d-k01m01", full_path.as_str()),
+            ("m16a01d-k01m01", short_name.as_str()),
+        ],
+    )?;
+    Ok(data)
+}
+
+/// Extract per-NSO solid convex-hull perimeter walls and bounds for destructible ruin/pillar NSOs
+/// (`chunk 13`), whose interiors are omitted from MHF-Z's static `HITS[0]`.
+fn extract_nso_destructible_obstacles(
+    pac: &StagePac,
+    shift: [f32; 3],
+) -> Result<Vec<DestructibleObstacle>> {
     let Some(bundle) = &pac.nso_bundle else {
         return Ok(Vec::new());
     };
-    let mut walls = Vec::new();
+    let mut obstacles = Vec::new();
     for (&nso_id, nso) in &bundle.nsos {
         if !nso.has_chunk_type(13) {
             continue;
@@ -378,6 +469,13 @@ fn extract_nso_obstacle_walls(pac: &StagePac, shift: [f32; 3]) -> Result<Vec<[[f
         let fmod_objs: Vec<&Object<'_>> = fmod.objects().collect();
         let placement = bundle.placement_for(nso_id);
         let subs = nso_sub_objects(nso, fmod_objs.len());
+        let mut walls = Vec::new();
+        let mut nso_min_x = f32::INFINITY;
+        let mut nso_max_x = f32::NEG_INFINITY;
+        let mut nso_min_y = f32::INFINITY;
+        let mut nso_max_y = f32::NEG_INFINITY;
+        let mut nso_min_z = f32::INFINITY;
+        let mut nso_max_z = f32::NEG_INFINITY;
         for sub in subs.iter() {
             if sub.is_hidden()
                 || sub.is_billboard()
@@ -414,11 +512,35 @@ fn extract_nso_obstacle_walls(pac: &StagePac, shift: [f32; 3]) -> Result<Vec<[[f
             } else {
                 &all_xz
             };
+            for &[x, z] in pts {
+                nso_min_x = nso_min_x.min(x);
+                nso_max_x = nso_max_x.max(x);
+                nso_min_z = nso_min_z.min(z);
+                nso_max_z = nso_max_z.max(z);
+            }
+            nso_min_y = nso_min_y.min(min_y);
+            nso_max_y = nso_max_y.max(max_y);
             let hull = convex_hull_xz(pts);
             walls.extend(extrude_hull_outward_walls(&hull, -200.0, 1200.0));
         }
+        if walls.is_empty() {
+            continue;
+        }
+        let cx = 0.5 * (nso_min_x + nso_max_x);
+        let cz = 0.5 * (nso_min_z + nso_max_z);
+        let radius = 0.5 * (nso_max_x - nso_min_x).hypot(nso_max_z - nso_min_z);
+        let group_id = (obstacles.len() + 1) as u32;
+        obstacles.push(DestructibleObstacle {
+            nso_id,
+            group_id,
+            center_xz: [cx, cz],
+            min_y: nso_min_y,
+            max_y: nso_max_y,
+            radius,
+            walls,
+        });
     }
-    Ok(walls)
+    Ok(obstacles)
 }
 
 struct AreaCollisions {
@@ -505,24 +627,11 @@ fn build_area_collisions(
             surface_attr: CAMERA_SURFACE_ATTR,
         });
     }
-    for v in extract_nso_obstacle_walls(pac, shift)? {
-        if !non_degenerate(&v) {
-            continue;
-        }
-        barrier_wall_tris.push(v);
-        wall_tris.push(StageCollisionTriangle {
-            v,
-            stage_index: 0,
-            surface_attr: WALL_SURFACE_ATTR,
-        });
-        cam_wall_tris.push(StageCollisionTriangle {
-            v,
-            stage_index: 0,
-            surface_attr: CAMERA_SURFACE_ATTR,
-        });
-    }
+    let destructibles = extract_nso_destructible_obstacles(pac, shift)?;
     ensure!(!wall_tris.is_empty(), "stage wall HITS produced zero wall triangles");
 
+    // Keep destructible obstacle interiors walkable in `playable_grid` and `ground_sbc` so
+    // hunters and monsters can traverse the footprint once `uKowareObj` disables SBC group `k`.
     let playable_grid = build_playable_floor_grid(&raw_walkable, &barrier_wall_tris, seed_xz)?;
 
     let mut ground_tris = Vec::new();
@@ -554,13 +663,63 @@ fn build_area_collisions(
     );
     cam_tris.extend(cam_wall_tris);
 
+    let mut obs_wall_sets: Vec<(u32, Vec<StageCollisionTriangle>)> = Vec::with_capacity(destructibles.len());
+    let mut obs_cam_sets: Vec<(u32, Vec<StageCollisionTriangle>)> = Vec::with_capacity(destructibles.len());
+    for obs in &destructibles {
+        let mut ow = Vec::new();
+        let mut oc = Vec::new();
+        for &v in &obs.walls {
+            if !non_degenerate(&v) {
+                continue;
+            }
+            ow.push(StageCollisionTriangle {
+                v,
+                stage_index: 0,
+                surface_attr: WALL_SURFACE_ATTR,
+            });
+            oc.push(StageCollisionTriangle {
+                v,
+                stage_index: 0,
+                surface_attr: CAMERA_SURFACE_ATTR,
+            });
+        }
+        if !ow.is_empty() {
+            obs_wall_sets.push((obs.group_id, ow));
+            obs_cam_sets.push((obs.group_id, oc));
+        }
+    }
+
+    let mut wall_groups = Vec::with_capacity(1 + obs_wall_sets.len());
+    wall_groups.push(SbcObjectGroup {
+        group_id: 0,
+        triangles: &wall_tris,
+    });
+    for (gid, tris) in &obs_wall_sets {
+        wall_groups.push(SbcObjectGroup {
+            group_id: *gid,
+            triangles: tris,
+        });
+    }
+
+    let mut cam_groups = Vec::with_capacity(1 + obs_cam_sets.len());
+    cam_groups.push(SbcObjectGroup {
+        group_id: 0,
+        triangles: &cam_tris,
+    });
+    for (gid, tris) in &obs_cam_sets {
+        cam_groups.push(SbcObjectGroup {
+            group_id: *gid,
+            triangles: tris,
+        });
+    }
+
     Ok((
         AreaCollisions {
             ground_sbc: sbc::build_sbc_multi(&ground_tris, &ground_rows)?,
-            wall_sbc: sbc::build_sbc_multi(&wall_tris, &[WALL_STAGE])?,
+            wall_sbc: sbc::build_sbc_groups(&wall_groups, &[WALL_STAGE])?,
             shell_ground_sbc: sbc::build_sbc_multi(&shell_ground_tris, &[SHELL_GROUND_STAGE])?,
-            shell_wall_sbc: sbc::build_sbc_multi(&wall_tris, &[SHELL_WALL_STAGE])?,
-            cam_sbc: sbc::build_sbc_multi(&cam_tris, &[CAMERA_STAGE])?,
+            shell_wall_sbc: sbc::build_sbc_groups(&wall_groups, &[SHELL_WALL_STAGE])?,
+            cam_sbc: sbc::build_sbc_groups(&cam_groups, &[CAMERA_STAGE])?,
         },
         playable_grid,
     ))
@@ -619,8 +778,7 @@ fn snap_floor_y(hits: &Hits, raw_x: f32, raw_z: f32, label: &str) -> Result<f32>
 
 struct StageTexCache {
     prefix: String,
-    map_id: u8,
-    area_idx: u8,
+    tex_stem: String,
     assets: Vec<Asset>,
     tex_paths: Vec<String>,
     decoded: BTreeMap<(u32, u32, Option<(u8, u8)>), (usize, bool, bool, bool)>,
@@ -873,7 +1031,7 @@ impl StageTexCache {
         });
 
         let slot = self.tex_paths.len();
-        let path = format!("{}\\m{:02}a{:02}d_t{slot:03}", self.prefix, self.map_id, self.area_idx);
+        let path = format!("{}\\{}_t{slot:03}", self.prefix, self.tex_stem);
         self.assets.push(Asset {
             name: path.clone(),
             kind: TEXTURE,
@@ -890,7 +1048,7 @@ impl StageTexCache {
             return Ok((slot, false, false, false));
         }
         let slot = self.tex_paths.len();
-        let path = format!("{}\\m{:02}a{:02}d_white", self.prefix, self.map_id, self.area_idx);
+        let path = format!("{}\\{}_white", self.prefix, self.tex_stem);
         self.assets.push(Asset {
             name: path.clone(),
             kind: TEXTURE,
@@ -909,18 +1067,91 @@ fn convert_stage_area_visuals(
     shift: [f32; 3],
     mrl_templates: &[&[u8]],
 ) -> Result<Vec<Asset>> {
+    let prefix = format!("stage\\m{map_id:02}d\\m{map_id:02}a{area_idx:02}d");
+    let stem = format!("m{map_id:02}a{area_idx:02}d");
+    convert_nso_visual_subset(
+        pac,
+        area_idx,
+        &prefix,
+        &stem,
+        &stem,
+        shift,
+        mrl_templates,
+        |_, nso| !nso.has_chunk_type(13),
+    )
+}
+
+fn convert_stage_area_destructibles(
+    pac: &StagePac,
+    map_id: u8,
+    area_idx: u8,
+    shift: [f32; 3],
+    mrl_templates: &[&[u8]],
+    sdl_template: &[u8],
+    sync_start: u8,
+) -> Result<(Vec<Asset>, Vec<KowareObjEntry>)> {
+    let obstacles = extract_nso_destructible_obstacles(pac, shift)?;
+    let prefix = format!("stage\\m{map_id:02}d\\m{map_id:02}a{area_idx:02}d");
+    let mut assets = Vec::new();
+    let mut entries = Vec::with_capacity(obstacles.len());
+    for (idx, obs) in obstacles.iter().enumerate() {
+        let k = obs.group_id;
+        let model_stem = format!("m{map_id:02}a{area_idx:02}d-k{k:02}m01");
+        let tex_stem = format!("m{map_id:02}a{area_idx:02}d-k{k:02}");
+        // Author the breakable prop MOD in local coordinates around its XZ center so `uKowareModel`
+        // places it at `mPos[0] = [cx, 0, cz]` and drops it to `[cx, -2000, cz]` on break.
+        let local_shift = [shift[0] - obs.center_xz[0], shift[1], shift[2] - obs.center_xz[1]];
+        let prop_assets = convert_nso_visual_subset(
+            pac,
+            area_idx,
+            &prefix,
+            &model_stem,
+            &tex_stem,
+            local_shift,
+            mrl_templates,
+            |nso_id, _| nso_id == obs.nso_id,
+        )?;
+        assets.extend(prop_assets);
+        assets.push(Asset {
+            name: format!("{prefix}\\sdl\\m{map_id:02}a{area_idx:02}d-k{k:02}"),
+            kind: SCENE_DRAW_LIST,
+            data: patch_koware_sdl_template(sdl_template, map_id, area_idx, obs)?,
+        });
+        entries.push(KowareObjEntry {
+            area: area_idx,
+            id: k as u8,
+            sync_idx: sync_start + idx as u8,
+            flag: 0,
+            hp: 200,
+        });
+    }
+    Ok((assets, entries))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_nso_visual_subset<F>(
+    pac: &StagePac,
+    area_idx: u8,
+    prefix: &str,
+    model_stem: &str,
+    tex_stem: &str,
+    shift: [f32; 3],
+    mrl_templates: &[&[u8]],
+    include_nso: F,
+) -> Result<Vec<Asset>>
+where
+    F: Fn(u32, &NsoArchive) -> bool,
+{
     let bundle = pac
         .nso_bundle
         .as_ref()
         .with_context(|| format!("area {area_idx} has no Entry[31] NSO bundle"))?;
 
-    let prefix = format!("stage\\m{map_id:02}d\\m{map_id:02}a{area_idx:02}d");
-    let model_name = format!("{prefix}\\m{map_id:02}a{area_idx:02}d");
+    let model_name = format!("{prefix}\\{model_stem}");
 
     let mut tex_cache = StageTexCache {
-        prefix: prefix.clone(),
-        map_id,
-        area_idx,
+        prefix: prefix.to_string(),
+        tex_stem: tex_stem.to_string(),
         assets: Vec::new(),
         tex_paths: Vec::new(),
         decoded: BTreeMap::new(),
@@ -932,6 +1163,9 @@ fn convert_stage_area_visuals(
     let mut tiered_groups: Vec<(u8, StageMeshGroup)> = Vec::new();
 
     for (&nso_id, nso) in &bundle.nsos {
+        if !include_nso(nso_id, nso) {
+            continue;
+        }
         let Some(fmod_bytes) = nso.fmod_bytes.as_deref() else {
             continue;
         };
@@ -1252,7 +1486,7 @@ fn convert_stage_area_visuals(
                     } else {
                         let idx = stage_mats.len() as u32;
                         stage_mats.push(StageMaterial {
-                            name: format!("m{map_id:02}a{area_idx:02}_m{idx:03}"),
+                            name: format!("{tex_stem}_m{idx:03}"),
                             albedo: albedo_slot,
                             blend,
                             unlit,
@@ -1344,7 +1578,7 @@ fn convert_stage_area_visuals(
 
     // Neutral flat specular texture for lit terrain shaders.
     let spec_slot = tex_paths.len();
-    let spec_path = format!("{prefix}\\m{map_id:02}a{area_idx:02}d_sp");
+    let spec_path = format!("{prefix}\\{tex_stem}_sp");
     assets.push(Asset {
         name: spec_path.clone(),
         kind: TEXTURE,
@@ -1381,8 +1615,8 @@ fn build_ancient_ruins_sis(
     // - Blue Supply Box front (`sub[59]` East chest): `(12960, y=0, 10265)` -> `(1710, 0, -735)`, `r=280`
     // - Red Delivery Box front (`sub[59]` West chest): `(11845, y=0, 10260)` -> `(595, 0, -740)`, `r=280`
     // - West corridor exit curtain: 4 overlapping walk-in cylinders (`header = 0, r = 520, h = 800`)
-    //   recessed `220u` behind diagonal end wall `w[0]` (`(6968, 10840)..(7558, 13030)`) so the full
-    //   2268u corridor mouth transitions cleanly without premature triggers before Torch Pair 2.
+    //   advanced `200u` in front of diagonal end wall `w[0]` (`(6968, 10840)..(7558, 13030)`) so the
+    //   front trigger edge sits right at Torch Pair 2 (`~636u` from `w[0]`) instead of deep in the dead-end.
     let y_camp_spawn = snap_ground_y(&st460.ground_hits, 13500.0, 11350.0, "camp spawn")?;
     let y_bed = snap_floor_y(&st460.ground_hits, 12480.0, 9180.0, "camp bed")?;
     let y_supply = snap_floor_y(&st460.ground_hits, 12960.0, 10400.0, "supply box floor")?;
@@ -1405,7 +1639,7 @@ fn build_ancient_ruins_sis(
         area_moves.push(SiAreaMove::new(
             1,
             shift_pos(
-                [px - 220.0 * exit_nx, y_exit, pz - 220.0 * exit_nz],
+                [px + 200.0 * exit_nx, y_exit, pz + 200.0 * exit_nz],
                 A00_SHIFT,
             ),
             520.0,
@@ -2093,10 +2327,17 @@ fn main() -> Result<()> {
     }
 
     // 2. Emit `arc/stage/m{id}d/m{id}d.arc` (retargeting `m{id}d-item` MRL textures + BGM/SDL,
-    //    omitting Sanctuary's `-k01` and `-rock` breakable assets).
+    //    replacing Sanctuary's `-k01`/`-rock` with converted MHF-Z `chunk 13` destructible props).
+    let mut koware_entries: Vec<KowareObjEntry> = Vec::new();
     {
         let base_assets = read_arc(&native.join("arc/stage/m16d/m16d.arc"))?;
-        let mut out_assets = Vec::with_capacity(base_assets.len());
+        let koware_sdl_template = base_assets
+            .iter()
+            .find(|a| a.kind == SCENE_DRAW_LIST && a.name.ends_with("m16a01d-k01"))
+            .map(|a| a.data.clone())
+            .context("m16d.arc missing m16a01d-k01 SDL template")?;
+
+        let mut out_assets = Vec::with_capacity(base_assets.len() + 64);
         for mut a in base_assets {
             if a.name.contains("-k01") || a.name.contains("-rock") {
                 continue;
@@ -2107,6 +2348,22 @@ fn main() -> Result<()> {
             }
             out_assets.push(a);
         }
+
+        for (area_idx, pac, shift) in [(0u8, &st460, A00_SHIFT), (1u8, &st461, A01_SHIFT)] {
+            let sync_start = koware_entries.len() as u8;
+            let (prop_assets, entries) = convert_stage_area_destructibles(
+                pac,
+                map_id,
+                area_idx,
+                shift,
+                &mrl_templates,
+                &koware_sdl_template,
+                sync_start,
+            )?;
+            out_assets.extend(prop_assets);
+            koware_entries.extend(entries);
+        }
+
         write_arc(
             &args.output.join(format!("arc/stage/m{map_id:02}d/m{map_id:02}d.arc")),
             &out_assets,
@@ -2209,7 +2466,7 @@ fn main() -> Result<()> {
         let base_assets = read_arc(&native.join("loc/arc/stage/map_com/m16.arc"))?;
         let mut out_assets = Vec::with_capacity(base_assets.len());
         for mut a in base_assets {
-            // Omit Sanctuary breakable rock (`0x02dd067f`) and Sanctuary camp camera rail (`0x6b41a2f9`).
+            // Omit Sanctuary camp camera rail (`0x6b41a2f9`) and replace `0x02dd067f` below.
             if matches!(a.kind, 0x02dd_067f | 0x6b41_a2f9) {
                 continue;
             }
@@ -2265,6 +2522,13 @@ fn main() -> Result<()> {
             }
             a.name = new_path;
             out_assets.push(a);
+        }
+        if !koware_entries.is_empty() {
+            out_assets.push(Asset {
+                name: format!("table\\stage\\kowareObjData\\m{map_id:02}d"),
+                kind: 0x02dd_067f,
+                data: encode_koware_obj_data(&koware_entries),
+            });
         }
         write_arc(
             &args.output.join(format!("loc/arc/stage/map_com/m{map_id:02}.arc")),
