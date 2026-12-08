@@ -106,9 +106,9 @@ def sword_shield():
 
     shot = {}
     for item, chaos, expire, power in (
-        (0, 0, None, 0), (4, 0, None, 8), (0, 5, None, 8),
-        (3, 6, None, 8), (4, 7, None, 16),
-        (4, 7, 13104, 8), (4, 7, 13108, 8), (4, 0, 13104, 0),
+        (0, 0, None, 16), (4, 0, None, 16), (0, 5, None, 16),
+        (3, 6, None, 16), (4, 7, None, 16),
+        (4, 7, 13104, 16), (4, 7, 13108, 16), (4, 0, 13104, 16),
     ):
         oil(item, chaos)
         g.put(manager + 28, sender)
@@ -143,7 +143,7 @@ def sword_shield():
         # Let the previous independent wave expire before taking the next sample.
         for _ in range(20):
             submit_waves()
-    assert shot == {8: 8, 16: 16}
+    assert shot == {16: 16}
 
     # Run GU's equipment modifier on the peer as well. Both the fire value
     # and a successful status roll must stay at 50% with the two oils active.

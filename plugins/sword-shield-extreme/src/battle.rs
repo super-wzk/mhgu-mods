@@ -59,28 +59,6 @@ pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const CommandSet {
     }
 }
 
-unsafe fn wave_power(actor: u32, index: usize) -> Option<u16> {
-    let (mind_eye, chaos) = unsafe {
-        if index == 0 {
-            // GU 116E4D8 expires the two oils independently.
-            let mind_eye = read::<u32>(actor, 13096) == 4 && read::<f32>(actor, 13104) > 0.;
-            let chaos =
-                matches!(read::<u32>(actor, 13100), 5..=7) && read::<f32>(actor, 13108) > 0.;
-            (mind_eye, chaos)
-        } else {
-            // GU 1168EEC replicates ordinary oils in the low word and Chaos Oil in the high word.
-            let mind_eye = read::<u32>(actor, 10336) & 8 != 0;
-            let chaos = read::<u32>(actor, 10340) & 0xe != 0;
-            (mind_eye, chaos)
-        }
-    };
-    match (mind_eye, chaos) {
-        (true, true) => Some(program::WAVE_POWER),
-        (false, false) => None,
-        _ => Some(program::WAVE_POWER / 2),
-    }
-}
-
 fn can_bounce(state: u8, deflectable: bool) -> bool {
     match state {
         1 | 7 | 9 | 10 => deflectable,
@@ -94,11 +72,7 @@ impl Battle {
     fn begin(&mut self, id: u8, turn: i16) -> bool {
         let a = self.actor;
         unsafe {
-            let id = if id == SPIN && wave_power(a, self.index).is_some() {
-                VACUUM
-            } else {
-                id
-            };
+            let id = if id == SPIN { VACUUM } else { id };
             if !program::ACTIONS.contains(id) || !action::accept_custom_start(a, id) {
                 return false;
             }
@@ -261,10 +235,8 @@ impl Battle {
                             );
                         }
                     }
-                    13 if c.state == VACUUM => {
-                        if let Some(power) = wave_power(a, self.index) {
-                            collision::launch(a, self.index, power);
-                        }
+                    13 if matches!(c.state, SPIN | VACUUM) => {
+                        collision::launch(a, self.index, program::WAVE_POWER);
                     }
                     14 if local => mhfz_sdk::feedback::camera(a, param),
                     15 => self.trail.start(self.index, a, frames),
@@ -778,18 +750,15 @@ unsafe fn round_force(actor: u32, tier: u32) -> u32 {
         let result = original!(actor, tier);
         if first && read::<u32>(actor, 12716) != 0 {
             if hunter::local() == Some(actor) {
-                if live(0, actor)
-                    && let Some(power) = wave_power(actor, 0)
-                {
-                    collision::launch_art(actor, 0, tier, power);
+                if live(0, actor) {
+                    collision::launch_art(actor, 0, tier, program::WAVE_POWER);
                 }
             } else if let Some(slot) = Roster::current().and_then(|r| r.peer_index(actor))
                 && live(slot + 1, actor)
-                && let Some(power) = wave_power(actor, slot + 1)
             {
                 PEERS.update(slot, actor, |saved, _| {
                     if saved.as_ref().is_some_and(|b| b.peer_round_force) {
-                        collision::launch_art(actor, slot + 1, tier, power);
+                        collision::launch_art(actor, slot + 1, tier, program::WAVE_POWER);
                     }
                 });
             }

@@ -889,7 +889,7 @@ def verify():
         (11, "dual-blades", "双剑", ("回避斩计入刃鳞", "各回复1点体力")),
         (7, "long-sword", "太刀", ("425点斩槽", "不消耗练气")),
         (8, "switch-axe", "斩斧F", ("回满光剑槽", "能量累积回复斩击槽")),
-        (1, "sword-shield", "单手剑", ("各发一道真空波", "叠加16", "造成50%属性伤害与异常积蓄")),
+        (1, "sword-shield", "单手剑", ("各发一道真空波", "动作值为16", "造成50%属性伤害与异常积蓄")),
         (9, "gunlance", "铳枪", ("近战不耗斩味", "蓝槽全满时可再次点火")),
     )
     for index, (weapon, name, label, effects) in enumerate(styles, start=1):

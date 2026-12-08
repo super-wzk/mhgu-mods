@@ -103,6 +103,43 @@ pub(super) unsafe fn weapon_element(actor: u32) -> (Element, u16) {
     }
 }
 
+/// MHF-Z `81E474FA` multiplies shelling element (normal/charged/burst/ignited burst,
+/// excluding Wyvern Fire) by the hunter's matching single-element attack skill
+/// (`+2` -> 1.2x, `+1` -> 1.1x) and global Element Atk Up/Down (`1.1x` / `0.9x`).
+/// Skill IDs match GU `E3750`/`E23C8` (`dword_159FF3C`, `76`/`319`, `77`).
+unsafe fn element_skill_scale(actor: u32, attribute: Element) -> (u64, u64) {
+    let specific = match attribute.id() {
+        1 => Some((61, 62)),
+        2 => Some((64, 65)),
+        3 => Some((67, 68)),
+        4 => Some((73, 74)),
+        5 => Some((70, 71)),
+        _ => None,
+    };
+    let Some((plus2, plus1)) = specific else {
+        return (1, 1);
+    };
+    let mut num = 1u64;
+    let mut den = 1u64;
+    unsafe {
+        if hunter::has_skill(actor, plus2) {
+            num *= 12;
+            den *= 10;
+        } else if hunter::has_skill(actor, plus1) {
+            num *= 11;
+            den *= 10;
+        }
+        if hunter::has_skill(actor, 76) || hunter::has_skill(actor, 319) {
+            num *= 11;
+            den *= 10;
+        } else if hunter::has_skill(actor, 77) {
+            num *= 9;
+            den *= 10;
+        }
+    }
+    (num, den)
+}
+
 fn profile(
     shot: Shot,
     direction: u8,
@@ -112,6 +149,7 @@ fn profile(
     artillery: u32,
     bombardier: bool,
     element: (Element, u16),
+    element_skill: (u64, u64),
 ) -> Profile {
     let kind = shot.kind as usize;
     let family = model % 3;
@@ -227,8 +265,16 @@ fn profile(
         / 1_000_000_000) as f32
         * chamber_multiplier) as u16)
         .max(1);
-    let element = ((u64::from(elemental) * u64::from(power) * u64::from(low_grade) / 1_000_000)
-        as f32
+    let (elem_skill_num, elem_skill_den) = if matches!(shot.kind, Kind::Wyvern | Kind::Overload) {
+        (1, 1)
+    } else {
+        element_skill
+    };
+    let element = ((u64::from(elemental)
+        * u64::from(power)
+        * u64::from(low_grade)
+        * elem_skill_num
+        / (1_000_000 * elem_skill_den)) as f32
         * chamber_multiplier) as u16;
     let at = attack_row * 40;
     let shape = match (direction, GEOMETRY[at + 16]) {
@@ -308,7 +354,27 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool, element: (Element
         };
         CONTACTS.with(|contacts| {
             for &direction in directions {
-                let p = profile(shot, direction, index, attack, grade, artillery, bombardier, element);
+                let shot_attr = if direction == 3 {
+                    if element.0 != Element::NONE && element.1 != 0 {
+                        element.0
+                    } else {
+                        Element::NONE
+                    }
+                } else {
+                    Element::FIRE
+                };
+                let element_skill = element_skill_scale(actor, shot_attr);
+                let p = profile(
+                    shot,
+                    direction,
+                    index,
+                    attack,
+                    grade,
+                    artillery,
+                    bombardier,
+                    element,
+                    element_skill,
+                );
                 let index = contacts
                     .iter()
                     .position(|hit| hit.owner == 0)

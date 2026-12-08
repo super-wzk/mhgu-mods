@@ -153,7 +153,7 @@ FZ `817E9CB4`／`817EAA30` 分别派发两个受身方向。GU `64:6/7` 落地�
 | --- | --- |
 | 指令、回避与空中攻击 | R＋X 接循环斩击，R＋A 进入连续盾击，方向＋R＋B 接对应的回避攻击。台阶腾空按 X 出二连回旋斩，仅第二击有骑乘值，提早着地仍可完成第二击。见[武器说明](../plugins/sword-shield-extreme/README.md)和[输入与交接回放](../plugins/sword-shield-extreme/tests/verify_lifecycle.py)。 |
 | 盾击结算 | Vita `81DBE87E → 81EC7692 → 81EC73F0` 为盾击填入武器属性并计算会心。GU 使用打击模板、FZ SDT 动作值和眩晕值，并以装备攻击、武器属性及会心结算。盾击免耗斩味。见[命中回放](../plugins/sword-shield-extreme/tests/verify_contacts.py)。 |
-| 刃药与真空波 | GU 的 `1:195/261 → 116E030 → 2FAFC4` 在涂药帧应用普通刃药。[涂药回放](../plugins/sword-shield-extreme/tests/verify_port.py)覆盖两条动作入口及四种道具。回旋斩在发波帧读取心眼刃药与混沌刃药，单种生效时波的动作值为 8，两种为 16。回旋斩狩技首击按同一条件生成环形波，按等级确定范围，每只怪物只结算一次风环。刀身与波分别经 GU 武器结算。见[判定回放](../plugins/sword-shield-extreme/tests/verify_contacts.py)和[片手与铳枪联机回放](../plugins/mhgu-sdk-runtime/tests/verify_sns_gl_multiplayer.py)。 |
+| 刃药与真空波 | GU 的 `1:195/261 → 116E030 → 2FAFC4` 在涂药帧应用普通刃药。[涂药回放](../plugins/sword-shield-extreme/tests/verify_port.py)覆盖两条动作入口及四种道具。回旋斩与回旋斩狩技首击常驻生成动作值 16 的直线/环形真空波；风环按等级确定范围，每只怪物只结算一次。刀身与波分别经 GU 武器与刃药结算。见[判定回放](../plugins/sword-shield-extreme/tests/verify_contacts.py)和[片手与铳枪联机回放](../plugins/mhgu-sdk-runtime/tests/verify_sns_gl_multiplayer.py)。 |
 
 ## 铳枪
 

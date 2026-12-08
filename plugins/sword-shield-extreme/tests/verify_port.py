@@ -320,17 +320,17 @@ def round_force(s, waves, load, shape):
             assert not visuals
 
     for tier in range(3):
-        run(a, tier, 4, True, 16)
-        run(a, tier, 4, False, 8)
-        run(a, tier, 0, True, 0, expires=True)
-    run(a, 1, 4, True, 8, expires=True)
-    run(a, 1, 3, True, 8)
-    run(peer, 1, 4, True, 16)
-    run(peer, 1, 4, False, 8)
-    run(peer, 1, 3, True, 8)
+        run(a, tier, 0, False, 16)
+        run(a, tier, 4, False, 16)
+        run(a, tier, 0, True, 16, expires=True)
+    run(a, 1, 4, True, 16, expires=True)
+    run(a, 1, 3, True, 16)
+    run(peer, 1, 0, False, 16)
+    run(peer, 1, 4, False, 16)
+    run(peer, 1, 3, True, 16)
     run(peer, 1, 4, True, 16, marked=False)
-    run(peer, 2, 3, False, 0)
-    print("Round Force I/II/III: first hit, oil stacking, expiry and peer style marker passed")
+    run(peer, 2, 3, False, 16)
+    print("Round Force I/II/III: first hit, permanent wave and peer style marker passed")
 
 
 def replay_item_oils():
@@ -495,23 +495,23 @@ def replay():
         apply_mind_eye()
         assert (g.get(a + 13096), g.get(a + 13104)) == (4, float_bits(80))
         assert (g.get(a + 13100), g.get(a + 13108)) == (oil, chaos_remaining)
-    for item, oil, power in (
-        (0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 8),
-        (0, 5, 8), (0, 6, 8), (0, 7, 8),
-        (1, 7, 8), (2, 7, 8), (3, 7, 8),
-        (4, 5, 16), (4, 6, 16), (4, 7, 16),
+    for item, oil in (
+        (0, 0), (1, 0), (2, 0), (3, 0), (4, 0),
+        (0, 5), (0, 6), (0, 7),
+        (1, 7), (2, 7), (3, 7),
+        (4, 5), (4, 6), (4, 7),
     ):
-        assert start(oil, 80, item) == 0x8000 + (55 if power else 2)
+        assert start(oil, 80, item) == 0x8037
         assert g.half(a + 1204) == 1405
         tick(29)
         assert not waves
         tick(31)
         tick(31)
         assert [h[1] for h in hits] == [31]
-        assert [mv for _, mv in waves] == ([power] if power else [])
-    assert start(0, 0, 4, 0) == 0x8002
-    assert start(5, 0) == 0x8002
-    # A remote w01 reconstructs both oils from the replicated status word.
+        assert [mv for _, mv in waves] == [16]
+    assert start(0, 0, 4, 0) == 0x8037
+    assert start(5, 0) == 0x8037
+    # A remote w01 always launches the permanent wave regardless of oil state.
     peer = s.remote
     g.put(peer, 0x174A354)
     g.put(g.get(0x1885B58) + 32, peer)
@@ -519,7 +519,7 @@ def replay():
     g.put(peer + 1284, float_bits(240))
     g.put(peer + 28, float_bits(2))
     g.put(peer + 12700, shape)
-    for item, level, power in ((0, 0, 0), (4, 0, 8), (0, 5, 8), (3, 6, 8), (4, 7, 16)):
+    for item, level in ((0, 0), (4, 0), (0, 5), (3, 6), (4, 7)):
         g.put(a + 10336, 0)
         g.put(a + 10340, 0)
         g.put(a + 13096, item)
@@ -539,21 +539,21 @@ def replay():
         g.run(g.hooks[0x2B8178], peer)
         g.put(peer + 1280, float_bits(30))
         g.run(g.hooks[0x2B8178], peer)
-        assert [mv for _, mv in waves] == ([power] if power else [])
+        assert [mv for _, mv in waves] == [16]
     g.put(g.get(0x1885B58) + 32, 0)
     assert start(5, 80) == 0x8037
     g.put(a + 13108, 0)
     tick(30)
-    assert not waves
+    assert [mv for _, mv in waves] == [16]
     for timer in (13104, 13108):
         assert start(5, 80, 4) == 0x8037
         g.put(a + timer, 0)
         tick(30)
-        assert [mv for _, mv in waves] == [8]
+        assert [mv for _, mv in waves] == [16]
     assert start(0, 0, 4) == 0x8037
     g.put(a + 13104, 0)
     tick(30)
-    assert not waves
+    assert [mv for _, mv in waves] == [16]
     assert start(7, 80) == 0x8037
     tick(30)
     (hit,) = [p for p, _ in waves]

@@ -96,8 +96,8 @@ def replay():
 
     sword = a + 12320
     s.action(16, 0x8037)
-    g.put(a + 13096, 4)
-    g.put(a + 13104, float_bits(80))
+    g.put(a + 13096, 0)
+    g.put(a + 13104, 0)
     g.run(0x1168EEC, a)
     g.put(sword + 56, 0)
     tick(0)
@@ -113,8 +113,8 @@ def replay():
     g.run(g.hooks[0x16ABAC], collision)
     (wave,) = waves
     assert g.half(wave + 52) != g.half(sword + 52)
-    resolve(wave, 8, (0, 100, 0))
-    assert g.get(status + 880) == 961
+    resolve(wave, 16, (0, 100, 0))
+    assert g.get(status + 880) == 953
 
     # Let GU construct both hits from the same equipped stats and live oils.
     eq = g.get(a + 5060)
@@ -125,8 +125,8 @@ def replay():
     g.put(a + 13100, 7)
     g.put(a + 13108, float_bits(80))
     for oil, ko, exhaust, part_factor, wave_power in [
-        (0, 7, 8, 1.15, 8), (3, 12, 14, 1.15, 8),
-        (4, 7, 8, 1.15, 16), (2, 7, 8, 1.30, 8),
+        (0, 7, 8, 1.15, 16), (3, 12, 14, 1.15, 16),
+        (4, 7, 8, 1.15, 16), (2, 7, 8, 1.30, 16),
     ]:
         g.run(s.controller, 0, 0)
         s.action(16, 0x8037)
@@ -180,7 +180,7 @@ def replay():
     assert forward == wave and g.half(ring + 52) != g.half(forward + 52)
     assert g.get(ring + 132) == shapes["round_force"]
     assert g.get(groups[shapes["round_force"]] + 4) == 8
-    assert g.get(ring + 152) == float_bits(1.3) and g.half(ring + 56) == 8
+    assert g.get(ring + 152) == float_bits(1.3) and g.half(ring + 56) == 16
     assert g.get(forward + 72) == 0x20000 and g.half(forward + 80) == 10
     assert g.get(ring + 72) == 16 and g.half(ring + 80) == 10
     assert (g.cpu.mem_read(ring + 86, 1)[0], g.cpu.mem_read(ring + 89, 1)[0]) == (3, 4)
