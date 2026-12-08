@@ -714,15 +714,15 @@ def replay():
             g.cpu.mem_write(actor + 1268, struct.pack("<f", 0.))
             pad.poll(0)
             pad.dispatch()
-    # Sheathed R+X+A enters draw-guard; moving R+A draws short (frame 0);
-    # moving X draws long (frame 65); standing R+A enters drawn idle without changing form.
+    # Sheathed R+X+A enters draw-guard; moving X+A draws short (frame 0);
+    # moving X draws long (frame 65); standing X+A enters drawn idle without changing form.
     draw_meter = g.alloc(1024)
     for buttons, strength, expect, expect_frame in (
         (r | x | a, 0, (32, 0), None),
-        (r | a, 100, (16, 0x8000), 0),
+        (x | a, 100, (16, 0x8000), 0),
         (x, 100, (16, 0x8000), 65),
-        (r | a, 100, (16, 0x8000), 0),
-        (r | a, 0, (1, 1), 0),
+        (x | a, 100, (16, 0x8000), 0),
+        (x | a, 0, (1, 1), 0),
     ):
         set_action(1, 0)
         g.put(actor + 10057, 0)
@@ -738,6 +738,34 @@ def replay():
         if expect_frame is not None:
             g.run(callbacks[b"WeaponMeter"], draw_meter, actor)
             assert g.half(draw_meter + 64) == expect_frame, (buttons, strength, g.half(draw_meter + 64))
+    # Sheathed sprinting R+A must pass A to GU for gathering/interaction instead of drawing.
+    set_action(2, 1)
+    g.put(actor + 10057, 0)
+    pad.poll(0)
+    pad.dispatch()
+    passed_a = False
+    for _ in range(4):
+        pad.poll(r | a, strength=100)
+        if g.half(actor + 5112) & a:
+            passed_a = True
+        pad.dispatch()
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (2, 1)
+    assert passed_a, "sheathed R+A did not release A to GU"
+    # Snowman restraint (actor+10532 > 0) must prevent custom draw attacks and pass buttons to GU.
+    g.put(actor + 10532, 1)
+    for buttons in (x | a, x, r | x | a):
+        set_action(2, 1)
+        g.put(actor + 10057, 0)
+        pad.poll(0)
+        pad.dispatch()
+        for _ in range(4):
+            pad.poll(buttons, strength=100)
+            pad.dispatch()
+            assert (g.half(actor + 9478), g.half(actor + 9482)) == (2, 1), (
+                "restrained draw bypassed GU",
+                buttons,
+            )
+    g.put(actor + 10532, 0)
     set_action(1, 0)
     g.put(actor + 10057, 1)
     pad.poll(0)

@@ -178,3 +178,20 @@ pub unsafe fn evasion_level(actor: u32) -> i32 {
     let query: unsafe extern "C" fn(u32) -> i32 = unsafe { core::mem::transmute(entry(0x2a69dc)) };
     unsafe { query(actor) }
 }
+
+/// Whether GU currently restrains the hunter from weapon actions and Hunter Arts
+/// (snowman, mud, web, bone/mucus, heavy bubble, stun, paralysis, or sleep;
+/// matches GU 2A98AC, 2F1900, and 11E3F44).
+///
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn is_restrained(actor: u32) -> bool {
+    unsafe {
+        let bound: unsafe extern "C" fn(u32) -> u32 = core::mem::transmute(entry(0x2a98ac));
+        let stunned: unsafe extern "C" fn(u32) -> u32 = core::mem::transmute(entry(0x2f1900));
+        bound(actor) != 0
+            || stunned(actor) != 0
+            || ((actor + 10404) as *const i32).read() > 0
+            || ((actor + 10412) as *const i32).read() > 0
+    }
+}

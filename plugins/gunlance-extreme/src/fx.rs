@@ -1,5 +1,5 @@
 use crate::{native, read};
-use mhfz_sdk::effects::{MotionClock, world_pose_angles};
+use mhfz_sdk::effects::{MotionClock, world_pose_angles, world_pose_angles_inverted};
 use mhgu_sdk::weapon::style::{
     action::MotionFrame,
     particle::{self, Anchor, Bank, TrackedUnits},
@@ -586,15 +586,25 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 continue;
             }
             let (mut pos, yaw) = particle::world_offset(actor, event.offset);
-            let mut angles = [0, yaw, 0];
+            let mut angles = [
+                0,
+                yaw.wrapping_add(match event.mode {
+                    2 => 0x8000,
+                    4 => 0x4000,
+                    _ => 0,
+                }),
+                0,
+            ];
             if joint >= 0 {
                 let Some(matrix) = particle::joint_matrix(actor, joint as u32) else {
                     continue;
                 };
                 let pose: [f32; 16] = read(matrix, 0);
                 pos = particle::transform_offset(&pose, event.offset);
-                if matches!(event.mode, 0 | 2) {
+                if event.mode == 0 {
                     angles = world_pose_angles(&pose);
+                } else if event.mode == 2 {
+                    angles = world_pose_angles_inverted(&pose);
                 }
             }
             let mut wet = false;
@@ -624,13 +634,20 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
             } else {
                 continue;
             };
-            if event.mode == 4 {
-                angles[1] = yaw.wrapping_add(0x4000);
-            } else if event.mode == 5 {
+            if event.mode == 5 {
                 // 817BD21C leaves the rotation callback empty in mode 5.
                 angles = [0; 3];
             }
-            BANK.emit(index, Anchor::RotatedWorld(pos, angles));
+            let anchor = if event.kind == 6 && matches!(event.mode, 0 | 2) {
+                Anchor::ScaledWorld {
+                    position: pos,
+                    angles,
+                    scale: 1.,
+                }
+            } else {
+                Anchor::RotatedWorld(pos, angles)
+            };
+            BANK.emit(index, anchor);
         }
     }
 }

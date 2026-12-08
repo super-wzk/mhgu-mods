@@ -1066,15 +1066,39 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     assert all(g.cpu.mem_read(unit + 48, 1) == b"\x02" for unit in weak_opening)
     print("GU dash slash: dry/wet cleanup on sprint restart and weak slash damage interruption passed")
 
-    # The parent-relative thrust overlay is retired when damage interrupts it.
+    # The thrust overlay is retired when damage interrupts it.
+    # States 48-53 follow joint 8 (right wrist) via JointPose; state 81 matches
+    # FZ 8115A4E6/81159F1E by placing 4007:2 in world space from joint 12's position
+    # with hunter yaw and -1819 (~-10 deg) pitch so it does not inherit joint 12's tilt.
     for state, frame, route in ((49, 16, 1), (52, 36, 2), (81, 36, 2)):
         begin(state)
+        if state == 81:
+            half(actor + 4076, 0x1000)
         units.clear()
         tick(frame)
         thrust = [unit for selector, unit in units if selector in layers(route)]
         assert len(thrust) == len(layers(route))
-        flags, joint = 0xA9, (12 if state == 81 else 8)
-        assert all(g.get(unit + 132) == flags and g.half(unit + 194) == joint for unit in thrust)
+        if state == 81:
+            pitch = (-1819) & 0xFFFF
+            yaw = 0x1000
+            pitch_rad = pitch * math.tau / 65536.
+            yaw_rad = yaw * math.tau / 65536.
+            reach = 0.75 * 312.
+            bx, by, bz = struct.unpack("<3f", g.cpu.mem_read(bone + 48, 12))
+            want_pos = (
+                bx + reach * math.cos(pitch_rad) * math.sin(yaw_rad),
+                by - reach * math.sin(pitch_rad),
+                bz + reach * math.cos(pitch_rad) * math.cos(yaw_rad),
+            )
+            want_rot = (pitch * 360. / 65536., yaw * 360. / 65536., 0.)
+            for unit in thrust:
+                assert g.get(unit + 132) == 0x0A and g.get(unit + 140) == 1
+                got_pos = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+                got_rot = struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12))
+                assert all(abs(a - b) < 1e-3 for a, b in zip(got_pos, want_pos)), (got_pos, want_pos)
+                assert all(abs(a - b) < 1e-3 for a, b in zip(got_rot, want_rot)), (got_rot, want_rot)
+        else:
+            assert all(g.get(unit + 132) == 0xA9 and g.half(unit + 194) == 8 for unit in thrust)
         set_action(64, 1)
         g.run(controller, actor, inputs)
         assert all(g.cpu.mem_read(unit + 48, 1) == b"\x02" for unit in thrust)

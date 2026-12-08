@@ -475,6 +475,9 @@ pub unsafe fn accept_custom_start(actor: u32, id: u8) -> bool {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn activate_hunter_art(actor: u32) -> bool {
     unsafe {
+        if super::hunter::is_restrained(actor) {
+            return false;
+        }
         // 2A8B34 checks queued slot 0..2 or commands 64..66. 285EE8
         // reads the current command bank at +5172. Preserve custom readers.
         if *((actor + 10068) as *const u32) == 3 && *((actor + 5180) as *const u32) & 7 == 0 {

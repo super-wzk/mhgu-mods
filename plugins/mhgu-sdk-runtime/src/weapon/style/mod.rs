@@ -7,7 +7,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
-mod archive;
+pub(crate) mod archive;
 mod attack;
 mod camera;
 mod commands;
@@ -346,6 +346,10 @@ unsafe extern "C" fn bind_input_filter(id: u32, filter: input::Filter) -> bool {
 unsafe fn filter_pad(actor: u32) -> u32 {
     unsafe {
         ground_input::clear(actor);
+        let (group, slot) = action::current(actor);
+        if !action::custom(group, slot) && hunter::is_restrained(actor) {
+            return original!(actor);
+        }
         if let Some(entry) = local_entry(actor) {
             let pad = &mut *((actor + 5108) as *mut input::Buttons);
             let before = pad.held | pad.pressed | pad.released;
@@ -410,8 +414,8 @@ unsafe fn init_hunter(actor: u32) -> u32 {
                 && let Some(model) = equipment.model
             {
                 // Expanded equipment can carry its private motions alongside
-                // the mesh. Make them visible before dispatching preload.
-                crate::weapon::resource::load(0x2124df0, model.archive);
+                // the mesh. Queue it asynchronously so quest entry does not stall UI.
+                let _ = crate::weapon::resource::request_async(0x2124df0, model.archive);
             }
             let prepare: preload::Prepare = unsafe { core::mem::transmute(callback) };
             unsafe { prepare(actor) };
@@ -575,8 +579,11 @@ unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
             return PASS;
         }
         // Keep the native dispatch prologue, including priority for a forced
-        // action (damage, scene transitions), before handing control to a style.
-        if *((actor + 9493) as *const u8) & 4 != 0 {
+        // action (damage, scene transitions) or status restraint (2A98AC/2F1900),
+        // before handing control to a style.
+        if *((actor + 9493) as *const u8) & 4 != 0
+            || (custom_id.is_none() && hunter::is_restrained(actor))
+        {
             return PASS;
         }
         if group == 1

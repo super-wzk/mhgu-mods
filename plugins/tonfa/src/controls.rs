@@ -150,8 +150,8 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
         {
             q.ready = core::mem::take(&mut q.pending);
         }
-        if !was_ready && free && q.ready.held & R == 0 {
-            if drawn && q.ready.keys == Y {
+        if !was_ready && free {
+            if drawn && q.ready.held & R == 0 && q.ready.keys == Y {
                 pass = Y
             }
             if !drawn && q.ready.keys == A {

@@ -24,6 +24,14 @@ pub(crate) fn load(kind: u32, path: &'static CStr) -> Option<u32> {
 }
 
 pub(crate) fn request(kind: u32, path: &'static CStr) -> Load {
+    request_with_mode(kind, path, 1)
+}
+
+pub(crate) fn request_async(kind: u32, path: &'static CStr) -> Load {
+    request_with_mode(kind, path, 2)
+}
+
+fn request_with_mode(kind: u32, path: &'static CStr, mode: u32) -> Load {
     let base = forge::mem::text_addr();
     let cached = RESOURCES.with(|r| r.get(&(kind, path)).copied());
     let ptr = match cached {
@@ -35,7 +43,7 @@ pub(crate) fn request(kind: u32, path: &'static CStr) -> Load {
             }
             let load: unsafe extern "C" fn(u32, u32, *const core::ffi::c_char, u32) -> u32 =
                 core::mem::transmute(read(read(manager) + 48));
-            let ptr = load(manager, base + kind, path.as_ptr(), 1);
+            let ptr = load(manager, base + kind, path.as_ptr(), mode);
             if ptr == 0 {
                 return Load::Missing;
             }

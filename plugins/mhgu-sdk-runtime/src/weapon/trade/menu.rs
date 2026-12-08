@@ -194,8 +194,8 @@ impl Catalogue {
 }
 
 fn play_cursor_sound(direction: u32) {
-    // Matches GU cursor table dword_162D0C0: mode 1 (PREV/NEXT) -> (0, 4), mode 3 (UP/DOWN) -> (0, 7).
-    let sound = if matches!(direction, PREV | NEXT) { 4 } else { 7 };
+    // Matches GU cursor table dword_162D0C0: UP/DOWN (row) -> (0, 4), PREV/NEXT (page) -> (0, 7).
+    let sound = if matches!(direction, PREV | NEXT) { 7 } else { 4 };
     unsafe { gu!(0x54f260, 0, sound) };
 }
 

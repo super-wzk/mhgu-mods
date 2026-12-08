@@ -95,6 +95,7 @@ static MODELS: Shared<ModelStore> = Shared::new(ModelStore {
     resources: Vec::new(),
     resource_index: BTreeMap::new(),
 });
+static HAS_CUSTOM_ARCHIVES: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn mark_extensions_active() {
     MODELS.with(|m| m.has_extensions = true);
@@ -103,6 +104,9 @@ pub(super) fn mark_extensions_active() {
 pub(super) fn register_weapon_model_override(kind: u8, model_id: u16, ov: WeaponModelOverride) {
     if u32::from(model_id) < gu_weapon_native_model_limit(kind) {
         return;
+    }
+    if ov.archive.is_some() {
+        HAS_CUSTOM_ARCHIVES.store(true, Ordering::Release);
     }
     MODELS.with(|m| {
         m.has_extensions = true;
@@ -119,6 +123,9 @@ pub(super) fn register_armor_model_override(
     if model_id < NATIVE_ARMOR_MODEL_LIMIT {
         return;
     }
+    if ov.archive.is_some() {
+        HAS_CUSTOM_ARCHIVES.store(true, Ordering::Release);
+    }
     let model_slot = part.model_slot();
     MODELS.with(|m| {
         m.has_extensions = true;
@@ -127,6 +134,9 @@ pub(super) fn register_armor_model_override(
 }
 
 pub(crate) fn is_model_archive(path: &CStr) -> bool {
+    if !HAS_CUSTOM_ARCHIVES.load(Ordering::Acquire) {
+        return false;
+    }
     let stripped = strip_arc_prefix(path);
     MODELS.with(|m| {
         m.weapon_overrides

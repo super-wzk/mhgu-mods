@@ -35,8 +35,8 @@ pub(super) fn mesh(model: EquipmentModel) -> Option<u32> {
 }
 
 fn request_mesh(model: EquipmentModel) -> resource::Load {
-    match resource::request(0x2124df0, model.archive) {
-        resource::Load::Ready(_) => resource::request(0x21251c8, model.model),
+    match resource::request_async(0x2124df0, model.archive) {
+        resource::Load::Ready(_) => resource::request_async(0x21251c8, model.model),
         status => status,
     }
 }

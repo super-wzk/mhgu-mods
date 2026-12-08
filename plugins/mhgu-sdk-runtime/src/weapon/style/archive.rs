@@ -25,6 +25,7 @@ struct BoundRoute {
     route: Route,
     archive: &'static Archive,
     dependency: Option<&'static Archive>,
+    wanted: AtomicBool,
     next: Option<&'static BoundRoute>,
 }
 
@@ -32,6 +33,24 @@ struct BoundRoute {
 static ARCHIVES: AtomicPtr<Archive> = AtomicPtr::new(ptr::null_mut());
 static ROUTES: AtomicPtr<BoundRoute> = AtomicPtr::new(ptr::null_mut());
 static LOADING: AtomicBool = AtomicBool::new(false);
+static PENDING_ROUTES: AtomicBool = AtomicBool::new(false);
+
+const READY: u32 = 1;
+const FAILED_OR_CANCELED: u32 = 0x50;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MountState {
+    Ready,
+    Pending,
+    Missing,
+}
+
+fn resource_flags(resource: u32) -> u32 {
+    if resource == 0 || resource == MISSING {
+        return 0;
+    }
+    unsafe { AtomicU32::from_ptr((resource + 80) as *mut u32) }.load(Acquire)
+}
 
 fn archives() -> impl Iterator<Item = &'static Archive> {
     core::iter::successors(unsafe { ARCHIVES.load(Acquire).as_ref() }, |item| item.next)
@@ -76,6 +95,7 @@ unsafe extern "C" fn bind(route: *const Route) -> bool {
         route,
         archive: bind_archive(route.archive),
         dependency: route.dependency.map(bind_archive),
+        wanted: AtomicBool::new(false),
         next: unsafe { ROUTES.load(Relaxed).as_ref() },
     });
     ROUTES.store(Box::into_raw(bound), Release);
@@ -86,44 +106,148 @@ fn mount(
     load: impl FnOnce(u32, usize, *const c_char, u32) -> u32,
     manager: u32,
     archive: &Archive,
-) -> bool {
-    match archive.root.load(Relaxed) {
-        0 => {}
-        MISSING => return false,
-        _ => return true,
+    mode: u32,
+) -> MountState {
+    let current = archive.root.load(Acquire);
+    if current == MISSING {
+        return MountState::Missing;
+    }
+    if current != 0 {
+        let status = resource_flags(current) & (READY | FAILED_OR_CANCELED);
+        if status == READY {
+            return MountState::Ready;
+        }
+        if status != 0 {
+            archive.root.store(MISSING, Release);
+            return MountState::Missing;
+        }
+        if mode == 2 {
+            return MountState::Pending;
+        }
+        // A synchronous caller needs the in-flight async archive immediately.
+        let waited = load(
+            manager,
+            (forge::mem::text_addr() + 0x2124df0) as usize,
+            archive.path.as_ptr(),
+            1,
+        );
+        if waited != 0 {
+            let release: unsafe extern "C" fn(u32) =
+                unsafe { core::mem::transmute(forge::mem::text_addr() + 0x887660) };
+            unsafe { release(waited) };
+        }
+        return if resource_flags(current) & (READY | FAILED_OR_CANCELED) == READY {
+            MountState::Ready
+        } else {
+            MountState::Missing
+        };
     }
     let resource = load(
         manager,
         (forge::mem::text_addr() + 0x2124df0) as usize,
         archive.path.as_ptr(),
-        1,
+        mode,
     );
-    archive
-        .root
-        .store(if resource == 0 { MISSING } else { resource }, Relaxed);
-    resource != 0
+    if resource == 0 {
+        archive.root.store(MISSING, Release);
+        return MountState::Missing;
+    }
+    archive.root.store(resource, Release);
+    match resource_flags(resource) & (READY | FAILED_OR_CANCELED) {
+        READY => MountState::Ready,
+        0 if mode == 2 => MountState::Pending,
+        0 => MountState::Ready,
+        _ => {
+            archive.root.store(MISSING, Release);
+            MountState::Missing
+        }
+    }
+}
+
+unsafe fn drive_pending(
+    load: impl Copy + Fn(u32, usize, *const c_char, u32) -> u32,
+    manager: u32,
+) {
+    if !PENDING_ROUTES.load(Acquire) || LOADING.load(Relaxed) || !on_game_thread() {
+        return;
+    }
+    LOADING.store(true, Relaxed);
+    let mut still_pending = false;
+    for route in routes() {
+        if !route.wanted.load(Acquire) {
+            continue;
+        }
+        let dep_state = route
+            .dependency
+            .map_or(MountState::Ready, |dep| mount(load, manager, dep, 2));
+        match dep_state {
+            MountState::Pending => still_pending = true,
+            MountState::Missing => route.wanted.store(false, Release),
+            MountState::Ready => match mount(load, manager, route.archive, 2) {
+                MountState::Pending => still_pending = true,
+                MountState::Ready | MountState::Missing => route.wanted.store(false, Release),
+            },
+        }
+    }
+    PENDING_ROUTES.store(still_pending, Release);
+    LOADING.store(false, Relaxed);
+}
+
+pub(crate) unsafe fn poll_pending() {
+    if !PENDING_ROUTES.load(Acquire) || !on_game_thread() {
+        return;
+    }
+    let base = forge::mem::text_addr();
+    let manager = unsafe { *((base + 0x2126a64) as *const u32) };
+    if manager == 0 {
+        return;
+    }
+    unsafe {
+        let vtable = *(manager as *const *const usize);
+        let load_fn: unsafe extern "C" fn(u32, usize, *const c_char, u32) -> u32 =
+            core::mem::transmute(*vtable.add(12));
+        drive_pending(|mgr, kind, name, mode| load_fn(mgr, kind, name, mode), manager);
+    }
 }
 
 #[forge::hook(offset = 0xbcad18)]
 unsafe fn load_resource(manager: u32, kind: usize, path: *const c_char, flags: u32) -> u32 {
+    if !LOADING.load(Relaxed) && PENDING_ROUTES.load(Acquire) && on_game_thread() {
+        unsafe {
+            drive_pending(
+                |mgr, k, name, mode| original!(mgr, k, name, mode),
+                manager,
+            );
+        }
+    }
     if !path.is_null() && !ROUTES.load(Acquire).is_null() && !LOADING.load(Relaxed) {
         let path_bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
         let mut parts = path_bytes.split(|&byte| byte == b'\\').rev();
         parts.next(); // The last component is the resource name.
         if let Some(route) =
             parts.find_map(|part| routes().find(|r| r.route.namespace.to_bytes() == part))
-            && route.archive.root.load(Relaxed) == 0
-            && route
-                .dependency
-                .is_none_or(|dep| dep.root.load(Relaxed) != MISSING)
             && on_game_thread()
         {
+            let mode = if flags == 2 { 2 } else { 1 };
             LOADING.store(true, Relaxed);
             let load = |manager, kind, name, mode| original!(manager, kind, name, mode);
-            if route.dependency.is_none_or(|dep| mount(load, manager, dep)) {
-                mount(load, manager, route.archive);
+            let dep_state = route
+                .dependency
+                .map_or(MountState::Ready, |dep| mount(load, manager, dep, mode));
+            let state = match dep_state {
+                MountState::Ready => mount(load, manager, route.archive, mode),
+                other => other,
+            };
+            if state == MountState::Pending {
+                route.wanted.store(true, Release);
+                PENDING_ROUTES.store(true, Release);
             }
             LOADING.store(false, Relaxed);
+            if state == MountState::Pending && mode == 2 {
+                // Defer the inner resource lookup until the archive finishes unpacking
+                // so GU does not queue a failing loose-file read for a packed asset.
+                return 0;
+            }
         }
     }
     original!(manager, kind, path, flags)

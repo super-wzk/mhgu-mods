@@ -193,23 +193,45 @@ impl Stab {
     }
 
     pub(super) unsafe fn pulse(&self, actor: u32, strong: bool, counter: bool, index: usize) {
-        if let Some(parent) = unsafe { particle::parent(actor) } {
-            let z = crate::program::STAB_REACH * if strong { 0.75 } else { 1. };
-            unsafe {
-                STAB_UNITS[self.slot.0].emit_layers(
-                    &PARTICLES,
-                    if strong { 2 } else { 1 },
-                    Anchor::JointPose {
-                        parent,
-                        // Clip 1452 switches wrists at frame 24; clips 1428/1429 keep the right wrist (8).
-                        // Match FZ 81FD41C0 (a8 = 1): turn 4007:1/4007:2 and their local Z offsets with the blade.
-                        joint: if counter { 12 } else { 8 },
-                        offset: Some([0., 0., z]),
-                    },
-                    u32::MAX,
-                    index * STAB_LAYERS,
-                );
-            }
+        let z = crate::program::STAB_REACH * if strong { 0.75 } else { 1. };
+        unsafe {
+            let anchor = if counter {
+                // FZ family 108:5 (8115A4E6 / 81159F1E / 8115B196) anchors 4007:2 at
+                // node 18 (GU joint 12, left wrist) plus (0, 0, 0.75 * STAB_REACH)
+                // rotated by hunter root yaw and -1819 (~-10 deg) pitch, rather than
+                // inheriting joint 12's twisted wrist basis.
+                let Some(m) = bone(actor, 12) else {
+                    return;
+                };
+                let pitch = (-1819i16) as u16;
+                let yaw = read::<u16>(actor, 4076);
+                let (sx, cx) = Angle::from_units(pitch).sin_cos();
+                let (sy, cy) = Angle::from_units(yaw).sin_cos();
+                let pos = [
+                    m[12] + z * cx * sy,
+                    m[13] - z * sx,
+                    m[14] + z * cx * cy,
+                ];
+                Anchor::RotatedWorld(pos, [pitch, yaw, 0])
+            } else {
+                let Some(parent) = particle::parent(actor) else {
+                    return;
+                };
+                // Clips 1428/1429 keep the right wrist (8). Match FZ 81FD41C0 (a8 = 1):
+                // turn 4007:1/4007:2 and their local Z offsets with the blade.
+                Anchor::JointPose {
+                    parent,
+                    joint: 8,
+                    offset: Some([0., 0., z]),
+                }
+            };
+            STAB_UNITS[self.slot.0].emit_layers(
+                &PARTICLES,
+                if strong { 2 } else { 1 },
+                anchor,
+                u32::MAX,
+                index * STAB_LAYERS,
+            );
         }
     }
 }

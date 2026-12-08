@@ -264,17 +264,19 @@ def verify_hooks(release):
         name = g.string(path)
         calls.append((name, flags))
         if kind == archive_class:
-            assert flags == 1 and name not in mounted
-            mounted[name] = g.alloc(128)
-            return mounted[name]
+            assert flags in (1, 2) and name not in mounted
+            obj = g.alloc(128)
+            g.put(obj + 80, 1 if flags == 1 else 0)
+            mounted[name] = obj
+            return obj
         return resource
 
     g.stub(g.originals[LOAD], locate)
 
-    def call(path, flags):
+    def call(path, flags, expected=resource):
         addr = g.alloc(len(path) + 1)
         g.cpu.mem_write(addr, path.encode() + b"\0")
-        assert g.run(g.hooks[LOAD], manager, 0x2125210, addr, flags) == resource
+        assert g.run(g.hooks[LOAD], manager, 0x2125210, addr, flags) == expected
 
     call(r"player\mot\frontier_gs\0", 1)
     assert calls == [(r"player\mot\frontier_gs\0", 1)]  # SDK alone leaves GU's request alone.
@@ -285,7 +287,10 @@ def verify_hooks(release):
     assert not calls  # Registration defers mounting to the resource request.
     call(r"player\mot\frontier_gs\0", 1)
     call(r"effect\frontier_gs\particles", 2)
-    call(r"effect\frontier_sa\particles", 2)  # Can also be a remote hunter's first request.
+    # Async preload mounts the archive asynchronously and defers the inner lookup until ready.
+    call(r"effect\frontier_sa\particles", 2, expected=0)
+    g.put(mounted[r"arc\frontier\sa"] + 80, 1)
+    call(r"effect\frontier_sa\particles", 2)
     call(r"player\hit\frontier_gl\shell", 1)
     call(r"effect\frontier_gl\particles", 2)
     call(r"effect\retail\particles", 2)
@@ -294,7 +299,7 @@ def verify_hooks(release):
         (r"arc\frontier\gs", 1),
         (r"player\mot\frontier_gs\0", 1),
         (r"effect\frontier_gs\particles", 2),
-        (r"arc\frontier\sa", 1),
+        (r"arc\frontier\sa", 2),
         (r"effect\frontier_sa\particles", 2),
         (r"arc\frontier\gl", 1),
         (r"player\hit\frontier_gl\shell", 1),

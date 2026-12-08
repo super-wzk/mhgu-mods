@@ -1076,10 +1076,10 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         }
         let next = if !drawn {
             let moving = current.0 == 2 || input.stick_strength >= mhfz_sdk::sprint::STICK_DEADZONE;
-            let short_draw = keys & (1 << 7) != 0;
+            let short_draw = keys & (1 << 5) != 0;
             let long_draw = keys & (1 << 2) != 0 || (moving && keys & (1 << 6) != 0);
             // GU uses held R to sprint while sheathed. R+X+A enters draw-guard;
-            // moving R+A draws short, moving X draws long, and standing X / R+A enter 1:1.
+            // moving X+A draws short, moving X/R+X draws long, and standing X / X+A enter 1:1.
             if keys & (1 << 19) != 0 {
                 if unsafe { action::transition_to(actor, 32, 0) } {
                     return 0;
@@ -1089,7 +1089,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 None
             } else if moving {
                 if unsafe { action::enter_draw_attack(actor, 0) } {
-                    // 81ECE132 sets short form on v3 == 10 (R+A) and long form on v3 == 2 (X).
+                    // 81ECE132 sets short form on v3 == 10 (0x5B, X+A) and long form on v3 == 2 (X).
                     let form = if short_draw { 0 } else { 2 };
                     b.form = form;
                     crate::gauge::form(form);

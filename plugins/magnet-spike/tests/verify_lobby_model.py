@@ -199,7 +199,45 @@ def replay():
     game.update(peer)
     assert game.mesh(part) == game.trial and game.binds.count((part, game.trial)) == 1
 
-    print("GU quest/lobby weapon parts: missing fallback, late load, equipment change, late peer identity and retail paths passed")
+    # Retail armor parts that completed 288954 without a mesh (state=1, mesh=0,
+    # pending!=MAX, installed=MAX) recover either by re-entering state 3 once
+    # 152960 returns the model, or by releasing the stale ARC via 152F6C and
+    # re-requesting via 2899FC.
+    game = Lobby()
+    res_mgr, stale_arc, arm_part, leg_part = (game.g.alloc(n) for n in (128, 128, 5152, 5152))
+    game.g.put(0x18571E8, res_mgr)
+    actor, weapon_part = game.hunter(1)
+    part_vt = game.g.get(weapon_part)
+    game.g.put(actor + 9120, 0)
+    gender_fn = game.g.alloc(4)
+    game.g.stub(gender_fn, lambda *_: 1)
+    game.g.put(game.g.get(actor) + 356, gender_fn)
+    released, rerequested = [], []
+    game.stub(0x152F6C, lambda mgr, arc, who, *_: (released.append((mgr, arc, who)), 0)[1])
+    game.stub(0x2899FC, lambda who, slot, num, *_: (rerequested.append((who, slot, num)), 1)[1])
+    arm_key = game.g.run(0x286658, actor, 1, 1, 0x288)
+    arm_mesh = game.g.alloc(128)
+    game.stub(0x152960, lambda _, key, *__: arm_mesh if key == arm_key else 0)
+    for slot, p, ticket in ((1, arm_part, 17), (3, leg_part, 19)):
+        game.g.put(p, part_vt)
+        game.g.put(actor + 9092 + 4 * slot, p)
+        game.g.put(p + 48, actor)
+        game.g.put(p + 4984, 1)
+        game.g.put(p + 4988, 0x288)
+        game.g.put(p + 4992, 0xFFFFFFFF)
+        game.g.put(actor + 9796 + 4 * ticket, stale_arc)
+    # 3 frames trigger the probe: slot 1 finds arm_mesh -> state 3; slot 3 gets 0 -> release ticket 19.
+    game.update(actor, frames=3)
+    assert game.g.get(arm_part + 4984) == 3
+    assert released == [(res_mgr, stale_arc, actor)] and game.g.get(actor + 9796 + 4 * 19) == 0
+    assert not rerequested
+    # 3 more frames finish the 2-frame unload wait and re-request slot 3 via 2899FC,
+    # while slot 1 completes native 288D10 -> 289670 and binds arm_mesh.
+    game.update(actor, frames=3)
+    assert game.mesh(arm_part) == arm_mesh
+    assert rerequested == [(actor, 3, 0x288)]
+
+    print("GU quest/lobby weapon parts: missing fallback, late load, equipment change, late peer identity, retail recovery and retail paths passed")
 
 
 if __name__ == "__main__":
