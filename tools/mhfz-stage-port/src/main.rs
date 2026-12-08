@@ -688,8 +688,12 @@ fn build_area_collisions(
             });
         }
         if !ow.is_empty() {
-            obs_wall_sets.push((obs.group_id, ow));
-            obs_cam_sets.push((obs.group_id, oc));
+            // GU `uKowareObj` (`sub_513260` -> `sub_4FFDC4`) uses a pair of SBC group IDs per
+            // `mId = k`: `2*k - 1` is enabled while intact and disabled on break, while `2*k`
+            // is disabled while intact and enabled on break.
+            let intact_sbc_group = obs.group_id * 2 - 1;
+            obs_wall_sets.push((intact_sbc_group, ow));
+            obs_cam_sets.push((intact_sbc_group, oc));
         }
     }
 
