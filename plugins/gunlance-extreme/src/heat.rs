@@ -189,13 +189,13 @@ impl Overlay {
 }
 
 fn quick_reload_color(remaining: f32) -> u32 {
-    // Pulse the HUD shell indicator between warm gold and bright amber-white while MHF-Z's
+    // Pulse the HUD shell indicator between vivid crimson-red and bright red-white while MHF-Z's
     // quick-reload buff (`actor + 3582 > 0`) is active, matching `8177E48E` / `81790DA0`.
-    let phase = (remaining * 2.0) % 1.0;
+    let phase = (remaining * 3.0) % 1.0;
     let pulse = 1.0 - (2.0 * phase - 1.0).abs();
     let r = 255u32;
-    let g = (205.0 + 45.0 * pulse) as u32;
-    let b = (48.0 + 140.0 * pulse) as u32;
+    let g = (40.0 + 155.0 * pulse) as u32;
+    let b = (40.0 + 135.0 * pulse) as u32;
     0xff00_0000 | (b << 16) | (g << 8) | r
 }
 
