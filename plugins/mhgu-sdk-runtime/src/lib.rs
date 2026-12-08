@@ -2,6 +2,8 @@
 extern crate alloc;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod equipment;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -28,7 +30,7 @@ mod world_contact;
 // Forge 1.5 generates a safe extern handler that dereferences its ABI argument.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
-    use super::{equipment, ground_hold, monster, save, shortcuts, weapon, world_contact};
+    use super::{equipment, ground_hold, item, monster, save, shortcuts, weapon, world_contact};
 
     #[forge::entry]
     fn start() {
@@ -42,13 +44,16 @@ mod entry {
         crate::stage::install();
         crate::species::install();
         monster::install(base);
+        item::install(base);
         equipment::install(base);
         unsafe {
             mhgu_sdk::weapon::style::registry::finish_startup();
             mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
+            mhgu_sdk::item::finish_startup();
             mhgu_sdk::equipment_effect::finish_startup();
         }
+        item::scan_romfs();
         equipment::scan_romfs();
     }
 }

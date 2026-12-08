@@ -122,6 +122,10 @@ unsafe fn get_message(gmd: u32, index: u32) -> u32 {
             }) {
                 return ptr;
             }
+        } else if gmd == read_global(0x18583AC) {
+            if let Some(ptr) = crate::item::lookup_gmd(index, lang) {
+                return ptr;
+            }
         } else if let Some(desc) = WEAPON_TABLES.iter().find(|t| read_global(t.gmd_global) == gmd) {
             let m_index = index / 6;
             let sub = index % 6;
@@ -158,6 +162,15 @@ unsafe fn get_message(gmd: u32, index: u32) -> u32 {
     original!(gmd, index)
 }
 
+static GMD_HOOK_INSTALLED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn ensure_installed(base: u32) {
+    if !GMD_HOOK_INSTALLED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        forge::install_hook!(base, get_message);
+    }
+}
+
 pub(super) fn install(base: u32) {
-    forge::install_hook!(base, get_message);
+    ensure_installed(base);
 }

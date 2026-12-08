@@ -9,6 +9,7 @@ pub mod combat;
 pub mod equipment_effect;
 pub mod equipment_trait;
 pub mod geometry;
+pub mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod memory;
 pub mod monster;

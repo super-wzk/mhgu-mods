@@ -118,6 +118,7 @@ fn use_character(slot: u8, result: fs::Result<Save>, retry: bool) {
     PENDING.with(|pending| *pending = None);
     CHARACTER.with(|current| *current = save.as_ref().map(|s| s.data.clone()).unwrap_or_default());
     SESSION.with(|session| *session = save.map(|saved| Session { saved, retry }));
+    crate::item::restore_active_box_from_save();
 }
 
 fn persist(file: &Save) -> fs::Result<()> {

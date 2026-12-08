@@ -17,7 +17,7 @@ mod scanner;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod tables;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod text;
+pub(crate) mod text;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime {
