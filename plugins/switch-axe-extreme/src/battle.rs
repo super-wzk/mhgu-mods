@@ -10,7 +10,7 @@ use crate::{
 };
 use core::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering::*},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::*},
 };
 use mhfz_sdk::{
     action::Cursor,
@@ -60,6 +60,40 @@ const AXE_SWING_STAMINA_COST: f32 = (2 * program::param(31)) as f32;
 const SPRINT_COMMAND_TABLE: u32 = 2000;
 const SPRINT_STEER_DELAY: f32 = 52.;
 const SPRINT_TURN_THRESHOLD: u16 = 910;
+
+static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
+static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
+
+unsafe extern "C" fn record_guard(actor: u32) {
+    let contact = if unsafe { guard::is_monster_contact(actor) } {
+        2
+    } else {
+        1
+    };
+    if GUARD_BLOCK_ACTOR.swap(actor, AcqRel) == actor {
+        GUARD_BLOCK_CONTACT.fetch_max(contact, AcqRel);
+    } else {
+        GUARD_BLOCK_CONTACT.store(contact, Release);
+    }
+}
+
+fn take_guard_block(actor: u32) -> Option<guard::Contact> {
+    let contact = GUARD_BLOCK_CONTACT.swap(0, AcqRel);
+    let owner = GUARD_BLOCK_ACTOR.swap(0, AcqRel);
+    if owner != actor {
+        return None;
+    }
+    match contact {
+        1 => Some(guard::Contact::Other),
+        2 => Some(guard::Contact::Monster),
+        _ => None,
+    }
+}
+
+fn clear_guard_block() {
+    GUARD_BLOCK_CONTACT.store(0, Release);
+    GUARD_BLOCK_ACTOR.store(0, Release);
+}
 
 fn is_light_unlock_opener(state: u8) -> bool {
     matches!(state, 93 | 94 | 146)
@@ -1061,9 +1095,9 @@ impl Battle {
             let directional_slash =
                 (u32::from(left) << 17) | (u32::from(right) << 18) | (u32::from(back) << 19);
             let slash_commands = if chord { directional_slash } else { 0 };
-            if matches!(old, Some(89 | 91))
-                && let Some(contact) = guard::take(actor)
-            {
+            if !matches!(old, Some(89 | 91)) {
+                clear_guard_block();
+            } else if let Some(contact) = take_guard_block(actor) {
                 let monster = matches!(contact, guard::Contact::Monster);
                 if monster {
                     crate::sound::PAD.play(actor, 0);
@@ -1075,7 +1109,7 @@ impl Battle {
                     _ => 59,
                 };
                 if self.begin(actor, id) {
-                    // GU can report the button on the same tick as the recoil.
+                    // GU can report the button on the same tick as the block.
                     self.buffered_slash = slash_commands;
                     return true;
                 }
@@ -1504,12 +1538,11 @@ pub unsafe extern "C" fn guard_policy(
             // 81744DA0 grants four FZ ticks at impact. The success action
             // supplies its own seven-tick event on the following source tick.
             invulnerability: PRECISE_GUARD_IMPACT,
-            recoil: 0,
-            sharpness_power: u32::MAX,
-            on_block: None,
+            on_block: Some(record_guard),
+            ..guard::GuardResult::default()
         });
     }
-    guard::Decision::Precise
+    guard::Decision::InPlace
 }
 
 unsafe extern "C" fn hit(actor: u32) {

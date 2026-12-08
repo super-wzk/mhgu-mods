@@ -228,8 +228,7 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
             Decision::Native => accepted,
             Decision::Reject => 0,
             Decision::InPlace => u32::from(
-                custom
-                    && half_angle != 0
+                half_angle != 0
                     && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
             ),
             Decision::Precise => {
@@ -247,14 +246,15 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
 unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u32 {
     unsafe {
         let (group, slot) = action::current(actor);
-        if !action::custom(group, slot) || ((actor + 5068) as *const u32).read() & 1 == 0 {
+        let custom = action::custom(group, slot);
+        if (!custom && group != GROUP) || ((actor + 5068) as *const u32).read() & 1 == 0 {
             return original!(actor, kind, damage, special);
         }
         let Some(entry) = local_entry(actor) else {
             return original!(actor, kind, damage, special);
         };
         clear(actor);
-        if let Some(rule) = in_place(entry, actor) {
+        if custom && let Some(rule) = in_place(entry, actor) {
             let angle = ((actor + 12824) as *const u16).read();
             if !guardable(actor, angle, rule.half_angle) {
                 return 0;
@@ -267,6 +267,7 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
         }
         if let Some(policy) = entry.style.guard
             && let Some(rules) = entry.rules().filter(|rules| rules.guard_half_angle != 0)
+            && (custom || *((actor + 9488) as *const u32) & GUARD_ACTIVE != 0)
             && guardable(
                 actor,
                 ((actor + 12824) as *const u16).read(),
@@ -280,6 +281,7 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
                 damage.write(0);
                 special.write(0);
                 movement::grant_evade_invulnerability(actor, result.invulnerability);
+                movement::grant_body_push_ignore(actor, result.invulnerability);
                 if let Some(on_block) = result.on_block {
                     on_block(actor);
                 }
@@ -340,10 +342,9 @@ pub(super) unsafe fn after_change(actor: u32, group: u32, slot: u32) {
     }
     unsafe {
         if group == u32::from(GROUP) && recoil_slot(actor).map(u32::from) == Some(slot) {
-            movement::grant_evade_invulnerability(
-                actor,
-                f32::from_bits(INVULNERABILITY.load(Relaxed)),
-            );
+            let invulnerability = f32::from_bits(INVULNERABILITY.load(Relaxed));
+            movement::grant_evade_invulnerability(actor, invulnerability);
+            movement::grant_body_push_ignore(actor, invulnerability);
         } else {
             clear(actor);
         }

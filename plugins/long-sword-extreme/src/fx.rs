@@ -199,16 +199,12 @@ impl Stab {
                 STAB_UNITS[self.slot.0].emit_layers(
                     &PARTICLES,
                     if strong { 2 } else { 1 },
-                    if counter {
-                        // Clip 1452 switches wrists at frame 24. Turn the
-                        // 4007:2 layers (including their local Z offsets) with the blade.
-                        Anchor::JointPose {
-                            parent,
-                            joint: 12,
-                            offset: Some([0., 0., z]),
-                        }
-                    } else {
-                        sword_attachment(parent, z)
+                    Anchor::JointPose {
+                        parent,
+                        // Clip 1452 switches wrists at frame 24; clips 1428/1429 keep the right wrist (8).
+                        // Match FZ 81FD41C0 (a8 = 1): turn 4007:1/4007:2 and their local Z offsets with the blade.
+                        joint: if counter { 12 } else { 8 },
+                        offset: Some([0., 0., z]),
                     },
                     u32::MAX,
                     index * STAB_LAYERS,

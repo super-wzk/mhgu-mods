@@ -154,19 +154,20 @@ def main(*, distance_only=False):
     frame(0)
     g.put(inputs+36,0)
     assert state()==89
-    out=g.alloc(12)
-    assert g.run(g.get(desc+60),actor,out)==2
+    out=g.alloc(16)
+    assert g.run(g.get(desc+60),actor,out)==3
     frame(24)
     assert g.run(g.get(desc+60),actor,out)==1
     reg=api_for(g,b"mhgu::StyleRegistryV3",b"SRG3")
-    # GU 2F0670 rechecks the guard, applies its reaction and requests recoil.
-    # Substitute only the outer scene's action setup and recoil animation.
+    # GU 2F0670 settles the in-place GP directly without native recoil or costs.
     g.put(actor + 5068, 1)
     g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
-    g.stub(0x2C4EEC, lambda *_: 0)
+    recoil = []
+    g.stub(0x2C4EEC, lambda *_: recoil.append(True) or 0)
     damage, absorbed = g.alloc(4), g.alloc(4)
     g.put(damage, 35)
     def impact(owner):
+        g.put(damage, 35)
         g.cpu.mem_write(actor + 12826, struct.pack("<H", owner))
         return g.run(0x2F0670, actor, 0, damage, absorbed)
 
@@ -227,7 +228,8 @@ def main(*, distance_only=False):
         skills.clear()
         g.cpu.mem_write(actor + 12820, bytes(2))
         assert impact(123) == 1
-        assert (g.half(actor+9478), g.half(actor+9482)) == (32, 3)
+        assert (g.half(actor+9478), g.half(actor+9482)) == (16, 0x8000 + 89)
+        assert g.get(damage) == 0
         frame(8)
         assert state()==90
         verify_second_contact(g, actor, frame, dt)
@@ -256,8 +258,9 @@ def main(*, distance_only=False):
     verify_second_contact(g, actor, frame, 2)
     feedback.close()
     g.put(0x2126A64, original_manager)
-    assert g.get(damage) == 35
+    assert not recoil
     assert impact(123) == 0  # success animation itself cannot absorb a second hit
+    assert g.get(damage) == 35
     g.cpu.hook_del(g.traps.pop(0x27E608))
     g.cpu.hook_del(g.traps.pop(0x27F5D0))
     yaw = 0

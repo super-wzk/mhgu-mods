@@ -423,6 +423,7 @@ impl Battle {
                     chambers: self.chambered,
                     rounds: 1,
                     primed: false,
+                    heat_blade: self.heat_blade > 0.,
                 }, self.local, (Element::NONE, 0));
                 let duration = program::fire_cooldown(shell::shell_type(self.actor), self.chambered, over);
                 shell::set_wyvern_cooldown(self.actor, duration);
@@ -582,6 +583,7 @@ impl Battle {
                     chambers: 0,
                     rounds,
                     primed: false,
+                    heat_blade: self.heat_blade > 0.,
                 }, self.local, element);
                 fx::shell_flash(actor, ignited.then_some(element.0));
                 if !simultaneous || !self.fired {
@@ -663,7 +665,7 @@ impl Battle {
                                 // GU w09 HDP 7 uses -30 KO for draw attacks.
                                 flags |= Attack::AFFINITY | Attack::PUNISHING_DRAW;
                             }
-                            Attack {
+                            if (Attack {
                                 template: 1,
                                 power: row.power,
                                 delay: window.delay,
@@ -675,7 +677,14 @@ impl Battle {
                             .submit_with_hitstop(
                                 actor,
                                 mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-                            );
+                            ) && heat_blade)
+                            {
+                                // FZ 8192D78E floors Gunlance affinity to 100% during Heat Blade.
+                                let contact = actor + melee::BLADE_CONTACT_OFFSETS[0];
+                                if read::<i16>(contact, 144) < 100 {
+                                    write(contact, 144, 100i16);
+                                }
+                            }
                         }
                         if self.heat_blade > 0. {
                             ignition_strike(actor, value, cursor.time.frame, late);
@@ -728,6 +737,7 @@ impl Battle {
                                 chambers: 0,
                                 rounds: 1,
                                 primed: self.quick_reload > 0.,
+                                heat_blade: self.heat_blade > 0.,
                             }, self.local, element);
                             self.rounds = 0;
                             self.quick_reload = 0.;
@@ -1548,13 +1558,17 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
             no_sharpness_cost: 1,
         };
         if followup.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
-            && attribute != 0
         {
-            let level = native!(0x27c708, actor, 28).clamp(1, 9) as u16;
             let contact = actor + melee::BLADE_CONTACT_OFFSETS[1];
-            // Fill the GU element fields after 2B72D4 initializes the blade.
-            write(contact, 72, read::<u32>(contact, 72) | attribute);
-            write(contact, 80, element_base + 2 * (level - 1));
+            if read::<i16>(contact, 144) < 100 {
+                write(contact, 144, 100i16);
+            }
+            if attribute != 0 {
+                let level = native!(0x27c708, actor, 28).clamp(1, 9) as u16;
+                // Fill the GU element fields after 2B72D4 initializes the blade.
+                write(contact, 72, read::<u32>(contact, 72) | attribute);
+                write(contact, 80, element_base + 2 * (level - 1));
+            }
         }
     }
 }

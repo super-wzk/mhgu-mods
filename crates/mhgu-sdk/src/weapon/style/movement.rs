@@ -300,7 +300,29 @@ pub unsafe fn has_stamina(actor: u32) -> bool {
     unsafe { ((actor + 5088) as *const f32).read() > 0. }
 }
 
+const BODY_PUSH_IGNORE: u32 = 5292;
 const EVADE_INVULNERABILITY: u32 = 11072;
+
+/// Remaining time on GU's monster/object body pushout ignore clock (281920 / 17C9D0), in GU frames.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn body_push_ignore_remaining(actor: u32) -> f32 {
+    unsafe { ((actor + BODY_PUSH_IGNORE) as *const f32).read() }
+}
+
+/// Replace the remaining time on GU's body pushout ignore clock (281920).
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn set_body_push_ignore(actor: u32, frames: f32) {
+    unsafe { ((actor + BODY_PUSH_IGNORE) as *mut f32).write(frames) };
+}
+
+/// Extend GU's body pushout ignore clock so monster models do not shove the hunter while active.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn grant_body_push_ignore(actor: u32, frames: f32) {
+    unsafe { set_body_push_ignore(actor, body_push_ignore_remaining(actor).max(frames)) };
+}
 
 /// Remaining time on GU's evade invulnerability clock, in GU frames.
 /// # Safety

@@ -8,7 +8,7 @@ use crate::{
 };
 use core::{
     cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
 };
 use mhfz_sdk::{
     action::{Cursor, Step},
@@ -37,6 +37,39 @@ const GUARD_GROUP: u16 = 32;
 const GUARD_MOTION: u32 = 5005;
 const MONSTER_GUARD_SUCCESS: u8 = 66;
 const OTHER_GUARD_SUCCESS: u8 = 72;
+static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
+static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
+
+unsafe extern "C" fn record_guard(actor: u32) {
+    let contact = if unsafe { guard::is_monster_contact(actor) } {
+        2
+    } else {
+        1
+    };
+    if GUARD_BLOCK_ACTOR.swap(actor, Ordering::AcqRel) == actor {
+        GUARD_BLOCK_CONTACT.fetch_max(contact, Ordering::AcqRel);
+    } else {
+        GUARD_BLOCK_CONTACT.store(contact, Ordering::Release);
+    }
+}
+
+fn take_guard_block(actor: u32) -> Option<guard::Contact> {
+    let contact = GUARD_BLOCK_CONTACT.swap(0, Ordering::AcqRel);
+    let owner = GUARD_BLOCK_ACTOR.swap(0, Ordering::AcqRel);
+    if owner != actor {
+        return None;
+    }
+    match contact {
+        1 => Some(guard::Contact::Other),
+        2 => Some(guard::Contact::Monster),
+        _ => None,
+    }
+}
+
+fn clear_guard_block() {
+    GUARD_BLOCK_CONTACT.store(0, Ordering::Release);
+    GUARD_BLOCK_ACTOR.store(0, Ordering::Release);
+}
 const GUARD_CANCEL_FRAME: i16 = 56;
 const SHEATHED_JUMP_SLASH: u16 = 38;
 const DRAWN_JUMP_SLASH: u16 = 67;
@@ -300,6 +333,7 @@ impl Battle {
         self.peer_guard = peer::GuardBody::Off;
         self.guard_hold = None;
         self.guard_protection = None;
+        clear_guard_block();
         self.cursor = program::cursor(IDLE);
         self.motion_fx.seek(0, 0.);
         self.packed = 0xffff;
@@ -1040,8 +1074,19 @@ impl Battle {
             if group == GUARD_GROUP && matches!(act, 0 | 1 | 9 | 12 | 14) {
                 if phase == 0 {
                     self.guard_dash = false;
+                    clear_guard_block();
                 }
                 if phase != 0 && motion::decode(p, u32::from(physical)) == GUARD_MOTION {
+                    if let Some(block) = take_guard_block(p) {
+                        crate::sound::PAD.play(p, 0);
+                        return self.begin(
+                            p,
+                            match block {
+                                guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
+                                guard::Contact::Other => OTHER_GUARD_SUCCESS,
+                            },
+                        );
+                    }
                     let frame = read::<f32>(p, 1280);
                     self.guard_dash |= frame >= 20. && dash_input;
                     if frame >= f32::from(GUARD_CANCEL_FRAME)
@@ -1059,18 +1104,6 @@ impl Battle {
                 return false;
             }
             if group == GUARD_GROUP {
-                if phase == 0
-                    && let Some(block) = guard::take(p)
-                {
-                    crate::sound::PAD.play(p, 0);
-                    return self.begin(
-                        p,
-                        match block {
-                            guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
-                            guard::Contact::Other => OTHER_GUARD_SUCCESS,
-                        },
-                    );
-                }
                 return false;
             }
             if read::<u8>(p, 9493) & 4 != 0 {
@@ -1175,6 +1208,11 @@ pub(super) unsafe extern "C" fn sample_roll(p: u32, buttons: &mut Buttons) {
             && (current.0 == GUARD_GROUP || action::custom(current.0, current.1))
         {
             motion::capture_roll(p);
+        } else if current != (1, 6)
+            && current.0 != GUARD_GROUP
+            && !action::custom(current.0, current.1)
+        {
+            motion::clear_roll(p);
         }
     }
 }
@@ -1257,14 +1295,14 @@ pub(super) unsafe extern "C" fn guard_policy(
             return guard::Decision::Reject;
         }
         // FZ 81744DA0 grants four simulation ticks before the follow-up
-        // animation starts. Light recoil suppresses chip damage.
+        // animation starts. In-place settlement skips GU recoil, stamina and
+        // sharpness costs while keeping Guard Up and angle checks intact.
         result.write(guard::GuardResult {
             invulnerability: PRECISE_GUARD_IMPACT,
-            recoil: 0,
-            sharpness_power: guard::GuardResult::NO_SHARPNESS_COST,
-            on_block: None,
+            on_block: Some(record_guard),
+            ..guard::GuardResult::default()
         });
-        guard::Decision::Precise
+        guard::Decision::InPlace
     }
 }
 

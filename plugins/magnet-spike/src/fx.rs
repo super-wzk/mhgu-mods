@@ -272,7 +272,11 @@ pub(super) unsafe fn motion(
         let (mut point, yaw) = unsafe { particle::world_offset(actor, offset) };
         let mut angles = [
             0,
-            yaw.wrapping_add(if event.mode == 4 { 0x4000 } else { 0 }),
+            yaw.wrapping_add(match event.mode {
+                2 => 0x8000,
+                4 => 0x4000,
+                _ => 0,
+            }),
             0,
         ];
         let mut bank = event.bank;
@@ -282,7 +286,9 @@ pub(super) unsafe fn motion(
                 continue;
             };
             let offset = Some(event.offset);
-            if matches!(event.mode, 0 | 2) {
+            // 817BD7A0 mode 2 (817BCA7C) negates the root basis via 8100617E(-1,-1,-1),
+            // rotating horizontal root yaw by 180 degrees while 817BC960 keeps the forward offset.
+            if event.mode == 0 {
                 Anchor::JointPose {
                     parent,
                     joint,
@@ -303,6 +309,8 @@ pub(super) unsafe fn motion(
                     point = particle::transform_offset(&root, offset);
                     if event.mode == 0 {
                         angles = mhfz_sdk::effects::world_pose_angles(&root);
+                    } else if event.mode == 2 {
+                        angles = mhfz_sdk::effects::world_pose_angles_inverted(&root);
                     }
                 }
             } else if joint >= 0 {
@@ -311,8 +319,10 @@ pub(super) unsafe fn motion(
                 };
                 let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
                 point = particle::transform_offset(&pose, offset);
-                if matches!(event.mode, 0 | 2) {
+                if event.mode == 0 {
                     angles = mhfz_sdk::effects::world_pose_angles(&pose);
+                } else if event.mode == 2 {
+                    angles = mhfz_sdk::effects::world_pose_angles_inverted(&pose);
                 }
             }
             if matches!(event.kind, 1 | 5) {
@@ -334,7 +344,7 @@ pub(super) unsafe fn motion(
                     continue;
                 }
             }
-            if event.kind == 6 && (event.mode == 0 || (joint >= 0 && event.mode == 2)) {
+            if event.kind == 6 && matches!(event.mode, 0 | 2) {
                 // world_pose_angles decomposes the basis as Ry * Rx * Rz.
                 Anchor::ScaledWorld {
                     position: point,

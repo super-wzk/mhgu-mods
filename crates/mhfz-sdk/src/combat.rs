@@ -73,6 +73,7 @@ impl GuardSuccessProtection {
                         mhgu_sdk::weapon::style::movement::set_evade_invulnerability(actor, frames);
                     }
                 }
+                mhgu_sdk::weapon::style::movement::grant_body_push_ignore(actor, frames);
             }
             *slot = None;
         }
@@ -94,10 +95,9 @@ pub unsafe fn apply_guard_hitstop(actor: u32, stop_ticks: u8) {
             )
         };
         unsafe {
-            mhgu_sdk::weapon::style::movement::grant_evade_invulnerability(
-                actor,
-                remaining + PRECISE_GUARD_IMPACT,
-            );
+            let protection = remaining + PRECISE_GUARD_IMPACT;
+            mhgu_sdk::weapon::style::movement::grant_evade_invulnerability(actor, protection);
+            mhgu_sdk::weapon::style::movement::grant_body_push_ignore(actor, protection);
         }
     }
 }

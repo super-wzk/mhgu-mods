@@ -334,7 +334,7 @@ def replay(g, actor, begin, tick, set_action, drawn, target, shape):
     assert attack_factor() == 2.
     g.stub(g.originals[0x119EE7C], lambda *_: 0)
     g.run(g.hooks[0x119EE7C], actor)
-    assert abs(attack_factor() - 2.10) < 0.001
+    assert abs(attack_factor() - 2.59) < 0.001
     sampled_shades = []
     for i in range(1,34):
         tick(i*2)

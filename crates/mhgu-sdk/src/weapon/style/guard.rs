@@ -24,7 +24,7 @@ pub enum Decision {
     Native,
     Reject,
     Precise,
-    /// Block in the registered style's private action without GU recoil or costs.
+    /// Block in the registered style's active action without GU recoil or costs.
     InPlace,
 }
 

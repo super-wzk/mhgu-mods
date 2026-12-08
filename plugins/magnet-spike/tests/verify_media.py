@@ -228,6 +228,7 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
             struct.unpack("<3f", g.cpu.mem_read(emitted + 160, 12)),
             g.get(emitted + 132),
             g.cpu.mem_read(emitted + 199, 1)[0],
+            g.cpu.mem_read(emitted + 200, 1)[0],
         )
         return 1
 
@@ -247,7 +248,7 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
             g.run(address, clock, latch, actor, clip, pose)
             first, count = routes[selectors[bank,key]]
             for layer in range(first, first + count):
-                point, angles, properties, euler = proofs[layer]
+                point, angles, properties, euler, _ = proofs[layer]
                 assert math.dist(point, (15+c*x+s*z,35+y,25-s*x+c*z)) < .001
                 assert abs((angles[1] - yaw + 180) % 360 - 180) < .01, (clip,yaw,angles)
                 assert properties & (1 << 4) and euler == 4, (clip, properties, euler)
@@ -259,8 +260,39 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
     g.run(address, clock, latch, actor, 1041, pose)
     first, count = routes[selectors[4038, 2]]
     for layer in range(first, first + count):
-        _, _, properties, euler = proofs[layer]
+        _, _, properties, euler, _ = proofs[layer]
         assert properties & (1 << 4) and euler == 4, (1041, layer, properties, euler)
+    # Mode 2 (FZ 817BCA7C / 817BCBE8) negates the sampled basis, rotating a
+    # horizontal root heading by 180 degrees. Verify clip 1464's back-evade
+    # slash (frame 14 mode 2 vs frame 22 mode 0) and clip 1016 (kind 6 mode 2).
+    g.cpu.mem_write(actor + 4076, struct.pack("<H", 0x4000))  # 90 deg
+    g.cpu.mem_write(actor + 176, struct.pack("<16f", 0,0,-1,0, 0,1,0,0, 1,0,0,0, 15,35,25,1))
+    proofs = {}
+    g.cpu.mem_write(clock, bytes(16))
+    g.cpu.mem_write(pose, struct.pack("<5fI", 14., 15., 999., 0., 0., 0))
+    g.run(address, clock, latch, actor, 1464, pose)
+    first, count = routes[selectors[4037, 33]]
+    for layer in range(first, first + count):
+        _, angles, properties, _, orient = proofs[layer]
+        assert properties & (1 << 7) and orient == 2, (1464, 14, layer, properties, orient)
+        assert abs((angles[1] - 270. + 180.) % 360. - 180.) < .01, (1464, 14, layer, angles)
+    proofs = {}
+    g.cpu.mem_write(clock, bytes(16))
+    g.cpu.mem_write(pose, struct.pack("<5fI", 22., 23., 999., 0., 0., 0))
+    g.run(address, clock, latch, actor, 1464, pose)
+    first, count = routes[selectors[4037, 50]]
+    for layer in range(first, first + count):
+        _, _, properties, _, orient = proofs[layer]
+        assert properties & (1 << 7) and orient == 0, (1464, 22, layer, properties, orient)
+    proofs = {}
+    g.cpu.mem_write(clock, bytes(16))
+    g.cpu.mem_write(pose, struct.pack("<5fI", 2., 3., 999., 0., 0., 0))
+    g.run(address, clock, latch, actor, 1016, pose)
+    first, count = routes[selectors[4037, 38]]
+    for layer in range(first, first + count):
+        _, angles, properties, euler, _ = proofs[layer]
+        assert properties & (1 << 4) and euler == 4, (1016, layer, properties, euler)
+        assert abs((angles[1] - 270. + 180.) % 360. - 180.) < .01, (1016, layer, angles)
     sample_native, = [int(line.split()[0], 16) + 0x9200000 for line in symbols.splitlines()
                       if "12native_media" in line and line.split()[-1].endswith("8Playback6sample")]
     # 81222BB2/81222C46 use node zero's translation with the hunter's
@@ -273,7 +305,7 @@ def verify_effect_tracks(g, sounds, hunter, set_action, tick):
         g.run(sample_native, clock, actor, 11, 1045, pose, 0, boost, 0, 0, latch)
         first, count = routes[selectors[4037,selector]]
         for layer in range(first, first + count):
-            point, angles, _, _ = proofs[layer]
+            point, angles, _, _, _ = proofs[layer]
             _, height, forward = offset
             assert math.dist(point, (15+forward,35+height,25)) < .001, (selector, point)
             assert angles == (0.,90.,0.), (selector, angles)

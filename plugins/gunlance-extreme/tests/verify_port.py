@@ -1955,6 +1955,8 @@ def verify_actions():
         assert attacks[-1][0:2] == (1, 5)
         secondary = a + 12504
         assert g.half(secondary + 80) == 14  # L3: 10 + 2 * (3 - 1).
+        assert struct.unpack("<h", g.cpu.mem_read(a + 12320 + 144, 2))[0] == 100
+        assert struct.unpack("<h", g.cpu.mem_read(secondary + 144, 2))[0] == 100
         assert [(s, j, p) for s, j, p, _ in visuals] == [
             (s, 1, weapon_parent) for s in blade_selectors(element - 1)
         ]

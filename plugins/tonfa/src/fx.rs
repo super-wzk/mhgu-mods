@@ -107,14 +107,18 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
                 point = particle::transform_offset(&root, event.offset);
                 if event.mode == 0 {
                     angles = effects::world_pose_angles(&root);
+                } else if event.mode == 2 {
+                    angles = effects::world_pose_angles_inverted(&root);
                 }
             }
         } else if joint >= 0 {
             if let Some(matrix) = unsafe { particle::joint_matrix(owner, joint as u32) } {
                 let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
                 point = particle::transform_offset(&pose, event.offset);
-                if matches!(event.mode, 0 | 2) {
+                if event.mode == 0 {
                     angles = effects::world_pose_angles(&pose);
+                } else if event.mode == 2 {
+                    angles = effects::world_pose_angles_inverted(&pose);
                 }
             } else {
                 continue;
@@ -145,7 +149,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             }
             // Type 4 samples a world pose once (817BD524).
             4 => Anchor::World(point, 0),
-            6 if event.mode == 0 || (joint >= 0 && event.mode == 2) => Anchor::ScaledWorld {
+            6 if matches!(event.mode, 0 | 2) => Anchor::ScaledWorld {
                 position: point,
                 angles,
                 scale: 1.,

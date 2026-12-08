@@ -11,8 +11,8 @@ use crate::{
 use core::{
     cell::UnsafeCell,
     sync::atomic::{
-        AtomicBool, AtomicU32,
-        Ordering::{Acquire, Relaxed, Release},
+        AtomicBool, AtomicU8, AtomicU32,
+        Ordering::{AcqRel, Acquire, Relaxed, Release},
     },
 };
 use mhfz_sdk::{
@@ -46,7 +46,41 @@ static HUD_CLOCK: AtomicU32 = AtomicU32::new(0);
 static CUT_FLASH: AtomicU32 = AtomicU32::new(0);
 static FULL_TIME: AtomicU32 = AtomicU32::new(0);
 static GUARD_FRAME: AtomicU32 = AtomicU32::new(0);
+static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
+static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
 static STRIKE: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "C" fn record_guard(actor: u32) {
+    let contact = if unsafe { guard::is_monster_contact(actor) } {
+        2
+    } else {
+        1
+    };
+    GUARD_FRAME.store(unsafe { read::<f32>(actor, 1280) }.to_bits(), Relaxed);
+    if GUARD_BLOCK_ACTOR.swap(actor, AcqRel) == actor {
+        GUARD_BLOCK_CONTACT.fetch_max(contact, AcqRel);
+    } else {
+        GUARD_BLOCK_CONTACT.store(contact, Release);
+    }
+}
+
+fn take_guard_block(actor: u32) -> Option<guard::Contact> {
+    let contact = GUARD_BLOCK_CONTACT.swap(0, AcqRel);
+    let owner = GUARD_BLOCK_ACTOR.swap(0, AcqRel);
+    if owner != actor {
+        return None;
+    }
+    match contact {
+        1 => Some(guard::Contact::Other),
+        2 => Some(guard::Contact::Monster),
+        _ => None,
+    }
+}
+
+fn clear_guard_block() {
+    GUARD_BLOCK_CONTACT.store(0, Release);
+    GUARD_BLOCK_ACTOR.store(0, Release);
+}
 
 pub(super) unsafe extern "C" fn bind_commands(actor: u32, table: u32) -> *const CommandSet {
     let (group, slot) = unsafe { action::current(actor) };
@@ -323,6 +357,7 @@ impl Battle {
         self.guard_follow = None;
         self.guard_protection = None;
         GUARD_FRAME.store(0, Relaxed);
+        clear_guard_block();
         self.deflected = false;
         self.thrust_released = false;
         self.counter_yaw = None;
@@ -564,7 +599,7 @@ impl Battle {
                             actor,
                             (GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor) - late).max(0.),
                         );
-                        movement::record_drawn_evade(actor, movement::DrawnEvade::Roll);
+                        movement::record_drawn_evade(actor, movement::DrawnEvade::Step);
                     }
                     10 => {
                         let active = match param {
@@ -604,7 +639,7 @@ impl Battle {
                     17 => strike(self.slot, actor, param, c.time.frame, late),
                     // FZ 817C426E marks a fade attack. Its extra protection
                     // and attack bonus still require Frontier equipment.
-                    18 => movement::record_drawn_evade(actor, movement::DrawnEvade::Roll),
+                    18 => movement::record_drawn_evade(actor, movement::DrawnEvade::Step),
                     19 => mhfz_sdk::feedback::camera(actor, param),
                     20 | 21 => self.trail.start(self.slot, actor, frames, kind == 21),
                     22 | 23 => fx::spirit_flash(actor, kind == 23),
@@ -1184,10 +1219,8 @@ impl Battle {
                 && c.state == 78
             {
                 if self.guard_follow.is_none()
-                    && let Some(contact) = guard::take_for_followup(actor)
+                    && let Some(contact) = take_guard_block(actor)
                 {
-                    // GU has already switched to recoil. Its animation clock is
-                    // unrelated to the stance frame captured by the collision policy.
                     let frame = f32::from_bits(GUARD_FRAME.swap(0, Relaxed)).max(c.time.frame);
                     if frame < 36. {
                         crate::sound::PAD.play(actor, 0);
@@ -1204,9 +1237,7 @@ impl Battle {
                     *wait = (*wait - dt).max(0.);
                 }
                 if let Some((dest, wait)) = self.guard_follow {
-                    if current != (action::GROUP, action::slot(78))
-                        && !matches!(current, (32, 3 | 4 | 5 | 8))
-                    {
+                    if current != (action::GROUP, action::slot(78)) {
                         self.guard_follow = None;
                     } else {
                         if wait <= 0. && self.begin(actor, dest) && dest == 80 {
@@ -1490,14 +1521,12 @@ pub(super) unsafe extern "C" fn guard_policy(
             return guard::Decision::Reject;
         }
         fx::remember_impact(actor);
-        GUARD_FRAME.store(read::<f32>(actor, 1280).to_bits(), Relaxed);
         result.write(guard::GuardResult {
             invulnerability: mhfz_sdk::combat::PRECISE_GUARD_IMPACT,
-            recoil: 0,
-            sharpness_power: 40,
-            on_block: None,
+            on_block: Some(record_guard),
+            ..guard::GuardResult::default()
         });
-        guard::Decision::Precise
+        guard::Decision::InPlace
     }
 }
 
@@ -1604,7 +1633,8 @@ unsafe fn full_spirit_status(actor: u32) -> u32 {
 
 unsafe extern "C" fn physical(actor: u32, raw: i32) -> i32 {
     if actor == OWNER.load(Relaxed) && FULL_TIME.load(Relaxed) != 0 {
-        raw + 10
+        // FZ 818472DE adds +10 raw; 818300E4 then scales full-spirit attack by 99/80 (1.2375).
+        (raw + 10) * 99 / 80
     } else {
         raw
     }

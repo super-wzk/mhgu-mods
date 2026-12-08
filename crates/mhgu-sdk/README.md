@@ -105,7 +105,7 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 需要读取按下时方向的风格可使用 `DeferredAttack`。仅在 GU 等待 X＋A 时保存过滤后的单键采样，确认同动作内的对应单键时取出。各风格自行选择需要采样的派生。
 
-风格招式可用 `movement::set_evade_invulnerability` 重设 GU 的回避无敌计时，或用 `grant_evade_invulnerability` 取当前余量和新时长中的较大值。用 `evade_invulnerability_remaining` 查询剩余时间。时长以 GU 帧为单位，由招式根据当前技能和动作事件计算。
+风格招式可用 `movement::set_evade_invulnerability` 重设 GU 的回避无敌计时，或用 `grant_evade_invulnerability` 取当前余量和新时长中的较大值，用 `evade_invulnerability_remaining` 查询剩余时间；同理可用 `set_body_push_ignore`、`grant_body_push_ignore` 与 `body_push_ignore_remaining` 操作 GU 的体格防推挤计时（`actor + 5292`，供 `281920` / `17C9D0` 在有效期内跳过怪物模型推挤）。时长均以 GU 帧为单位，由招式根据当前技能和动作事件计算。
 
 私有空中招式通过 [action::start_airborne_weapon_state](src/weapon/style/action.rs) 进入 GU 空中移动。用 [movement::motion_frames](src/weapon/style/movement.rs) 读取包含移动倍率的时间增量，再将每 60 Hz 帧的速度和加速度交给 `advance_airborne`。该入口调用 GU 的位移积分，叠加本次更新的前向和竖直距离，再检查墙体和落地。传 `Some(0.)` 使用脚底落地检查，也可以提供其他接触距离或传 `None` 延迟检查。着地高度由 GU 的地形探测决定。返回更新后的速度、阻挡和着地结果，供风格选择后续动作。
 

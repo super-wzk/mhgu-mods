@@ -1433,6 +1433,8 @@ def verify_battle(g, p, remote, resources):
         tick(56)
         assert g.half(p + 9478) == 32
         f(5328, 0)
+        h(5112, 0x80)
+        g.run(g.hooks[0x27EBBC], p)
         tick(56, pressed=0x80)
         assert (g.half(p + 9478), g.half(p + 9482)) == (1, 6)
         assert g.run(ENCODE, p, 28) & 255 == expected
@@ -1893,6 +1895,7 @@ def verify_battle(g, p, remote, resources):
         phase(1)
         f(1280, when)
         g.put(p + 9488, 16 if accepted else 0)
+        h(12824, angle)
         h(12828, 0)
         h(12820, hit_flags)
         g.cpu.mem_write(p + 12822, bytes([hit_kind]))
@@ -1901,28 +1904,32 @@ def verify_battle(g, p, remote, resources):
         if stamina_value < 150:
             assert g.run(g.originals[BLOCK], p, angle) == 0
         result = g.run(g.hooks[BLOCK], p, angle)
-        h(12820, 0)
-        g.cpu.mem_write(p + 12822, b"\0")
-        if accepted:
-            heavy_recoil.clear()
-            g.run(GUARD_REACTION, p, 2, p + 12820, damage)
-            assert len(heavy_recoil) == int(not result)
         h(12826, 123 if monster else 0xFFFF)
-        g.run(GS_CHANGE_ACTION, p, 32, 3, 0)
-        if result:
-            assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8
+        absorbed = g.alloc(4)
+        g.put(damage, 35)
         if cost is not None:
             power, flags, amount, loss = cost
             g.cpu.mem_write(p + 12823, bytes([power]))
             h(12820, flags)
             g.put(p + 10100, 100)
             g.put(p + 10104, 100)
-            local_flags = g.get(p + 5068)
-            g.put(p + 5068, 1)
-            g.run(SHARPNESS, p, amount & 0xFFFFFFFF, 0)
-            g.put(p + 5068, local_flags)
+        settled = g.run(g.hooks[SETTLE_GUARD], p, hit_kind, damage, absorbed)
+        assert settled == result
+        if result:
+            assert g.get(damage) == 0
+            assert (g.half(p + 9478), g.half(p + 9482)) == (32, 0)
+            assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8
+            assert struct.unpack("<f", g.cpu.mem_read(p + 5088, 4))[0] == stamina_value
+        if cost is not None:
+            power, flags, amount, loss = cost
+            if not result:
+                local_flags = g.get(p + 5068)
+                g.put(p + 5068, 1)
+                g.run(SHARPNESS, p, amount & 0xFFFFFFFF, 0)
+                g.put(p + 5068, local_flags)
             assert g.get(p + 10100) == 100 - loss, (power, flags, skills, g.get(p + 10100))
-            h(12820, 0)
+        h(12820, 0)
+        g.cpu.mem_write(p + 12822, b"\0")
         tick()
         if result:
             assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8

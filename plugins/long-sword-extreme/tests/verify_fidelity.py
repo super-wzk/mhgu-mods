@@ -89,7 +89,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         begin(state)
         tick(0)
         expected = state in (5, 21, 22, 25, 26, 32, 66)
-        assert evades == ([("blight", actor, 0), ("fire", actor, 0), ("scale", actor, 0)]
+        assert evades == ([("blight", actor, 1), ("fire", actor, 2), ("scale", actor, 0)]
                           if expected else []), state
         assert number(actor + 11072) == {32: 18., 77: 44.}.get(state, 0.), state
     shoulder_layout = g.get(0x1897F78) + 17518
@@ -414,15 +414,21 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         half(actor + 12824, 0)
         half(actor + 12826, 123)
         g.put(damage, 35)
+        put_float(actor + 5292, 0)
         assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
-        assert (g.half(actor + 9478), g.half(actor + 9482)) == (32, 3)
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x8000 + 78)
+        assert g.get(damage) == 0
+        assert number(actor + 5292) == 8. and g.run(0x281920, actor) == 1
         assert tick(0) == 80 and number(actor + 11072) == 8.
         delay = 4 - delta
         for elapsed in range(delta, delay + 1, delta):
             g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
             g.run(0x53AA84, actor, actor + 11072)
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+            g.run(0x53AA84, actor, actor + 5292)
             assert tick(elapsed) == 80
             assert number(actor + 11072) == (8 - elapsed if elapsed < delay else 14)
+            assert number(actor + 5292) == (8 - elapsed if elapsed < delay else 14)
     assert not recoil
     assert tick(20, weapon=1) == 77
     assert g.run(g.hooks[BLOCK], actor, 0) == 0
@@ -436,21 +442,25 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     for address in (0x2A2560, 0x283238):
         g.stub(address, lambda *_: 0)
 
-    # Replay an accepted GU guard: the result arrives in a different native
-    # action whose animation clock has already restarted.
-    result, out = [0], g.alloc(12)
-    stub(g.get(api_for(g, b"mhgu::GuardFollowupV1", b"GFU1")),
-         lambda *_: result.pop() if result else 0)
-    for contact, expected in ((1, 79), (2, 80)):
+    # Replay an accepted in-place GP: the hunter remains in state 78 until
+    # the 8-frame follow-up gate opens, then transitions directly to 79/80.
+    out = g.alloc(16)
+    g.put(actor + 5068, 1)
+    for owner, expected in ((0xFFFF, 79), (123, 80)):
         begin(78)
         tick(2)
         g.put(actor + 9488, 16)
-        assert g.run(g.get(descriptor + 60), actor, out) == 2
-        result.append(contact)
-        set_action(32, 3)
+        assert g.run(g.get(descriptor + 60), actor, out) == 3
+        g.put(actor + 12820, 0)
+        half(actor + 12824, 0)
+        half(actor + 12826, owner)
+        half(actor + 12828, 0)
+        g.put(damage, 35)
+        assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
+        assert g.get(damage) == 0
         for elapsed in (2, 4, 6, 8):
-            dst = tick(100 + elapsed)
-            assert dst == (3 - 0x8000 if elapsed < 8 else expected), (elapsed, dst)
+            dst = tick(elapsed)
+            assert dst == (78 if elapsed < 8 else expected), (elapsed, dst)
 
     # Exercise the real registry binding for the native drawn roll table.
     stock, entries, terrain, attack, climb, slash = (g.alloc(n) for n in (24, 8, 24, 24, 124, 124))
@@ -748,10 +758,14 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     begin(78)
     tick(2)
     g.put(actor + 9488, 16)
-    assert g.run(g.get(descriptor + 60), actor, out) == 2
+    assert g.run(g.get(descriptor + 60), actor, out) == 3
     assert not feedback.waves
-    result.append(2)
-    set_action(32, 3)
+    g.put(actor + 12820, 0)
+    half(actor + 12824, 0)
+    half(actor + 12826, 123)
+    half(actor + 12828, 0)
+    g.put(damage, 35)
+    assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1
     for _ in range(5):
         tick(8)
     assert feedback.waves == [(67, .25)]
@@ -1059,7 +1073,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         tick(frame)
         thrust = [unit for selector, unit in units if selector in layers(route)]
         assert len(thrust) == len(layers(route))
-        flags, joint = (0xA9, 12) if state == 81 else (0x29, 8)
+        flags, joint = 0xA9, (12 if state == 81 else 8)
         assert all(g.get(unit + 132) == flags and g.half(unit + 194) == joint for unit in thrust)
         set_action(64, 1)
         g.run(controller, actor, inputs)

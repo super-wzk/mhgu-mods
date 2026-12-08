@@ -47,6 +47,7 @@ pub struct Shot {
     pub chambers: u8,
     pub rounds: u8,
     pub primed: bool,
+    pub heat_blade: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -176,6 +177,17 @@ fn profile(
         elemental *= u32::from(shot.rounds);
         stun = stun.saturating_mul(shot.rounds);
     }
+    // FZ 81E482A0 triples fire shell element during Heat Blade (excluding the secondary elemental wave).
+    if shot.heat_blade
+        && matches!(
+            shot.kind,
+            Kind::Normal | Kind::Charged | Kind::Burst | Kind::IgnitedBurst
+        )
+        && attribute == Element::FIRE
+        && direction != 3
+    {
+        elemental *= 3;
+    }
     let power = u32::from(word(PARAMETERS, NORMAL + family * 14 + kind * 2));
     let low_grade = if grade <= 1 {
         u32::from(word(PARAMETERS, RED))
@@ -207,12 +219,14 @@ fn profile(
         100 + 10 * artillery
     };
     let bombardier = if bombardier { 11 } else { 10 };
-    let physical =
-        ((u64::from(raw) * u64::from(power) * u64::from(low_grade) * u64::from(artillery)
-            * bombardier
-            / 1_000_000_000)
-            .max(1) as f32
-            * chamber_multiplier) as u16;
+    let physical = (((u64::from(raw)
+        * u64::from(power)
+        * u64::from(low_grade)
+        * u64::from(artillery)
+        * bombardier
+        / 1_000_000_000) as f32
+        * chamber_multiplier) as u16)
+        .max(1);
     let element = ((u64::from(elemental) * u64::from(power) * u64::from(low_grade) / 1_000_000)
         as f32
         * chamber_multiplier) as u16;

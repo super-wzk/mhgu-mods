@@ -771,11 +771,12 @@ def plugin(elf, selected):
             assert g.get(a+13104)==g.get(a+13100)==0
     if selected:
         g.cpu.mem_write(a+9478,struct.pack("<3H",16,0,0x8000+78))
-        out=g.alloc(12)
-        for bit,expect in ((0,1),(16,2),(0,1)):
+        out=g.alloc(16)
+        for bit,expect in ((0,1),(16,3),(0,1)):
             g.put(a+9488,bit)
             assert g.run(g.get(d+60),a,out)==expect
-        assert bytes(g.cpu.mem_read(out,12))==struct.pack("<fII",8.,0,40)
+        assert bytes(g.cpu.mem_read(out,12))==struct.pack("<fII",8.,0,0)
+        assert g.get(out+12)!=0
         g.cpu.mem_write(a+9482,struct.pack("<H",0x8000+77))
         assert g.run(g.get(d+60),a,out)==0
         transition_allowed = True

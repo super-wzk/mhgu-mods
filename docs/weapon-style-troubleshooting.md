@@ -129,7 +129,7 @@ GU 1.4 的选档入口 `3E1208` 逐槽读取装备。首次显示由 `274488` �
 | 单手剑 R＋A 出原版动作，或特殊攻击键变成后跳 | GU 的 `2E9D54` 先于 `282DA8` 执行，公会指令表 2000/2023 会请求原版槽 14、15 或 25。单手剑的原生映射 `1169554` 同时按 R＋A 时发出武器指令 26。回放按键映射、原生命令表和风格派发，覆盖同按、错开按、持盾及带方向输入。见[单手剑交接回放](../plugins/sword-shield-extreme/tests/verify_lifecycle.py)。 |
 | 混入 GU 滑步、跳步或风格专属派生 | 公共组派发器 `2CBFCC` 将 `1:55–63/159–160` 交给武器虚表 +1916，`1:64–67/204` 交给 +1936；空战、武士道与勇气也有独立分支。检查 `2E9B7C` 是否在消耗缓冲前整理命令表，`2AB670` 是否同时拒绝直接请求。组 32 由 `2C4EEC` 派发，扩展武器需显式登记普通防御，或实际结算精确防御。联机检查 `1FF308` 是否根据已识别装备资料应用同一规则，并验证普通队友仍可使用 GU 派生。[双刀回放](../plugins/mhgu-sdk-runtime/tests/verify_deflection.py)、[联机回放](../plugins/magnet-spike/tests/verify_peer.py) |
 | 扩展武器被击飞后混入 GU 防御动作 | 核对 `64:6/7`、候选防御组 32 和已选装备。命令绑定及直接切招只在 `guard::bind_stance` 登记后放行回退武器的举盾槽。检查 R 和 B 同时按下时，公共受身输入仍保留。切回原版装备后核对原版命令表和请求结果。[磁斩锤回放](../plugins/magnet-spike/tests/verify_inputs.py)、[固定配装回放](../plugins/great-sword-extreme/tests/verify_menu.py) |
-| 太刀化解成功时身体额外下沉 | 在 GU `2F0670` 后检查格挡结果与选片。太刀用 `guard::take_for_followup` 取结果并进入风格动作 79／80。检查只从成功动作选片，原版格挡后退 `2C4EEC` 无额外调用。[太刀化解回放](../plugins/long-sword-extreme/tests/verify_fidelity.py) |
+| 太刀化解成功时身体额外下沉 | 在 GU `2F0670` 后检查格挡结果与选片。太刀化解通过 `Decision::InPlace` 在 `2F0670` 直接原地结算并由 `on_block` 记录命中，留在状态 78 到点切入风格动作 79／80，不进入 `32:3` 或调用原版格挡后退 `2C4EEC`。[太刀化解回放](../plugins/long-sword-extreme/tests/verify_fidelity.py) |
 | 单手剑先 X 后 R 断掉剑斩连段 | GU `1169554` 能用武器指令 4 表示 R＋X。这个采样没有新 X 按下沿，派生必须接收组合指令本身。见[单手剑交接回放](../plugins/sword-shield-extreme/tests/verify_lifecycle.py)。 |
 | 单手剑攻后按 B 或后推摇杆＋B 变成翻滚 | w04 的派生目的地 53 还要经过 `811EAD82` 决定公共动作。摇杆回中或向后时，FZ 公共动作 0:145 从 `817E6A72` 播放后撤片段 1422。检查成品的实际片段、位移方向和后撤接 X。见[单手剑交接回放](../plugins/sword-shield-extreme/tests/verify_lifecycle.py)。 |
 | 单手剑斜推回避变成普通翻滚、后撤接 X 转身，或盾连段走错方向 | 分别核对 `811EAD82` 的普通回避、`8172C3D4` 的肩键回避和接斩、`811EACAE` 的盾连段。各自保留方向边界的端点规则。见[边境原版回放](../plugins/sword-shield-extreme/tests/verify_port.py)和[GU 输入回放](../plugins/sword-shield-extreme/tests/verify_lifecycle.py)。 |
@@ -231,7 +231,7 @@ GU 1.4 的选档入口 `3E1208` 逐槽读取装备。首次显示由 `274488` �
 
 ### 扩展武器偶尔播放底层武器动作
 
-若 GP 后跳到大剑防御，先记录命中前的动作组和槽、`2F2BA0` 的可防结果、`2F0670` 的结算分支和 `2AB670` 收到的切招请求。攻击中的原地 GP 应在 `2F0670` 直接返回已防御。本地独立风格的私有动作仅在本次命中进入精准格挡结算时才可切入 `32:3/4/5/8`。铳枪、穿龙棍和磁斩锤共用这一入口。用[铳枪成品回放](../plugins/gunlance-extreme/tests/verify_port.py)检查龙击炮 GP 与普通格挡。
+若 GP 后跳到大剑防御、掉锋利度或扣耐力，先记录命中前的动作组和槽、`2F2BA0` 的可防结果、`2F0670` 的结算分支和 `2AB670` 收到的切招请求。极之型大剑、太刀、斩斧、铳枪、穿龙棍和磁斩锤的 GP 均应返回 `Decision::InPlace`，在 `2F0670` 直接清零伤害、给无敌并回调 `on_block`，不进入 GU 原生防御硬直 `32:3/4/5`、不触发 `2AD288` 扣斩味或 `2C4EEC` 扣耐力。普通举盾受击与无注册情况仍走 GU。用[大剑回放](../plugins/great-sword-extreme/tests/verify_style.py)、[太刀回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)、[斩斧回放](../plugins/switch-axe-extreme/tests/verify_port.py)与[铳枪成品回放](../plugins/gunlance-extreme/tests/verify_port.py)检查 GP 与普通格挡。
 
 GP 成功后被击飞时，沿 GU `16B15C` 检查后续接触的序号和猎人 `+11072` 的保护余量。大剑精准防御、太刀化解和斩斧吸收先消费格挡结果，再按各自成功动作的入场事件写保护。FZ `81816422` 在检查派生前执行，切招后由下一次武器更新写入成功保护。极吼升空爆点每颗各有序号，壳体生成后当刻即扣一次寿命。对照[极吼接触日志和回放](../plugins/em108-howling-zinogre/README.md#离线验证)与[斩斧回放](../plugins/switch-axe-extreme/tests/verify_port.py)可检查爆点是否仍有效、猎人当时是否受保护。
 

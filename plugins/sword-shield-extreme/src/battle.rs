@@ -240,7 +240,7 @@ impl Battle {
                     11 if local => {
                         movement::stamina(a, -150., false);
                         if matches!(c.state, 37..=39) {
-                            movement::record_drawn_evade(a, movement::DrawnEvade::Roll);
+                            movement::record_drawn_evade(a, movement::DrawnEvade::Step);
                         }
                     }
                     12 => {

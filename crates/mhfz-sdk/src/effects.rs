@@ -199,6 +199,46 @@ pub fn world_pose_angles(pose: &[f32; 16]) -> [u16; 3] {
         .map(|r| mhgu_sdk::geometry::Angle::from_radians(r).units())
 }
 
+/// Match FZ 817BCA7C / 817BCBE8 (motion FX mode 2), which negates the sampled
+/// basis via 8100617E(-1, -1, -1) before decomposing it with 810050CC.
+/// For a horizontal Ry(yaw) root matrix this rotates the heading by 180 degrees.
+pub fn world_pose_angles_inverted(pose: &[f32; 16]) -> [u16; 3] {
+    let normalize = |i: usize| {
+        let [x, y, z] = [pose[i], pose[i + 1], pose[i + 2]];
+        let len = libm::sqrtf(x * x + y * y + z * z).max(f32::EPSILON);
+        [x / len, y / len, z / len]
+    };
+    let [xx, xy, xz] = normalize(0);
+    let [yx, yy, yz] = normalize(4);
+    let [_, _, zz] = normalize(8);
+    let sy = xz.clamp(-1., 1.);
+    let cy = libm::sqrtf((1. - sy * sy).max(0.));
+    let (rx, ry, rz) = if cy > f32::EPSILON {
+        (
+            libm::atan2f(-yz, -zz),
+            libm::atan2f(sy, cy),
+            libm::atan2f(-xy, -xx),
+        )
+    } else {
+        (
+            core::f32::consts::PI,
+            libm::atan2f(sy, 0.),
+            libm::atan2f(-sy * yx, -yy),
+        )
+    };
+    let (sx, cx) = libm::sincosf(rx);
+    let (sy, cy) = libm::sincosf(ry);
+    let (sz, cz) = libm::sincosf(rz);
+    #[rustfmt::skip]
+    let basis = [
+        cy * cz,                    cy * sz,                    -sy,     0.,
+        sx * sy * cz - cx * sz,     sx * sy * sz + cx * cz,     sx * cy, 0.,
+        cx * sy * cz + sx * sz,     cx * sy * sz - sx * cz,     cx * cy, 0.,
+        0.,                         0.,                         0.,      1.,
+    ];
+    world_pose_angles(&basis)
+}
+
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 /// # Safety
 /// The actor must be a live GU hunter on the game thread.
@@ -245,6 +285,30 @@ mod tests {
              0.,  0.,  0., 1.,
         ];
         assert_eq!(world_pose_angles(&vertical), [0x4000, 0x4000, 0]);
+    }
+
+    #[test]
+    fn inverted_world_pose_turns_horizontal_root_by_half_turn() {
+        for yaw in [0.0f32, 0.7, core::f32::consts::FRAC_PI_2, -core::f32::consts::FRAC_PI_2] {
+            let (s, c) = libm::sincosf(yaw);
+            #[rustfmt::skip]
+            let root = [
+                 c, 0., -s, 0.,
+                0., 1., 0., 0.,
+                 s, 0.,  c, 0.,
+                0., 0., 0., 1.,
+            ];
+            let [pitch, actual_yaw, roll] = world_pose_angles_inverted(&root);
+            let expected_yaw = mhgu_sdk::geometry::Angle::from_radians(yaw)
+                .units()
+                .wrapping_add(0x8000);
+            assert!((pitch as i16).abs() <= 1, "yaw={yaw} pitch={pitch}");
+            assert!(
+                (actual_yaw.wrapping_sub(expected_yaw) as i16).abs() <= 1,
+                "yaw={yaw} actual={actual_yaw} expected={expected_yaw}"
+            );
+            assert!((roll as i16).abs() <= 1, "yaw={yaw} roll={roll}");
+        }
     }
 
     #[test]
