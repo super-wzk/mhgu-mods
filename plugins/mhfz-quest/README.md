@@ -1,6 +1,7 @@
-# mhfz-quest
+# mhfz-quest（已由 `mhgu-sdk-runtime` 约定目录任务清单取代）
 
-数据驱动的边境任务注册插件。运行时读取 RomFS 下的 `nativeNX/loc/frontier/quests.bin`（`MFZQ` v1 清单），向 `mhgu-sdk-runtime` 的 `mhgu::Quest` 服务批量登记 `rQuestGroup` 分组条目与任务柜台解锁规则。
+> [!NOTE]
+> 千万以上自定义任务（`>= 10_000_000`）现已由 `mhgu-sdk-runtime` 直接扫描 `nativeNX/table/quest/**/*.json` 完成注册与分类路由，不再需要 `mhfz-quest.nro` 或打包汇总 `quests.bin`。本目录仅保留作历史参考。
 
 ## 清单格式（`MFZQ` v1）
 

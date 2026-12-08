@@ -170,9 +170,9 @@ def main():
     assert g.run(0x3A30F4, QUEST) == 16
     assert g.run(0x152960, 0, 41513 + 13 * 16 + 1) == SENTINEL_NATIVE
 
-    # 6. Packaged m28 IPS/IPL must load cleanly through GU sub_319900 / sub_319D74 / sub_31A4F4
+    # 6. Packaged m70 IPS/IPL must load cleanly through GU sub_319900 / sub_319D74 / sub_31A4F4
     #    without reading past EOF or overflowing heap buffers into trailing poison words.
-    arc_path = ROOT / "plugins/em108-howling-zinogre/dist/em108-howling-zinogre/romfs/nativeNX/loc/arc/stage/map_com/m28.arc"
+    arc_path = ROOT / "plugins/em108-howling-zinogre/dist/em108-howling-zinogre/romfs/nativeNX/loc/arc/stage/map_com/m70.arc"
     arc_bytes = arc_path.read_bytes()
     cnt, = struct.unpack_from("<H", arc_bytes, 6)
     extracted = {}
@@ -180,7 +180,7 @@ def main():
         raw = arc_bytes[12 + 80 * idx : 12 + 80 * (idx + 1)]
         ename = raw[:64].split(b"\0", 1)[0].decode("latin1")
         ekind, csz, _, eoff = struct.unpack_from("<4I", raw, 64)
-        if ename in (r"stage\m28d\m28d", r"stage\m28d\m28d_g"):
+        if ename in (r"stage\m70d\m70d", r"stage\m70d\m70d_g"):
             extracted[ekind] = zlib.decompress(arc_bytes[eoff : eoff + csz])
     ips_bytes, ipl_bytes = extracted[0x52776AB1], extracted[0x25FD693F]
 

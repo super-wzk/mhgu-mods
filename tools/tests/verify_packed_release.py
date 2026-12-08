@@ -9,7 +9,7 @@ import zlib
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from package_release import (
-    HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MHFZ_QUEST, MONSTERS_FOLDER, PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, TONFA, WEAPONS, WEAPONS_FOLDER,
+    HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MONSTERS_FOLDER, PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, TONFA, WEAPONS, WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -96,25 +96,23 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
-                 "arc/stage/m28d/a00.arc", "arc/stage/m28d/a01.arc", "arc/stage/m28d/m28d.arc",
-                 "loc/arc/stage/map_com/m28.arc",
-                 "sound/bgm/map/m28d/wav/m28a00d.opus", "sound/bgm/map/m28d/wav/m28a01d.opus"}
+                 "table/quest/howling_zinogre.json",
+                 "arc/stage/m70d/a00.arc", "arc/stage/m70d/a01.arc", "arc/stage/m70d/m70d.arc",
+                 "loc/arc/stage/map_com/m70.arc",
+                 "sound/bgm/map/m70d/wav/m70a00d.opus", "sound/bgm/map/m70d/wav/m70a01d.opus"}
         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
-            files.update((f"{lang}/arc/stage/map_com/m28_{lang}.arc",
-                          f"{lang}/arc/stage/mapUI/m28d/a00_ui_{lang}.arc",
-                          f"{lang}/arc/stage/mapUI/m28d/a01_ui_{lang}.arc"))
-        for quest in ("0010337", "0010775", "0011491"):
+            files.update((f"{lang}/arc/stage/map_com/m70_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m70d/a00_ui_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m70d/a01_ui_{lang}.arc"))
+        for quest in ("11000001", "11000002", "11000003"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
                          for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
-        extra_files = {"plugins/mhfz_quest.nro", "loc/frontier/quests.bin"}
-        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files | extra_files
+        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files
         for relative in files:
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
-        quest_nro = PLUGINS / MHFZ_QUEST / "dist" / MHFZ_QUEST / native / "plugins/mhfz_quest.nro"
-        assert (destination / "plugins/mhfz_quest.nro").read_bytes() == quest_nro.read_bytes()
-        expected_files += len(files) + len(extra_files)
+        expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
         destination = release / WEAPONS_FOLDER / "romfs/nativeNX"

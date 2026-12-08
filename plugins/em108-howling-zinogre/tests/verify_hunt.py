@@ -346,7 +346,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     assert all(g.run(0xBAAAC, actor, i) == data + 32 * r for i, r in enumerate(ranks))
     g.run(0xC04D8, actor, 1)
     max_hp = g.get(status + 884)
-    assert max_hp == {10337: 5904, 10775: 10872, 11491: 18000}[number], (number, max_hp)
+    assert max_hp == {11000001: 5904, 11000002: 10872, 11000003: 18000}[number], (number, max_hp)
     g.put(status + 880, max_hp)
     g.run(0xC0528, actor)
     g.run(0x9CE0C, actor)
@@ -541,7 +541,7 @@ if __name__ == "__main__":
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     args = parser.parse_args()
     vita(args.emd.read_bytes())
-    for quest, part in ((10337, 0), (10775, 3), (11491, 4)):
+    for quest, part in ((11000001, 0), (11000002, 3), (11000003, 4)):
         hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part)
         if part in (3, 4):
             hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part, down=True)

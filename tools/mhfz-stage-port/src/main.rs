@@ -1,5 +1,5 @@
 //! Convert MHF-Z Ancient Ruins (`st460` camp + `st461` boss arena) into an
-//! independent MHGU 1.4 custom stage (`m28` by default) on top of typed
+//! independent MHGU 1.4 custom stage (`m70` by default) on top of typed
 //! `mhf-resource` and `mhgu-resource` codecs.
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -40,7 +40,7 @@ use std::{
 const LANGUAGES: [&str; 7] = ["eng", "fre", "ger", "ita", "spa", "chS", "chT"];
 
 /// Translation centering MHF-Z `st460` Camp (`X: 6184..16233, Z: 8900..13655`) around `(0, 0, 0)`
-/// while keeping the West corridor exit cleanly inside the `[0..255]` `m28a00dn` detail canvas.
+/// while keeping the West corridor exit cleanly inside the `[0..255]` `m70a00dn` detail canvas.
 const A00_SHIFT: [f32; 3] = [-11250.0, 0.0, -11000.0];
 /// Translation centering MHF-Z `st461` Arena (`X: 3273..12815, Z: 3811..13000`) around `(0, 0, 0)`.
 const A01_SHIFT: [f32; 3] = [-8044.0, 0.0, -8600.0];
@@ -53,8 +53,8 @@ const OVERVIEW_HALF_SPAN: f32 = 15000.0;
 /// Native HUD minimap projection parameters from `mhgu/main.elf` `dword_18977A8[2 * 16]`,
 /// `off_1774CF0[16]`, and `off_1774DEC[16]`:
 /// - Overview (`map28dn`, `CF0[16]` + `dword_18977A8[2 * 16] = 30000`): `half_span = 15000`, `scale = (1.0, 1.0)`, `off = (0.0, 0.0)`
-/// - Area 0 detail (`m28a00dn`, `DEC[16][0]`): `scale44 = 2.8`, `2 * off48 = (+20.0, +16.0)`
-/// - Area 1 detail (`m28a01dn`, `DEC[16][1]`): `scale44 = 1.9`, `2 * off48 = (+4.0, +8.0)`
+/// - Area 0 detail (`m70a00dn`, `DEC[16][0]`): `scale44 = 2.8`, `2 * off48 = (+20.0, +16.0)`
+/// - Area 1 detail (`m70a01dn`, `DEC[16][1]`): `scale44 = 1.9`, `2 * off48 = (+4.0, +8.0)`
 const OVERVIEW_CENTER_PX: (f32, f32) = (128.0, 128.0);
 const OVERVIEW_PX_PER_UNIT: f32 = 128.0 / OVERVIEW_HALF_SPAN;
 const A00_DETAIL_CENTER_PX: (f32, f32) = (128.0 + 20.0, 128.0 + 16.0);
@@ -79,8 +79,8 @@ struct Args {
     /// Output nativeNX directory for generated custom stage ARCs
     #[arg(long)]
     output: PathBuf,
-    /// Target custom MHGU map ID (28..=99)
-    #[arg(long, default_value_t = 28)]
+    /// Target custom MHGU map ID (28..=99; Frontier ports use 70..=89)
+    #[arg(long, default_value_t = 70)]
     map_id: u8,
 }
 

@@ -162,7 +162,7 @@ extern "C" fn bind_stage() {
         Some(c"古跡"),
         Some(c"古迹"),
     ];
-    if let Err(error) = mgr.register(mhgu_sdk::stage::MapId(28), 2, names) {
+    if let Err(error) = mgr.register(mhgu_sdk::stage::MapId(70), 2, names) {
         forge::log::prelude::error!("em108-howling-zinogre stage register: {error:?}");
     }
 }

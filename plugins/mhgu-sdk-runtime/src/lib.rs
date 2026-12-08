@@ -12,7 +12,7 @@ mod monster;
 mod species;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod quest;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod stage;
@@ -55,5 +55,6 @@ mod entry {
         }
         item::scan_romfs();
         equipment::scan_romfs();
+        crate::quest::scan_romfs();
     }
 }

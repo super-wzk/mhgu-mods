@@ -23,7 +23,6 @@ MONSTERS_FOLDER = "2-frontier-monsters"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
-MHFZ_QUEST = "mhfz-quest"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -211,21 +210,11 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
             source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
             if not (source / "plugins/em108_howling_zinogre.nro").is_file():
                 raise ValueError(f"Build {HOWLING_ZINOGRE} before assembling the release")
-            quest_nro = PLUGINS / MHFZ_QUEST / "dist" / MHFZ_QUEST / native / "plugins/mhfz_quest.nro"
-            if not quest_nro.is_file():
-                raise ValueError(f"Build {MHFZ_QUEST} before assembling the release")
-            manifest_file = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / "quest_manifest.json"
-            if not manifest_file.is_file():
-                raise ValueError(f"Rebuild {HOWLING_ZINOGRE} to generate quest_manifest.json")
+            if not (source / "table/quest/howling_zinogre.json").is_file():
+                raise ValueError(f"Rebuild {HOWLING_ZINOGRE} to generate table/quest/howling_zinogre.json")
             monsters_nx = release / MONSTERS_FOLDER / native
             shutil.copytree(source, monsters_nx,
                             ignore=shutil.ignore_patterns(".DS_Store", "._*"))
-            shutil.copy2(quest_nro, monsters_nx / "plugins/mhfz_quest.nro")
-            sys.path.insert(0, str(PLUGINS / MHFZ_QUEST))
-            from package import MANIFEST_RELATIVE, encode_manifest
-            manifest_path = monsters_nx / MANIFEST_RELATIVE
-            manifest_path.parent.mkdir(parents=True, exist_ok=True)
-            manifest_path.write_bytes(encode_manifest(json.loads(manifest_file.read_text())))
         previous = Path(staging) / "previous"
         if destination.exists():
             destination.rename(previous)

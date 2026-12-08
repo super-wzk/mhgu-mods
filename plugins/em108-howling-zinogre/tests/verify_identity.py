@@ -17,8 +17,7 @@ HOWLING = (11 << 8) | 57
 MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
 ENEMY = MOD / "arc/enemy/em057_11.arc"
 PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
-QUEST_PLUGIN = ROOT / "plugins/mhfz-quest/dist/mhfz-quest/romfs/nativeNX/plugins/mhfz_quest.nro"
-QUEST_MANIFEST = ROOT / "dist/mods/2-frontier-monsters/romfs/nativeNX/loc/frontier/quests.bin"
+QUEST_MANIFEST = MOD / "table/quest/howling_zinogre.json"
 
 
 def member(path, key, kind=None):
@@ -69,16 +68,16 @@ def verify_stage_assets(mod):
             out[key] = data
         return out
 
-    # 1. Common stage logic & collision package (`loc/arc/stage/map_com/m28.arc`).
-    m28_com = arc_dict(mod / "loc/arc/stage/map_com/m28.arc")
-    kinds = {k for _, k in m28_com}
+    # 1. Common stage logic & collision package (`loc/arc/stage/map_com/m70.arc`).
+    m70_com = arc_dict(mod / "loc/arc/stage/map_com/m70.arc")
+    kinds = {k for _, k in m70_com}
     assert 0x02DD067F in kinds and 0x6B41A2F9 not in kinds
-    assert all("m16" not in name and "map16" not in name for name, _ in m28_com)
+    assert all("m16" not in name and "map16" not in name for name, _ in m70_com)
 
     for area in (0, 1):
-        prefix = rf"stage\m28d\m28a0{area}d\collision\m28a0{area}d-a-"
+        prefix = rf"stage\m70d\m70a0{area}d\collision\m70a0{area}d-a-"
         for suffix in ("g00", "w00", "g00-shell", "w00-shell", "cam"):
-            sbc = m28_com[(prefix + suffix, 0x51FC779F)]
+            sbc = m70_com[(prefix + suffix, 0x51FC779F)]
             assert sbc[:4] == b"SBC\xff"
             ver, top_k, obj_k, objs, stages, pairs, faces, verts = struct.unpack_from("<3I2H3I", sbc, 4)
             assert ver == 2015021600 and top_k == 0 and obj_k == 2
@@ -162,7 +161,7 @@ def verify_stage_assets(mod):
                             break
                     assert found, f"missing pillar wall collision for {pname}"
 
-    # Verify `SIS\0` v6 (`m28a00d-info` camp + `m28a01d-info` one-way boss arena).
+    # Verify `SIS\0` v6 (`m70a00d-info` camp + `m70a01d-info` one-way boss arena).
     def parse_sis_counts(sis):
         assert sis[:8] == b"SIS\0\x06\x00\x00\x00"
         pos = struct.unpack_from("<3f", sis, 8)
@@ -186,8 +185,8 @@ def verify_stage_assets(mod):
         half_h = h * 0.5
         return (cy - half_h) <= pt[1] < (cy + half_h) and ((pt[0] - cx) ** 2 + (pt[2] - cz) ** 2) <= r * r
 
-    sis0 = m28_com[(r"stage\m28d\m28a00d\m28a00d-info", 0x065375D5)]
-    sis1 = m28_com[(r"stage\m28d\m28a01d\m28a01d-info", 0x065375D5)]
+    sis0 = m70_com[(r"stage\m70d\m70a00d\m70a00d-info", 0x065375D5)]
+    sis1 = m70_com[(r"stage\m70d\m70a01d\m70a01d-info", 0x065375D5)]
     s0_pos, s0_yaw, s0_counts, s0_move = parse_sis_counts(sis0)
     assert s0_counts == (3, 4, 2, 0) and s0_pos == (2250.0, -15.0, 350.0) and s0_yaw == 0x9800
     # Verify Bed (0), SupplyBox (1), and DeliveryBox (2) cylinders sit at floor level (`|y| <= 25`, never `+183.25` lids).
@@ -227,51 +226,51 @@ def verify_stage_assets(mod):
     assert s1_counts == (0, 0, 2, 0)
 
     # Verify `rAreaInfo` v1.1 (2 areas, minimap scale 10000, non-overlapping `CF0[16]` offsets) and `rSetItemData` v1.0.
-    area_info = m28_com[(r"stage\m28d\m28d", 0x6FF78212)]
+    area_info = m70_com[(r"stage\m70d\m70d", 0x6FF78212)]
     assert struct.unpack_from("<II", area_info, 0) == (0x3F8CCCCD, 2) and len(area_info) == 8 + 2 * 20
     a0_ox, a0_oz, a0_scale = struct.unpack_from("<2ih", area_info, 8)
     a1_ox, a1_oz, a1_scale = struct.unpack_from("<2ih", area_info, 28)
     assert a0_scale == 10000 and a1_scale == 10000
     assert a0_ox > 1500 and a0_oz > 2000, (a0_ox, a0_oz)
     assert a1_ox < -1500 and a1_oz < -2000, (a1_ox, a1_oz)
-    set_item = m28_com[(r"table\stage\setItemData\m28d", 0x0C6D4399)]
+    set_item = m70_com[(r"table\stage\setItemData\m70d", 0x0C6D4399)]
     assert struct.unpack_from("<II", set_item, 0) == (0x3F800000, 2)
 
     # Verify `rKowareObjData` and multi-object destructible SBC groups (6 arena pillars).
-    koware = m28_com[(r"table\stage\kowareObjData\m28d", 0x02DD067F)]
+    koware = m70_com[(r"table\stage\kowareObjData\m70d", 0x02DD067F)]
     kver, kcnt = struct.unpack_from("<fI", koware, 0)
     assert abs(kver - 1.1) < 1e-4 and kcnt == 6 and len(koware) == 8 + 6 * 6
     for ki in range(kcnt):
         ka, kid, ksync, kflag, khp = struct.unpack_from("<BBBBH", koware, 8 + ki * 6)
         assert (ka, kid, ksync, kflag, khp) == (1, ki + 1, ki, 0, 200)
     for sbc_suffix in ("-a-w00", "-a-w00-shell", "-a-cam"):
-        sbc_raw = m28_com[(rf"stage\m28d\m28a01d\collision\m28a01d{sbc_suffix}", 0x51FC779F)]
+        sbc_raw = m70_com[(rf"stage\m70d\m70a01d\collision\m70a01d{sbc_suffix}", 0x51FC779F)]
         num_objs = struct.unpack_from("<H", sbc_raw, 16)[0]
         assert num_objs == 7, (sbc_suffix, num_objs)
         gids = [struct.unpack_from("<I", sbc_raw, 84 + oi * 80 + 68)[0] for oi in range(num_objs)]
         assert gids == [0, 1, 2, 3, 4, 5, 6], (sbc_suffix, gids)
 
-    # 2. Stage visuals, camp item MRL, destructible pillars, lighting SDL, and BGM/SE (`arc/stage/m28d/*.arc`).
-    m28d = arc_dict(mod / "arc/stage/m28d/m28d.arc")
-    assert all("-rock" not in name for name, _ in m28d)
+    # 2. Stage visuals, camp item MRL, destructible pillars, lighting SDL, and BGM/SE (`arc/stage/m70d/*.arc`).
+    m70d = arc_dict(mod / "arc/stage/m70d/m70d.arc")
+    assert all("-rock" not in name for name, _ in m70d)
     for k in range(1, 7):
-        sdl_key = (rf"stage\m28d\m28a01d\sdl\m28a01d-k{k:02}", 0x4C0DB839)
-        mod_key = (rf"stage\m28d\m28a01d\m28a01d-k{k:02}m01", 0x58A15856)
-        mrl_key = (rf"stage\m28d\m28a01d\m28a01d-k{k:02}m01", 0x2749C8A8)
-        assert sdl_key in m28d and mod_key in m28d and mrl_key in m28d, k
-        assert b"m16" not in m28d[sdl_key] and struct.unpack_from("<I", m28d[sdl_key], 1760)[0] == k
-    assert b"m16" not in m28d[(r"stage\m28d\m28d-item\m28d-item", 0x2749C8A8)]
-    assert b"m16" not in m28d[(r"sound\bgm\map\m28d\bgm_m28d", 0x167DBBFF)]
-    for opus in ("m28a00d.opus", "m28a01d.opus"):
-        assert (mod / "sound/bgm/map/m28d/wav" / opus).stat().st_size > 1000
+        sdl_key = (rf"stage\m70d\m70a01d\sdl\m70a01d-k{k:02}", 0x4C0DB839)
+        mod_key = (rf"stage\m70d\m70a01d\m70a01d-k{k:02}m01", 0x58A15856)
+        mrl_key = (rf"stage\m70d\m70a01d\m70a01d-k{k:02}m01", 0x2749C8A8)
+        assert sdl_key in m70d and mod_key in m70d and mrl_key in m70d, k
+        assert b"m16" not in m70d[sdl_key] and struct.unpack_from("<I", m70d[sdl_key], 1760)[0] == k
+    assert b"m16" not in m70d[(r"stage\m70d\m70d-item\m70d-item", 0x2749C8A8)]
+    assert b"m16" not in m70d[(r"sound\bgm\map\m70d\bgm_m70d", 0x167DBBFF)]
+    for opus in ("m70a00d.opus", "m70a01d.opus"):
+        assert (mod / "sound/bgm/map/m70d/wav" / opus).stat().st_size > 1000
 
     for area, min_meshes in ((0, 25), (1, 30)):
-        vis = arc_dict(mod / f"arc/stage/m28d/a0{area}.arc")
-        assert (rf"stage\m28d\m28a0{area}d\sdl\m28a0{area}d-f", 0x4C0DB839) in vis
+        vis = arc_dict(mod / f"arc/stage/m70d/a0{area}.arc")
+        assert (rf"stage\m70d\m70a0{area}d\sdl\m70a0{area}d-f", 0x4C0DB839) in vis
         for (name, kind), payload in vis.items():
             if name.startswith("sound\\") and kind in (0x15D782FB, 0x1BCC4966, 0x2543B93E):
                 assert b"m16" not in payload, (area, name)
-        mrl = vis[(rf"stage\m28d\m28a0{area}d\m28a0{area}d", 0x2749C8A8)]
+        mrl = vis[(rf"stage\m70d\m70a0{area}d\m70a0{area}d", 0x2749C8A8)]
         assert mrl[:4] == b"MRL\0"
         _, mat_count, tex_count, _, tex_off, mat_off = struct.unpack_from("<6I", mrl, 4)
         assert mat_count >= 15 and tex_count >= 15
@@ -341,7 +340,7 @@ def verify_stage_assets(mod):
             assert {(64, 0.0, 0.0), (32, 0.0, 0.0), (32, 0.0, 0.25), (32, 0.5, 0.5), (32, 0.5, 0.25)} <= flipbooks, flipbooks
         else:
             assert {(20000, -1.0, 0.0), (10000, 1.0, 1.0), (5000, 1.0, 0.0), (179376, 7.0, -6.0), (3800, 0.0, -1.0), (2000, -1.0, 0.0)} <= scrolls, scrolls
-        mod_bin = vis[(rf"stage\m28d\m28a0{area}d\m28a0{area}d", 0x58A15856)]
+        mod_bin = vis[(rf"stage\m70d\m70a0{area}d\m70a0{area}d", 0x58A15856)]
         assert mod_bin[:4] == b"MOD\0"
         meshes = struct.unpack_from("<H", mod_bin, 8)[0]
         vcount = struct.unpack_from("<I", mod_bin, 16)[0]
@@ -433,20 +432,20 @@ def verify_stage_assets(mod):
     yellow_oval_rgba = struct.pack("<4f", 255.0, 255.0, 100.0, 150.0)
     for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
         gui_lang = "eng" if lang in ("chS", "chT") else lang
-        ui_com = arc_dict(mod / f"{lang}/arc/stage/map_com/m28_{lang}.arc")
-        ov_tex = ui_com[(rf"{gui_lang}\GUI\99_texture\map\HD_map_28dn_BM_NOMIP", 0x241F5DEB)]
-        ov_gui = ui_com[(rf"{gui_lang}\GUI\01_quest\map\m28\map28dn", 0x22948394)]
+        ui_com = arc_dict(mod / f"{lang}/arc/stage/map_com/m70_{lang}.arc")
+        ov_tex = ui_com[(rf"{gui_lang}\GUI\99_texture\map\HD_map_70dn_BM_NOMIP", 0x241F5DEB)]
+        ov_gui = ui_com[(rf"{gui_lang}\GUI\01_quest\map\m70\map70dn", 0x22948394)]
         assert ov_tex[:4] == b"TEX\0" and tex_pixel_rgba(ov_tex, 4, 4)[3] == 0 and tex_pixel_rgba(ov_tex, 250, 4)[3] == 0
         # Non-overlapping separation gap between Arena (upper-left) and Camp (lower-right) must stay transparent.
         assert tex_pixel_rgba(ov_tex, 137, 136)[3] == 0
         assert all(tex_pixel_rgba(ov_tex, px, py)[3] > 200 for px, py in ov_pts), ov_pts
-        assert b"HD_map_28dn_BM_NOMIP" in ov_gui and b"m16" not in ov_gui and b"16dn" not in ov_gui
+        assert b"HD_map_70dn_BM_NOMIP" in ov_gui and b"m16" not in ov_gui and b"16dn" not in ov_gui
         assert yellow_oval_rgba not in ov_gui
         for area, detail_pts in ((0, a0_pts), (1, a1_pts)):
-            ui_area = arc_dict(mod / f"{lang}/arc/stage/mapUI/m28d/a0{area}_ui_{lang}.arc")
-            tag = f"m28a0{area}dn"
+            ui_area = arc_dict(mod / f"{lang}/arc/stage/mapUI/m70d/a0{area}_ui_{lang}.arc")
+            tag = f"m70a0{area}dn"
             ar_tex = ui_area[(rf"{gui_lang}\GUI\99_texture\map\HD_{tag}_BM_NOMIP", 0x241F5DEB)]
-            ar_gui = ui_area[(rf"{gui_lang}\GUI\01_quest\map\m28\{tag}", 0x22948394)]
+            ar_gui = ui_area[(rf"{gui_lang}\GUI\01_quest\map\m70\{tag}", 0x22948394)]
             assert ar_tex[:4] == b"TEX\0" and tex_pixel_rgba(ar_tex, 4, 4)[3] == 0
             assert all(tex_pixel_rgba(ar_tex, px, py)[3] > 200 for px, py in detail_pts), (area, detail_pts)
             if area == 1:
@@ -459,13 +458,18 @@ def verify_stage_assets(mod):
 def packaged(native):
     assert not (MOD / "loc/arc/village/common.arc").exists()
     verify_stage_assets(MOD)
-    quest_manifest = json.loads((MOD.parents[1] / "quest_manifest.json").read_text())
+    quest_manifest = json.loads(QUEST_MANIFEST.read_text())
     groups_by_quest = {q["quest_id"]: q["group"] for q in quest_manifest}
     assert all(group[0] == 0 for group in groups_by_quest.values()), groups_by_quest
-    assert groups_by_quest == {10337: [0, 0, 0], 10775: [0, 0, 0], 11491: [0, 0, 1]}, groups_by_quest
-    ext = "loc/quest/questData/questData_0010337.ext"
+    assert groups_by_quest == {11000001: [0, 0, 0], 11000002: [0, 0, 0], 11000003: [0, 0, 1]}, groups_by_quest
+    assert {q["quest_id"]: (q["category"], q["star"]) for q in quest_manifest} == {
+        11000001: ("hub", 3),
+        11000002: ("hub", 7),
+        11000003: ("hub", 14),
+    }
+    ext = "loc/quest/questData/questData_11000001.ext"
     quest = member(
-        MOD / "loc/arc/quest/q0010337.arc", r"loc\quest\questData\questData_0010337"
+        MOD / "loc/arc/quest/q11000001.arc", r"loc\quest\questData\questData_11000001"
     )
     assert quest == (MOD / ext).read_bytes()
     assert (
@@ -493,28 +497,28 @@ def packaged(native):
     count = struct.unpack_from("<H", lmt, 6)[0]
     assert sum(bool(off) for off in struct.unpack_from(f"<{count}I", lmt, 8)) == 114
     directory = Path("loc/arc/quest")
-    for source, target, stats in ((10334, 10337, [24,26,20]), (10701,10775,[47,69,62]), (11408,11491,[80,122,118])):
+    for source, target, stats in ((10334, 11000001, [24,26,20]), (10701,11000002,[47,69,62]), (11408,11000003,[80,122,118])):
         old, new = f"{source:07d}", f"{target:07d}"
         retail, trial = native / directory / f"q{old}.arc", MOD / directory / f"q{new}.arc"
         data = member(trial, rf"loc\quest\questData\questData_{new}")
         assert data == (MOD / f"loc/quest/questData/questData_{new}.ext").read_bytes()
-        assert data[20] == 28 and struct.unpack_from("<I", data, 12)[0] == target
+        assert data[20] == 70 and struct.unpack_from("<I", data, 12)[0] == target
         assert data[40:46] == bytes(6) and struct.unpack_from("<H", data, 32)[0] == struct.unpack_from("<H", data, 100)[0] == HOWLING
         assert list(data[105:108]) == stats
         links = member(trial, rf"loc\quest\questLink\questLink_{new}")
         assert links == (MOD / f"loc/quest/questLink/questLink_{new}.qdl").read_bytes()
-        assert b"b_m28em057_11" in links and b"em072" not in links
-        placement_new = member(trial, r"quest\boss\setEmMain\b_m28em057_11")
+        assert b"b_m70em057_11" in links and b"em072" not in links
+        placement_new = member(trial, r"quest\boss\setEmMain\b_m70em057_11")
         placement_old = member(retail, r"quest\boss\setEmMain\b_m16em072_00")
         assert placement_new[:20] == placement_old[:20]
         assert struct.unpack_from("<3f", placement_new, 20) == (0.0, 0.0, -800.0)
         for lane in range(3):
-            key = f"rem_{900000 + target + lane * 20000:06d}"
+            key = f"rem_{7 + lane}{target % 100000:05d}"
             assert key.encode() in links and member(trial, "quest\\rem\\" + key) == struct.pack("<fI",1,1) + bytes(176)
         for lang in ("eng","fre","ger","ita","spa","chS","chT"):
             text = member(trial, rf"{lang}\quest\questData\questData_{new}_{lang}")
             assert text == (MOD / lang / f"quest/questData/questData_{new}_{lang}.gmd").read_bytes()
-        if target == 11491:
+        if target == 11000003:
             ex = member(native / directory / "q0041016.arc", r"loc\quest\questData\questData_0041016")
             assert data[106:108] == ex[106:108]
     for clip in (126, 127, 199):
@@ -566,7 +570,7 @@ def bind_atan2(g):
     g.stub(0x13EFD70, atan2)
 
 
-def decode(game, payload, number=10337):
+def decode(game, payload, number=11000001):
     g = game
 
     def buffered(stream, source, *_):
@@ -596,7 +600,7 @@ def decode(game, payload, number=10337):
     g.put(QUEST + 164, desc)
     spawn = g.alloc(128)
     placement = member(
-        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m28em057_11"
+        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m70em057_11"
     )
     assert struct.unpack_from("<fI", placement) == (1.0, 1)
     g.cpu.mem_write(spawn + 4, placement[8:])
@@ -2415,7 +2419,7 @@ def availability(g, enabled):
     g.put(script + 567 * 4, 1)
     g.put(script + 568 * 4, cache)
     g.put(script + 569 * 4, 1)
-    for base, quest, opened in ((b, q, o) for b, q in ((10334,10337),(10701,10775),(11408,11491)) for o in (0,1)):
+    for base, quest, opened in ((b, q, o) for b, q in ((10334,11000001),(10701,11000002),(11408,11000003)) for o in (0,1)):
         g.put(cache, base | (opened << 31))
         g.cpu.mem_write(answer, b"\xff")
         g.run(0x3D7E90, script, answer, quest)
@@ -2746,8 +2750,8 @@ def verify_templates(g):
 
 
 def verify_stage_native(g, mod):
-    """Execute MHGU 1.4 native camp-act (`0x319278`) and area-move (`0x807368`) checks on packed `m28a00d-info`."""
-    sis0 = member(mod / "loc/arc/stage/map_com/m28.arc", r"stage\m28d\m28a00d\m28a00d-info", 0x065375D5)
+    """Execute MHGU 1.4 native camp-act (`0x319278`) and area-move (`0x807368`) checks on packed `m70a00d-info`."""
+    sis0 = member(mod / "loc/arc/stage/map_com/m70.arc", r"stage\m70d\m70a00d\m70a00d-info", 0x065375D5)
     act_cnt = struct.unpack_from("<I", sis0, 24)[0]
     move_start = 28 + act_cnt * 28 + 4
     move_cnt = struct.unpack_from("<I", sis0, move_start - 4)[0]
@@ -2843,7 +2847,10 @@ def check(reverse, quest, *, selection_only=False):
     if reverse:
         boot(g, PLUGIN, 0x5000000)
         availability(g, False)
+    g.io_mount = True
+    g.files["app:/nativeNX/table/quest/howling_zinogre.json"] = QUEST_MANIFEST.read_bytes()
     boot(g, SDK_NRO, 0x9000000)
+    g.io_mount = False
     if not reverse:
         assert (
             g.run(0x50B64, HOWLING) == 0xFFFFFFFF
@@ -2857,16 +2864,13 @@ def check(reverse, quest, *, selection_only=False):
         from verify_body_callbacks import check_sdk_default
         check_sdk_default(g)
         assert g.run(0x6B3FC, 0, 57) == native_flags
+        # Manifest is already scanned by SDK, but required_species=2873 is not yet registered.
+        availability(g, False)
         boot(g, PLUGIN, 0x5000000)
     assert g.run(0x50B64, HOWLING) == 137 and g.run(0x50B64, 57) == 44
     assert g.run(0x50B64, 109) == 0xFFFFFFFF
     assert g.run(0x6B3FC, 0, 57) == native_flags
     assert g.run(0x6B3FC, 0, HOWLING) == 1
-    availability(g, False)
-    g.io_mount = True
-    g.files["app:/nativeNX/loc/frontier/quests.bin"] = QUEST_MANIFEST.read_bytes()
-    boot(g, QUEST_PLUGIN, 0x9400000)
-    g.io_mount = False
     availability(g, True)
     select_save(g, 0)
     species = decode(g, quest)
@@ -2994,7 +2998,7 @@ if __name__ == "__main__":
     p.add_argument("--selection-only", action="store_true", help="replay selection and paw continuations")
     args = p.parse_args()
     payload = packaged(args.romfs / "nativeNX")
-    for number in (10775, 11491):
+    for number in (11000002, 11000003):
         new = f"{number:07d}"
         ext = member(MOD / f"loc/arc/quest/q{new}.arc", rf"loc\quest\questData\questData_{new}")
         assert decode(Game((ROOT / "mhgu/main.elf").read_bytes()), ext, number) == HOWLING

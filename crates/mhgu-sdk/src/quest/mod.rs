@@ -1,4 +1,18 @@
 //! Runtime quest manager for MHGU 1.4.
+//!
+//! Retail MHGU 1.4 uses 7-digit quest IDs (`< 10_000_000`), which are protected
+//! from modification. Append-only custom quests must use 8-digit IDs starting at
+//! [`FIRST_CUSTOM_QUEST_ID`] (`10_000_000`), where the lower 7 digits keep GU's
+//! native category / star / index layout.
+
+/// First custom quest ID allowed for append-only quest registration.
+/// All IDs strictly below this threshold belong to retail MHGU and are protected.
+pub const FIRST_CUSTOM_QUEST_ID: u32 = 10_000_000;
+
+/// Returns `true` if `quest_id` is in the append-only custom quest range (`>= 10_000_000`).
+pub const fn is_valid_custom_quest_id(quest_id: u32) -> bool {
+    quest_id >= FIRST_CUSTOM_QUEST_ID
+}
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime {
@@ -50,6 +64,7 @@ mod runtime {
     #[derive(Debug, PartialEq, Eq)]
     pub enum Error {
         ServiceUnavailable,
+        InvalidQuestId,
     }
 
     /// Game-thread handle to `mhgu-sdk-runtime`'s quest service.
@@ -83,11 +98,14 @@ mod runtime {
         }
 
         /// Register an entry to append to GU's `rQuestGroup` table on load.
+        ///
+        /// Only custom quest IDs (`>= FIRST_CUSTOM_QUEST_ID`) are accepted; retail
+        /// IDs (`< 10_000_000`) are protected and return [`Error::InvalidQuestId`].
         pub fn register_group(&self, entry: QuestGroup) -> Result<(), Error> {
-            if unsafe { (self.0.register_group)(&entry) } == 0 {
-                Ok(())
-            } else {
-                Err(Error::ServiceUnavailable)
+            match unsafe { (self.0.register_group)(&entry) } {
+                0 => Ok(()),
+                2 => Err(Error::InvalidQuestId),
+                _ => Err(Error::ServiceUnavailable),
             }
         }
 

@@ -12,16 +12,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 # Hub Shagaru quests in the Sanctuary. Each row keeps its tier and access conditions.
-QUESTS = ((10334, 10337, 4, 24), (10701, 10775, 5, 47), (11408, 11491, None, 80))
-QUEST_GROUPS = {
-    10337: [0, 0, 0],
-    10775: [0, 0, 0],  # Do not inherit template 10701's HR7 key-quest group (17).
-    11491: [0, 0, 1],
-}
+# Frontier quests use 11xxxxxx IDs declared in quest.json (copied to table/quest/howling_zinogre.json).
+QUESTS = (
+    (10334, 11000001, 4, 24),
+    (10701, 11000002, 5, 47),
+    (11408, 11000003, None, 80),
+)
+QUEST_MANIFEST_SRC = ROOT / "quest.json"
 EX_QUEST = 41016
 HOWLING = (11 << 8) | 57  # em057_11 (0x0B39), matching MHF-Z species 146 variant 11
 HOWLING_TAG = "em057_11"
-ANCIENT_RUINS_MAP = 28
+ANCIENT_RUINS_MAP = 70
 ANCIENT_RUINS_SPAWN = (0.0, 0.0, -800.0)
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
 TITLES = {
@@ -130,9 +131,14 @@ def build_data(native, dest):
         links = next(unpack() for _, k, _, _, unpack in members(original.read_bytes()) if k == LINK)
         # First two reward lines and the side-objective reward. Keep the template supplies.
         rewards = {links[8 + 20 * i + 4:8 + 20 * i + 20].split(b"\0")[0].decode():
-                   f"rem_{900000 + target + lane * 20000:06d}" for lane, i in enumerate((8, 9, 10))}
+                   f"rem_{7 + lane}{target % 100000:05d}" for lane, i in enumerate((8, 9, 10))}
         overrides = {"b_m16em072_00": f"b_m{ANCIENT_RUINS_MAP:02d}{HOWLING_TAG}", **rewards}
         seen = set()
+        def patch_fixed_slot(buf, offset, new_text):
+            raw = new_text.encode("ascii")
+            if len(raw) >= 16:
+                raise ValueError(f"slot string too long: {new_text}")
+            buf[offset:offset + 16] = raw.ljust(16, b"\0")
         def encounter(name, kind, unpack):
             leaf = name.rsplit("\\", 1)[-1]
             if leaf in overrides:
@@ -147,7 +153,7 @@ def build_data(native, dest):
             if old not in name:
                 return None
             name = name.replace(old, new)
-            data = bytearray(unpack()).replace(old.encode(), new.encode())
+            data = bytearray(unpack())
             if kind == EXT:
                 if (struct.unpack_from("<fI", data) != (203., 1) or data[20] != 16
                     or struct.unpack_from("<I", data, 12)[0] != source or data[32] != 72 or data[100] != 72):
@@ -163,18 +169,36 @@ def build_data(native, dest):
                 data[105:108] = (ex[105:108] if increase is None
                                  else bytes(value + increase for value in data[105:108]))
                 data[105] = hp_rank
+                # Patch the 7 fixed 16-byte `<quest_id>_<lang>` slots in-place to preserve EXT length.
+                for lang in TITLES:
+                    needle = f"{old}_{lang}".encode("ascii")
+                    pos = data.find(needle)
+                    if pos < 0:
+                        raise ValueError(f"missing EXT message link {old}_{lang}")
+                    patch_fixed_slot(data, pos, f"{new}_{lang}")
             elif kind == LINK:
-                for src, dst in overrides.items():
-                    if src.encode() not in data:
-                        raise ValueError(f"missing link {src}")
-                    data = data.replace(src.encode(), dst.encode())
+                link_map = {f"supp_{old}": f"supp_{new}", **overrides}
+                matched = set()
+                for off in range(8, len(data), 20):
+                    slot = data[off + 4:off + 20].split(b"\0", 1)[0].decode("ascii")
+                    if slot in link_map:
+                        patch_fixed_slot(data, off + 4, link_map[slot])
+                        matched.add(slot)
+                missing = set(overrides) - matched
+                if missing:
+                    raise ValueError(f"missing link(s) {sorted(missing)}")
             elif kind == MESSAGE:
                 lang = name.split("\\", 1)[0]
                 start, fields = quest_messages(data)
                 fields[0], fields[4] = TITLES[lang]
                 fields[1], fields[2], fields[6] = "MHF-Z", fields[4], no_sub[lang]
-                data[start:] = "\0".join(fields).encode()
-                struct.pack_into("<I", data, 32, len(data) - start)
+                new_label = f"questData_{new}".encode("ascii")
+                payload = "\0".join(fields).encode()
+                data = bytearray(data[:40]) + new_label + b"\0" + payload
+                struct.pack_into("<I", data, 32, len(payload))
+                struct.pack_into("<I", data, 36, len(new_label))
+            else:
+                data = data.replace(old.encode(), new.encode())
             if kind in extensions:
                 emit(dest, Path(*name.split("\\")).with_suffix(extensions[kind]), data)
             return name, data
@@ -254,6 +278,8 @@ def main():
                 str(args.romfs.resolve()),
                 "--output",
                 str(native),
+                "--map-id",
+                str(ANCIENT_RUINS_MAP),
             ],
             cwd=repo,
             env=env,
@@ -273,16 +299,15 @@ def main():
             "plugins/em108_howling_zinogre.nro",
             (ROOT / "em108_howling_zinogre.nro").read_bytes(),
         )
-        manifest = [
-            {
-                "quest_id": target,
-                "group": QUEST_GROUPS[target],
-                "unlock": {"kind": "mirror", "quest_id": source},
-                "required_species": HOWLING,
-            }
-            for source, target, _, _ in QUESTS
-        ]
-        (package / "quest_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        manifest_bytes = QUEST_MANIFEST_SRC.read_bytes()
+        manifest = json.loads(manifest_bytes)
+        expected_ids = [target for _, target, _, _ in QUESTS]
+        actual_ids = [entry["quest_id"] for entry in manifest]
+        if actual_ids != expected_ids:
+            raise ValueError(f"quest.json IDs {actual_ids} do not match QUESTS {expected_ids}")
+        if any(entry.get("required_species") != HOWLING for entry in manifest):
+            raise ValueError(f"quest.json required_species must match HOWLING ({HOWLING})")
+        emit(native, "table/quest/howling_zinogre.json", manifest_bytes)
         backup = Path(tmp) / "previous"
         if output.exists():
             output.rename(backup)
