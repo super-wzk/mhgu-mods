@@ -210,40 +210,63 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 怪物插件可用 `weapon::style::sound::Bank::play_monster_at` 提交私有 SRQR 请求。GU 用第 8 类怪物音源检查区域并复制声源的世界坐标。
 
-## 独立怪物物种
+## 独立怪物物种与变种
 
-`Species` 声明任务物种 ID 和可选的个体初始化回调。在 `species::when_ready` 中通过 `SpeciesManager::current()` 登记。模型、动作库和行为表都已准备好的内容插件可以用 `register` 直接声明自己的资源。
+`MonsterKind` 表示 GU 1.4 的 16 位打包物种 ID（低 8 位为 `base_id` `1..=255`，高 4 位 `bits 8..=11` 为变种号 `sub_id` `0..=15`，`bit 12` 为小型怪标志），可通过 `MonsterKind::large(base_id, sub_id)` 与 `MonsterKind::base(base_id)` 构造，并用 `base_id()`、`sub_id()`、`is_small()`、`is_valid_large()` 拆包或校验。
+
+在 `species::when_ready` 中通过 `SpeciesManager::current()` 调用 `register(&SpeciesDefinition)` 登记独立大型怪物物种或自定义变种（同时保护 GU 原版 137 个基础种与原生变种不被覆盖）。`MonsterBase` 与 `ResourceSource` 正交组合：
+
+- **`MonsterBase::CommonLarge`**：使用 GU 公共大型怪底座（`uFestaEnemy`），适合移植怪或全自定义怪物。
+- **`MonsterBase::Native(template)`**：复用指定 GU 原生物种（含原版变种，如金雷公 `0x0439`）的构造器与虚表行为。注意原版怪类内部会读取 `actor + 46581`（`sub_id`）决定原生变种分支。
+- **`ResourceSource::Custom(&[Resource])`**：全自定义资源槽（须提供 `ResourceSlot::Model`）。
+- **`ResourceSource::Native { base, overrides }`**：继承指定 GU 原生物种的全部 51 个资源槽，仅覆盖 `overrides` 中声明的槽位；当 `overrides` 为空且名称/HR 均继承时直接复用原版行，不消耗自定义行槽位。
+
+`SpeciesName` 支持 `Single`、`Localized([Option<&CStr>; 9])`（按 GU 九语言切换，空项回退英文或首项）或 `Inherit`；`SpeciesIcon` 支持 `Atlas(0..=195)`、`Texture { code: 197..=255, path }` 或 `Inherit`。
 
 ```rust
-use mhgu_sdk::monster::{MonsterKind, species::{self, CustomSpecies, Resource, ResourceSlot, Species, SpeciesManager}};
+use mhgu_sdk::monster::{
+    MonsterKind,
+    species::{self, Resource, ResourceSlot, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName},
+};
 
-let monster = Species { id: MonsterKind(108), on_create: None };
-let data = CustomSpecies {
-    name: c"Howling Zinogre",
-    resources: &[
+// 1. 独立自定义物种（em108_00）
+let custom = SpeciesDefinition::custom(
+    MonsterKind::base(108).unwrap(),
+    &[
         Resource { slot: ResourceSlot::Model, path: c"enemy\\em108\\em108_00\\mod\\em108_00" },
         Resource { slot: ResourceSlot::Motion0, path: c"enemy\\em108\\em108_00\\mot\\fz_pose" },
     ],
-    icon: species::SpeciesIcon::Texture { code: 197, path: c"GUI\\frontier\\species\\em108" },
-    hunter_rank_points: 0,
-    alerts_hunters: false,
+    SpeciesName::Single(c"Howling Zinogre"),
+    SpeciesIcon::Texture { code: 197, path: c"GUI\\frontier\\species\\em108" },
+);
+
+// 2. 基于原版雷狼龙（57）追加新变种 em057_06（0x0639），仅覆盖模型并自定义多语言名称
+let variant = SpeciesDefinition {
+    resources: ResourceSource::Native {
+        base: MonsterKind(57),
+        overrides: &[Resource { slot: ResourceSlot::Model, path: c"enemy\\em057\\em057_06\\mod\\em057_06" }],
+    },
+    name: SpeciesName::Single(c"Apex Zinogre"),
+    ..SpeciesDefinition::variant_of(MonsterKind::large(57, 6).unwrap(), MonsterKind(57))
 };
+
 if let Some(species) = SpeciesManager::current() {
-    species.register(monster, &data)?;
+    species.register(&custom)?;
+    species.register(&variant)?;
 }
 ```
 
-示例登记模型和一个动作库。内容应将相应资源放入该物种的 GU ARC。根据需要用 `ResourceSlot::Commands`、`Attack`、`HitSize`、`BaseParameters`、`Tuning` 等声明战斗数据。路径为 ARC 内的资源名，使用反斜杠，省略扩展名。运行时为物种分配自己的资源行并使用 GU 公共大型怪物构造流程。名称用于显示，猎人等级点数用于原生任务结算。
+内容应将自定义资源放入该物种对应的 GU ARC（`enemy/emXXX_YY.arc`，由 GU 原生 `0x15339C` 自动按 `(base_id, sub_id)` 合成）。根据需要用 `ResourceSlot::Commands`、`Attack`、`HitSize`、`BaseParameters`、`Tuning` 等声明战斗数据。路径为 ARC 内的资源名，使用反斜杠，省略扩展名。
 
-`alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。
+`alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查（`None` 时继承原生模板，无原生模板时默认 `false`）。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。
 
 `SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图。为物种分配稳定且唯一的图标字节（197–255），在 EXT 对应图标栏中写同一个值。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
 
 内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
 
-需要复用原版怪物的构造行为和整行资源时，使用 `SpeciesManager::register_from_native(monster, GU_ZINOGRE)`。同时 `SpeciesManager` 提供 `is_native`、`is_registered`、`is_available` 与 `hunting_record` 查询，并按物种 ID 关联任务、个体及角色狩猎记录。`id` 使用原生表中空闲的 1–255 号，已发布的物种应保持编号稳定。同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
+`SpeciesManager` 提供 `is_native`、`is_registered`、`is_available` 与 `hunting_record` 查询，并按完整打包物种 ID 关联任务、个体及角色狩猎记录。已发布的物种与变种应保持编号稳定；同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
 
-`on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数后、挂入场景前执行。其他动作与 AI 回调仍按物种号登记。任务运行时能力位于 [quest](src/quest/mod.rs)，通过 `QuestManager::current()` 获取游戏线程句柄，调用 `is_unlocked` 查询 GU 原生解锁状态或通过 `register_unlock` 登记 `UnlockCallback`（无注册或全部返回 `Native` 时走 GU 原生判定）；宿主机离线任务二进制编解码（`QuestGroup`、`QuestData`、`.qdl` 的 `QuestLink`、`.gmd` 的 `QuestGmd`）位于 [mhgu-resource::quest](../mhgu-resource/src/quest.rs)。见[物种接口](src/monster/species.rs)和[极吼样例](../../plugins/em108-howling-zinogre/README.md)。
+`on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。任务运行时能力位于 [quest](src/quest/mod.rs)，通过 `QuestManager::current()` 获取游戏线程句柄，调用 `is_unlocked` 查询 GU 原生解锁状态或通过 `register_unlock` 登记 `UnlockCallback`（无注册或全部返回 `Native` 时走 GU 原生判定）；宿主机离线任务二进制编解码（`QuestGroup`、`QuestData`、`.qdl` 的 `QuestLink`、`.gmd` 的 `QuestGmd`）位于 [mhgu-resource::quest](../mhgu-resource/src/quest.rs)。见[物种接口](src/monster/species.rs)和[极吼样例](../../plugins/em108-howling-zinogre/README.md)。
 
 ## 怪物行为扩展
 

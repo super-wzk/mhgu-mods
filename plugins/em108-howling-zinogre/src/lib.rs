@@ -17,17 +17,20 @@ mod turn;
 #[path = "../target/assets/bindings.rs"]
 mod port;
 
-static DATA: species::CustomSpecies = species::CustomSpecies {
-    name: c"极吼雷狼龙",
-    icon: species::SpeciesIcon::Texture {
-        code: 197,
-        path: c"GUI\\frontier\\species\\em108",
-    },
-    hunter_rank_points: 0,
-    alerts_hunters: true,
-    resources: port::RESOURCES,
+static SPECIES: species::SpeciesDefinition = species::SpeciesDefinition {
+    alerts_hunters: Some(true),
+    on_create: Some(created),
+    ..species::SpeciesDefinition::custom(
+        port::SPECIES,
+        port::RESOURCES,
+        species::SpeciesName::Single(c"极吼雷狼龙"),
+        species::SpeciesIcon::Texture {
+            code: 197,
+            path: c"GUI\\frontier\\species\\em057_11",
+        },
+    )
 };
-static SELECTOR: MonsterSelector = MonsterSelector::for_kind(port::SPECIES);
+static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
 static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
@@ -35,11 +38,10 @@ static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     ..behavior::BehaviorHooks::EMPTY
 };
 static PORT: MonsterPort = MonsterPort {
-    on_create: Some(created),
     hooks: Some((&SELECTOR, &HOOKS)),
     directions: Some(&port::ATTACK_DIRECTIONS),
     on_hunter_hit: Some(hunter_status::on_hunter_hit),
-    ..MonsterPort::new(port::SPECIES, &DATA)
+    ..MonsterPort::new(&SPECIES)
 };
 unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
     if let BehaviorEvent::PartThresholdCrossed { part } = ev {

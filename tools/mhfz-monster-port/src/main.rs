@@ -50,6 +50,8 @@ struct Args {
 #[serde(deny_unknown_fields)]
 struct Profile {
     target: u8,
+    #[serde(default)]
+    target_variant: u8,
     pac: String,
     model_member: usize,
     #[serde(default)]
@@ -226,8 +228,10 @@ fn main() -> Result<()> {
     )
     .with_context(|| format!("parse profile {}", args.profile.display()))?;
     ensure!(profile.target != 0, "invalid target species ID");
+    ensure!(profile.target_variant <= 15, "invalid target variant ID");
     let em = format!("em{:03}", profile.target);
-    let dir = format!(r"enemy\{em}\{em}_00");
+    let em_var = format!("{em}_{:02}", profile.target_variant);
+    let dir = format!(r"enemy\{em}\{em_var}");
     let pac =
         pac::decode(fs::read(args.dat.join(&profile.pac)).with_context(|| profile.pac.clone())?)?;
     let pair = pac::member(&pac, profile.model_member)?;
@@ -275,7 +279,7 @@ fn main() -> Result<()> {
     let mut alpha = Vec::new();
     for i in 0..image_count {
         let img = image::decode(&pac::member(&textures, i)?)?;
-        let name = format!(r"{dir}\tex\{em}_{i:02}");
+        let name = format!(r"{dir}\tex\{em_var}_{i:02}");
         alpha.push(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 128));
         paths.push(name.clone());
         assets.push(Asset {
@@ -302,7 +306,7 @@ fn main() -> Result<()> {
             .get(idx as usize)
             .context("invalid texture reference")?
             .image_id as usize;
-        let name = format!("{em}_{i:02}");
+        let name = format!("{em_var}_{i:02}");
         names.push(name.clone());
         materials.push(mrl::Material {
             name,
@@ -318,7 +322,7 @@ fn main() -> Result<()> {
         .find(|e| e.kind == arc::MATERIAL && e.name == r"weapon\w00\two005\two005")
         .context("missing GU material template")?
         .unpack()?;
-    let name = format!(r"{dir}\mod\{em}_00");
+    let name = format!(r"{dir}\mod\{em_var}");
     let material = mrl::encode(&template, &paths, &materials, specular)?;
     assets.push(Asset {
         name: name.clone(),
@@ -349,7 +353,7 @@ fn main() -> Result<()> {
             .context("gathering requires the source species and rank in combat.defense")?;
         let dat = pac::decode(fs::read(args.dat.join("mhfdat.bin"))?)?;
         gathering::assets(
-            &em, gathering, profile.tail.is_some(), &dat, species, rank, &rig, &mut assets,
+            &em_var, gathering, profile.tail.is_some(), &dat, species, rank, &rig, &mut assets,
         )?
     } else {
         None
@@ -404,7 +408,7 @@ fn main() -> Result<()> {
         data: lmt,
     });
     if profile.tail.is_some() {
-        assets.push(tail::motion(&em)?);
+        assets.push(tail::motion(&em_var)?);
     }
     let mut motions = Vec::new();
     let mut source_macros = Vec::new();
@@ -437,7 +441,7 @@ fn main() -> Result<()> {
             ensure!(action.handoff < frames, "continuation outside clip {clip}");
         }
         assets.push(Asset {
-            name: format!(r"enemy\cmd_tbl\{em}_00_cmdtbl"),
+            name: format!(r"enemy\cmd_tbl\{em_var}_cmdtbl"),
             kind: arc::COMMAND,
             data: commands,
         });
@@ -447,7 +451,7 @@ fn main() -> Result<()> {
         Some(p) => combat::convert(
             p,
             profile.tail.as_ref(),
-            &em,
+            &em_var,
             &rig,
             args.vita.as_deref(),
             &args.dat,
@@ -456,10 +460,10 @@ fn main() -> Result<()> {
         None => String::new(),
     };
     let particle_bindings = match &profile.effects {
-        Some(fx) => effects::convert(fx, &pac, &args.romfs, &args.dat, &em, &rig, &mut assets)?,
+        Some(fx) => effects::convert(fx, &pac, &args.romfs, &args.dat, &em_var, &rig, &mut assets)?,
         None => String::new(),
     };
-    let mut bindings = bindings::encode(profile.target, &assets, &motions)?;
+    let mut bindings = bindings::encode(profile.target, profile.target_variant, &assets, &motions)?;
     if !source_macros.is_empty() {
         bindings.push_str(&format!("pub const SOURCE_MACROS: &[u8] = &{source_macros:?};\n"));
     }
@@ -474,7 +478,7 @@ fn main() -> Result<()> {
     bindings.push_str(&attack_bindings);
     bindings.push_str(&particle_bindings);
     if let Some(sound) = &profile.sound {
-        sound::convert(sound, &args.dat, &em, &rig, &mut assets, &mut bindings)?;
+        sound::convert(sound, &args.dat, &em_var, &rig, &mut assets, &mut bindings)?;
     }
     let output = arc::encode(&assets)?;
     for (entry, source) in arc::entries(&output)?.into_iter().zip(&assets) {

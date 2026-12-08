@@ -553,7 +553,7 @@ pub(super) fn convert(
         }
         assets.push(Asset {
             kind: 0x1ac7b52d,
-            name: format!(r"enemy\hit_data\{em}_00_bodydata"),
+            name: format!(r"enemy\hit_data\{em}_bodydata"),
             data: body_data(&body, defense.zones)?,
         });
         let wall_row = defense
@@ -567,12 +567,12 @@ pub(super) fn convert(
             .transpose()?;
         assets.push(Asset {
             kind: 0x59d9c3da,
-            name: format!(r"enemy\dt_base\{em}_00_dtbase"),
+            name: format!(r"enemy\dt_base\{em}_dtbase"),
             data: base_parameters(defense, wall_row, push_row)?,
         });
         assets.push(Asset {
             kind: 0x48e8ac29,
-            name: format!(r"enemy\data\{em}_00_dttune"),
+            name: format!(r"enemy\data\{em}_dttune"),
             data: tune_data(
                 &emd,
                 defense,
@@ -753,12 +753,12 @@ pub(super) fn convert(
     writeln!(bindings, "];")?;
     assets.push(Asset {
         kind: 0x70bb64ba,
-        name: format!(r"enemy\hit_data\{em}_00_attackdata"),
+        name: format!(r"enemy\hit_data\{em}_attackdata"),
         data: hde,
     });
     assets.push(Asset {
         kind: 0x5653c1b0,
-        name: format!(r"enemy\hit_data\{em}_00_hitsize"),
+        name: format!(r"enemy\hit_data\{em}_hitsize"),
         data: ShapeGroups::new(groups).encode()?,
     });
     Ok(bindings)

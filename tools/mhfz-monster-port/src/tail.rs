@@ -73,7 +73,7 @@ pub(super) fn motion(em: &str) -> Result<Asset> {
     )?;
     Ok(Asset {
         kind: arc::MOTION,
-        name: format!(r"enemy\em_option\mot\{em}_00_option"),
+        name: format!(r"enemy\em_option\mot\{em}_option"),
         data: lmt.finish(),
     })
 }

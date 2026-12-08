@@ -20,7 +20,12 @@ pub mod world;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod species;
 
-/// GU monster species identifier (actor offset `+46576`).
+/// GU packed monster species identifier (`[actor + 46576]`).
+///
+/// Layout (matches GU `0x4ECF8` / `0x6FB14`):
+/// - bits `0..=7`: base species ID (`1..=255`, `emXXX`)
+/// - bits `8..=11`: variant / sub-kind (`0..=15`, `_YY`)
+/// - bit `12`: small-monster flag (`0x1000`, `emsXXX_YY`)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
 pub struct MonsterKind(pub u16);
@@ -30,8 +35,42 @@ impl MonsterKind {
         Self(id)
     }
 
+    /// Construct a packed large-monster species or variant ID (`base_id` in `1..=255`, `sub_id` in `0..=15`).
+    pub const fn large(base_id: u8, sub_id: u8) -> Option<Self> {
+        if base_id == 0 || sub_id > 15 {
+            None
+        } else {
+            Some(Self(((sub_id as u16) << 8) | (base_id as u16)))
+        }
+    }
+
+    /// Construct a base large-monster ID (`sub_id == 0`).
+    pub const fn base(base_id: u8) -> Option<Self> {
+        Self::large(base_id, 0)
+    }
+
     pub const fn get(self) -> u16 {
         self.0
+    }
+
+    /// Low byte: base species ID (`[actor + 46580]`).
+    pub const fn base_id(self) -> u8 {
+        self.0 as u8
+    }
+
+    /// Bits `8..=11`: variant / sub-kind (`[actor + 46581]`, `0..=15`).
+    pub const fn sub_id(self) -> u8 {
+        ((self.0 >> 8) & 0xF) as u8
+    }
+
+    /// Bit `12`: whether this packed ID denotes a small monster (`ems`).
+    pub const fn is_small(self) -> bool {
+        (self.0 & 0x1000) != 0
+    }
+
+    /// Whether this ID is a valid large-monster species/variant (`base_id` in `1..=255`, `sub_id` in `0..=15`, no upper flags).
+    pub const fn is_valid_large(self) -> bool {
+        self.base_id() != 0 && (self.0 & 0xF000) == 0
     }
 }
 
@@ -97,12 +136,13 @@ impl OptionalU16 {
     }
 }
 
-/// Scope selector matching a monster species and optional variant/quest/map filters.
+/// Scope selector matching a monster species (or all variants of a base species)
+/// and optional variant/quest/map filters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct MonsterSelector {
     pub kind: MonsterKind,
-    /// Subspecies / variant byte (`[actor + 46580]`), if constrained.
+    /// Subspecies / variant byte (`[actor + 46581]`, `0..=15`), if constrained.
     pub sub_kind: OptionalU8,
     /// Quest rank (`QuestRank as u8`), if constrained.
     pub rank: OptionalU8,
@@ -111,12 +151,38 @@ pub struct MonsterSelector {
 }
 
 impl MonsterSelector {
-    pub const fn for_kind(kind: MonsterKind) -> Self {
+    /// Match a specific packed species/variant ID (constrains both `base_id` and `sub_id`).
+    pub const fn for_species(kind: MonsterKind) -> Self {
         Self {
-            kind,
+            kind: MonsterKind(kind.0 & 0x10FF),
+            sub_kind: OptionalU8::some(kind.sub_id()),
+            rank: OptionalU8::NONE,
+            map_id: OptionalU16::NONE,
+        }
+    }
+
+    /// Match all variants of a large-monster base species (`base_id` in `1..=255`).
+    pub const fn for_base(base_id: u8) -> Self {
+        Self {
+            kind: MonsterKind(base_id as u16),
             sub_kind: OptionalU8::NONE,
             rank: OptionalU8::NONE,
             map_id: OptionalU16::NONE,
+        }
+    }
+
+    /// Match by `MonsterKind`: if `kind.sub_id() != 0`, constrains to that variant;
+    /// otherwise matches all variants of `kind.base_id()` unless `with_sub_kind` is chained.
+    pub const fn for_kind(kind: MonsterKind) -> Self {
+        if kind.sub_id() != 0 {
+            Self::for_species(kind)
+        } else {
+            Self {
+                kind,
+                sub_kind: OptionalU8::NONE,
+                rank: OptionalU8::NONE,
+                map_id: OptionalU16::NONE,
+            }
         }
     }
 
@@ -143,12 +209,14 @@ impl MonsterSelector {
         rank: Option<QuestRank>,
         map_id: Option<u16>,
     ) -> bool {
-        if self.kind.0 != kind.0 {
+        if self.kind.base_id() != kind.base_id() || self.kind.is_small() != kind.is_small() {
             return false;
         }
-        if let Some(expected) = self.sub_kind.get()
-            && expected != sub_kind
-        {
+        if let Some(expected) = self.sub_kind.get() {
+            if expected != sub_kind {
+                return false;
+            }
+        } else if self.kind.sub_id() != 0 && self.kind.sub_id() != sub_kind {
             return false;
         }
         if let Some(expected_rank) = self.rank.get() {
@@ -258,6 +326,7 @@ mod tests {
         let ranked = mapped.with_rank(QuestRank::G);
 
         assert!(general.matches(MonsterKind(1), 0, Some(QuestRank::Low), Some(5)));
+        assert!(general.matches(MonsterKind::large(1, 4).unwrap(), 4, Some(QuestRank::G), Some(5)));
         assert!(!general.matches(MonsterKind(2), 0, Some(QuestRank::Low), Some(5)));
         assert!(!mapped.matches(MonsterKind(1), 0, Some(QuestRank::G), Some(5)));
         assert!(mapped.matches(MonsterKind(1), 0, Some(QuestRank::G), Some(31)));
@@ -266,5 +335,40 @@ mod tests {
 
         assert!(ranked.specificity() > mapped.specificity());
         assert!(mapped.specificity() > general.specificity());
+
+        let base_only = MonsterSelector::for_species(MonsterKind::large(57, 0).unwrap());
+        let deviant = MonsterSelector::for_species(MonsterKind::large(57, 4).unwrap());
+        let custom_var = MonsterSelector::for_base(57).with_sub_kind(6);
+        assert!(base_only.matches(MonsterKind(57), 0, None, None));
+        assert!(!base_only.matches(MonsterKind(0x0439), 4, None, None));
+        assert!(deviant.matches(MonsterKind(0x0439), 4, None, None));
+        assert!(!deviant.matches(MonsterKind(57), 0, None, None));
+        assert!(custom_var.matches(MonsterKind::large(57, 6).unwrap(), 6, None, None));
+        assert!(!custom_var.matches(MonsterKind(0x0439), 4, None, None));
+        assert!(deviant.specificity() > MonsterSelector::for_base(57).specificity());
+    }
+
+    #[test]
+    fn monster_kind_packing_and_validation() {
+        let z = MonsterKind::base(57).unwrap();
+        assert_eq!(z.get(), 57);
+        assert_eq!(z.base_id(), 57);
+        assert_eq!(z.sub_id(), 0);
+        assert!(!z.is_small());
+        assert!(z.is_valid_large());
+
+        let thunderlord = MonsterKind::large(57, 4).unwrap();
+        assert_eq!(thunderlord.get(), 0x0439);
+        assert_eq!(thunderlord.base_id(), 57);
+        assert_eq!(thunderlord.sub_id(), 4);
+        assert!(!thunderlord.is_small());
+        assert!(thunderlord.is_valid_large());
+
+        assert!(MonsterKind::large(0, 0).is_none());
+        assert!(MonsterKind::large(57, 16).is_none());
+        assert!(!MonsterKind(0).is_valid_large());
+        assert!(!MonsterKind(0x0100).is_valid_large());
+        assert!(!MonsterKind(0x1001).is_valid_large());
+        assert!(MonsterKind(0x1001).is_small());
     }
 }

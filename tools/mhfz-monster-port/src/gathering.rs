@@ -106,7 +106,7 @@ pub(super) fn assets(
     }
     assets.push(Asset {
         kind: 0x1bbc291e,
-        name: format!(r"enemy\dt_base\{em}_00_dtbparts"),
+        name: format!(r"enemy\dt_base\{em}_dtbparts"),
         data: parts,
     });
 
@@ -166,7 +166,7 @@ pub(super) fn assets(
     for rank in 0..5 {
         assets.push(Asset {
             kind: 0x33a84e14,
-            name: format!(r"enemy\hagi\hagi_s{rank}_{em}_00"),
+            name: format!(r"enemy\hagi\hagi_s{rank}_{em}"),
             data: data.clone(),
         });
     }

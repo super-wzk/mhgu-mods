@@ -5,11 +5,12 @@ use std::{collections::BTreeSet, fmt::Write};
 
 pub(super) fn encode(
     target: u8,
+    target_variant: u8,
     assets: &[Asset],
     bindings: &[super::behavior::Binding],
 ) -> Result<String> {
     let mut text = format!(
-        "use mhgu_sdk::monster::species::{{Resource, ResourceSlot}};\npub const SPECIES: mhgu_sdk::monster::MonsterKind = mhgu_sdk::monster::MonsterKind({target});\npub const RESOURCES: &[Resource] = &[\n"
+        "use mhgu_sdk::monster::species::{{Resource, ResourceSlot}};\npub const SPECIES: mhgu_sdk::monster::MonsterKind = mhgu_sdk::monster::MonsterKind::large({target}, {target_variant}).unwrap();\npub const RESOURCES: &[Resource] = &[\n"
     );
     let mut seen = BTreeSet::new();
     for asset in assets {
@@ -30,7 +31,9 @@ pub(super) fn encode(
             0x1bbc291e => "Parts",
             0x33a84e14 => {
                 let index = (0..5)
-                    .find(|i| asset.name == format!(r"enemy\hagi\hagi_s{i}_em{target:03}_00"))
+                    .find(|i| {
+                        asset.name == format!(r"enemy\hagi\hagi_s{i}_em{target:03}_{target_variant:02}")
+                    })
                     .ok_or_else(|| anyhow::anyhow!("unknown carve path {}", asset.name))?;
                 ["Carve0", "Carve1", "Carve2", "Carve3", "Carve4"][index]
             }

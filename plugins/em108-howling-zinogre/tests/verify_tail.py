@@ -7,8 +7,9 @@ from pathlib import Path
 from unicorn import arm_const as arm
 from verify_identity import ENEMY, PLUGIN, ROOT, SDK_NRO, Game, boot, create, member
 
-MODEL = r"enemy\em108\em108_00\mod\em108_00"
-HAGI = r"enemy\hagi\hagi_s{}_em108_00"
+HOWLING = (11 << 8) | 57
+MODEL = r"enemy\em057\em057_11\mod\em057_11"
+HAGI = r"enemy\hagi\hagi_s{}_em057_11"
 REWARDS = [(12, 1240), (15, 1243), (2, 1257), (3, 1256), (68, 1251)]
 BODY_REWARDS = [(36, 1240), (16, 1243), (28, 1249), (14, 1254), (2, 1257), (4, 1256)]
 
@@ -95,7 +96,7 @@ def check_assets(arc, baseline):
     # the child to face the direction of travel. Original model height is +30.
     assert abs(lo_x + hi_x) < 0.01 and -20.30 < lo_y < -20.29
     assert -150.86 < lo_z < -150.85 and 211.14 < hi_z < 211.15
-    option = member(arc, r"enemy\em_option\mot\em108_00_option")
+    option = member(arc, r"enemy\em_option\mot\em057_11_option")
     slot = struct.unpack_from("<I", option, 12)[0]
     assert slot and struct.unpack_from("<I", option, slot + 8)[0] == 2
     assert struct.unpack_from("<3f", option, slot + 16) == (0, 0, 1)
@@ -119,9 +120,9 @@ def replay(arc, plugin, sdk):
     g.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
     g.put(parent, 0x17351C4)
     boot(g, sdk, 0x9000000)
-    assert g.run(0x50B64, 108) == 0xFFFFFFFF
+    assert g.run(0x50B64, HOWLING) == 0xFFFFFFFF
     boot(g, plugin, 0x5000000)
-    actor = create(g, 108)
+    actor = create(g, HOWLING)
     status = g.get(actor + 5160)
     child = actor + 30496
 
@@ -167,8 +168,8 @@ def replay(arc, plugin, sdk):
         assert g.run(reader, res, blob) == 1
         return res
 
-    tune = load(r"enemy\data\em108_00_dttune", 296, 0x57740)
-    parts = load(r"enemy\dt_base\em108_00_dtbparts", 216, 0x5575C, 0x1733020)
+    tune = load(r"enemy\data\em057_11_dttune", 296, 0x57740)
+    parts = load(r"enemy\dt_base\em057_11_dtbparts", 216, 0x5575C, 0x1733020)
     stub(0x887648, lambda *_: 0)
     g.run(0x70A4C, actor, parts)
     g.put(actor + 30188, tune)
@@ -190,7 +191,7 @@ def replay(arc, plugin, sdk):
     g.cpu.mem_write(bones + 160 * 30 + 48, struct.pack("<3f", 1, 0, 0))
     g.cpu.mem_write(actor + 96, struct.pack("<3f", 1, 1, 1))
     g.cpu.mem_write(actor + 29728, b"\1")
-    g.cpu.mem_write(actor + 30288, struct.pack("<H", 108))
+    g.cpu.mem_write(actor + 30288, struct.pack("<H", HOWLING))
     g.put(child, 0x17345E8)
     # B8C54 initializes the embedded child and decides whether to register
     # it with the scene from the species loader's actual slot 1.
@@ -272,13 +273,13 @@ def replay(arc, plugin, sdk):
     g.cpu.mem_write(status + 23755, b"\0")
     g.run(tick, actor)
     assert clips == [111]
-    body_motion = member(arc, r"enemy\em108\em108_00\mot\fz_pose")
+    body_motion = member(arc, r"enemy\em057\em057_11\mot\fz_pose")
     pose = struct.unpack_from("<I", body_motion, 8 + 4 * 111)[0]
     assert pose and struct.unpack_from("<I", body_motion, pose + 8)[0] == 287
 
     # Run the child's normal phases. The scene supplies a level floor and the
     # animation backend supplies the terminal sample from the converted LMT.
-    option = member(arc, r"enemy\em_option\mot\em108_00_option")
+    option = member(arc, r"enemy\em_option\mot\em057_11_option")
     slot = struct.unpack_from("<I", option, 12)[0]
     starts = []
     stub(g.get(g.get(child) + 116), lambda _, clip, *_rest: starts.append(clip))

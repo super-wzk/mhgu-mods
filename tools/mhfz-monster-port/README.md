@@ -24,7 +24,8 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 | 字段 | 如何选择 |
 | --- | --- |
-| `target` | GU 自定义物种号。任务、插件和归档文件名应使用同一编号。 |
+| `target` | GU 目标基础物种号（`1..=255`）。任务、插件和归档文件名应使用同一编号。 |
+| `target_variant`（可选） | GU 目标变种号（`0..=15`，默认 `0`）。生成 `emXXX_YY` 资源路径与 `MonsterKind::large(target, target_variant)`。 |
 | `pac` | 相对 Frontier `dat` 根目录的源文件。用任务变种实际加载的标准画质包。 |
 | `model_member`、`textures_member`、`motion_member` | PAC 中模型与骨架子包、纹理包、动作目录的索引。目前从模型子包的成员 0 和 1 读取 FMOD、FSKL。 |
 | `root`、`tag` | 指定所选骨架根的序号及动作节点标签。工具按节点顺序与轨道数核对每个片段。 |
@@ -52,8 +53,8 @@ Vita `818DF67A` 加载 `sound/em999.snd` 及怪物音库。`em999.snd` 成员 2 
 
 | 源音库 | 有效 program | 源波形数 | 生成绑定及 ARC 内 SRQR/SBKR 共用路径 |
 | --- | ---: | ---: | --- |
-| `sound/em146.snp` | 146 | 55 | `SOUND_BASE` · `sound\se\em\em108\base` |
-| `sound/em146_plus.snp` | 243 | 34 | `SOUND_PLUS` · `sound\se\em\em108\plus` |
+| `sound/em146.snp` | 146 | 55 | `SOUND_BASE` · `sound\se\em\em057_11\base` |
+| `sound/em146_plus.snp` | 243 | 34 | `SOUND_PLUS` · `sound\se\em\em057_11\plus` |
 
 此配置各导出请求 0–99，覆盖两个程序的全部音区。每个绑定为 `&'static core::ffi::CStr`，可直接传给 `Bank::new`。运行时传原请求号 `u8`，SRQR 按 `4096 + id` 查找。SBKR 记录对应音区的音量、音高和波形路径，同库内引用同一波形的请求共用一份 ADPCM。两组资源都随敌人 ARC 打包。
 

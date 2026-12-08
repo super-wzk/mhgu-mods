@@ -191,7 +191,7 @@ def guest(plugin, arc, bindings, sdk, source_data):
 
     actor, status, ctx, vt, get_dti, dti, joint = (g.alloc(n) for n in (52000, 24576, 8, 1400, 4, 64, 4))
     for at, value in [(ctx, actor), (ctx + 4, status), (actor + 5160, status), (actor, vt),
-                      (vt + 20, get_dti), (vt + 208, joint), (actor + 46576, 108),
+                      (vt + 20, get_dti), (vt + 208, joint), (actor + 46576, (11 << 8) | 57),
                       (status + 880, 8000), (status + 884, 8000), (status + 84, 0x4000)]:
         g.put(at, value)
     g.stub(get_dti, lambda *_: dti)
@@ -220,14 +220,14 @@ def guest(plugin, arc, bindings, sdk, source_data):
     g.stub(0x13efdc4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
     seen = []
     g.stub(0xaff40, lambda _, clip, *_rest: seen.append(clip))
-    header = member(arc, r"enemy\hit_data\em108_00_attackdata")
+    header = member(arc, r"enemy\hit_data\em057_11_attackdata")
     hde, raw = g.alloc(112), g.alloc(len(header))
     g.cpu.mem_write(raw, header)
     g.put(hde + 100, raw)
     g.put(hde + 104, raw + 16)
     g.put(actor + 30164, hde)
-    g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em108_00_hitsize")))
-    lmt = member(arc, r"enemy\em108\em108_00\mot\fz_pose")
+    g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em057_11_hitsize")))
+    lmt = member(arc, r"enemy\em057\em057_11\mot\fz_pose")
     assert struct.unpack_from("<I", lmt, 8 + 176 * 4) == (0,)
 
     def sample(frame):

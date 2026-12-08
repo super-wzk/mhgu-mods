@@ -5,8 +5,11 @@ import struct
 from verify_identity import MOD, PLUGIN, QUEST, ROOT, SDK_NRO, Game, boot, decode, member
 
 
+HOWLING = (11 << 8) | 57
+
+
 def pixels():
-    tex = (MOD / "GUI/frontier/species/em108.tex").read_bytes()
+    tex = (MOD / "GUI/frontier/species/em057_11.tex").read_bytes()
     assert struct.unpack_from("<4s5I", tex) == (
         b"TEX\0", 0x200080A0, 128 << 19 | 128 << 6 | 1, 0x10701, 65536, 0
     )
@@ -67,7 +70,7 @@ def replay():
     stock_crop = crop()
     assert g.get(sprite + 260) == stock and stock_crop[2] - stock_crop[0] == 72
     boot(g, PLUGIN, 0x5000000)
-    assert g.run(0x560CA4, 0, 108) == 196 and g.run(0x560CA4, 0, 57) == zinogre
+    assert g.run(0x560CA4, 0, HOWLING) == 196 and g.run(0x560CA4, 0, 57) == zinogre
     assert [code(i) for i in range(256)] == native[:197] + [197] + native[198:]
 
     texture, manager, methods, load = (g.alloc(n) for n in (240, 4, 52, 4))
@@ -83,12 +86,12 @@ def replay():
     g.stub(load, request)
     g.put(texture + 220, 128)
     g.put(texture + 224, 128)
-    g.run(0x5D54F0, panel, 108)  # pending load
+    g.run(0x5D54F0, panel, HOWLING)  # pending load
     assert g.get(g.get(sprite + 260) + 40) == 0
     g.run(0x5D54F0, panel, 57)
     assert g.get(sprite + 260) == stock and crop() == stock_crop
     g.put(texture + 80, 1)
-    g.run(0x5D54F0, panel, 108)
+    g.run(0x5D54F0, panel, HOWLING)
     private = g.get(sprite + 260)
     assert g.get(private + 40) == texture and crop() == (0, 0, 128, 128)
 
@@ -118,7 +121,7 @@ def replay():
         assert g.get(sprite + 260) == stock and crop() == stock_crop
     g.cpu.mem_write(desc + 224, bytes([142]))  # retail Hyper byte still takes its overlay branch
     assert board(desc) == [1, 0, 0, 0, 0] and g.get(sprite + 260) == stock
-    assert requests == [(manager, 0x21255D0, r"GUI\frontier\species\em108", 1)]
+    assert requests == [(manager, 0x21255D0, r"GUI\frontier\species\em057_11", 1)]
 
 
 if __name__ == "__main__":

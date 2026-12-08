@@ -1,4 +1,4 @@
-//! GU 1.4 backing types for registered quest species.
+//! GU 1.4 backing types for registered quest species and variants.
 use super::{DEFINITIONS, MonsterKind, templates::TEMPLATES};
 use alloc::{boxed::Box, ffi::CString, format, vec::Vec};
 use core::{
@@ -21,19 +21,24 @@ pub(super) struct SpeciesActor {
 }
 
 impl SpeciesActor {
+    /// Register a DTI and vtable wrapper for `kind`.
+    /// `native_actor_row == None` uses GU's common large-monster base (`uFestaEnemy`);
+    /// `Some(row)` inherits the retail GU actor class at dense row `row`.
     pub fn register(
         kind: MonsterKind,
-        layout: u32,
+        native_actor_row: Option<u32>,
         on_create: Option<OnCreate>,
     ) -> Result<Self, i32> {
         let base = forge::mem::text_addr();
-        let (parent, table, slots) = if layout >= super::custom::FIRST as u32 {
-            (base + 0x18533f8, 0x1734d44, 286)
-        } else {
-            let parent = unsafe { *((base + 0x1731e2c + 4 * layout) as *const u32) };
-            let relative = parent.checked_sub(base).ok_or(2)?;
-            let &(_, table, slots) = TEMPLATES.iter().find(|row| row.0 == relative).ok_or(2)?;
-            (parent, table, slots)
+        let (parent, table, slots) = match native_actor_row {
+            None => (base + 0x18533f8, 0x1734d44, 286),
+            Some(row) => {
+                let parent = unsafe { *((base + 0x1731e2c + 4 * row) as *const u32) };
+                let relative = parent.checked_sub(base).ok_or(2)?;
+                let &(_, table, slots) =
+                    TEMPLATES.iter().find(|entry| entry.0 == relative).ok_or(2)?;
+                (parent, table, slots)
+            }
         };
         let parent = parent as *const u32;
         let parent_methods = unsafe { *parent as *const u32 };
@@ -42,7 +47,8 @@ impl SpeciesActor {
             return Err(2);
         }
 
-        let name = CString::new(format!("uEm{:03}_00", kind.get())).map_err(|_| 2)?;
+        let name =
+            CString::new(format!("uEm{:03}_{:02}", kind.base_id(), kind.sub_id())).map_err(|_| 2)?;
         let crc: unsafe extern "C" fn(*const c_char, i32) -> u32 =
             unsafe { core::mem::transmute(base + 0x7cbdb4) };
         let find: unsafe extern "C" fn(u32) -> usize =

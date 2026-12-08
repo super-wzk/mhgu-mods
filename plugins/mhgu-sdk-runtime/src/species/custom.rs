@@ -1,12 +1,12 @@
-//! Extra GU dense rows for content-defined large monsters.
+//! Extra GU dense rows and metadata overrides for custom species and variants.
 use super::{DEFINITIONS, MonsterKind};
 use alloc::{boxed::Box, ffi::CString};
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     ptr,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
-use mhgu_sdk::monster::species::{OnCreate, ResourceKeys};
+use mhgu_sdk::monster::species::{LANGUAGE_SLOTS, ResourceKeys};
 
 pub(super) const FIRST: usize = 137;
 // The actor's cached row is a byte. 255 remains GU's invalid row.
@@ -24,63 +24,39 @@ const TYPES: [u32; 51] = [
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Data {
+    /// Retail species whose actor class is reused (`None` for `MonsterBase::CommonLarge`).
+    pub base_template: Option<(MonsterKind, u32)>,
+    /// Retail species whose 51-slot resource row is inherited (`None` for `ResourceSource::Custom`).
+    pub resource_template: Option<(MonsterKind, u32)>,
     pub keys: ResourceKeys,
-    name: CString,
-    pub(super) icon: u32,
-    pub(super) texture: Option<&'static CStr>,
-    points: u16,
-    alerts_hunters: bool,
+    pub names: Option<[Option<CString>; LANGUAGE_SLOTS]>,
+    pub icon: Option<u32>,
+    pub texture: Option<&'static CStr>,
+    pub points: Option<u16>,
+    pub alerts_hunters: Option<bool>,
 }
 
-pub(super) unsafe extern "C" fn register(
-    id: MonsterKind,
-    init: Option<OnCreate>,
-    keys: *const ResourceKeys,
-    name: *const c_char,
-    icon: u32,
-    points: u16,
-    texture: *const c_char,
-    alerts_hunters: bool,
-) -> i32 {
-    if !mhgu_sdk::service::on_game_thread() || name.is_null() || keys.is_null() {
-        return 2;
+impl Data {
+    pub(super) fn inherit_kind(&self) -> Option<MonsterKind> {
+        self.base_template
+            .or(self.resource_template)
+            .map(|(kind, _)| kind)
     }
-    let name = unsafe { CStr::from_ptr(name) };
-    let keys = unsafe { &*keys };
-    if name.is_empty()
-        || name.to_str().is_err()
-        || keys.present[0] & 1 == 0
-        || keys.present[1] & !((1 << 19) - 1) != 0
-        || keys.present[1] & (1 << 4) != 0
-    {
-        return 2;
+
+    pub(super) fn inherit_row(&self) -> Option<u32> {
+        self.resource_template
+            .or(self.base_template)
+            .map(|(_, row)| row)
     }
-    let texture = if texture.is_null() {
-        if icon >= 196 {
-            return 2;
-        }
-        None
-    } else {
-        let path = unsafe { CStr::from_ptr(texture) };
-        let bytes = path.to_bytes();
-        if !(196..=254).contains(&icon)
-            || !(1..64).contains(&bytes.len())
-            || !bytes.is_ascii()
-            || bytes.contains(&b'/')
-        {
-            return 2;
-        }
-        Some(path)
-    };
-    let data = Data {
-        keys: keys.clone(),
-        name: name.into(),
-        icon,
-        texture,
-        points,
-        alerts_hunters,
-    };
-    super::register(id, super::Source::Custom(data), init)
+
+    pub(super) fn localized_name(&self, lang: usize) -> Option<&CStr> {
+        let names = self.names.as_ref()?;
+        names
+            .get(lang)
+            .and_then(|n| n.as_deref())
+            .or_else(|| names[1].as_deref())
+            .or_else(|| names.iter().find_map(|n| n.as_deref()))
+    }
 }
 
 pub(super) fn next_row(count: usize) -> Option<u32> {
@@ -89,19 +65,29 @@ pub(super) fn next_row(count: usize) -> Option<u32> {
 
 static DIRECTORY: AtomicU32 = AtomicU32::new(0);
 
-pub(super) fn publish_row(layout: u32, keys: &ResourceKeys) {
+pub(super) fn publish_row(layout: u32, inherit_row: Option<u32>, keys: &ResourceKeys) {
     let base = forge::mem::text_addr();
     let mut root = DIRECTORY.load(Ordering::Acquire);
     let first = root == 0;
+    let source = if first {
+        unsafe { *((base + 0x1839618) as *const *const u32) }
+    } else {
+        root as *const u32
+    };
     if first {
         let mut table = Box::new([0u32; ROWS]);
-        let source = unsafe { *((base + 0x1839618) as *const *const u32) };
         table[..FIRST].copy_from_slice(unsafe { core::slice::from_raw_parts(source, FIRST) });
         root = Box::leak(table).as_mut_ptr() as u32;
     }
+    let inherited = inherit_row.and_then(|r| {
+        let ptr = unsafe { *source.add(r as usize) } as *const u32;
+        (!ptr.is_null()).then(|| unsafe { core::slice::from_raw_parts(ptr, 51) })
+    });
     let row = Box::new(core::array::from_fn::<_, 51, _>(|i| {
         if keys.present[i / 32] & (1 << (i % 32)) != 0 {
             PREFIX | (layout << 8) | i as u32
+        } else if let Some(base_slots) = inherited {
+            base_slots[i]
         } else {
             u32::MAX
         }
@@ -118,19 +104,25 @@ pub(super) fn publish_row(layout: u32, keys: &ResourceKeys) {
     }
 }
 
+fn current_language() -> usize {
+    let sys = unsafe { *((forge::mem::text_addr() + 0x188ca48) as *const u32) };
+    if sys != 0 {
+        unsafe { *((sys + 165) as *const u8) as usize }
+    } else {
+        1
+    }
+}
+
 fn for_kind<T>(raw: u32, read: impl FnOnce(&Data) -> T) -> Option<T> {
     let kind = MonsterKind(raw.try_into().ok()?);
-    DEFINITIONS.with(|defs| Some(read(defs.get(&kind)?.custom.as_ref()?)))
+    DEFINITIONS.with(|defs| Some(read(&defs.get(&kind)?.data)))
 }
+
 fn for_row<T>(row: u32, read: impl FnOnce(&Data) -> T) -> Option<T> {
     if row < FIRST as u32 {
         return None;
     }
-    DEFINITIONS.with(|defs| {
-        Some(read(
-            defs.values().find(|d| d.layout == row)?.custom.as_ref()?,
-        ))
-    })
+    DEFINITIONS.with(|defs| Some(read(&defs.values().find(|d| d.layout == row)?.data)))
 }
 
 #[forge::hook(offset = 0x152960)]
@@ -164,23 +156,23 @@ unsafe fn resource(manager: u32, key: u32) -> u32 {
     unsafe { lookup_fn(cache, lookup, hash, kind) }
 }
 
-// No retail CRO accompanies a plugin-backed actor.
+// CommonLarge actors have no retail CRO. Native-based variants delegate to their base template's CRO.
 #[forge::hook(offset = 0x4ed10)]
 unsafe fn module_name(id: u32) -> u32 {
-    if for_kind(id, |_| ()).is_some() {
-        c"".as_ptr() as u32
-    } else {
-        original!(id)
+    match for_kind(id, |d| d.base_template.map(|(k, _)| k.get() as u32)) {
+        Some(Some(template)) => original!(template),
+        Some(None) => c"".as_ptr() as u32,
+        None => original!(id),
     }
 }
 macro_rules! resident {
     ($name:ident,$pc:literal) => {
         #[forge::hook(offset=$pc)]
         unsafe fn $name(id: u32) -> u32 {
-            if for_kind(id, |_| ()).is_some() {
-                1
-            } else {
-                original!(id)
+            match for_kind(id, |d| d.base_template.map(|(k, _)| k.get() as u32)) {
+                Some(Some(template)) => original!(template),
+                Some(None) => 1,
+                None => original!(id),
             }
         }
     };
@@ -191,32 +183,61 @@ resident!(module_unload, 0x4edec);
 
 #[forge::hook(offset = 0x560ca4)]
 unsafe fn icon(manager: u32, id: u32) -> u32 {
-    for_kind(id, |d| d.icon).unwrap_or_else(|| original!(manager, id))
+    match for_kind(id, |d| (d.icon, d.inherit_kind())) {
+        Some((Some(tile), _)) => tile,
+        Some((None, Some(template))) => original!(manager, template.get().into()),
+        _ => original!(manager, id),
+    }
 }
 #[forge::hook(offset = 0x6b3fc)]
 unsafe fn species_flags(manager: u32, id: u32) -> u32 {
-    for_kind(id, |d| u32::from(d.alerts_hunters)).unwrap_or_else(|| original!(manager, id))
+    match for_kind(id, |d| (d.alerts_hunters, d.inherit_kind())) {
+        Some((Some(flag), _)) => u32::from(flag),
+        Some((None, Some(template))) => original!(manager, template.get().into()),
+        Some((None, None)) => 0,
+        None => original!(manager, id),
+    }
 }
 #[forge::hook(offset = 0x264240)]
 unsafe fn rank_points(manager: u32, row: u32) -> u32 {
-    for_row(row, |d| u32::from(d.points)).unwrap_or_else(|| original!(manager, row))
+    match for_row(row, |d| (d.points, d.inherit_row())) {
+        Some((Some(pts), _)) => u32::from(pts),
+        Some((None, Some(base_row))) => original!(manager, base_row),
+        Some((None, None)) => 0,
+        None => original!(manager, row),
+    }
 }
 #[forge::hook(offset = 0x55bc4c)]
 unsafe fn display(manager: u32, group: u32, row: u32) -> u32 {
-    if group == 3
-        && let Some(name) = for_row(row, |d| d.name.as_ptr() as u32)
-    {
-        return name;
+    if group == 3 {
+        let lang = current_language();
+        match for_row(row, |d| {
+            (
+                d.localized_name(lang).map(|s| s.as_ptr() as u32),
+                d.inherit_row(),
+            )
+        }) {
+            Some((Some(name), _)) => return name,
+            Some((None, Some(base_row))) => return original!(manager, group, base_row),
+            _ => {}
+        }
     }
     original!(manager, group, row)
 }
 #[forge::hook(offset = 0x55bac0)]
 unsafe fn message(manager: u32, bank: u32, group: u32, row: u32) -> u32 {
-    if bank == 0
-        && group == 3
-        && let Some(name) = for_row(row, |d| d.name.as_ptr() as u32)
-    {
-        return name;
+    if bank == 0 && group == 3 {
+        let lang = current_language();
+        match for_row(row, |d| {
+            (
+                d.localized_name(lang).map(|s| s.as_ptr() as u32),
+                d.inherit_row(),
+            )
+        }) {
+            Some((Some(name), _)) => return name,
+            Some((None, Some(base_row))) => return original!(manager, bank, group, base_row),
+            _ => {}
+        }
     }
     original!(manager, bank, group, row)
 }
@@ -233,22 +254,30 @@ unsafe fn card_bit(row: u32, word: *mut u32, mask: *mut u32) -> u32 {
 }
 
 // Only the branch for a missing explicit quest setting reaches ACB1C. Leave
-// explicit settings alone. Row zero is the native first/default parameter entry.
+// explicit settings alone. Native-based variants fall back to their template's
+// default parameter row; CommonLarge species use row zero.
 #[unsafe(naked)]
 unsafe extern "C" fn default_parameter() {
     core::arch::naked_asm!("push {{r0,r1,r3,ip}}","mov r0,r4","bl {select}","mov r2,r0","mov lr,r1","pop {{r0,r1,r3,ip}}","bx lr",select=sym parameter);
 }
 unsafe extern "C" fn parameter(actor: u32) -> u64 {
     let row = unsafe { *((actor + 46582) as *const u8) } as u32;
-    let custom = row >= FIRST as u32 && {
-        let kind = unsafe { *((actor + 46576) as *const u32) };
-        for_kind(kind, |_| ()).is_some()
+    let index = if row >= FIRST as u32 {
+        // [actor + 46576] holds the full packed species ID (GU 0x6FB14).
+        let packed_kind = unsafe { *((actor + 46576) as *const u32) };
+        match for_kind(packed_kind, |d| d.inherit_row()) {
+            Some(Some(base_row)) => base_row + 1,
+            Some(None) => 0,
+            None => row + 1,
+        }
+    } else {
+        row + 1
     };
-    let index = if custom { 0 } else { row + 1 };
     (u64::from(forge::mem::text_addr() + 0xacb28) << 32) | u64::from(index)
 }
 
 static RESOURCE_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+static CUSTOM_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn install_resource_hook() {
     if !RESOURCE_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
@@ -257,6 +286,9 @@ pub(crate) fn install_resource_hook() {
 }
 
 pub(super) fn install() {
+    if CUSTOM_HOOKS_INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let base = forge::mem::text_addr();
     install_resource_hook();
     forge::install_hook!(base, module_name);

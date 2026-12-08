@@ -23,7 +23,8 @@ def check_perception(elf, row, operands):
     actor, status, hunter = g.alloc(52000), g.alloc(25000), g.alloc(16000)
     g.put(actor, 0x1734D44)
     g.put(actor + 5160, status)
-    g.put(actor + 46576, 108)
+    g.put(actor + 46576, (11 << 8) | 57)
+    g.cpu.mem_write(actor + 46580, bytes([57, 11]))
     g.cpu.mem_write(actor + 4180, bytes([1]))
     g.cpu.mem_write(actor + 29728, bytes([1]))
     g.cpu.mem_write(status + 586, bytes([3]))  # enabled by GU spawn

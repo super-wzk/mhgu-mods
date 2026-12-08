@@ -93,9 +93,9 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         native = Path("romfs/nativeNX")
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
         destination = release / MONSTERS_FOLDER / native
-        files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em108_00.arc",
-                 "GUI/frontier/species/em108.tex",
-                 "enemy/em108_00/main.emc",
+        files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
+                 "GUI/frontier/species/em057_11.tex",
+                 "enemy/em057_11/main.emc",
                  "arc/stage/m28d/a00.arc", "arc/stage/m28d/a01.arc", "arc/stage/m28d/m28d.arc",
                  "loc/arc/stage/map_com/m28.arc",
                  "sound/bgm/map/m28d/wav/m28a00d.opus", "sound/bgm/map/m28d/wav/m28a01d.opus"}

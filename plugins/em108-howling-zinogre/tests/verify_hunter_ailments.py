@@ -199,7 +199,7 @@ def frontier(sdt, emd):
 
 
 def converted_rows(arc, source):
-    hde = member(arc, r"enemy\hit_data\em108_00_attackdata")
+    hde = member(arc, r"enemy\hit_data\em057_11_attackdata")
     profile = (ROOT / "plugins/em108-howling-zinogre/port.toml").read_text()
     attacks = re.findall(r'\{\s*name\s*=\s*"(\w+)",\s*source_row\s*=\s*(\d+)', profile)
     assert word(hde, 8) == len(attacks)
@@ -252,7 +252,7 @@ def gu(rows, sdk, plugin):
     skills, paralysis = set(), []
     g.stub(0x2864C4, lambda _, skill, *rest: int(skill in skills))
     g.stub(0x2831E0, lambda player, *_: paralysis.append(player))
-    def stage(source_row, resistance, active=0, species=108, flags=0):
+    def stage(source_row, resistance, active=0, species=(11 << 8) | 57, flags=0):
         g.cpu.mem_write(hunter + 5078, struct.pack("<3H", 200, 200, 200))
         g.put(enemy + 46576, species)
         g.cpu.mem_write(armor + 848, struct.pack("<h", resistance))
@@ -265,7 +265,7 @@ def gu(rows, sdk, plugin):
         g.put(hit + 64, g.get(hit + 64) | flags)
         g.run(0x178B00, manager, hit, hunter, point, point, point)
 
-    def received(source_row, resistance, active=0, species=108, flags=0):
+    def received(source_row, resistance, active=0, species=(11 << 8) | 57, flags=0):
         stage(source_row, resistance, active, species, flags)
         staged = tuple(g.half(hunter + field) for field in (12860, 12838, 12836))
         paralysis.clear()

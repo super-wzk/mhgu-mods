@@ -19,7 +19,8 @@ const PREV_GROUP: Field<u8> = Field::at(29666);
 const PREV_SLOT: Field<u8> = Field::at(29667);
 const OWNED: Field<u8> = Field::at(29728);
 const MONSTER_ID: Field<u16> = Field::at(46576);
-const SUB_KIND: Field<u8> = Field::at(46580);
+const BASE_KIND: Field<u8> = Field::at(46580);
+const SUB_KIND: Field<u8> = Field::at(46581);
 
 const STATUS_POS_X: Field<f32> = Field::at(64);
 const STATUS_POS_Y: Field<f32> = Field::at(68);
@@ -152,6 +153,10 @@ impl<'a> MonsterContext<'a> {
 
     pub fn is_small(&self) -> bool {
         self.class_name().is_some_and(|n| n.starts_with("uEms"))
+    }
+
+    pub fn base_kind(&self) -> u8 {
+        self.actor.get(BASE_KIND)
     }
 
     pub fn sub_kind(&self) -> u8 {

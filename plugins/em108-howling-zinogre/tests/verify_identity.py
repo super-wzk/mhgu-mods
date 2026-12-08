@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 
+HOWLING = (11 << 8) | 57
 MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
-ENEMY = MOD / "arc/enemy/em108_00.arc"
+ENEMY = MOD / "arc/enemy/em057_11.arc"
 PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
 QUEST_PLUGIN = ROOT / "plugins/mhfz-quest/dist/mhfz-quest/romfs/nativeNX/plugins/mhfz_quest.nro"
 QUEST_MANIFEST = ROOT / "dist/mods/2-frontier-monsters/romfs/nativeNX/loc/frontier/quests.bin"
@@ -440,8 +441,8 @@ def packaged(native):
     )
     assert quest == (MOD / ext).read_bytes()
     assert (
-        member(ENEMY, r"enemy\cmd_tbl\em108_00_cmdtbl")
-        == (MOD / "enemy/em108_00/main.emc").read_bytes()
+        member(ENEMY, r"enemy\cmd_tbl\em057_11_cmdtbl")
+        == (MOD / "enemy/em057_11/main.emc").read_bytes()
     )
     raw = ENEMY.read_bytes()
     verify_sound_assets(raw)
@@ -452,7 +453,7 @@ def packaged(native):
             materials.add(name)
         elif kind == 0x58A15856:
             assert name in materials, f"model precedes material: {name.rstrip(bytes(1))!r}"
-    model = member(ENEMY, r"enemy\em108\em108_00\mod\em108_00", 0x58A15856)
+    model = member(ENEMY, r"enemy\em057\em057_11\mod\em057_11", 0x58A15856)
     assert model[:4] == b"MOD\0" and struct.unpack_from("<H", model, 6)[0] == 51
     assert struct.unpack_from("<I", model, 32)[0] == 23
     mesh_count = struct.unpack_from("<H", model, 8)[0]
@@ -460,7 +461,7 @@ def packaged(native):
     bindings = [struct.unpack_from("<I", model, mesh_table + i * 48 + 4)[0] for i in range(mesh_count)]
     assert 8 not in {(b >> 12) & 0xfff for b in bindings}
     assert {37, 38, 39} <= {(b >> 12) & 0xfff for b in bindings if b & 0xfff == 15}
-    lmt = member(ENEMY, r"enemy\em108\em108_00\mot\fz_pose")
+    lmt = member(ENEMY, r"enemy\em057\em057_11\mot\fz_pose")
     count = struct.unpack_from("<H", lmt, 6)[0]
     assert sum(bool(off) for off in struct.unpack_from(f"<{count}I", lmt, 8)) == 114
     directory = Path("loc/arc/quest")
@@ -470,12 +471,12 @@ def packaged(native):
         data = member(trial, rf"loc\quest\questData\questData_{new}")
         assert data == (MOD / f"loc/quest/questData/questData_{new}.ext").read_bytes()
         assert data[20] == 28 and struct.unpack_from("<I", data, 12)[0] == target
-        assert data[40:46] == bytes(6) and data[32] == data[100] == 108
+        assert data[40:46] == bytes(6) and struct.unpack_from("<H", data, 32)[0] == struct.unpack_from("<H", data, 100)[0] == HOWLING
         assert list(data[105:108]) == stats
         links = member(trial, rf"loc\quest\questLink\questLink_{new}")
         assert links == (MOD / f"loc/quest/questLink/questLink_{new}.qdl").read_bytes()
-        assert b"b_m28em108_00" in links and b"em072" not in links
-        placement_new = member(trial, r"quest\boss\setEmMain\b_m28em108_00")
+        assert b"b_m28em057_11" in links and b"em072" not in links
+        placement_new = member(trial, r"quest\boss\setEmMain\b_m28em057_11")
         placement_old = member(retail, r"quest\boss\setEmMain\b_m16em072_00")
         assert placement_new[:20] == placement_old[:20]
         assert struct.unpack_from("<3f", placement_new, 20) == (0.0, 0.0, -800.0)
@@ -500,8 +501,8 @@ def packaged(native):
     headers = [tuple(lmt[t : t + 4]) for t in range(tab, tab + 36 * tracks, 36)]
     assert (4, 4, 0, 255) in headers and (1, 1, 0, 1) in headers
     assert struct.unpack_from("<3f", lmt, slot + 16) == (0.0, 0.0, 824.75)
-    hts = member(ENEMY, r"enemy\hit_data\em108_00_hitsize")
-    bdd = member(ENEMY, r"enemy\hit_data\em108_00_bodydata")
+    hts = member(ENEMY, r"enemy\hit_data\em057_11_hitsize")
+    bdd = member(ENEMY, r"enemy\hit_data\em057_11_bodydata")
     assert struct.unpack_from("<I", bdd, 8)[0] == 31 and len(bdd) == 16 + 32 * 44
     assert struct.unpack_from("<HH", bdd, len(bdd) - 44) == (65535, 65535)
     assert struct.unpack_from("<6H", bdd, 16) == (23, 65535, 0, 0, 0, 0)
@@ -567,13 +568,13 @@ def decode(game, payload, number=10337):
     g.put(QUEST + 164, desc)
     spawn = g.alloc(128)
     placement = member(
-        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m28em108_00"
+        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m28em057_11"
     )
     assert struct.unpack_from("<fI", placement) == (1.0, 1)
     g.cpu.mem_write(spawn + 4, placement[8:])
     g.put(QUEST + 5084, spawn)
     g.run(0x3AADCC, QUEST)
-    assert g.half(QUEST + 4900) == 108
+    assert g.half(QUEST + 4900) == HOWLING
     assert g.cpu.mem_read(QUEST + 4905, 1)[0] == 1
     assert struct.unpack("<3f", g.cpu.mem_read(QUEST + 4912, 12)) == (
         0.0,
@@ -603,13 +604,13 @@ def create(g, species):
     g.stub(0xC067EC, lambda *_: 0)
     actor = g.run(0x4EBCC, species, 0, 0, 0, 0, 0)
     actor_table = g.get(actor)
-    if species in (108, 109, 110):
+    if species in (HOWLING, 109, 110):
         assert actor_table != 0x17D19BC
         descriptor = g.run(g.get(actor_table + 5 * 4), actor)
-        assert g.string(g.get(descriptor + 4)) == f"uEm{species:03}_00"
+        assert g.string(g.get(descriptor + 4)) == f"uEm{species & 0xFF:03}_{(species >> 8) & 0xF:02}"
         parent, size, template = (
             (0x18533F8, 51904, 0x1734D44)
-            if species == 108
+            if species == HOWLING
             else (0x1851318, 52000, 0x17D19BC)
         )
         assert g.get(descriptor + 16) == parent
@@ -623,7 +624,7 @@ def create(g, species):
         assert actor_table == 0x17D19BC
     assert g.get(actor + 46576) == species
     assert bytes(g.cpu.mem_read(actor + 46580, 3)) == bytes(
-        (species, 0, g.run(0x50B64, species))
+        (species & 0xFF, (species >> 8) & 0xF, g.run(0x50B64, species))
     )
     return actor
 
@@ -631,7 +632,7 @@ def create(g, species):
 def behavior(g, ordinary, howling, *, selection_only=False):
     from verify_monster_emc import directories
 
-    emc = (MOD / "enemy/em108_00/main.emc").read_bytes()
+    emc = (MOD / "enemy/em057_11/main.emc").read_bytes()
     image = g.alloc(len(emc))
     g.cpu.mem_write(image, emc)
     resource = g.alloc(192)
@@ -644,7 +645,7 @@ def behavior(g, ordinary, howling, *, selection_only=False):
     g.put(0x1851318 + 4, g.alloc(16))
     g.cpu.mem_write(g.get(0x1851318 + 4), b"uEm" + b"057_00\0")
     g.io_mount = True
-    g.files["app:/nativeNX/enemy/em108_00/main.emc"] = emc
+    g.files["app:/nativeNX/enemy/em057_11/main.emc"] = emc
     for actor in (ordinary, howling):
         g.put(actor + 30196, resource)
         g.cpu.mem_write(actor + 29728, b"\x01")
@@ -665,7 +666,7 @@ def verify_defense(g, actor, arc=ENEMY):
     from unicorn import arm_const as arm
 
     # Decode and bind both parameter resources before GU reads scale or HP.
-    data = member(arc, r"enemy\data\em108_00_dttune")
+    data = member(arc, r"enemy\data\em057_11_dttune")
     heap, methods, allocate = g.alloc(4), g.alloc(64), g.alloc(4)
     g.put(heap, methods)
     g.put(methods + 28, allocate)
@@ -705,8 +706,8 @@ def verify_defense(g, actor, arc=ENEMY):
     tune, blob = g.alloc(296), g.alloc(len(data))
     g.cpu.mem_write(blob, data)
     assert g.run(0x57740, tune, blob) == 1 and sum(reads) == len(data)
-    base_path = r"enemy\dt_base\em108_00_dtbase"
-    tune_path = r"enemy\data\em108_00_dttune"
+    base_path = r"enemy\dt_base\em057_11_dtbase"
+    tune_path = r"enemy\data\em057_11_dttune"
     data = member(arc, base_path)
     base, blob = g.alloc(208), g.alloc(len(data))
     g.put(base, 0x1732FEC)
@@ -731,7 +732,7 @@ def verify_defense(g, actor, arc=ENEMY):
     replace(0x887648, lambda *_: 0)
     replace(0x887660, lambda *_: 0)
     loader = actor + 30284
-    g.cpu.mem_write(loader + 4, struct.pack("<H", 108))
+    g.cpu.mem_write(loader + 4, struct.pack("<H", HOWLING))
     g.put(loader + 8, actor)
     g.put(loader + 148, 0x70A1C)
     assert g.run(0x4BD24, loader) == 1
@@ -771,7 +772,7 @@ def verify_defense(g, actor, arc=ENEMY):
     from verify_monster_emc import directories
     from verify_perception import check_perception
 
-    emc = (MOD / "enemy/em108_00/main.emc").read_bytes()
+    emc = (MOD / "enemy/em057_11/main.emc").read_bytes()
     _, begin = next(directories(emc))[1]
     assert emc[begin] == 1
     sight = bytes(g.cpu.mem_read(g.run(0x71144, actor), 32))
@@ -831,7 +832,7 @@ def verify_overlaps(g, actor, contact):
         )
     g.cpu.mem_write(status + 428, struct.pack("<2f", 1, 1))
     g.put(0x18533F8 + 16, 0x1898670)  # uFestaEnemy inherits the animated model DTI
-    body = member(ENEMY, r"enemy\hit_data\em108_00_bodydata")
+    body = member(ENEMY, r"enemy\hit_data\em057_11_bodydata")
     bdd = g.alloc(112)
     g.put(bdd, 0x1732D3C)
     stream, methods, length, read, heap, allocator, allocate = (
@@ -1045,7 +1046,7 @@ def verify_combat(g, actor, tables, *, selection_only=False):
         g.stub(addr, lambda *_: 0)
     # After spawning while the hunter is in camp, finishing the idle clip must
     # return to a fresh target query. Exercise GU's actual block/script endings.
-    emc = (MOD / "enemy/em108_00/main.emc").read_bytes()
+    emc = (MOD / "enemy/em057_11/main.emc").read_bytes()
     entry_size, _ = next(directories(emc))[1]
     assert bytes(g.cpu.mem_read(start + entry_size - 5, 5)) == bytes((0x11,255,0x20,1,255))
     g.put(actor + 29432, start + entry_size - 5)
@@ -1203,7 +1204,7 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     # actual route and writes attachment, offset and selector to the GU unit.
     hits, effects, closes = [], [], []
     resource = g.alloc(128)
-    hde = member(ENEMY, r"enemy\hit_data\em108_00_attackdata")
+    hde = member(ENEMY, r"enemy\hit_data\em057_11_attackdata")
     blob = g.alloc(len(hde))
     g.cpu.mem_write(blob, hde)
     g.put(resource + 100, blob)
@@ -1257,7 +1258,7 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     )
     for pc in (0x7AF3A0, 0x7AF37C):
         g.stub(pc, g.alloc)
-    shapes = load_attack_shapes(g, member(ENEMY, r"enemy\hit_data\em108_00_hitsize"))
+    shapes = load_attack_shapes(g, member(ENEMY, r"enemy\hit_data\em057_11_hitsize"))
     g.put(actor + 30172, shapes)
     g.stub(0x887648, lambda *_: 0)
     g.stub(0x887660, lambda *_: 0)
@@ -1275,11 +1276,11 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.put(plus + 80, 1)
     g.put(base + 80, 1)
     def request(_, kind, path, mode):
-        if kind == 0x2125BEC and g.string(path) == r"sound\se\em\em108\base":
+        if kind == 0x2125BEC and g.string(path) == r"sound\se\em\em057_11\base":
             return base
-        if kind == 0x2125BEC and g.string(path) == r"sound\se\em\em108\plus":
+        if kind == 0x2125BEC and g.string(path) == r"sound\se\em\em057_11\plus":
             return plus
-        assert g.string(path) == r"effect\frontier_em108\particles"
+        assert g.string(path) == r"effect\frontier_em057_11\particles"
         return pel
 
     g.stub(load, request)
@@ -1465,8 +1466,8 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     if not selection_only:
         from verify_body_callbacks import check_gu
         check_gu(g, actor, begin, sample, hits, observed,
-                 member(ENEMY, r"enemy\em108\em108_00\mot\fz_pose"),
-                 member(ENEMY, r"enemy\hit_data\em108_00_hitsize"))
+                 member(ENEMY, r"enemy\em057\em057_11\mot\fz_pose"),
+                 member(ENEMY, r"enemy\hit_data\em057_11_hitsize"))
         # Verify 175's 0.9x speed and default 7DC2C a4=1 channel behavior explicitly.
         import verify_body_callbacks as vbc
         tick_addr = vbc.combat_tick_address(vbc.generated_tables()[0])
@@ -2395,13 +2396,65 @@ def availability(g, enabled):
         assert g.cpu.mem_read(answer, 1)[0] == opened
 
 
+def pack_species_reg(
+    g,
+    *,
+    species_id,
+    base_kind,
+    base_template=0,
+    resource_kind=0,
+    resource_template=0,
+    name_kind=0,
+    names=None,
+    icon_kind=0,
+    icon_tile=0,
+    icon_texture=0,
+    hunter_rank_points=None,
+    alerts_mode=0,
+    keys=0,
+    on_create=0,
+):
+    buf = g.alloc(68)
+    name_ptrs = [0] * 9
+    if names is not None:
+        if isinstance(names, int):
+            name_ptrs = [names] * 9
+        else:
+            for i, ptr in enumerate(names[:9]):
+                name_ptrs[i] = ptr
+    has_hr = 1 if hunter_rank_points is not None else 0
+    hr = hunter_rank_points or 0
+    g.cpu.mem_write(
+        buf,
+        struct.pack(
+            "<HHHHBBBBBB2xII9III",
+            species_id,
+            base_template,
+            resource_template,
+            hr,
+            base_kind,
+            resource_kind,
+            name_kind,
+            icon_kind,
+            has_hr,
+            alerts_mode,
+            icon_tile,
+            icon_texture,
+            *name_ptrs,
+            keys,
+            on_create,
+        ),
+    )
+    return buf
+
+
 def check_custom(g, service):
     parent = 0x18533F8
-    custom = g.get(g.get(service + 36) + 4)
+    register = g.get(g.get(service + 36))
     keys = g.alloc(53 * 4)
     hashes = [
-        (0, r"enemy\em108\em108_00\mod\em108_00", 0x58A15856),
-        (4, r"enemy\em108\em108_00\mot\fz_pose", 0x76820D81),
+        (0, r"enemy\em057\em057_11\mod\em057_11", 0x58A15856),
+        (4, r"enemy\em057\em057_11\mot\fz_pose", 0x76820D81),
     ]
     for slot, path, _ in hashes:
         g.put(keys + 4 * slot, zlib.crc32(path.encode()) ^ 0xFFFFFFFF)
@@ -2411,14 +2464,34 @@ def check_custom(g, service):
     before = bytes(g.cpu.mem_read(0x1732A68, 137 * 4))
     path = g.alloc(32)
     g.cpu.mem_write(path, b"GUI\\test_monster_icon\0")
-    assert g.run(custom, 111, 0, keys, label, 196, 25, path, 0) == 1  # em108 owns byte 197
-    assert g.run(custom, 111, 0, keys, label, 33, 25, path, 0) == 2   # GU atlas tile
-    assert g.run(custom, 111, 0, keys, label, 196, 25, 0, 0) == 2    # private tile requires TEX
-    assert g.run(custom, 108, 0, keys, label, 33, 25, 0, 0) == 1
-    assert g.run(custom, 111, 0, keys, label, 33, 25, 0, 0) == 0
-    assert g.run(custom, 111, 0, keys, label, 33, 25, 0, 0) == 0
-    assert g.run(custom, 111, 0, keys, label, 33, 25, 0, 1) == 1
-    assert g.run(custom, 111, 0, keys, label, 22, 25, 0, 0) == 1
+
+    def reg_custom(species_id, icon_kind, icon_tile, icon_texture, alerts_mode, hr=25, names=label):
+        return g.run(
+            register,
+            pack_species_reg(
+                g,
+                species_id=species_id,
+                base_kind=0,
+                resource_kind=0,
+                name_kind=1,
+                names=names,
+                icon_kind=icon_kind,
+                icon_tile=icon_tile,
+                icon_texture=icon_texture,
+                hunter_rank_points=hr,
+                alerts_mode=alerts_mode,
+                keys=keys,
+            ),
+        )
+
+    assert reg_custom(111, 2, 196, path, 1) == 1  # em108 owns byte 197
+    assert reg_custom(111, 2, 33, path, 1) == 2   # private tile requires 196..=254
+    assert reg_custom(111, 1, 196, 0, 1) == 2     # GU atlas tile requires < 196
+    assert reg_custom(HOWLING, 1, 33, 0, 1) == 1
+    assert reg_custom(111, 1, 33, 0, 1) == 0
+    assert reg_custom(111, 1, 33, 0, 1) == 0
+    assert reg_custom(111, 1, 33, 0, 2) == 1
+    assert reg_custom(111, 1, 22, 0, 1) == 1
     row = g.run(0x50B64, 111)
     assert row == 138 and g.run(0x50B64, 57) == 44
     assert g.run(0x6B3FC, 0, 111) == 0
@@ -2436,7 +2509,82 @@ def check_custom(g, service):
     assert g.get(desc + 16) == parent and g.string(g.get(desc + 4)) == "uEm111_00"
     assert g.get(table + 4) == g.get(0x1734D44 + 4)
     assert g.run(0x4ED48, 111) == 1 and g.run(0x264240, 0, row) == 25
+
+    # Custom variant of a retail species (em057_06 = 0x0639):
+    # MonsterBase::Native(57) + ResourceSource::Native { base: 57, overrides: [Model] } + localized name.
+    var_id = (6 << 8) | 57
+    var_keys = g.alloc(53 * 4)
+    g.put(var_keys, zlib.crc32(r"enemy\em057\em057_11\mod\em057_11".encode()) ^ 0xFFFFFFFF)
+    g.put(var_keys + 51 * 4, 1)  # only slot 0 (Model) overridden
+    name_en = g.alloc(32)
+    name_chs = g.alloc(32)
+    g.cpu.mem_write(name_en, b"Apex Zinogre\0")
+    g.cpu.mem_write(name_chs, "极雷狼龙\0".encode("utf-8"))
+    var_names = [0, name_en, 0, 0, 0, 0, 0, 0, name_chs]
+    assert (
+        g.run(
+            register,
+            pack_species_reg(
+                g,
+                species_id=var_id,
+                base_kind=1,
+                base_template=57,
+                resource_kind=1,
+                resource_template=57,
+                name_kind=1,
+                names=var_names,
+                icon_kind=0,
+                hunter_rank_points=None,
+                alerts_mode=0,
+                keys=var_keys,
+            ),
+        )
+        == 0
+    )
+    var_row = g.run(0x50B64, var_id)
+    assert var_row == 139
+    # Verify localized name switching (sScene + 165 = language byte; 8 = chS, 1 = eng, 0 -> fallback eng).
+    scene_ptr = g.get(0x188CA48)
+    orig_lang = g.cpu.mem_read(scene_ptr + 165, 1)[0] if scene_ptr else 0
+    if scene_ptr:
+        g.cpu.mem_write(scene_ptr + 165, bytes([8]))
+        assert g.string(g.run(0x55BC4C, 0, 3, var_row)) == "极雷狼龙"
+        g.cpu.mem_write(scene_ptr + 165, bytes([0]))
+        assert g.string(g.run(0x55BC4C, 0, 3, var_row)) == "Apex Zinogre"
+        g.cpu.mem_write(scene_ptr + 165, bytes([orig_lang]))
+    # Verify icon & HR points inherit from retail Zinogre (57, row 44).
+    assert g.run(0x560CA4, 0, var_id) == g.run(0x560CA4, 0, 57)
+    assert g.run(0x264240, 0, var_row) == g.run(0x264240, 0, 44)
+    # Verify DTI name uEm057_06 and actor fields (+46576 packed, +46580 base=57, +46581 sub=6).
+    var_actor = g.run(0x4EBCC, var_id, 0, 0, 0, 0, 0)
+    assert (
+        var_actor
+        and g.get(var_actor + 46576) == var_id
+        and g.cpu.mem_read(var_actor + 46580, 1)[0] == 57
+        and g.cpu.mem_read(var_actor + 46581, 1)[0] == 6
+        and g.cpu.mem_read(var_actor + 46582, 1)[0] == var_row
+    )
+    var_desc = g.run(g.get(g.get(var_actor) + 20), var_actor)
+    assert g.string(g.get(var_desc + 4)) == "uEm057_06"
+    # Verify slot 0 is overridden (PREFIX 0x40000000) while slot 4 inherits retail Zinogre's native resource ID.
     directory = g.get(0x1839618)
+    var_bank = g.get(directory + 4 * var_row)
+    native_bank = g.get(directory + 4 * 44)
+    assert (g.get(var_bank) & 0xFFFF0000) == 0x40000000
+    assert g.get(var_bank + 4 * 4) == g.get(native_bank + 4 * 4)
+    # Custom variant of a custom species (em108_01 = 0x016C).
+    em108_var = (1 << 8) | 108
+    assert reg_custom(em108_var, 1, 34, 0, 1) == 0
+    em108_var_actor = g.run(0x4EBCC, em108_var, 0, 0, 0, 0, 0)
+    assert (
+        em108_var_actor
+        and g.get(em108_var_actor + 46576) == em108_var
+        and g.cpu.mem_read(em108_var_actor + 46580, 1)[0] == 108
+        and g.cpu.mem_read(em108_var_actor + 46581, 1)[0] == 1
+    )
+    em108_var_desc = g.run(g.get(g.get(em108_var_actor) + 20), em108_var_actor)
+    assert g.string(g.get(em108_var_desc + 4)) == "uEm108_01"
+
     assert bytes(g.cpu.mem_read(directory, 137 * 4)) == before
     assert bytes(g.cpu.mem_read(0x1732A68, 137 * 4)) == before
     bank = g.get(directory + 4 * row)
@@ -2465,7 +2613,7 @@ def check_custom(g, service):
     g.stub(lookup, request)
     # Resolve every slot registered by the packaged species against the ARC's
     # real (path hash, type) pairs, including commands, attacks, hit volumes and particles.
-    howling_bank = g.get(directory + 4 * g.run(0x50B64, 108))
+    howling_bank = g.get(directory + 4 * g.run(0x50B64, HOWLING))
     occupied = [i for i in range(51) if g.get(howling_bank + 4 * i) != 0xFFFFFFFF]
     assert occupied == [0, 1, 4, 17, 26, 28, 30, 32, 33, 34, 37, 45, 46, 47, 48, 49, 50], occupied
     for i in occupied:
@@ -2492,7 +2640,7 @@ def check_custom(g, service):
     ], requests
     assert bound == [(receiver, b"MOD\0"), (receiver, b"LMT\0")], bound
     # GU marks the loader complete at +6. Start a fresh load for em108.
-    g.cpu.mem_write(loader + 4, struct.pack("<HB", 108, 0))
+    g.cpu.mem_write(loader + 4, struct.pack("<HB", HOWLING, 0))
     received = {}
 
     def capture(field):
@@ -2512,11 +2660,11 @@ def check_custom(g, service):
     def resolved(path, kind):
         return resources[zlib.crc32(path.encode()) ^ 0xFFFFFFFF, kind]
 
-    assert received[20] == resolved(r"enemy\em108\em108_00\mod\em108_00_tail", 0x58A15856)
-    assert received[156] == resolved(r"enemy\dt_base\em108_00_dtbparts", 0x1BBC291E)
-    assert received[188] == resolved(r"enemy\em_option\mot\em108_00_option", 0x76820D81)
+    assert received[20] == resolved(r"enemy\em057\em057_11\mod\em057_11_tail", 0x58A15856)
+    assert received[156] == resolved(r"enemy\dt_base\em057_11_dtbparts", 0x1BBC291E)
+    assert received[188] == resolved(r"enemy\em_option\mot\em057_11_option", 0x76820D81)
     assert received[196] == [
-        resolved(rf"enemy\hagi\hagi_s{i}_em108_00", 0x33A84E14) for i in range(5)
+        resolved(rf"enemy\hagi\hagi_s{i}_em057_11", 0x33A84E14) for i in range(5)
     ]
     assert all(g.get(bank + 4 * i) == 0xFFFFFFFF for i in (1, 5, 37))
     assert bytes(g.cpu.mem_read(0x1732A68, 137 * 4)) == before
@@ -2669,8 +2817,8 @@ def check(reverse, quest, *, selection_only=False):
     boot(g, SDK_NRO, 0x9000000)
     if not reverse:
         assert (
-            g.run(0x50B64, 108) == 0xFFFFFFFF
-            and g.run(0x4EBCC, 108, 0, 0, 0, 0, 0) == 0
+            g.run(0x50B64, HOWLING) == 0xFFFFFFFF
+            and g.run(0x4EBCC, HOWLING, 0, 0, 0, 0, 0) == 0
         )
         assert (
             0x3A75FC not in g.hooks
@@ -2681,10 +2829,10 @@ def check(reverse, quest, *, selection_only=False):
         check_sdk_default(g)
         assert g.run(0x6B3FC, 0, 57) == native_flags
         boot(g, PLUGIN, 0x5000000)
-    assert g.run(0x50B64, 108) == 137 and g.run(0x50B64, 57) == 44
+    assert g.run(0x50B64, HOWLING) == 137 and g.run(0x50B64, 57) == 44
     assert g.run(0x50B64, 109) == 0xFFFFFFFF
     assert g.run(0x6B3FC, 0, 57) == native_flags
-    assert g.run(0x6B3FC, 0, 108) == 1
+    assert g.run(0x6B3FC, 0, HOWLING) == 1
     availability(g, False)
     g.io_mount = True
     g.files["app:/nativeNX/loc/frontier/quests.bin"] = QUEST_MANIFEST.read_bytes()
@@ -2703,24 +2851,44 @@ def check(reverse, quest, *, selection_only=False):
     label = g.alloc(32)
     g.cpu.mem_write(label, b"mhgu::Species\0")
     service = g.run(0x7AEF68, g.run(0x7CBDB4, label, 0xFFFFFFFF) & 0x7FFFFFFF)
-    assert g.get(service + 32) == int.from_bytes(b"SPC6", "little")
+    assert g.get(service + 32) == int.from_bytes(b"SPC7", "little")
     register = g.get(g.get(service + 36))
-    assert g.run(register, 108, 57, 0) == 1
-    assert g.run(register, 108, 56, 0) == 1
-    assert g.run(register, 57, 57, 0) == 1
-    assert g.run(register, 109, 108, 0) == 2
-    assert g.run(register, 0, 57, 0) == 2 and g.run(register, 256, 57, 0) == 2
+    empty_keys = g.alloc(53 * 4)
+
+    def reg_native(species_id, template_id, cb=0):
+        return g.run(
+            register,
+            pack_species_reg(
+                g,
+                species_id=species_id,
+                base_kind=1,
+                base_template=template_id,
+                resource_kind=1,
+                resource_template=template_id,
+                name_kind=0,
+                icon_kind=0,
+                keys=empty_keys,
+                on_create=cb,
+            ),
+        )
+
+    assert reg_native(HOWLING, 57) == 1
+    assert reg_native(HOWLING, 56) == 1
+    assert reg_native(57, 57) == 1
+    assert reg_native(0x0439, 57) == 1  # retail Thunderlord variant is protected
+    assert reg_native(109, HOWLING) == 2
+    assert reg_native(0, 57) == 2 and reg_native(0x0100, 57) == 2 and reg_native(0x1001, 57) == 2
     callback = g.alloc(4)
     calls = []
     g.stub(callback, lambda ctx, *_: calls.append(ctx))
     assert 0x6FB14 in g.hooks  # em108 registers a per-spawn initializer
-    assert g.run(register, 109, 57, callback) == 0
-    assert g.run(register, 109, 57, callback) == 0
-    assert g.run(register, 109, 57, 0) == 1
+    assert reg_native(109, 57, callback) == 0
+    assert reg_native(109, 57, callback) == 0
+    assert reg_native(109, 57, 0) == 1
     other = create(g, 109)
     assert len(calls) == 1 and calls[0]
     assert g.get(other) != g.get(extra)
-    assert g.run(register, 110, 57, 0) == 0
+    assert reg_native(110, 57, 0) == 0
     assert create(g, 110) and create(g, 57) and len(calls) == 1
     # Native construction failure precedes lifecycle and scene registration.
     original_table = g.get(parent)
@@ -2740,16 +2908,16 @@ def check(reverse, quest, *, selection_only=False):
     captured = int(reverse)
     assert g.run(0x3A75C8, QUEST, species, captured, 123, 1) == 1
     assert g.get(QUEST + 236) & 32 and g.half(QUEST + 242) == 0
-    assert g.run(0x3A3930, QUEST, 108) == 1 and g.run(0x3A3930, QUEST, 57) == 0
+    assert g.run(0x3A3930, QUEST, HOWLING) == 1 and g.run(0x3A3930, QUEST, 57) == 0
     assert bytes(g.cpu.mem_read(QUEST + 272, 137 * 8)) == records
     g.run(0x38D990, 0x7031000)
     g.run(0x38D990, 0x7031000)
     player = PLAYER + 1836
-    assert g.run(0x523104, player, 108) == 1 and g.run(0x523104, player, 57) == 0
-    assert g.run(0x526E44, player, 108) == captured
-    assert g.run(0x526F48, player, 108, 1) == 123
+    assert g.run(0x523104, player, HOWLING) == 1 and g.run(0x523104, player, 57) == 0
+    assert g.run(0x526E44, player, HOWLING) == captured
+    assert g.run(0x526F48, player, HOWLING, 1) == 123
     g.run(0x526D94, player, 109, 3)
-    assert g.run(0x523104, player, 109) == 3 and g.run(0x523104, player, 108) == 1
+    assert g.run(0x523104, player, 109) == 3 and g.run(0x523104, player, HOWLING) == 1
     for kind, kills in [(111, 2), (112, 4)]:
         g.run(0x526D94, player, kind, kills)
         assert g.run(0x523104, player, kind) == kills
@@ -2760,7 +2928,7 @@ def check(reverse, quest, *, selection_only=False):
     g.run(g.hooks[0x3E6434], MANAGER)
     g.run(g.hooks[0x3E6434], MANAGER)
     data = json.loads(g.files["savedata:/mhgu-sdk-0.json"])
-    assert data["data"]["species_records"]["108"] == [
+    assert data["data"]["species_records"][str(HOWLING)] == [
         123,
         123,
         1 - captured,
@@ -2769,12 +2937,12 @@ def check(reverse, quest, *, selection_only=False):
     assert data["data"]["species_records"]["109"] == [0, 0, 3, 0]
     assert data["data"]["species_records"]["111"] == [0, 0, 2, 0]
     assert data["data"]["species_records"]["112"] == [0, 0, 4, 0]
-    assert set(data["data"]["species_records"]) == {"108", "109", "111", "112"}
+    assert set(data["data"]["species_records"]) == {str(HOWLING), "109", "111", "112"}
     select_save(g, 1)
-    assert g.run(0x523104, player, 108) == g.run(0x523104, player, 109) == 0
+    assert g.run(0x523104, player, HOWLING) == g.run(0x523104, player, 109) == 0
     select_save(g, 0)
     assert g.run(0x523104, player, 109) == 3
-    assert g.run(0x523104, player, 108) == 1
+    assert g.run(0x523104, player, HOWLING) == 1
     # A regular kill still follows GU's own bookkeeping in the same quest.
     g.cpu.mem_write(QUEST + 236, struct.pack("<IHH", 9, 57, 1))
     assert g.run(0x3A75C8, QUEST, 57, 0, 80, 1) == 1
@@ -2800,6 +2968,6 @@ if __name__ == "__main__":
     for number in (10775, 11491):
         new = f"{number:07d}"
         ext = member(MOD / f"loc/arc/quest/q{new}.arc", rf"loc\quest\questData\questData_{new}")
-        assert decode(Game((ROOT / "mhgu/main.elf").read_bytes()), ext, number) == 108
+        assert decode(Game((ROOT / "mhgu/main.elf").read_bytes()), ext, number) == HOWLING
     for reverse in (False, True):
         check(reverse, payload, selection_only=args.selection_only)

@@ -8,8 +8,8 @@ fn texture(tile: u32) -> Option<&'static CStr> {
     }
     DEFINITIONS.with(|defs| {
         defs.values()
-            .filter_map(|d| d.custom.as_ref())
-            .find(|d| d.icon == tile)?
+            .find(|d| d.data.icon == Some(tile))?
+            .data
             .texture
     })
 }

@@ -1,4 +1,5 @@
-target = 108
+target = 57
+target_variant = 11
 pac = "emmodel/em146_b.pac"
 model_member = 0
 # Standalone severed tail on joints 48..50; object 16 stays on body joints 30..32.

@@ -212,9 +212,10 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
     g.put(parent, 0x17351C4)
     boot(g, sdk, 0x9000000)
-    assert 0x6FB14 not in g.hooks and g.run(0x50B64, 108) == 0xFFFFFFFF
+    howling = (11 << 8) | 57
+    assert 0x6FB14 not in g.hooks and g.run(0x50B64, howling) == 0xFFFFFFFF
     boot(g, plugin, 0x5000000)
-    assert g.run(0x50B64, 108) == 137, g.logs
+    assert g.run(0x50B64, howling) == 137, g.logs
     key = f"{number:07d}"
     ext = member(
         MOD / f"loc/arc/quest/q{key}.arc", rf"loc\quest\questData\questData_{key}"
@@ -263,14 +264,14 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     stub(0x887648, lambda *_: 0)
     stub(0x887660, lambda *_: 0)
     parts = load_gather_resource(
-        r"enemy\dt_base\em108_00_dtbparts", 216, 0x5575C, 0x1733020
+        r"enemy\dt_base\em057_11_dtbparts", 216, 0x5575C, 0x1733020
     )
     g.run(0x70A4C, actor, parts)
     bank = g.alloc(20)
     for rank in range(5):
         g.put(
             bank + 4 * rank,
-            load_gather_resource(rf"enemy\hagi\hagi_s{rank}_em108_00", 456, 0x39AD9C),
+            load_gather_resource(rf"enemy\hagi\hagi_s{rank}_em057_11", 456, 0x39AD9C),
         )
     g.run(0x70D20, actor, bank)
     mapping, bones = g.alloc(256), g.alloc(160 * 51)
@@ -315,7 +316,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.run(0x3ABC00, QUEST, until=0x3AC0B8)
     assert (g.get(QUEST + 236), g.half(QUEST + 240), g.half(QUEST + 242)) == (
         0x109,
-        108,
+        howling,
         1,
     )
     put_byte(QUEST + 80, 2)  # active quest manager
@@ -487,13 +488,13 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     assert g.get(status + 880) == 0
     g.run(0x9D67C, actor)
     assert action() == (11, 0) and g.half(status + 942) == 1
-    assert credits == [(QUEST, 108, 0)]
+    assert credits == [(QUEST, howling, 0)]
     assert (g.half(QUEST + 242), g.get(QUEST + 236) & 0x60, byte(QUEST + 92)) == (
         0,
         0x20,
         1,
     )
-    assert g.run(0x3A3930, QUEST, 108) == 1 and byte(scene + 161) == 1
+    assert g.run(0x3A3930, QUEST, howling) == 1 and byte(scene + 161) == 1
     start = len(animation)
     assert not carve_calls and not g.get(gather + 92)
     tick()

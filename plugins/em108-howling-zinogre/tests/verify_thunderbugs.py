@@ -37,10 +37,10 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         for name in (f"tile{children.start}", "m13", "m32827", "m33052"):
-            mesh = root / f"effect/frontier_em108/{name}.mod"
+            mesh = root / f"effect/frontier_em057_11/{name}.mod"
             mesh.parent.mkdir(parents=True, exist_ok=True)
-            mesh.write_bytes(member(arc, rf"effect\frontier_em108\{name}", 0x58A15856))
-        tex = member(arc, rf"effect\frontier_em108\tile{children.start}", 0x241F5DEB)
+            mesh.write_bytes(member(arc, rf"effect\frontier_em057_11\{name}", 0x58A15856))
+        tex = member(arc, rf"effect\frontier_em057_11\tile{children.start}", 0x241F5DEB)
         dimensions, = struct.unpack_from("<I", tex, 8)
         assert (dimensions >> 6 & 8191, dimensions >> 19, dimensions & 63) == (128, 128, 7)
         base = 20 + 7 * 4
@@ -65,19 +65,19 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
         assert centers == [240, 192, 90, 193], centers
 
         load, _, draw = model_renderer(g, root, depth_scene=True)
-        data = member(arc, rf"effect\frontier_em108\e{children.start}")
+        data = member(arc, rf"effect\frontier_em057_11\e{children.start}")
         expected = [(0., 0.), (.5, 0.), (.5, 0.), (0., .5),
                     (0., .5), (.5, .5), (.5, .5), (.5, .5)]
         for frame, uv in enumerate(expected, 1):
             packet, = draw(emit_model_layer(g, load, data, frame))
             assert math.dist(packet.uv, uv) < 1e-6, (frame, packet.uv, uv)
         for layer in (*core, *children):
-            data = member(arc, rf"effect\frontier_em108\e{layer}")
+            data = member(arc, rf"effect\frontier_em057_11\e{layer}")
             packet, = draw(emit_model_layer(g, load, data, 6))
             assert packet.flags & 0x18 == 0, (layer, packet.flags)
 
         def moving_packets(layer, frames=18):
-            data = member(arc, rf"effect\frontier_em108\e{layer}")
+            data = member(arc, rf"effect\frontier_em057_11\e{layer}")
             unit = g.alloc(528)
             g.run(0x9B8DF8, unit)
             g.put(unit + 244, load(data))
@@ -161,7 +161,8 @@ def check(plugin, arc, sdk, bindings):
     g.cpu.mem_write(actor + 29728, b"\1")
     g.put(status + 880, 8000)
     g.put(status + 884, 8000)
-    g.put(actor + 46576, 108)
+    g.put(actor + 46576, (11 << 8) | 57)
+    g.cpu.mem_write(actor + 46580, bytes([57, 11]))
     roster, clock, manager = g.alloc(256), g.alloc(128), g.alloc(11000)
     for cell, address in [(0x1851FE0, roster), (0x2126764, clock), (0x1857830, manager)]:
         g.put(cell, address)
@@ -192,13 +193,13 @@ def check(plugin, arc, sdk, bindings):
         g.stub(addr, g.alloc)
     for addr in (0x887648, 0x887660, 0x16ABAC):
         g.stub(addr, lambda *_: 0)
-    hde = member(arc, r"enemy\hit_data\em108_00_attackdata")
+    hde = member(arc, r"enemy\hit_data\em057_11_attackdata")
     hit_data, rows = g.alloc(112), g.alloc(len(hde))
     g.cpu.mem_write(rows, hde)
     g.put(hit_data + 100, rows)
     g.put(hit_data + 104, rows + 16)
     g.put(actor + 30164, hit_data)
-    g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em108_00_hitsize")))
+    g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em057_11_hitsize")))
 
     # Capture the concrete PEL selectors and the position written into each
     # native proof. The effect allocator and renderer are game-owned in a quest.
@@ -214,8 +215,8 @@ def check(plugin, arc, sdk, bindings):
     def layers(bank, selector):
         result = []
         for layer in selectors(bank, selector):
-            efl = member(arc, rf"effect\frontier_em108\e{layer}")[48:]
-            match = re.search(rb"effect\\frontier_em108\\(m|tile)(\d+)\x00", efl)
+            efl = member(arc, rf"effect\frontier_em057_11\e{layer}")[48:]
+            match = re.search(rb"effect\\frontier_em057_11\\(m|tile)(\d+)\x00", efl)
             mesh = int(match[2]) if match[1] == b"m" else f"tile{int(match[2])}"
             joint, = struct.unpack_from("<I", efl, 16)
             result.append((mesh, struct.unpack_from("<3f", efl, joint + 32),

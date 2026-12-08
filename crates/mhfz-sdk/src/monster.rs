@@ -2,21 +2,19 @@
 
 use mhgu_sdk::{
     monster::{
-        MonsterKind, MonsterSelector,
+        MonsterSelector,
         behavior::{BehaviorHooks, BehaviorRegistry, RegisterError as BehaviorError},
         direction::{self, AttackDirection},
         emc::EmcOverlay,
         hit::{self, HunterHitFn},
         policy::BehaviorProfile,
-        species::{self, CustomSpecies, Error as SpeciesError, OnCreate, Species, SpeciesManager},
+        species::{self, Error as SpeciesError, SpeciesDefinition, SpeciesManager},
     },
 };
 
 /// Complete Frontier monster definition registered during [`when_ready`].
 pub struct MonsterPort {
-    pub id: MonsterKind,
-    pub data: &'static CustomSpecies,
-    pub on_create: Option<OnCreate>,
+    pub species: &'static SpeciesDefinition,
     pub hooks: Option<(&'static MonsterSelector, &'static BehaviorHooks)>,
     pub profile: Option<&'static BehaviorProfile>,
     pub emc: Option<&'static EmcOverlay>,
@@ -25,12 +23,10 @@ pub struct MonsterPort {
 }
 
 impl MonsterPort {
-    /// Minimum configuration for a custom-resource species; optional fields default to `None`.
-    pub const fn new(id: MonsterKind, data: &'static CustomSpecies) -> Self {
+    /// Minimum configuration for a ported monster; optional fields default to `None`.
+    pub const fn new(species: &'static SpeciesDefinition) -> Self {
         Self {
-            id,
-            data,
-            on_create: None,
+            species,
             hooks: None,
             profile: None,
             emc: None,
@@ -58,15 +54,10 @@ pub fn when_ready(init: extern "C" fn()) {
 /// Register a ported monster's species, behavior, directions, hit hook,
 /// and Frontier particle model renderer on GU's game thread.
 pub fn register(port: &MonsterPort) -> Result<(), RegisterError> {
+    let id = port.species.id;
     SpeciesManager::current()
         .ok_or(RegisterError::Species(SpeciesError::ServiceUnavailable))?
-        .register(
-            Species {
-                id: port.id,
-                on_create: port.on_create,
-            },
-            port.data,
-        )
+        .register(port.species)
         .map_err(RegisterError::Species)?;
 
     if port.hooks.is_some() || port.profile.is_some() || port.emc.is_some() {
@@ -89,13 +80,13 @@ pub fn register(port: &MonsterPort) -> Result<(), RegisterError> {
     }
 
     if let Some(directions) = port.directions
-        && !direction::register(port.id, directions)
+        && !direction::register(id, directions)
     {
         return Err(RegisterError::DirectionUnavailable);
     }
 
     if let Some(on_hunter_hit) = port.on_hunter_hit
-        && !hit::register(port.id, on_hunter_hit)
+        && !hit::register(id, on_hunter_hit)
     {
         return Err(RegisterError::HitUnavailable);
     }

@@ -19,7 +19,8 @@ QUEST_GROUPS = {
     11491: [0, 0, 1],
 }
 EX_QUEST = 41016
-HOWLING = 108
+HOWLING = (11 << 8) | 57  # em057_11 (0x0B39), matching MHF-Z species 146 variant 11
+HOWLING_TAG = "em057_11"
 ANCIENT_RUINS_MAP = 28
 ANCIENT_RUINS_SPAWN = (0.0, 0.0, -800.0)
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
@@ -110,8 +111,8 @@ def quest_messages(data):
 
 def build_data(native, dest):
     quest_dir = Path("loc/arc/quest")
-    if (native / "arc/enemy/em108_00.arc").exists():
-        raise ValueError("species 108 is already present")
+    if (native / f"arc/enemy/{HOWLING_TAG}.arc").exists():
+        raise ValueError(f"species {HOWLING_TAG} is already present")
 
     def quest_file(number):
         return quest_dir / f"q{number:07d}.arc"
@@ -130,7 +131,7 @@ def build_data(native, dest):
         # First two reward lines and the side-objective reward. Keep the template supplies.
         rewards = {links[8 + 20 * i + 4:8 + 20 * i + 20].split(b"\0")[0].decode():
                    f"rem_{900000 + target + lane * 20000:06d}" for lane, i in enumerate((8, 9, 10))}
-        overrides = {"b_m16em072_00": f"b_m{ANCIENT_RUINS_MAP:02d}em108_00", **rewards}
+        overrides = {"b_m16em072_00": f"b_m{ANCIENT_RUINS_MAP:02d}{HOWLING_TAG}", **rewards}
         seen = set()
         def encounter(name, kind, unpack):
             leaf = name.rsplit("\\", 1)[-1]
@@ -199,7 +200,7 @@ def main():
         native = package / "romfs/nativeNX"
         build_data(args.romfs / "nativeNX", native)
         repo = ROOT.parents[1]
-        icon = native / "GUI/frontier/species/em108.tex"
+        icon = native / f"GUI/frontier/species/{HOWLING_TAG}.tex"
         icon.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["cargo", "run", "--quiet", "--release", "--manifest-path",
@@ -207,7 +208,7 @@ def main():
              "--dat", str(args.dat.resolve()), "--species", "146", "--output", str(icon)],
             cwd=repo, env=env, check=True,
         )
-        enemy = native / "arc/enemy/em108_00.arc"
+        enemy = native / f"arc/enemy/{HOWLING_TAG}.arc"
         enemy.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             [
@@ -263,8 +264,8 @@ def main():
         )
 
         def commands(name, kind, unpack):
-            if (name, kind) == (r"enemy\cmd_tbl\em108_00_cmdtbl", 0x3AABBA02):
-                emit(native, Path("enemy/em108_00/main.emc"), unpack())
+            if (name, kind) == (rf"enemy\cmd_tbl\{HOWLING_TAG}_cmdtbl", 0x3AABBA02):
+                emit(native, Path(f"enemy/{HOWLING_TAG}/main.emc"), unpack())
 
         archive(enemy, commands)
         emit(
