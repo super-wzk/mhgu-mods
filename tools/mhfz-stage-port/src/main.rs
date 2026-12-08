@@ -406,8 +406,8 @@ fn patch_koware_sdl_template(
     let k = obs.group_id;
     let [cx, cz] = obs.center_xz;
     let base_y = obs.min_y + 150.0;
-    let at_radius = obs.radius.clamp(160.0, 420.0);
-    let at_top_y = (obs.max_y - obs.min_y - 200.0).clamp(120.0, 400.0);
+    let at_radius = (obs.radius + 80.0).clamp(240.0, 2200.0);
+    let at_top_y = (obs.max_y - obs.min_y - 200.0).clamp(200.0, 600.0);
 
     let write_f32s = |buf: &mut [u8], off: usize, vals: &[f32]| {
         for (i, &v) in vals.iter().enumerate() {
@@ -421,10 +421,14 @@ fn patch_koware_sdl_template(
     };
 
     // Verified fixed offsets in retail `stage\m16d\m16a01d\sdl\m16a01d-k01` (3163 bytes).
-    write_f32s(&mut data, 1696, &[cx, base_y, cz, 0.0]); // mBasePos
+    // `uKowareObj::update` (`sub_512EB0`) places the child model at `mBasePos + mOffset` while
+    // `sub_51155C` places the break capsule at `mBasePos + mAtPos0 .. + mAtPos1`. Since the MOD
+    // vertices already preserve world Y (`local_shift.y = shift[1]`), keep `mBasePos.y = 0.0`
+    // and carry `base_y` on `mAtPos0.y` so the visual pillar sits flush on the ground.
+    write_f32s(&mut data, 1696, &[cx, 0.0, cz, 0.0]); // mBasePos
     write_u32s(&mut data, 1760, &[k]); // mId
     write_f32s(&mut data, 1840, &[at_radius]); // mAtRadius
-    write_f32s(&mut data, 1856, &[0.0, 0.0, 0.0, 0.0]); // mAtPos0
+    write_f32s(&mut data, 1856, &[0.0, base_y, 0.0, 0.0]); // mAtPos0
     write_f32s(&mut data, 1888, &[0.0, at_top_y, 0.0, 0.0]); // mAtPos1
     write_f32s(&mut data, 2128, &[cx, 0.0, cz, 0.0]); // mPos[0] (intact)
     write_f32s(&mut data, 2144, &[cx, -2000.0, cz, 0.0]); // mPos[1] (broken)

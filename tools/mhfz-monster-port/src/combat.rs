@@ -737,6 +737,16 @@ pub(super) fn convert(
             row[24] = u8::try_from(word(s, 24)?).context("SDT paralysis exceeds HDE amount")?;
         }
         row[25] = u8::try_from(group)?;
+        // GU `sub_16CF28` indexes `byte_173EC24 = [0, 5, 15, 25, 40, 50, 100, 200]`
+        // by HDE +31 (`a2 + 158`) to deal destructible stage-object (`uKowareObj`) damage.
+        let power = u16::from_le_bytes([s[4], s[5]]);
+        row[31] = match power {
+            0..=34 => 0,
+            35..=54 => 3,
+            55..=74 => 4,
+            75..=94 => 5,
+            _ => 6,
+        };
         hde.extend(row);
     }
     writeln!(
