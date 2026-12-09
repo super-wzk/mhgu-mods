@@ -10,6 +10,28 @@ const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
 const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 // FZ HD pixel shader 0x37 encodes linear depth as (view_depth - 7) / 4993.
 const FZ_DEPTH_RANGE: f32 = 5000. - 7.;
+// Convert Frontier sRGB particle RGB (with FZ HD shader 0x37's 0.7 gain) into
+// GU's linear HDR space for alpha-blended layers (blend 1).
+// Entry c = round(srgb_to_linear(0.7 * c / 255.0) * 255.0).
+#[rustfmt::skip]
+const SRGB_07_TO_LINEAR: [u8; 256] = [
+      0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   1,   1,   1,   1,   1,   1,
+      1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,   2,   2,   2,   2,
+      2,   2,   2,   2,   3,   3,   3,   3,   3,   3,   3,   3,   3,   4,   4,   4,
+      4,   4,   4,   4,   5,   5,   5,   5,   5,   5,   6,   6,   6,   6,   6,   6,
+      7,   7,   7,   7,   7,   8,   8,   8,   8,   8,   9,   9,   9,   9,  10,  10,
+     10,  10,  11,  11,  11,  11,  12,  12,  12,  12,  13,  13,  13,  14,  14,  14,
+     14,  15,  15,  15,  16,  16,  16,  17,  17,  17,  18,  18,  18,  19,  19,  19,
+     20,  20,  20,  21,  21,  21,  22,  22,  23,  23,  23,  24,  24,  25,  25,  25,
+     26,  26,  27,  27,  28,  28,  28,  29,  29,  30,  30,  31,  31,  32,  32,  33,
+     33,  34,  34,  35,  35,  36,  36,  37,  37,  38,  38,  39,  39,  40,  40,  41,
+     41,  42,  42,  43,  44,  44,  45,  45,  46,  46,  47,  48,  48,  49,  49,  50,
+     51,  51,  52,  53,  53,  54,  54,  55,  56,  56,  57,  58,  58,  59,  60,  60,
+     61,  62,  63,  63,  64,  65,  65,  66,  67,  68,  68,  69,  70,  71,  71,  72,
+     73,  74,  74,  75,  76,  77,  78,  78,  79,  80,  81,  82,  82,  83,  84,  85,
+     86,  87,  87,  88,  89,  90,  91,  92,  93,  94,  94,  95,  96,  97,  98,  99,
+    100, 101, 102, 103, 104, 105, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114,
+];
 static mut GAME_TEXT: u32 = 0;
 static mut ORIGINAL_SUBMIT: *const c_void = core::ptr::null();
 
@@ -164,10 +186,18 @@ unsafe extern "C" fn frontier_model_packet(
         let blend = read::<u16>(args.particle, 0) >> 5;
         let color: u32 = read(args.color, 0);
         let color = if main_pass && matches!(blend, 0 | 1) {
-            // Match the 0.7 RGB gain in FZ HD's particle shader (0x37).
-            // B007FC maps these selectors to additive and alpha blending.
+            // B007FC maps selector 0 to BSBlendAddAlpha and selector 1 to BSBlendBlendAlpha.
+            // Textures are already linearized at conversion time; keep blend 0 at linear 0.7x
+            // (multi-layer additive routes are normalized per route in the converter so
+            // single-layer additive effects stay visible) and linearize blend 1 particle RGB.
             let [r, g, b, alpha] = color.to_le_bytes();
-            let scale = |channel: u8| ((7 * u16::from(channel) + 5) / 10) as u8;
+            let scale = |channel: u8| {
+                if blend == 0 {
+                    ((u16::from(channel) * 7 + 5) / 10) as u8
+                } else {
+                    SRGB_07_TO_LINEAR[usize::from(channel)]
+                }
+            };
             u32::from_le_bytes([scale(r), scale(g), scale(b), alpha])
         } else {
             color

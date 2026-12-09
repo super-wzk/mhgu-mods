@@ -2699,7 +2699,7 @@ def verify_shell_particles():
 
     read_vita = vita_reader()
 
-    def check_curves(data, scale_addr, color_addr, scale_axes, first_age=0):
+    def check_curves(data, scale_addr, color_addr, scale_axes, first_age=0, add_scale=1.0):
         curve = vector_curve(data, 306)
         for i, (age, x, rx, y, ry, z, rz) in enumerate(curve):
             time, *src = struct.unpack("<4f", read_vita(scale_addr + 16 * i, 16))
@@ -2708,22 +2708,51 @@ def verify_shell_particles():
                        for a, b, multiplier in zip((x, y, z), src, scale_axes))
         model = efl_model_offset(data)
         offset = model + struct.unpack_from("<H", data, model + 66)[0]
+        is_add = data[model + 3] == 0
         for i in range(data[offset]):
             age, *color = struct.unpack_from("<I4B", data, offset + 4 + 12 * i)
             time, b, g_, r, a = struct.unpack("<I4B", read_vita(color_addr + 8 * i, 8))
+            if is_add and add_scale < 1.0:
+                r, g_, b = (0 if c == 0 else max(1, round(c * add_scale)) for c in (r, g_, b))
             assert (age, *color) == (time + first_age, r, g_, b, a)
         assert struct.unpack("<f", read_vita(scale_addr + len(curve) * 16, 4))[0] == -1.
         assert struct.unpack("<i", read_vita(color_addr + data[offset] * 8, 4))[0] == -1
+
+    def route_add_scale(route):
+        route_layers = layers(route)
+        intervals = []
+        for data in route_layers:
+            m = efl_model_offset(data)
+            if data[m + 3] != 0:
+                continue
+            joint = 48 + struct.unpack_from("<I", data, 64)[0]
+            native_delay = struct.unpack_from("<I", data, joint + 100)[0]
+            life_val = struct.unpack_from("<I", data, block(data, 8) + 4)[0]
+            if native_delay:
+                start_f, end_f = native_delay, native_delay + max(life_val, 1)
+            else:
+                col_off = m + struct.unpack_from("<H", data, m + 66)[0]
+                first_t = 0
+                for k in range(data[col_off]):
+                    t, r, g_, b, a = struct.unpack_from("<I4B", data, col_off + 4 + 12 * k)
+                    if (r, g_, b, a) != (0, 0, 0, 0):
+                        first_t = t
+                        break
+                start_f, end_f = first_t, max(life_val, first_t + 1)
+            intervals.append((start_f, end_f))
+        peak = max((sum(1 for s, e in intervals if s <= t < e) for t, _ in intervals), default=0)
+        return 1.0 if peak <= 2 else max(0.18, (2.0 / peak) ** 0.8)
 
     flash_scales = struct.unpack("<3I", read_vita(0x82C8B138, 12))
     flash_colors = struct.unpack("<3I", read_vita(0x82C8B144, 12))
     for route, size in ((55, .8), (56, 1.2), (57, 2.)):
         flash = layers(route)
         assert len(flash) == 3
+        add_scale = route_add_scale(route)
         for data, scale, color in zip(flash, flash_scales, flash_colors):
             assert struct.unpack_from("<f", data, 12)[0] == 30.
             assert struct.unpack_from("<I", data, block(data, 8) + 4)[0] == 6
-            check_curves(data, scale, color, (size,) * 3)
+            check_curves(data, scale, color, (size,) * 3, add_scale=add_scale)
         # Isolate the native mesh transform before the camera-depth passes.
         peak = emit_model_layer(g, load, flash[0], 2)
         params = g.get(peak + 52)
@@ -2738,6 +2767,7 @@ def verify_shell_particles():
     blast_sizes = struct.unpack("<4I", read_vita(0x82C8B38C, 16))
     for variant, (route, parent_life, count) in enumerate(((67, 38, 3), (68, 46, 9), (66, 48, 6), (58, 50, 11))):
         assert len(layers(route)) == count
+        add_scale = route_add_scale(route)
         for i, data in enumerate(layers(route)):
             scale_index = 4 if i >= 9 else i % 3
             size, = struct.unpack("<f", read_vita(blast_sizes[variant] + 4 * scale_index, 4))
@@ -2754,7 +2784,7 @@ def verify_shell_particles():
             assert struct.unpack_from("<I", data, joint + 100)[0] == -age - 1
             life = min(last_frame + 1, parent_life + age + 1)
             assert struct.unpack_from("<I", data, block(data, 8) + 4)[0] == life
-            check_curves(data, scale, color, (size, size, 1.), first_age=1)
+            check_curves(data, scale, color, (size, size, 1.), first_age=1, add_scale=add_scale)
             if group in (0, 1):
                 movement = block(data, 12)
                 speed_offset, = struct.unpack_from("<H", data, movement + 58)
@@ -2857,7 +2887,14 @@ def verify_particles():
             continue
         original, = control
         near, far = result
-        expected = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
+        def srgb_07_linear(channel, additive=False):
+            if additive:
+                return (channel * 7 + 5) // 10
+            s = 0.7 * channel / 255.0
+            lin = s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+            return round(lin * 255.0)
+        blend = g.cpu.mem_read(params + 3, 1)[0]
+        expected = tuple(srgb_07_linear(channel, blend == 0) for channel in original.rgb)
         if original.alpha == 0 or expected == original.rgb:
             continue
         assert near.rgb == far.rgb == expected, path
@@ -2920,7 +2957,8 @@ def verify_particles():
             g.cpu.mem_write(params + 80, b"_")
             control, = draw(gen)
             assert control.alpha > 0 and any(control.rgb)
-            assert near.rgb == far.rgb == tuple((channel * 7 + 5) // 10 for channel in control.rgb)
+            blend = g.cpu.mem_read(params + 3, 1)[0]
+            assert near.rgb == far.rgb == tuple(srgb_07_linear(channel, blend == 0) for channel in control.rgb)
             assert near.alpha + far.alpha == control.alpha
             assert near.position != far.position and not (near.flags & 0x18 or far.flags & 0x18)
             if delay > 1:
@@ -2947,8 +2985,9 @@ def verify_particles():
             for original, (near, far) in zip(control, zip(result[::2], result[1::2])):
                 assert original.alpha > 0
                 assert near.alpha + far.alpha == original.alpha
-                assert near.rgb == far.rgb == tuple((channel * 7 + 5) // 10 for channel in original.rgb)
-    print("Blade, accessory, terrain and muzzle layers passed fade, alpha and 0.7 RGB checks")
+                blend = g.cpu.mem_read(params + 3, 1)[0]
+                assert near.rgb == far.rgb == tuple(srgb_07_linear(channel, blend == 0) for channel in original.rgb)
+    print("Blade, accessory, terrain and muzzle layers passed fade, alpha and linearized 0.7 RGB checks")
 
 
 def verify_blade_pose(replay):

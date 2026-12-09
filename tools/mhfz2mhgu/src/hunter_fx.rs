@@ -605,13 +605,14 @@ fn blade_trails(
             .any(|a| a.kind == arc::TEXTURE && a.name == atlas)
         {
             let png = image::decode(&pac::member(&images, tex_id as usize)?)?;
+            let linear = mhfz2mhgu::effects::linearize_rgba(&png.rgba);
             assets.push(Asset {
                 name: atlas.clone(),
                 kind: arc::TEXTURE,
-                data: tex::rgba8_unmipped(png.width, png.height, &png.rgba)?,
+                data: tex::rgba8_unmipped(png.width, png.height, &linear)?,
             });
         }
-        let colors = obj.colors().map(|c| {
+        let mut colors = obj.colors().map(|c| {
             let mut rgba: Vec<_> = c.values.iter().map(|v| v.map(|x| x / 255.)).collect();
             if object == 0 {
                 rgba.truncate(48);
@@ -619,6 +620,21 @@ fn blade_trails(
             }
             rgba
         });
+        if mat.color_10 != [0.; 4] && mat.color_10 != [1.; 4] {
+            let buf = colors.get_or_insert_with(|| vec![[1.; 4]; mesh.vertices.len()]);
+            for rgba in buf {
+                for (c, m) in rgba.iter_mut().zip(mat.color_10) {
+                    *c *= m;
+                }
+            }
+        }
+        if let Some(buf) = &mut colors {
+            for rgba in buf {
+                for ch in &mut rgba[..3] {
+                    *ch = mhfz2mhgu::effects::srgb_to_linear_f32(*ch);
+                }
+            }
+        }
         let material = mhgu_resource::mrl::effect(mrl, "blade", &atlas, false)?;
         let strip =
             mhgu_resource::model::static_colored(&mesh, &["blade".into()], colors.as_deref())?;
