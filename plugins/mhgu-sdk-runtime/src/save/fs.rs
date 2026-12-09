@@ -71,10 +71,6 @@ pub(crate) fn read(path: &CStr, limit: usize) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-pub(super) fn exists(path: &CStr) -> Result<bool> {
-    Ok(File::open(path, 1)?.is_some())
-}
-
 pub(super) fn remove(path: &CStr) -> Result<()> {
     let code = unsafe { import!(0x13f0424, extern "C" fn(*const c_char) -> u32)(path.as_ptr()) };
     if code & RESULT_MASK == PATH_NOT_FOUND {
@@ -115,6 +111,14 @@ pub(super) fn rename(from: &CStr, to: &CStr) -> Result<()> {
 
 pub(crate) fn commit(mount: &CStr) -> Result<()> {
     let code = unsafe { import!(0x13f0db4, extern "C" fn(*const c_char) -> u32)(mount.as_ptr()) };
+    if code != 0 && (code & 0x1ff) == 2 {
+        let desc = (code >> 9) & 0x1fff;
+        // Horizon OS FS ResultMountNameNotFound (6001) or ResultUnsupportedOperation (6300..=6399):
+        // redirected/plain mounts do not require CommitSaveData.
+        if desc == 6001 || (6300..=6399).contains(&desc) {
+            return Ok(());
+        }
+    }
     check(code, "commit", mount)
 }
 

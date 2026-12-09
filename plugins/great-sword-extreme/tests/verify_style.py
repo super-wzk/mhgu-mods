@@ -2921,6 +2921,11 @@ def verify():
     g.files[temp] = on[:-1]
     select_character(g, 0)
     assert g.run(service(g)[1], 0) == 10 and g.files == {**old_files, SAVE: on}
+    # Corrupted main must also recover from a valid .bak or .tmp.
+    g.files[SAVE] = on[:-1]
+    g.files[SAVE.replace(".json", ".bak")] = on
+    select_character(g, 0)
+    assert g.run(service(g)[1], 0) == 10 and g.files == {**old_files, SAVE: on}
 
     # A second plugin may register after config load. Its ID applies only to its weapon.
     g = boot(elf, character_save({0: 10, 1: 42, 8: 42}))

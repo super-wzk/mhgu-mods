@@ -468,7 +468,12 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
         save_character(g)
         assert not g.fs_failures and "slot=0: commit" in g.logs[-1][1]
         assert g.files[SAVE] == prior and backup not in g.files
+    # Non-SaveData mounts that report UnsupportedOperation / MountNameNotFound on CommitSaveData
+    # must still complete the rename and persist the new save.
+    g.fs_failures["commit", 1] = (6300 << 9) | 2
+    g.fs_failures["commit", 2] = (6001 << 9) | 2
     save_character(g)
+    assert not g.fs_failures
     assert set(g.files) == set(before) | {SAVE} and backup not in g.files
     data = json.loads(g.files[SAVE])["data"]["inventory"]
     assert data["instances"]["1"]["upgrade"] == expected_upgrade

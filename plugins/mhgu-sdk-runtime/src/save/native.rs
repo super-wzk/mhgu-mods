@@ -31,24 +31,35 @@ fn path(slot: u8, suffix: &str) -> CString {
     .unwrap()
 }
 
-// Prefer the last complete main file if a replacement was interrupted. Older
-// versions left only a verified .tmp between deleting and renaming the main.
+// Prefer a valid main file; if main is missing or corrupted, recover from a valid
+// .bak or .tmp left by an interrupted replacement or older build.
 fn recover(slot: u8, main: &CStr, temp: &CStr, backup: &CStr) -> fs::Result<bool> {
-    if fs::exists(main)? {
-        return Ok(true);
-    }
-    if fs::exists(backup)? {
-        fs::rename(backup, main)?;
-        return Ok(true);
+    let main_exists = match fs::read(main, LIMIT)? {
+        Some(bytes) if Save::decode(&bytes, slot).is_some() => return Ok(true),
+        Some(_) => true,
+        None => false,
+    };
+    if let Some(bytes) = fs::read(backup, LIMIT)? {
+        if Save::decode(&bytes, slot).is_some() {
+            if main_exists {
+                fs::remove(main)?;
+            }
+            fs::rename(backup, main)?;
+            return Ok(true);
+        }
+        let _ = fs::remove(backup);
     }
     if let Some(bytes) = fs::read(temp, LIMIT)? {
         if Save::decode(&bytes, slot).is_some() {
+            if main_exists {
+                fs::remove(main)?;
+            }
             fs::rename(temp, main)?;
             return Ok(true);
         }
         fs::remove(temp)?;
     }
-    Ok(false)
+    Ok(main_exists)
 }
 
 fn empty(slot: u8) -> Save {
@@ -69,6 +80,8 @@ fn load(slot: u8) -> fs::Result<Save> {
         let save = Save::decode(&bytes, slot).ok_or_else(|| format!("invalid {main:?}"))?;
         let _ = fs::remove(&temp);
         let _ = fs::remove(&backup);
+        let mount = CString::new(savedata::mount_point()).unwrap();
+        let _ = fs::commit(&mount);
         return Ok(save);
     }
 

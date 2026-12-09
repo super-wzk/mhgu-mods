@@ -469,7 +469,8 @@ mod runtime {
         if depth > MAX_SCAN_DEPTH {
             return;
         }
-        let full = format!("app:/{dir_rel}");
+        let mount = fs::romfs_mount();
+        let full = format!("{mount}:/{dir_rel}");
         let Ok(dir_c) = CString::new(full.as_str()) else {
             return;
         };
@@ -513,7 +514,8 @@ mod runtime {
             if already {
                 continue;
             }
-            let full = format!("app:/{rel}");
+            let mount = fs::romfs_mount();
+            let full = format!("{mount}:/{rel}");
             let Ok(file_c) = CString::new(full.as_str()) else {
                 continue;
             };

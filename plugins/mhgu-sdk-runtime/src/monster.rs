@@ -747,7 +747,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 fn read_behavior_file(stem: &str) -> Result<Option<(BehaviorFormat, Vec<u8>)>, String> {
-    let mount = forge::fs::romfs::mount_point();
+    let mount = crate::save::fs::romfs_mount();
     for format in [BehaviorFormat::Em, BehaviorFormat::Emc] {
         let extension = format.extension();
         let path = CString::new(format!("{mount}:/nativeNX/enemy/{stem}/main.{extension}"))

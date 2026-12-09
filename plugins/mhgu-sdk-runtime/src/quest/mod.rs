@@ -962,7 +962,7 @@ mod runtime {
         let Ok(rel) = unsafe { CStr::from_ptr(relative_path) }.to_str() else {
             return -1;
         };
-        let mount = forge::fs::romfs::mount_point();
+        let mount = fs::romfs_mount();
         let Ok(full) = CString::new(format!("{mount}:/{rel}")) else {
             return -1;
         };
@@ -984,7 +984,8 @@ mod runtime {
         if depth > MAX_SCAN_DEPTH {
             return;
         }
-        let full = format!("app:/{dir_rel}");
+        let mount = fs::romfs_mount();
+        let full = format!("{mount}:/{dir_rel}");
         let Ok(dir_c) = CString::new(full.as_str()) else {
             return;
         };
@@ -1056,7 +1057,8 @@ mod runtime {
             if already {
                 continue;
             }
-            let full = format!("app:/{rel}");
+            let mount = fs::romfs_mount();
+            let full = format!("{mount}:/{rel}");
             let Ok(file_c) = CString::new(full.as_str()) else {
                 continue;
             };
