@@ -40,7 +40,7 @@ def armor_catalog(g, data, tables):
     g.put(tables + 60, armor)
     g.put(armor + 100, count)
     rows = {}
-    for index in (0, 5, 6, 138):
+    for index in (0, 4, 5, 6, 138):
         row = g.alloc(140)
         g.put(stream + 12, 8 + 127 * index)
         g.run(0xD75FC, row, stream)
@@ -111,7 +111,8 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
     head = 138 if 1 in removed else 6
     expected = (0 if extension else 7, *(EMPTY if p in removed else p for p in range(1, 7)))
     for slot, tag, series in ((0, carrier, 1), (1, 1, head), (2, 2, 5), (3, 3, 5),
-                              (4, 4, 5), (5, 5, 5), (6, 6, 1), (7, 7, 1)):
+                              (4, 4, 5), (5, 5, 5), (6, 6, 1), (7, 7, 1),
+                              (8, 2, 4), (9, 3, 4), (10, 4, 4), (11, 5, 4)):
         record = box + 28 + 44 * slot
         g.cpu.mem_write(record + 4, struct.pack("<HH", tag, series))
         if slot in removed:
@@ -223,8 +224,48 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
         assert g.run(0x27C7EC, actor, 1) == 0
         assert g.run(0x144C04, box, 2) == 0  # Gunner armor cannot be re-equipped.
         assert g.run(0x1449B4, box, 2) == 0
+        assert g.run(0x144880, box, 0, 2) == 0
+        assert g.run(0x144AD8, box, box + 28 + 44 * 2) == 0
+        assert g.run(0x1449B4, box, 8) == 1  # Blademaster armor is compatible.
+        assert g.run(0x144880, box, 0, 8) == 1
+        assert g.run(0x144AD8, box, box + 28 + 44 * 8) == 1
+        # Shop (6ECE8C) and Smithy (6FCABC) equip-now checks must see melee class:
+        # Blademaster armor (series 4) is compatible (1), Gunner armor (series 5) returns bit 4.
+        assert g.run(0x6ECE8C, 0, 2, 4) == 1
+        assert g.run(0x6ECE8C, 0, 2, 5) == 4
+        assert g.run(0x6FCABC, 0, 2, 4) == 1
+        assert g.run(0x6FCABC, 0, 2, 5) == 4
+        # Equip Blademaster-only armor while carrying a native ranged weapon,
+        # then replay hub/quest-return (26E964), rebuild (26E7D0), and box-sync (26EAA8).
+        for slot in (8, 9, 10, 11):
+            assert g.run(0x144768, box, slot, 0) == 0
+        blademaster = (0, expected[1], 8, 9, 10, 11, 6)
+        assert parts() == blademaster, parts()
+        g.run(0x26E964, equipment, equipment + 24, 0, 1)
+        assert parts() == blademaster, parts()
+        g.run(0x26E7D0, equipment)
+        assert parts() == blademaster, parts()
+        g.run(0x26EAA8, equipment, 0, 0)
+        assert parts() == blademaster, parts()
+        # Room/hub equipment copy (manager + 7004) must also keep Blademaster armor.
+        session = g.alloc(64)
+        g.put(session + 48, 0)
+        g.put(0x188CA48, session)
+        room_eq = manager + 7004
+        g.cpu.mem_write(room_eq, bytes(g.cpu.mem_read(equipment, 1376)))
+        g.put(room_eq + 1292, 0)
+        g.run(0x26E964, room_eq, room_eq + 24, 0, 1)
+        assert struct.unpack("<7H", g.cpu.mem_read(room_eq + 8, 14)) == blademaster
+        # Switching back to the native ranged weapon must strip Blademaster armor
+        # and restore gunner compatibility in fusion preview and shop/smithy.
         assert g.run(0x144768, box, 0, 0) == 0
         assert g.run(0x27C7EC, actor, 1) == 1 and parts() == expected
+        assert g.run(0x144AD8, box, box + 28 + 44 * 2) == 1
+        assert g.run(0x144AD8, box, box + 28 + 44 * 8) == 0
+        assert g.run(0x6ECE8C, 0, 2, 4) == 4
+        assert g.run(0x6ECE8C, 0, 2, 5) == 1
+        assert g.run(0x6FCABC, 0, 2, 4) == 4
+        assert g.run(0x6FCABC, 0, 2, 5) == 1
         assert g.run(0x144C04, box, 2) == 1
         assert g.run(0x144768, box, 2, 0) == 0
         assert parts()[2] == 2 and g.half(equipment + 24 + 44 * 2 + 10) == 2638

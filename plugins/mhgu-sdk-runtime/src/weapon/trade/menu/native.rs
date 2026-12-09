@@ -242,7 +242,7 @@ unsafe fn shop_delivery(owner: u32, kind: u32, item: u32) -> u32 {
     if active(owner, Place::Shop).is_some() {
         1
     } else {
-        original!(owner, kind, item)
+        unsafe { inventory::with_effective_weapon_kind(|| original!(owner, kind, item)) }
     }
 }
 
@@ -342,8 +342,13 @@ unsafe fn smith_delivery(owner: u32, kind: u32, item: u32) -> u32 {
         // 70B6EC returns bit 0 for a compatible weapon.
         1
     } else {
-        original!(owner, kind, item)
+        unsafe { inventory::with_effective_weapon_kind(|| original!(owner, kind, item)) }
     }
+}
+
+#[forge::hook(offset = 0x70361c)]
+unsafe fn smith_upgrade_delivery(owner: u32) -> u32 {
+    unsafe { inventory::with_effective_weapon_kind(|| original!(owner)) }
 }
 
 #[forge::hook(offset = 0x6fb224)]
@@ -479,6 +484,7 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, smith_rows);
     forge::install_hook!(base, smith_details);
     forge::install_hook!(base, smith_delivery);
+    forge::install_hook!(base, smith_upgrade_delivery);
     forge::install_hook!(base, smith_commit);
     forge::install_hook!(base, smith_equipment_box);
     forge::install_hook!(base, smith_equip);

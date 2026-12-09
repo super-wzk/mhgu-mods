@@ -455,11 +455,36 @@ pub(super) fn select(id: Option<u32>) -> bool {
     true
 }
 
+static CHECKING_ARMOR: Shared<bool> = Shared::new(false);
+
 // 26EE54 only reads the incoming weapon category at record +4. GU clears
 // incompatible armor via its usual slot setter and leaves the box rows intact.
 pub(super) unsafe fn check_armor(equipment: u32, ranged: bool, refresh: bool) {
     let weapon = [0u32, if ranged { 17 } else { 7 }];
+    let prev = CHECKING_ARMOR.with(|active| core::mem::replace(active, true));
     unsafe { gu!(0x26ee54, equipment, weapon.as_ptr() as u32, u32::from(refresh)) };
+    CHECKING_ARMOR.with(|active| *active = prev);
+}
+
+// Rebuilding or reapplying equipment (e.g. entering the hub, returning from a
+// quest, closing the box, sorting, or editing decorations) re-runs 26EE54 with
+// the underlying native weapon record. Project the active custom weapon's
+// blademaster/gunner class so a native ranged carrier never strips melee armor.
+#[forge::hook(offset = 0x26ee54)]
+unsafe fn check_armor_compatibility(equipment: u32, record: u32, refresh: u32) -> u32 {
+    if !CHECKING_ARMOR.with(|active| *active)
+        && equipment != 0
+        && record != 0
+        && (7..=21).contains(&(unsafe { read::<u16>(record + 4) } & 0x1f))
+        && let Some(weapon) = unsafe {
+            crate::weapon::records::display(equipment)
+                .or_else(|| crate::weapon::records::for_record(record))
+        }
+    {
+        let projected = [0u32, if weapon.definition.kind.ranged { 17 } else { 7 }];
+        return original!(equipment, projected.as_ptr() as u32, refresh);
+    }
+    original!(equipment, record, refresh)
 }
 
 unsafe fn read<T: Copy>(addr: u32) -> T {
@@ -529,6 +554,28 @@ pub(super) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
     owned_equipment(CHARACTER.with(|prefs| prefs.inventory.equipped)?)
 }
 
+/// Temporarily project the local hunter's native weapon kind (`cEquip + 1236`)
+/// to match the active custom weapon's blademaster/gunner class for GU queries
+/// that inspect the native field directly.
+pub(super) unsafe fn with_effective_weapon_kind<T>(f: impl FnOnce() -> T) -> T {
+    let Some((_, entry)) = selected() else {
+        return f();
+    };
+    let Some(kind) = entry.kind else {
+        return f();
+    };
+    let equipment = unsafe { current_equipment() };
+    if equipment == 0 {
+        return f();
+    }
+    let projected = if kind.ranged { 10u8 } else { 0u8 };
+    let native_kind = unsafe { read::<u8>(equipment + 1236) };
+    unsafe { super::set(equipment, 1236, projected) };
+    let result = f();
+    unsafe { super::set(equipment, 1236, native_kind) };
+    result
+}
+
 extern "C" fn equipped() -> u32 {
     unsafe {
         let equipment = local_equipment();
@@ -588,5 +635,6 @@ pub(super) fn install(base: u32) {
         instance,
     };
     unsafe { registry::publish(&API) };
+    forge::install_hook!(base, check_armor_compatibility);
     forge::install_hook!(base, equip_native);
 }

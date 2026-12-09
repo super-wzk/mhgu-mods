@@ -342,18 +342,59 @@ unsafe fn compatible(save: u32, slot: u32) -> u32 {
     if for_save(save).is_some() {
         return u32::from(row(slot, |_| ()).is_some());
     }
-    if let Some((_, entry)) = inventory::selected() && let Some(kind) = entry.kind {
-        unsafe {
-            // The stock query reads the live hunter's native weapon kind.
-            let equipment = inventory::current_equipment();
-            let native_kind = read::<u8>(equipment, 1236);
-            set(equipment, 1236, if kind.ranged { 10u8 } else { 0u8 });
-            let result = original!(save, slot);
-            set(equipment, 1236, native_kind);
-            return result;
+    unsafe { inventory::with_effective_weapon_kind(|| original!(save, slot)) }
+}
+
+#[forge::hook(offset = 0x144880)]
+unsafe fn fusion_compatible(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0 {
+        return unsafe { inventory::with_effective_weapon_kind(|| original!(save, kind, slot)) };
+    }
+    original!(save, kind, slot)
+}
+
+// 144AD8 loads a PC-relative literal in its second instruction, so replace it
+// directly instead of bouncing through a Forge trampoline.
+unsafe extern "C" fn fusion_preview_compatible(_save: u32, record: u32) -> u32 {
+    if record == 0 {
+        return 0;
+    }
+    unsafe {
+        let manager = read::<u32>(forge::mem::text_addr(), 0x1885b58);
+        let equipment = gu!(0x277454, manager);
+        if equipment == 0 {
+            return 0;
+        }
+        let category = u32::from(read::<u16>(record, 4) & 0x1f);
+        if category == 0 {
+            return 0;
+        }
+        if gu!(0xdae68, category) == 0 {
+            return 1;
+        }
+        let kind = if let Some((_, entry)) = inventory::selected()
+            && let Some(weapon_kind) = entry.kind
+        {
+            if weapon_kind.ranged { 10u8 } else { 0u8 }
+        } else {
+            read::<u8>(equipment, 1236)
+        };
+        match kind {
+            4..=6 | 10 => gu!(0xdb160, record),
+            15 => 0,
+            _ => gu!(0xdb0b0, record),
         }
     }
-    original!(save, slot)
+}
+
+#[forge::hook(offset = 0x58a188)]
+unsafe fn class_label(panel: u32) -> u32 {
+    unsafe { inventory::with_effective_weapon_kind(|| original!(panel)) }
+}
+
+#[forge::hook(offset = 0x58ef9c)]
+unsafe fn armor_class_label(panel: u32) -> u32 {
+    unsafe { inventory::with_effective_weapon_kind(|| original!(panel)) }
 }
 
 #[forge::hook(offset = 0x144b68)]
@@ -606,6 +647,7 @@ pub(super) fn install(base: u32) {
     for (offset, replacement) in [
         (0x1418e0, box_size as unsafe extern "C" fn(u32, u32) -> u32),
         (0x144590, equipped),
+        (0x144ad8, fusion_preview_compatible),
         (0x14935c, build_sort),
     ] {
         unsafe {
@@ -621,6 +663,9 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, occupied);
     forge::install_hook!(base, equipment_type);
     forge::install_hook!(base, compatible);
+    forge::install_hook!(base, fusion_compatible);
+    forge::install_hook!(base, class_label);
+    forge::install_hook!(base, armor_class_label);
     forge::install_hook!(base, can_remove);
     forge::install_hook!(base, weapon_class);
     forge::install_hook!(base, apply_sort);
