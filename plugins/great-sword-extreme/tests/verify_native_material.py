@@ -38,23 +38,12 @@ def radiance_texels(directory, layer, source_mesh, source_atlas, life, delay, sp
         # These reference frames have integral scroll in original atlas texels.
         dx, dy = speed[0] * age * w, speed[1] * age * h
         assert abs(dx - round(dx)) < 1e-5 and abs(dy - round(dy)) < 1e-5
-        def srgb_to_linear(v):
-            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-        def linear_to_srgb(v):
-            return v * 12.92 if v <= 0.0031308 else 1.055 * (v ** (1.0 / 2.4)) - 0.055
-
         for y in range(ch):
             for x in range(cw):
                 original = source(left + x + round(dx), top + y + round(dy))
-                expected = tuple(
-                    round(srgb_to_linear(linear_to_srgb(c / 255.0) * tint / 255.0) * 255.0)
-                    if idx < 3
-                    else round(c * tint / 255)
-                    for idx, (c, tint) in enumerate(zip(original, rgba))
-                )
+                expected = tuple(round(c * tint / 255) for c, tint in zip(original, rgba))
                 actual = baked(age % cols * cw + x, age // cols * ch + y)
-                assert max(abs(a-b) for a,b in zip(actual, expected)) <= 2, (layer, frame, x, y, actual, expected)
+                assert max(abs(a-b) for a,b in zip(actual, expected)) <= 1, (layer, frame, x, y, actual, expected)
 
 
 def rendering(g):
@@ -144,47 +133,7 @@ def rendering(g):
         cases[blade + 2 * i + 1] = (0, [
             (glow_peak, (255, 200, 124, 124)), (glow_end, (255, 0, 0, 0)),
         ])
-    # Compute per-route additive normalization scale matching native.rs.
-    route_add_scale = {}
-    for start, count in routes:
-        intervals = []
-        for idx in range(start, start + count):
-            res = (directory / f"e{idx}.efl").read_bytes()
-            efl_body = res[48:]
-            m_off = struct.unpack_from("<I", efl_body, 4)[0] >> 8
-            if efl_body[m_off + 3] != 0:
-                continue
-            life_off = struct.unpack_from("<I", efl_body, 8)[0] >> 8
-            end_f = struct.unpack_from("<I", efl_body, life_off + 4)[0]
-            col_off = m_off + struct.unpack_from("<H", efl_body, m_off + 66)[0]
-            # Native delay is baked into the color curve's first non-zero key when delay > 0.
-            keys_n = efl_body[col_off]
-            first_t = 0
-            for k in range(keys_n):
-                t, r, g_, b, a = struct.unpack_from("<I4B", efl_body, col_off + 4 + 12 * k)
-                if (r, g_, b, a) != (0, 0, 0, 0):
-                    first_t = t
-                    break
-            intervals.append((first_t, max(end_f, first_t + 1)))
-        peak = max(
-            (sum(1 for s, e in intervals if s <= t < e) for t, _ in intervals),
-            default=0,
-        )
-        scale = 1.0 if peak <= 4 else max(0.55, (4.0 / peak) ** 0.45)
-        for idx in range(start, start + count):
-            route_add_scale[idx] = scale
-
-    def scale_rgba(layer, selector, rgba):
-        scale = route_add_scale.get(layer, 1.0) if selector == 0 else 1.0
-        if scale >= 1.0:
-            return rgba
-        return (
-            *(0 if c == 0 else max(1, round(c * scale)) for c in rgba[:3]),
-            rgba[3],
-        )
-
     for layer, (selector, samples) in cases.items():
-        samples = [(age, scale_rgba(layer, selector, rgba)) for age, rgba in samples]
         resource = (directory / f"e{layer}.efl").read_bytes()
         assert struct.unpack_from("<f", resource, 12)[0] == (30 if layer in (charge, charge + 2) else 60)
         efl = resource[48:]

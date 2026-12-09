@@ -267,7 +267,7 @@ pub fn looping_child(data: &[u8], selector: u16) -> Result<(u16, u32, u32, u32)>
 // A9958C copies this selector into each particle. B007FC selects the
 // corresponding blend state instead of using the material's blend state.
 #[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Blend {
     Additive = 0,
     Alpha = 1,
@@ -392,14 +392,6 @@ pub struct BankOptions {
     pub repeat_interval: Option<u32>,
 }
 
-struct LayerMeta {
-    blend: Blend,
-    start_frame: u32,
-    end_frame: u32,
-    color_offset: usize,
-    color_keys: usize,
-}
-
 pub struct Compiler {
     common: Vec<u8>,
     model_flags: u32,
@@ -409,7 +401,6 @@ pub struct Compiler {
     count: u16,
     routes: Vec<u8>,
     assets: Vec<Asset>,
-    layer_meta: Vec<LayerMeta>,
     pub meshes: BTreeSet<usize>,
     pub sheets: Vec<Sheet>,
     pub tile_sheets: Vec<TileSheet>,
@@ -471,7 +462,6 @@ impl Compiler {
             count: 0,
             routes: vec![],
             assets: vec![],
-            layer_meta: vec![],
             meshes: BTreeSet::new(),
             sheets: Vec::new(),
             tile_sheets: Vec::new(),
@@ -619,8 +609,7 @@ impl Compiler {
             !layer.color.is_empty() && layer.color.len() < 256,
             "invalid EFL colour curve"
         );
-        let color_keys = layer.color.len();
-        model.extend((color_keys as u32 | 0x200).to_le_bytes());
+        model.extend((layer.color.len() as u32 | 0x200).to_le_bytes());
         for (t, rgba) in layer.color {
             model.extend(t.to_le_bytes());
             model.extend(rgba);
@@ -718,17 +707,7 @@ impl Compiler {
         short(&mut efl, 16, 1);
         short(&mut efl, 18, 1);
         put(&mut efl, 20, 0x100);
-        let model_offset = (word(&data, 4) >> 8) as usize;
         efl.extend(data);
-        let start_frame = u32::from(layer.delay);
-        let end_frame = start_frame + u32::from(layer.life).max(1);
-        self.layer_meta.push(LayerMeta {
-            blend: layer.blend,
-            start_frame,
-            end_frame,
-            color_offset: 48 + model_offset + usize::from(col),
-            color_keys,
-        });
         self.assets.push(Asset {
             name: path.clone(),
             kind: EFL,
@@ -794,51 +773,7 @@ impl Compiler {
         Ok(())
     }
 
-    fn normalize_additive_route(&mut self, start: usize, end: usize) {
-        // Additive layers (BSBlendAddAlpha) accumulate without LDR 1.0 clamping in GU's
-        // HDR buffer. Keep 1-4 layer additive routes at full brightness and apply a gentle
-        // floor (0.55x) on heavy multi-layer routes so scattered sparks/arcs stay clear
-        // while dense cannon/dome overlaps avoid bloom blowout.
-        let mut peak = 0usize;
-        for m in &self.layer_meta[start..end] {
-            if m.blend != Blend::Additive {
-                continue;
-            }
-            let t = m.start_frame;
-            let active = self.layer_meta[start..end]
-                .iter()
-                .filter(|o| o.blend == Blend::Additive && o.start_frame <= t && t < o.end_frame)
-                .count();
-            peak = peak.max(active);
-        }
-        if peak <= 4 {
-            return;
-        }
-        let scale = (4.0 / peak as f32).powf(0.45).max(0.55);
-        for (idx, meta) in self.layer_meta[start..end].iter().enumerate() {
-            if meta.blend != Blend::Additive {
-                continue;
-            }
-            let efl = &mut self.assets[start + idx].data;
-            let base = meta.color_offset + 4;
-            for k in 0..meta.color_keys {
-                let p = base + k * 12;
-                for c in 0..3 {
-                    let ch = efl[p + 4 + c];
-                    let scaled = if ch == 0 {
-                        0
-                    } else {
-                        ((f32::from(ch) * scale).round() as u8).max(1)
-                    };
-                    efl[p + 4 + c] = scaled;
-                    efl[p + 8 + c] = scaled;
-                }
-            }
-        }
-    }
-
     fn route(&mut self, start: u16) {
-        self.normalize_additive_route(usize::from(start), usize::from(self.count));
         self.routes.extend(start.to_le_bytes());
         self.routes.extend((self.count - start).to_le_bytes());
     }

@@ -61,31 +61,6 @@ pub fn particle_proof(weapon: &[arc::Entry<'_>]) -> Result<[u8; 160]> {
     anyhow::bail!("missing great sword EFL proof for generator 0")
 }
 
-pub fn srgb_to_linear_f32(s: f32) -> f32 {
-    let s = s.clamp(0., 1.);
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-pub fn srgb_to_linear_u8(c: u8) -> u8 {
-    (srgb_to_linear_f32(f32::from(c) / 255.) * 255.).round() as u8
-}
-
-/// Convert sRGB RGB channels to linear space for GU's RGBA8_UNORM effect TEX,
-/// keeping the alpha channel untouched.
-pub fn linearize_rgba(src: &[u8]) -> Vec<u8> {
-    let mut out = src.to_vec();
-    for [r, g, b, _] in out.as_chunks_mut::<4>().0 {
-        *r = srgb_to_linear_u8(*r);
-        *g = srgb_to_linear_u8(*g);
-        *b = srgb_to_linear_u8(*b);
-    }
-    out
-}
-
 fn charge_aura_texture(source: &image::Image) -> Result<Vec<u8>> {
     // The sprite has opaque near-black texels. Smoothly fade their coverage
     // between RGB intensities 12 and 96 while preserving the bright core.
@@ -95,9 +70,6 @@ fn charge_aura_texture(source: &image::Image) -> Result<Vec<u8>> {
         let t = ((intensity - 12.) / (96. - 12.)).clamp(0., 1.);
         let coverage = t * t * (3. - 2. * t);
         *alpha = (f32::from(*alpha) * coverage).round() as u8;
-        *red = srgb_to_linear_u8(*red);
-        *green = srgb_to_linear_u8(*green);
-        *blue = srgb_to_linear_u8(*blue);
     }
     tex::rgba8_unmipped(source.width, source.height, &rgba)
 }
@@ -167,32 +139,9 @@ pub fn mesh_bank_assets(
         let mut names = Vec::new();
         let mut material_atlases = Vec::new();
         let mut images_used = Vec::new();
-        // FMOD stores colours as floating-point byte values (0..255).
-        let mut colors = obj.colors().map(|c| {
-            c.values
-                .iter()
-                .map(|rgba| rgba.map(|x| x / 255.))
-                .collect::<Vec<_>>()
-        });
         for (index, strip) in std::mem::take(&mut mesh.strips) {
-            let mat = mats.get(index as usize).context("missing FX material")?;
-            // MHF-Z 81013748 multiplies particle tint by material diffuse (color_10).
-            if mat.color_10 != [0.; 4] && mat.color_10 != [1.; 4] {
-                let buf = colors.get_or_insert_with(|| vec![[1.; 4]; mesh.vertices.len()]);
-                let mut seen = vec![false; buf.len()];
-                for &vi in &strip {
-                    let vi = usize::from(vi);
-                    if let Some(done) = seen.get_mut(vi)
-                        && !*done
-                    {
-                        *done = true;
-                        for (c, m) in buf[vi].iter_mut().zip(mat.color_10) {
-                            *c *= m;
-                        }
-                    }
-                }
-            }
             mesh.strips.insert(u32::try_from(names.len())?, strip);
+            let mat = mats.get(index as usize).context("missing FX material")?;
             let [ordinal] = mat.texture_indices.as_slice() else {
                 anyhow::bail!("expected one effect atlas");
             };
@@ -205,11 +154,10 @@ pub fn mesh_bank_assets(
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
                     let png = image::decode(&pac::member(images, img as usize)?)?;
-                    let linear = linearize_rgba(&png.rgba);
                     assets.push(Asset {
                         name: atlas.clone(),
                         kind: arc::TEXTURE,
-                        data: tex::rgba8_unmipped(png.width, png.height, &linear)?,
+                        data: tex::rgba8_unmipped(png.width, png.height, &png.rgba)?,
                     });
                     entry.insert(png)
                 }
@@ -236,13 +184,13 @@ pub fn mesh_bank_assets(
             kind: arc::MATERIAL,
             data: mhgu_resource::mrl::effect_set(mrl, &names, &material_atlases, wrap)?,
         });
-        if let Some(buf) = &mut colors {
-            for rgba in buf {
-                for ch in &mut rgba[..3] {
-                    *ch = srgb_to_linear_f32(*ch);
-                }
-            }
-        }
+        // FMOD stores colours as floating-point byte values (0..255).
+        let colors = obj.colors().map(|c| {
+            c.values
+                .iter()
+                .map(|rgba| rgba.map(|x| x / 255.))
+                .collect::<Vec<_>>()
+        });
         assets.push(Asset {
             name: path,
             kind: arc::MODEL,

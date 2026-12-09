@@ -432,26 +432,17 @@ def soft_particles(g):
     g.cpu.mem_write(params + 80, b"_")
     original, = draw(gen)
     g.cpu.mem_write(params + 80, path_start)
-    def srgb_07_linear(channel, additive=False):
-        if additive:
-            return (channel * 7 + 5) // 10
-        s = channel / 255.0
-        lin = s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
-        return int(0.7 * lin * 255.0 + 0.5)
-    expected_add = tuple(srgb_07_linear(channel, True) for channel in original.rgb)
-    expected_alpha = tuple(srgb_07_linear(channel, False) for channel in original.rgb)
-    assert expected_add != original.rgb and expected_alpha != original.rgb
+    expected_rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
+    assert expected_rgb != original.rgb
     # GU A956D8 passes particle + 24 to the draw. B007FC reads bits 5-15.
     node = g.get(gen + 176)
     particle_flags = g.get(node + 24)
     for selector in (0, 1, 6):
         g.put(node + 24, (particle_flags & ~0xFFE0) | (selector << 5))
         full, = draw(gen)
-        want = original.rgb if selector == 6 else (expected_add if selector == 0 else expected_alpha)
-        assert full.rgb == want, (selector, full)
+        assert full.rgb == (original.rgb if selector == 6 else expected_rgb), (selector, full)
         assert full.alpha == original.alpha
     g.put(node + 24, particle_flags)
-    expected_rgb = expected_add if ((particle_flags >> 5) & 0x7FF) == 0 else expected_alpha
     g.cpu.mem_write(params + 136, signature)
     # FZ HD pixel shader 0x37 divides the normalized depth delta by c165.x.
     for threshold in (.03, .01):

@@ -104,12 +104,11 @@ impl TileSheet {
             vertex.uv = (Vec2::from_array(uv) * size - lo + Vec2::splat(padding as f32))
                 / Vec2::new(stride as f32, rows as f32);
         }
-        let linear = super::linearize_rgba(&rgba);
         // Stop once the shorter tile dimension reaches one texel.
         tex::rgba8_mip_limit(
             stride as u32,
             rows as u32,
-            &linear,
+            &rgba,
             cell_width.min(cell_height).ilog2() + 1,
         )
     }
@@ -242,7 +241,6 @@ impl Sheet {
             vertex.uv =
                 (Vec2::from_array(uv) * size.as_vec2() - start.as_vec2()) / extent.as_vec2();
         }
-        let linear = super::linearize_rgba(&pixels);
-        tex::rgba8_unmipped(extent.x as u32, extent.y as u32, &linear)
+        tex::rgba8_unmipped(extent.x as u32, extent.y as u32, &pixels)
     }
 }

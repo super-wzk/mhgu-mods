@@ -228,14 +228,7 @@ def replay():
         (original,) = draw(gen)
         g.cpu.mem_write(separator, b"\\")
         adapted = draw(gen)
-        def srgb_07_linear(channel, additive=False):
-            if additive:
-                return (channel * 7 + 5) // 10
-            s = channel / 255.0
-            lin = s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
-            return int(0.7 * lin * 255.0 + 0.5)
-        blend = g.cpu.mem_read(params + 3, 1)[0]
-        rgb = tuple(srgb_07_linear(channel, blend == 0) for channel in original.rgb)
+        rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
         assert original.alpha > 0 and original.rgb != rgb, (layer, original)
         if threshold:
             near, far = adapted
