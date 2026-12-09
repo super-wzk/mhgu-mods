@@ -552,9 +552,7 @@ pub(crate) struct NativeWeaponLevelJson {
     #[serde(default)]
     pub sharpness_level: u8,
     #[serde(default)]
-    pub element_values: Option<[i16; 2]>,
-    #[serde(default)]
-    pub element_value: Option<i16>,
+    pub element_value: i16,
     #[serde(
         default,
         alias = "bin_element_value",
@@ -562,7 +560,7 @@ pub(crate) struct NativeWeaponLevelJson {
         alias = "music_type",
         alias = "extra"
     )]
-    pub element_value2: Option<i16>,
+    pub element_value2: i16,
     #[serde(default)]
     pub upgrade_recipe: Option<NativeUpgradeRecipeJson>,
     #[serde(default)]
@@ -612,9 +610,7 @@ pub(crate) struct NativeWeaponJson {
     #[serde(default)]
     pub price_change_level: u8,
     #[serde(default)]
-    pub elements: Option<[u8; 2]>,
-    #[serde(default)]
-    pub element: Option<u8>,
+    pub element: u8,
     #[serde(
         default,
         alias = "bin_type",
@@ -622,7 +618,7 @@ pub(crate) struct NativeWeaponJson {
         alias = "insect_type",
         alias = "extra"
     )]
-    pub element2: Option<u8>,
+    pub element2: u8,
     #[serde(default)]
     pub color_index: u8,
     #[serde(default)]
@@ -687,11 +683,9 @@ pub(crate) struct ExtendedLevelJson {
     #[serde(default)]
     pub affinity: i8,
     #[serde(default)]
-    pub element_values: Option<[i16; 2]>,
+    pub element_value: i16,
     #[serde(default)]
-    pub element_value: Option<i16>,
-    #[serde(default)]
-    pub element_value2: Option<i16>,
+    pub element_value2: i16,
     #[serde(default)]
     pub upgrade_recipe: Option<RecipeJson>,
 }
@@ -709,11 +703,9 @@ pub(crate) struct ExtendedWeaponJson {
     #[serde(default)]
     pub price_change_level: u8,
     #[serde(default)]
-    pub elements: Option<[u8; 2]>,
+    pub element: u8,
     #[serde(default)]
-    pub element: Option<u8>,
-    #[serde(default)]
-    pub element2: Option<u8>,
+    pub element2: u8,
     #[serde(default)]
     pub special_skill: u8,
     #[serde(default)]
@@ -1344,59 +1336,6 @@ fn resolve_top_level_weapon(default_weapon_raw: Option<u16>) -> Result<u16, Stri
     Ok(weapon_raw)
 }
 
-fn resolve_pair<T>(
-    pair: Option<[T; 2]>,
-    first: Option<T>,
-    second: Option<T>,
-    allow_second_fill: bool,
-    label: &str,
-) -> Result<[T; 2], String>
-where
-    T: Copy + Default + PartialEq + core::fmt::Display,
-{
-    let zero = T::default();
-    let Some(mut arr) = pair else {
-        return Ok([first.unwrap_or(zero), second.unwrap_or(zero)]);
-    };
-    if let Some(f) = first
-        && f != arr[0]
-    {
-        return Err(format!(
-            "Conflicting {label} array [{}, {}] and first value {f}",
-            arr[0], arr[1]
-        ));
-    }
-    if let Some(s) = second {
-        if allow_second_fill && arr[1] == zero {
-            arr[1] = s;
-        } else if s != arr[1] {
-            return Err(format!(
-                "Conflicting {label} array [{}, {}] and second value {s}",
-                arr[0], arr[1]
-            ));
-        }
-    }
-    Ok(arr)
-}
-
-fn resolve_pair_u8(
-    pair: Option<[u8; 2]>,
-    first: Option<u8>,
-    second: Option<u8>,
-    allow_second_fill: bool,
-) -> Result<[u8; 2], String> {
-    resolve_pair(pair, first, second, allow_second_fill, "elements")
-}
-
-fn resolve_pair_i16(
-    pair: Option<[i16; 2]>,
-    first: Option<i16>,
-    second: Option<i16>,
-    allow_second_fill: bool,
-) -> Result<[i16; 2], String> {
-    resolve_pair(pair, first, second, allow_second_fill, "element_values")
-}
-
 fn parse_native_weapon_entry(
     w: NativeWeaponJson,
     weapon_raw: u16,
@@ -1438,7 +1377,7 @@ fn parse_native_weapon_entry(
         Some(m) => (m, false),
         None => (0, false),
     };
-    let elements = resolve_pair_u8(w.elements, w.element, w.element2, true)?;
+    let elements = [w.element, w.element2];
     let mut levels = Vec::with_capacity(w.levels.len());
     let mut processes = Vec::with_capacity(w.processes.len());
     for p in &w.processes {
@@ -1454,12 +1393,7 @@ fn parse_native_weapon_entry(
         {
             return Err(format!("Invalid level {i} stats in native weapon"));
         }
-        let element_values = resolve_pair_i16(
-            lvl.element_values,
-            lvl.element_value,
-            lvl.element_value2,
-            true,
-        )?;
+        let element_values = [lvl.element_value, lvl.element_value2];
         if let Some(ref rec) = lvl.upgrade_recipe {
             if i + 1 == w.levels.len() {
                 return Err(format!(
@@ -1706,7 +1640,7 @@ fn parse_extended_weapon_entry(
             w.id
         ));
     }
-    let elements = resolve_pair_u8(w.elements, w.element, w.element2, false)?;
+    let elements = [w.element, w.element2];
     if elements.iter().any(|&e| e > 9) {
         return Err(format!("Invalid element on equipment {}", w.id));
     }
@@ -1743,8 +1677,7 @@ fn parse_extended_weapon_entry(
     let mut levels = Vec::with_capacity(w.levels.len());
     let mut upgrades = Vec::new();
     for (i, lvl) in w.levels.iter().enumerate() {
-        let element_values =
-            resolve_pair_i16(lvl.element_values, lvl.element_value, lvl.element_value2, false)?;
+        let element_values = [lvl.element_value, lvl.element_value2];
         if lvl.attack < 0
             || lvl.sharpness_type >= 164
             || lvl.sharpness_level > 12
@@ -2974,7 +2907,8 @@ mod tests {
               "id": 130,
               "model_id": 205,
               "rarity": 8,
-              "elements": [1, 3],
+              "element": 1,
+              "element2": 3,
               "sound_material": 2,
               "sound_request": 44,
               "special_skill": 1,
@@ -2990,7 +2924,8 @@ mod tests {
                   "attack": 180,
                   "sharpness_type": 12,
                   "sharpness_level": 4,
-                  "element_values": [20, 14],
+                  "element_value": 20,
+                  "element_value2": 14,
                   "slots": 1,
                   "upgrade_recipe": { "category": 0, "rank": 2, "materials": [[10, 3]] }
                 },
@@ -2998,7 +2933,8 @@ mod tests {
                   "attack": 240,
                   "sharpness_type": 68,
                   "sharpness_level": 9,
-                  "element_values": [28, 22],
+                  "element_value": 28,
+                  "element_value2": 22,
                   "slots": 2
                 }
               ]
@@ -3015,7 +2951,7 @@ mod tests {
               "price_change_level": 3,
               "limit_level": 1,
               "shop": { "open_flag": 2, "open_flag2": 12 },
-              "elements": [2, 0],
+              "element": 2,
               "sound_material": 4,
               "sound_request": 88,
               "name": "Unified Tonfa",
@@ -3029,14 +2965,14 @@ mod tests {
                   "attack": 150,
                   "sharpness_type": 12,
                   "sharpness_level": 3,
-                  "element_values": [18, 0],
+                  "element_value": 18,
                   "upgrade_recipe": { "materials": [[10, 3]] }
                 },
                 {
                   "attack": 220,
                   "sharpness_type": 17,
                   "sharpness_level": 6,
-                  "element_values": [26, 0]
+                  "element_value": 26
                 }
               ],
               "derivations": [
@@ -3103,35 +3039,39 @@ mod tests {
         assert!(auto_parsed.native_weapons[0].auto_model_id);
         assert_eq!(auto_parsed.native_weapons[0].base.model_id, 0);
 
-        // Native dual-blade / shell filler compatibility with `elements: [e0, 0]` + `element2`/`bin_type`.
-        let native_fill = r#"{
+        // Native SA/CB/GL/IG/HH second-channel aliases (`bin_type` / `bin_element_value`).
+        let native_aliases = r#"{
           "weapon": 8,
           "equipments": [{
             "id": 121,
-            "elements": [4, 0],
+            "element": 4,
             "bin_type": 2,
             "name": "Fill SA",
-            "details": "SA phial fill",
+            "details": "SA phial alias",
             "levels": [
-              { "attack": 200, "element_values": [30, 0], "bin_element_value": 1, "sharpness_type": 12, "sharpness_level": 4 }
+              { "attack": 200, "element_value": 30, "bin_element_value": 1, "sharpness_type": 12, "sharpness_level": 4 }
             ]
           }]
         }"#.as_bytes();
-        let filled = parse_manifest_bytes(native_fill, DirHint::Unified).unwrap();
+        let filled = parse_manifest_bytes(native_aliases, DirHint::Unified).unwrap();
         assert_eq!(filled.native_weapons[0].base.element, 4);
         assert_eq!(filled.native_weapons[0].base.element2_or_extra, 2);
         assert_eq!(filled.native_weapons[0].levels[0].element_value, 30);
         assert_eq!(filled.native_weapons[0].levels[0].element_value2_or_extra, 1);
 
-        // Removed legacy field aliases must be rejected.
+        // Removed legacy field aliases and removed `elements`/`element_values` array fields must be rejected.
         for legacy_payload in [
             r#"{ "weapon": 0, "equipments": [{ "index": 140, "name": "x", "levels": [{ "attack": 100 }] }] }"#,
             r#"{ "weapon": 0, "equipments": [{ "id": 140, "name": "x", "create": { "materials": [[9, 1]] }, "levels": [{ "attack": 100 }] }] }"#,
             r#"{ "weapon": 0, "equipments": [{ "id": 140, "name": "x", "levels": [{ "attack": 100, "kire_type": 12 }] }] }"#,
+            r#"{ "weapon": 0, "equipments": [{ "id": 140, "elements": [1, 0], "name": "x", "details": "x", "levels": [{ "attack": 100 }] }] }"#,
+            r#"{ "weapon": 0, "equipments": [{ "id": 140, "name": "x", "details": "x", "levels": [{ "attack": 100, "element_values": [10, 0] }] }] }"#,
             r#"{ "weapon": 17, "equipments": [{ "id": 4355, "snd_material": 1, "name": "x", "levels": [{ "attack": 100 }] }] }"#,
             r#"{ "weapon": 17, "equipments": [{ "id": 4355, "srqr_no": 1, "name": "x", "levels": [{ "attack": 100 }] }] }"#,
             r#"{ "weapon": 17, "equipments": [{ "id": 4355, "primary_model": "a", "name": "x", "levels": [{ "attack": 100 }] }] }"#,
             r#"{ "weapon": 17, "equipments": [{ "id": 4355, "name": "x", "levels": [{ "attack": 100, "process": { "materials": [[9, 1]] } }, { "attack": 120 }] }] }"#,
+            r#"{ "weapon": 16, "equipments": [{ "id": 4357, "elements": [1, 2], "name": "x", "details": "x", "levels": [{ "attack": 100 }] }] }"#,
+            r#"{ "weapon": 16, "equipments": [{ "id": 4357, "name": "x", "details": "x", "levels": [{ "attack": 100, "element_values": [10, 0] }] }] }"#,
         ] {
             assert!(
                 parse_manifest_bytes(legacy_payload.as_bytes(), DirHint::Unified).is_err(),
@@ -3139,19 +3079,7 @@ mod tests {
             );
         }
 
-        // Conflicts and invalid final-level `upgrade_recipe` must error.
-        let conflict_elements = r#"{
-          "weapon": 16,
-          "equipments": [{
-            "id": 4357,
-            "elements": [1, 2],
-            "element2": 3,
-            "name": "Bad",
-            "details": "Conflict",
-            "levels": [{ "attack": 100 }]
-          }]
-        }"#.as_bytes();
-        assert!(parse_manifest_bytes(conflict_elements, DirHint::Unified).is_err());
+        // Invalid final-level `upgrade_recipe` must error.
 
         let final_upgrade_native = r#"{
           "weapon": 0,

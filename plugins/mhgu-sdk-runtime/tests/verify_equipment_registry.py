@@ -575,6 +575,21 @@ def build_test_romfs() -> dict[str, bytes]:
             }
         },
     )
+    put_json(
+        "invalid_array_elements.json",
+        {
+            "weapon": 0,
+            "equipments": [
+                {
+                    "id": 149,
+                    "elements": [1, 0],
+                    "name": "Array Elements Rejected",
+                    "details": "Should be rejected",
+                    "levels": [{"attack": 100, "sharpness_type": 12, "sharpness_level": 0}],
+                }
+            ],
+        },
+    )
 
     # Multi-manifest valid entries across root, weapon/w00, weapon/w11, weapon/w18, armor, amulet.
     put_json(
@@ -693,7 +708,8 @@ def build_test_romfs() -> dict[str, bytes]:
                     "model_id": 205,
                     "limit_level": 1,
                     "rarity": 9,
-                    "elements": [1, 3],
+                    "element": 1,
+                    "element2": 3,
                     "name": {"eng": "Twin Ember EN", "chS": "双焰"},
                     "details": {"eng": "Dual element DB"},
                     "levels": [
@@ -703,7 +719,8 @@ def build_test_romfs() -> dict[str, bytes]:
                             "slots": 2,
                             "sharpness_type": 18,
                             "sharpness_level": 9,
-                            "element_values": [24, 18],
+                            "element_value": 24,
+                            "element_value2": 18,
                         },
                         {
                             "attack": 300,
@@ -711,7 +728,8 @@ def build_test_romfs() -> dict[str, bytes]:
                             "slots": 3,
                             "sharpness_type": 68,
                             "sharpness_level": 10,
-                            "element_values": [30, 22],
+                            "element_value": 30,
+                            "element_value2": 22,
                         },
                     ],
                     "forge_recipe": {"materials": [[9, 4]]},

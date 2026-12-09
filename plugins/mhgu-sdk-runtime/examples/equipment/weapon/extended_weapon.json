@@ -4,7 +4,7 @@
     {
       "id": 4609,
       "rarity": 8,
-      "elements": [1, 0],
+      "element": 1,
       "sound_material": 2,
       "sound_request": 240,
       "archive": "arc\\example\\w18_dual",
@@ -30,7 +30,7 @@
           "slots": 1,
           "sharpness_type": 68,
           "sharpness_level": 7,
-          "element_values": [18, 0],
+          "element_value": 18,
           "upgrade_recipe": {
             "materials": [
               [102, 2]
@@ -44,7 +44,7 @@
           "slots": 2,
           "sharpness_type": 68,
           "sharpness_level": 9,
-          "element_values": [24, 0]
+          "element_value": 24
         }
       ],
       "effects": [
@@ -71,7 +71,7 @@
     {
       "id": 4610,
       "rarity": 10,
-      "elements": [2, 0],
+      "element": 2,
       "archive": "arc\\example\\w18_dual",
       "model": "weapon\\example\\w18\\main_upg",
       "name": "双持扩展改型",
@@ -93,7 +93,7 @@
           "slots": 3,
           "sharpness_type": 68,
           "sharpness_level": 10,
-          "element_values": [28, 0]
+          "element_value": 28
         }
       ],
       "traits": [
