@@ -170,7 +170,7 @@ def rendering(g):
             (sum(1 for s, e in intervals if s <= t < e) for t, _ in intervals),
             default=0,
         )
-        scale = 1.0 if peak <= 2 else max(0.18, (2.0 / peak) ** 0.8)
+        scale = 1.0 if peak <= 4 else max(0.55, (4.0 / peak) ** 0.45)
         for idx in range(start, start + count):
             route_add_scale[idx] = scale
 

@@ -435,9 +435,9 @@ def soft_particles(g):
     def srgb_07_linear(channel, additive=False):
         if additive:
             return (channel * 7 + 5) // 10
-        s = 0.7 * channel / 255.0
+        s = channel / 255.0
         lin = s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
-        return round(lin * 255.0)
+        return int(0.7 * lin * 255.0 + 0.5)
     expected_add = tuple(srgb_07_linear(channel, True) for channel in original.rgb)
     expected_alpha = tuple(srgb_07_linear(channel, False) for channel in original.rgb)
     assert expected_add != original.rgb and expected_alpha != original.rgb

@@ -2741,7 +2741,7 @@ def verify_shell_particles():
                 start_f, end_f = first_t, max(life_val, first_t + 1)
             intervals.append((start_f, end_f))
         peak = max((sum(1 for s, e in intervals if s <= t < e) for t, _ in intervals), default=0)
-        return 1.0 if peak <= 2 else max(0.18, (2.0 / peak) ** 0.8)
+        return 1.0 if peak <= 4 else max(0.55, (4.0 / peak) ** 0.45)
 
     flash_scales = struct.unpack("<3I", read_vita(0x82C8B138, 12))
     flash_colors = struct.unpack("<3I", read_vita(0x82C8B144, 12))
@@ -2890,9 +2890,9 @@ def verify_particles():
         def srgb_07_linear(channel, additive=False):
             if additive:
                 return (channel * 7 + 5) // 10
-            s = 0.7 * channel / 255.0
+            s = channel / 255.0
             lin = s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
-            return round(lin * 255.0)
+            return int(0.7 * lin * 255.0 + 0.5)
         blend = g.cpu.mem_read(params + 3, 1)[0]
         expected = tuple(srgb_07_linear(channel, blend == 0) for channel in original.rgb)
         if original.alpha == 0 or expected == original.rgb:

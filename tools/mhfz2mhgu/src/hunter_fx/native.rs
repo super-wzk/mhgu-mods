@@ -796,8 +796,9 @@ impl Compiler {
 
     fn normalize_additive_route(&mut self, start: usize, end: usize) {
         // Additive layers (BSBlendAddAlpha) accumulate without LDR 1.0 clamping in GU's
-        // HDR buffer. Keep 1-2 layer additive routes at full brightness and attenuate only
-        // routes with >= 3 simultaneously overlapping additive layers to curb bloom blowout.
+        // HDR buffer. Keep 1-4 layer additive routes at full brightness and apply a gentle
+        // floor (0.55x) on heavy multi-layer routes so scattered sparks/arcs stay clear
+        // while dense cannon/dome overlaps avoid bloom blowout.
         let mut peak = 0usize;
         for m in &self.layer_meta[start..end] {
             if m.blend != Blend::Additive {
@@ -810,10 +811,10 @@ impl Compiler {
                 .count();
             peak = peak.max(active);
         }
-        if peak <= 2 {
+        if peak <= 4 {
             return;
         }
-        let scale = (2.0 / peak as f32).powf(0.8).max(0.18);
+        let scale = (4.0 / peak as f32).powf(0.45).max(0.55);
         for (idx, meta) in self.layer_meta[start..end].iter().enumerate() {
             if meta.blend != Blend::Additive {
                 continue;
