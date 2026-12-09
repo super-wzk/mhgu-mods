@@ -94,12 +94,12 @@ pub extern "C" fn layer(pose: Pose, offhand: bool) -> Layer {
         entry.with(|p| if p.0 == pose.actor { p.1 } else { REST })
     });
     let side = usize::from(offhand);
-    // 81ECF5CA retracts each piston when 819070E2 puts that hand on
+    // 81ECF5CA retracts each piston via transition clips when a hand returns to
     // the back. GU can retain the drawn flag throughout a roar reaction.
-    let id = if pose.drawn && !crate::motion::roar(pose.motion) {
-        state.clip[side]
-    } else {
+    let id = if crate::motion::roar(pose.motion) {
         1
+    } else {
+        state.clip[side]
     };
     Layer {
         clip: Clip { bank: 3, slot: id },

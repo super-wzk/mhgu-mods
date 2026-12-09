@@ -304,22 +304,29 @@ impl Battle {
         self.charge_fx.clear();
         self.airborne = false;
         let sample = unsafe { MotionFrame::sample(actor) };
-        if sample.blend <= 0. {
-            self.pistons
-                .advance(actor, (sample.next - sample.frame).max(0.));
-        }
-        if movement::ground_idle(unsafe { action::current(actor) }) {
-            let length = if unsafe { action::weapon_drawn(actor) } {
-                1 + self.form
-            } else {
-                0
-            };
+        self.pistons
+            .advance(actor, mhgu_sdk::combat::collision::scene_frames());
+        let current = unsafe { action::current(actor) };
+        let clip = unsafe { motion::current_clip(actor) };
+        // 81ECF5CA updates each hand on every non-private action except whetstone:
+        // guard/recoil actions use guard length (a3 = 2), and all other actions
+        // retract or extend each hand independently as 819070E2 moves it to/from the back.
+        if clip != Some(1210) {
+            let drawn = unsafe { action::weapon_drawn(actor) };
+            let guard = current.0 == 32 && matches!(current.1, 0 | 1 | 3..=6 | 9);
             for side in 0..2 {
-                self.pistons.change(actor, side, length, 0.);
+                let target = if guard {
+                    if self.form == 2 { 4 } else { 1 }
+                } else if motion::on_back(clip, drawn, false, sample.frame, side == 1) {
+                    0
+                } else {
+                    1 + self.form
+                };
+                self.pistons.change(actor, side, target, 0.);
             }
         }
         self.pistons.publish(actor);
-        let Some(clip) = (unsafe { motion::current_clip(actor) }) else {
+        let Some(clip) = clip else {
             self.particles.trails.clear();
             return;
         };
@@ -612,7 +619,7 @@ impl Battle {
             if program::hop_clip(id).is_some()
                 || matches!(
                     id,
-                    6 | 7 | 11 | 12 | 23 | 26 | 77 | 80 | 84 | 85 | 100..=113
+                    6 | 7 | 11 | 12 | 23 | 26 | 27 | 29 | 77 | 80 | 84 | 85 | 100..=113 | 136 | 141 | 142
                 )
             {
                 unsafe { movement::record_drawn_evade(actor, movement::DrawnEvade::Step) };
@@ -649,10 +656,8 @@ impl Battle {
         };
         let mut step = program::step(id, cursor.time.step).unwrap();
         let mut sample = unsafe { MotionFrame::sample(actor) };
-        if sample.blend <= 0. {
-            self.pistons
-                .advance(actor, (sample.next - sample.frame).max(0.));
-        }
+        self.pistons
+            .advance(actor, mhgu_sdk::combat::collision::scene_frames());
         // The first GU dispatch after play or hitstop can be several frames
         // later. Scan from the last evaluated pose; the clocks deduplicate it.
         let mut from = cursor.time.frame.min(sample.frame);

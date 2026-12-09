@@ -73,9 +73,9 @@ extern "C" fn select(pose: Pose) -> Clip {
 pub fn roar(motion: u32) -> bool {
     matches!(motion, 1011 | 1012 | 1085 | 1086)
 }
-fn socket(pose: Pose, frame: f32, offhand: bool) -> Socket {
+pub fn on_back(clip: Option<u16>, drawn: bool, roar: bool, frame: f32, offhand: bool) -> bool {
     // 819070E2 selects the back for each hand independently during these clips.
-    let back = match pose_clip(pose) {
+    match clip {
         Some(1002) => frame < 10.,
         Some(1003) => frame >= if offhand { 66. } else { 38. },
         Some(1009) => frame >= if offhand { 56. } else { 66. },
@@ -85,8 +85,17 @@ fn socket(pose: Pose, frame: f32, offhand: bool) -> Socket {
             let (from, to) = if offhand { (20., end + 8.) } else { (12., end) };
             !(from..to).contains(&frame)
         }
-        _ => !pose.drawn || roar(pose.motion),
-    };
+        _ => !drawn || roar,
+    }
+}
+fn socket(pose: Pose, frame: f32, offhand: bool) -> Socket {
+    let back = on_back(
+        pose_clip(pose),
+        pose.drawn,
+        roar(pose.motion),
+        frame,
+        offhand,
+    );
     // 8191A764 and 8191A802 select one of the four 32-byte records
     // at 825B55EC. Both back sockets are relative to the pelvis (FZ 2).
     const SOCKETS: [Socket; 4] = [

@@ -961,6 +961,52 @@ def replay():
                      serial=124, boosts=True, retire_first=True)
 
     emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade)
+    # Standing draw (1002) extends both pistons at frame 10; guard (32:0) selects
+    # guard length; standing sheathe (1003) retracts right at 38 and left at 66
+    # without snapping to slot 1 when drawn clears.
+    def piston_slots(motion_id, drawn_flag):
+        out = []
+        for hand in (0, 1):
+            g.run(piston, layer, actor, motion_id, drawn_flag, hand)
+            out.append(g.cpu.mem_read(layer, 2)[1])
+        return tuple(out)
+    def step_public(motion_id, frame):
+        g.cpu.mem_write(actor + 1204, struct.pack("<H", g.run(ENCODE, actor, motion_id)))
+        g.cpu.mem_write(actor + 1268, struct.pack("<f", 4.))
+        g.cpu.mem_write(actor + 1276, struct.pack("<3f", frame + 2., frame, 200.))
+        pad.poll(0)
+        pad.dispatch()
+    retracted = {1, 13, 14, 15, 16}
+    set_action(1, 0)
+    g.put(actor + 10057, 0)
+    step_public(5001, 0)
+    set_action(1, 1)
+    g.put(actor + 10057, 1)
+    step_public(5002, 8)
+    pre = piston_slots(5002, 1)
+    assert pre[0] in retracted and pre[1] in retracted, pre
+    step_public(5002, 10)
+    ext = piston_slots(5002, 1)
+    assert ext in ((7, 7), (9, 9)), ext
+    set_action(32, 0)
+    step_public(5001, 0)
+    if ext == (9, 9):
+        assert piston_slots(5001, 1) == (28, 28)
+        set_action(1, 0)
+        step_public(5001, 0)
+        assert piston_slots(5001, 1) == (29, 29)
+    set_action(1, 2)
+    g.put(actor + 10057, 0)
+    step_public(5003, 36)
+    before = piston_slots(5003, 0)
+    assert before[0] not in retracted and before[1] not in retracted, before
+    step_public(5003, 38)
+    mid = piston_slots(5003, 0)
+    assert mid[0] in retracted and mid[1] == before[1], mid
+    step_public(5003, 66)
+    after = piston_slots(5003, 0)
+    assert after[0] in retracted and after[1] in retracted, after
+    g.cpu.mem_write(actor + 1268, struct.pack("<f", 0.))
     verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds)
     # Drain any previous resonance and start every measurement from the same
     # low C tier. The HUD timer reports a rounded 64-cell fraction.
@@ -1216,6 +1262,12 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     g.put(whetstone_bank + 100, clips)
     g.cpu.mem_write(clips + 6, struct.pack("<H", 11))
     g.put(clips + 8 + 4 * 10, g.alloc(64))
+    common_bank, common_clips = g.alloc(176), g.alloc(8 + 16 * 4)
+    g.put(common_bank + 80, 1)
+    g.put(common_bank + 100, common_clips)
+    g.cpu.mem_write(common_clips + 6, struct.pack("<H", 16))
+    for slot in (1, 2, 3, 9, 10):
+        g.put(common_clips + 8 + 4 * slot, g.alloc(64))
     recoil_bank, recoil_clips = g.alloc(176), g.alloc(8 + 52 * 4)
     g.put(recoil_bank + 80, 1)
     g.put(recoil_bank + 100, recoil_clips)
@@ -1230,6 +1282,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     sounds, banks, shapes, strikes = [], {}, {}, []
     def load_resource(_, kind, path, _flags):
         name = g.string(path)
+        if name == r"player\mot\frontier_tf\0":
+            return common_bank
         if name == r"player\mot\frontier_tf\2":
             return whetstone_bank
         if name == r"player\mot\frontier_tf\4":
@@ -2261,8 +2315,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         assert (g.get(actor + 10592) == 0) == (count == 4)
     assert bladescale == [(actor, 0)] * 4
     for id in (
-        6, 7, 11, 12, 23, 26, *range(40, 44), 77, 80, 84, 85,
-        *range(100, 118), *range(145, 153), 203, 204, 205, 206,
+        6, 7, 11, 12, 23, 26, 27, 29, *range(40, 44), 77, 80, 84, 85,
+        *range(100, 118), 136, 141, 142, *range(145, 153), 203, 204, 205, 206,
     ):
         bladescale.clear()
         g.put(actor + 10472, 6)
