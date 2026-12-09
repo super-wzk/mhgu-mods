@@ -237,6 +237,63 @@ def replay():
     assert game.mesh(arm_part) == arm_mesh
     assert rerequested == [(actor, 3, 0x288)]
 
+    # Quest hunters (role=0), roaming peer actors outside manager+28..44,
+    # face/hair slots (5/6), failed equipment swaps (installed != MAX), and
+    # custom model_ids (>= 800, must not index native 0x286658) also recover.
+    game = Lobby()
+    res_mgr, stale_arc, face_part, custom_helm = (game.g.alloc(n) for n in (128, 128, 5152, 5152))
+    game.g.put(0x18571E8, res_mgr)
+    # Spawn a roaming peer (role=1) NOT registered in manager+28..44.
+    roaming, wpart = game.hunter(1, member=1)
+    game.g.put(game.manager + 28 + 4, 0)
+    part_vt = game.g.get(wpart)
+    game.g.put(roaming + 9120, 0)
+    gender_fn = game.g.alloc(4)
+    game.g.stub(gender_fn, lambda *_: 1)
+    game.g.put(game.g.get(roaming) + 356, gender_fn)
+    released, rerequested = [], []
+    game.stub(0x152F6C, lambda mgr, arc, who, *_: (released.append((mgr, arc, who)), 0)[1])
+    game.stub(0x2899FC, lambda who, slot, num, *_: (rerequested.append((who, slot, num)), 1)[1])
+    game.stub(0x152960, lambda *_: 0)
+    # Slot 5 (face, ticket 21) and slot 4 (custom helm id 850, installed=0, ticket 20).
+    for slot, p, ticket, pending, installed in (
+        (5, face_part, 21, 3, 0xFFFFFFFF),
+        (4, custom_helm, 20, 850, 0),
+    ):
+        game.g.put(p, part_vt)
+        game.g.put(roaming + 9092 + 4 * slot, p)
+        game.g.put(p + 48, roaming)
+        game.g.put(p + 4984, 1)
+        game.g.put(p + 4988, pending)
+        game.g.put(p + 4992, installed)
+        game.g.put(roaming + 9796 + 4 * ticket, stale_arc)
+    game.update(roaming, frames=3)
+    assert len(released) == 2
+    assert game.g.get(roaming + 9796 + 4 * 20) == 0
+    assert game.g.get(roaming + 9796 + 4 * 21) == 0
+    game.update(roaming, frames=3)
+    assert (roaming, 4, 850) in rerequested
+    assert (roaming, 5, 3) in rerequested
+
+    # Quest hunter (role=0) also recovers failed armor slot 0 (body).
+    quest_body = game.g.alloc(5152)
+    qactor, qwpart = game.hunter(0, member=2)
+    game.g.put(qactor + 9120, 0)
+    game.g.put(game.g.get(qactor) + 356, gender_fn)
+    game.g.put(quest_body, part_vt)
+    game.g.put(qactor + 9092, quest_body)
+    game.g.put(quest_body + 48, qactor)
+    game.g.put(quest_body + 4984, 1)
+    game.g.put(quest_body + 4988, 0x10)
+    game.g.put(quest_body + 4992, 0xFFFFFFFF)
+    game.g.put(qactor + 9796 + 4 * 16, stale_arc)
+    released.clear()
+    rerequested.clear()
+    game.update(qactor, frames=3)
+    assert released == [(res_mgr, stale_arc, qactor)]
+    game.update(qactor, frames=3)
+    assert rerequested == [(qactor, 0, 0x10)]
+
     print("GU quest/lobby weapon parts: missing fallback, late load, equipment change, late peer identity, retail recovery and retail paths passed")
 
 

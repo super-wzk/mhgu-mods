@@ -131,6 +131,7 @@ unsafe fn bind_equipment(source: u32, actor: u32) -> u32 {
 
 #[forge::hook(offset = 0x27a858)]
 unsafe fn destroy_hunter(actor: u32) -> u32 {
+    crate::weapon::model::forget_actor(actor);
     let equipment = unsafe { read::<u32>(actor, 5060) };
     let result = original!(actor);
     let owned = OWNED.with(|owned| owned.remove(&equipment));

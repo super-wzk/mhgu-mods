@@ -150,8 +150,9 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     0
 }
 
-// Recover lobby/town hunter parts when GU's 288D10 -> 152960 lookup returned 0
-// during a rapid scene transition (leaving state=1, mesh=0, pending!=MAX, installed=MAX).
+// Recover hunter parts (both quest and lobby/town, including roaming peers)
+// when GU's 288D10 -> 152960 lookup returned 0 during a rapid scene transition
+// or peer actor rebuild (leaving state=1, pending!=MAX).
 #[derive(Clone, Copy)]
 struct RecoverySlot {
     pending: u32,
@@ -170,24 +171,80 @@ impl RecoverySlot {
 }
 
 #[derive(Clone, Copy)]
-struct LobbyRecovery {
+struct ActorRecovery {
     actor: u32,
+    last_used: u32,
     slots: [RecoverySlot; 9],
 }
 
-impl LobbyRecovery {
+impl ActorRecovery {
     const EMPTY: Self = Self {
         actor: 0,
+        last_used: 0,
         slots: [RecoverySlot::EMPTY; 9],
     };
 }
 
-static LOBBY_RECOVERY: Shared<[LobbyRecovery; 4]> = Shared::new([LobbyRecovery::EMPTY; 4]);
+struct RecoveryTable {
+    tick: u32,
+    entries: [ActorRecovery; 8],
+}
+
+impl RecoveryTable {
+    const EMPTY: Self = Self {
+        tick: 0,
+        entries: [ActorRecovery::EMPTY; 8],
+    };
+
+    fn entry_mut(&mut self, actor: u32) -> &mut ActorRecovery {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(idx) = self.entries.iter().position(|e| e.actor == actor) {
+            self.entries[idx].last_used = tick;
+            return &mut self.entries[idx];
+        }
+        let idx = self
+            .entries
+            .iter()
+            .position(|e| e.actor == 0)
+            .unwrap_or_else(|| {
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.last_used)
+                    .map_or(0, |(i, _)| i)
+            });
+        self.entries[idx] = ActorRecovery {
+            actor,
+            last_used: tick,
+            slots: [RecoverySlot::EMPTY; 9],
+        };
+        &mut self.entries[idx]
+    }
+}
+
+static PART_RECOVERY: Shared<RecoveryTable> = Shared::new(RecoveryTable::EMPTY);
 const MAX_RECOVERY_ATTEMPTS: u8 = 3;
+
+pub(crate) fn forget_actor(actor: u32) {
+    if actor == 0 {
+        return;
+    }
+    PART_RECOVERY.with(|table| {
+        for entry in &mut table.entries {
+            if entry.actor == actor {
+                *entry = ActorRecovery::EMPTY;
+            }
+        }
+    });
+}
 
 unsafe fn native_model_key(actor: u32, slot: usize, model_id: u32) -> u32 {
     unsafe {
-        if slot <= 4 {
+        if slot <= 6 {
+            if slot <= 4 && model_id >= u32::from(mhgu_sdk::armor::NATIVE_ARMOR_MODEL_LIMIT) {
+                return 0;
+            }
             let get_gender: unsafe extern "C" fn(u32) -> u32 =
                 core::mem::transmute(read(read(actor) + 356));
             let gender = get_gender(actor);
@@ -197,8 +254,13 @@ unsafe fn native_model_key(actor: u32, slot: usize, model_id: u32) -> u32 {
             if equip == 0 {
                 return 0;
             }
-            let kind = u32::from(*((equip + 1236) as *const u8));
-            gu!(0x286ac0, actor, kind, (slot - 7) as u32, model_id)
+            let kind = *((equip + 1236) as *const u8);
+            let native_limit = mhgu_sdk::weapon::WeaponKind::from_gu(kind)
+                .map_or(200, |k| u32::from(mhgu_sdk::weapon::native::native_model_limit(k)));
+            if model_id >= native_limit {
+                return 0;
+            }
+            gu!(0x286ac0, actor, u32::from(kind), (slot - 7) as u32, model_id)
         }
     }
 }
@@ -213,7 +275,7 @@ unsafe fn release_ticket(res_mgr: u32, actor: u32, ticket: u32) {
     }
 }
 
-unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usize) {
+unsafe fn recover_failed_parts(manager: u32, actor: u32) {
     unsafe {
         if (read(actor + 5068) & 8) != 0 || read(actor + 9344) != 0 {
             return;
@@ -223,17 +285,11 @@ unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usiz
         if res_mgr == 0 {
             return;
         }
-        let is_extended_weapon = equipment(manager, actor).is_some();
+        let is_extended_weapon = manager != 0 && equipment(manager, actor).is_some();
         let mut actions: [(u8, u32, u32); 9] = [(0, 0, 0); 9]; // (action: 1=probe/rebind, 2=rerequest, part, pending)
-        LOBBY_RECOVERY.with(|states| {
-            let entry = &mut states[player_slot];
-            if entry.actor != actor {
-                *entry = LobbyRecovery {
-                    actor,
-                    ..LobbyRecovery::EMPTY
-                };
-            }
-            for slot in [0usize, 1, 2, 3, 4, 7, 8] {
+        PART_RECOVERY.with(|table| {
+            let entry = table.entry_mut(actor);
+            for slot in 0..9usize {
                 if slot >= 7 && is_extended_weapon {
                     entry.slots[slot] = RecoverySlot::EMPTY;
                     continue;
@@ -244,11 +300,9 @@ unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usiz
                     continue;
                 }
                 let state = read(part + 4984);
-                let mesh = read(part + 240);
                 let pending = read(part + 4988);
-                let installed = read(part + 4992);
                 let st = &mut entry.slots[slot];
-                if mesh != 0 || pending == u32::MAX || installed != u32::MAX {
+                if pending == u32::MAX {
                     *st = RecoverySlot::EMPTY;
                     continue;
                 }
@@ -288,15 +342,15 @@ unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usiz
                 if found != 0 {
                     gu!(0x887660, found);
                     gu!(0x306e98, part, 3);
-                    LOBBY_RECOVERY.with(|states| {
-                        if states[player_slot].actor == actor {
-                            states[player_slot].slots[slot].wait = 10;
+                    PART_RECOVERY.with(|table| {
+                        if let Some(entry) = table.entries.iter_mut().find(|e| e.actor == actor) {
+                            entry.slots[slot].wait = 10;
                         }
                     });
                 } else {
                     // The rArchive is cached with flags&1==1 while its child rModel is gone.
                     // Release the stale ticket and re-request via native 2899FC after 2 frames.
-                    let ticket = if slot <= 4 {
+                    let ticket = if slot <= 6 {
                         16 + slot as u32
                     } else if slot == 7 {
                         23
@@ -304,9 +358,9 @@ unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usiz
                         24
                     };
                     release_ticket(res_mgr, actor, ticket);
-                    LOBBY_RECOVERY.with(|states| {
-                        if states[player_slot].actor == actor {
-                            let st = &mut states[player_slot].slots[slot];
+                    PART_RECOVERY.with(|table| {
+                        if let Some(entry) = table.entries.iter_mut().find(|e| e.actor == actor) {
+                            let st = &mut entry.slots[slot];
                             st.stage = 1;
                             st.wait = 2;
                         }
@@ -319,27 +373,29 @@ unsafe fn recover_failed_lobby_parts(manager: u32, actor: u32, player_slot: usiz
     }
 }
 
-// 27B9C8 continues to update the lobby hunter even if 288954 completed the
-// retail request without a mesh. Repair an idle part through its native bind.
+// 27B9C8 continues to update the hunter even if 288954 completed the retail
+// request without a mesh. Repair an idle part through its native bind.
 #[forge::hook(offset = 0x288954)]
 unsafe fn update_parts(actor: u32) -> u32 {
     let result = original!(actor);
     unsafe {
         if mhgu_sdk::service::on_game_thread() {
             crate::weapon::style::archive::poll_pending();
+        } else {
+            return result;
         }
-        if read(actor + 5064) != 1 || !mhgu_sdk::service::on_game_thread() {
+        let role = read(actor + 5064);
+        if role != 0 && role != 1 {
             return result;
         }
         let manager = read(forge::mem::text_addr() + 0x1885b58);
-        if manager == 0 {
+        recover_failed_parts(manager, actor);
+        if role != 1 || manager == 0 {
             return result;
         }
-        let Some(player_slot) = (0..4).find(|&slot| read(manager + 28 + slot as u32 * 4) == actor)
-        else {
+        if !(0..4).any(|slot| read(manager + 28 + slot * 4) == actor) {
             return result;
-        };
-        recover_failed_lobby_parts(manager, actor, player_slot);
+        }
         if read(actor + 9344) & 1 != 0 {
             return result;
         }

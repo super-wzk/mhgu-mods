@@ -8,6 +8,10 @@ use mhgu_sdk::weapon::style::hunter;
 mod part_motion;
 mod parts;
 
+pub(super) fn forget_actor(actor: u32) {
+    parts::forget_actor(actor);
+}
+
 static PREVIEW: AtomicU16 = AtomicU16::new(0);
 
 pub(super) fn preview(equipment: u16) {
