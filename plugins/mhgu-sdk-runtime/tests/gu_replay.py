@@ -9,7 +9,7 @@ from unicorn import arm_const as arm
 SDK_NRO = Path(__file__).resolve().parents[1] / "dist/mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
 
 REGS = [arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R1, arm.UC_ARM_REG_R2, arm.UC_ARM_REG_R3]
-STOP, STACK, HEAP = 0x7380000, 0x73FF000, 0x7200000
+STOP, STACK, HEAP = 0x7780000, 0x77FF000, 0x7200000
 QUEST, PLAYER, MANAGER = 0x7010000, 0x7020000, 0x7030000
 
 
@@ -35,7 +35,7 @@ class Game:
             if typ == 1:
                 c.mem_map(va, (mem + 4095) & ~4095)
                 c.mem_write(va, elf[off : off + size])
-        c.mem_map(0x7000000, 0x400000)
+        c.mem_map(0x7000000, 0x800000)
         c.reg_write(
             arm.UC_ARM_REG_C1_C0_2, c.reg_read(arm.UC_ARM_REG_C1_C0_2) | 0xF00000
         )

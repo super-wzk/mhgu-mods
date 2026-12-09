@@ -844,7 +844,7 @@ unsafe fn enemy_cmd_tables(actor: u32) -> u32 {
         return tables.as_ptr();
     }
     let stem = if crate::species::registered(ctx.kind()) {
-        format!("em{:03}_00", ctx.kind().get())
+        format!("em{:03}_{:02}", ctx.kind().base_id(), ctx.kind().sub_id())
     } else if let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) {
         stem.to_ascii_lowercase()
     } else {

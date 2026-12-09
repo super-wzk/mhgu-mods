@@ -67,7 +67,7 @@ sdt_family = 146
 placement_tables = [{name = "STORM", address = 0x82628c60, count = 20}]
 
 # SDT rows and lifetimes passed by the Vita clip callbacks to 81E17EEC.
-# Shells ticked by 81E1947A / 81E199D0 / 81E19B4E consume one life tick on spawn
+# Shells ticked by 81E1947A / 81E19878 / 81E199D0 / 81E19B4E consume one life tick on spawn
 # via 81E1B136 -> 81EC71DA (`spawn_tick_consumed = true`).
 attacks = [
     { name = "SLAM_151", source_row = 4, duration = 10, spawn_tick_consumed = true }, # 151
@@ -93,7 +93,7 @@ attacks = [
     { name = "FAN_33", source_row = 33, gu_reaction = 2 },
     { name = "FAN_35", source_row = 35, gu_reaction = 2 },
     { name = "SPECIAL_BOLT", source_row = 36 },
-    { name = "THUNDERBUG", source_row = 9, duration = 4 },
+    { name = "THUNDERBUG", source_row = 9, duration = 4, spawn_tick_consumed = true },
     { name = "THUNDERBUG_BOLT", source_row = 8, duration = 8, shell_windup = true, bake_shell_radius = true, spawn_tick_consumed = true },
     { name = "FLYING_BUG", source_row = 7, duration = 150, shell_turn = true }, # 81E1854A overrides shell lifetime per launch
     # Zero-power head sphere. 8183F4DE promotes FZ reaction 5 to 38 on this

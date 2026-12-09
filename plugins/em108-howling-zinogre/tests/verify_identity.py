@@ -147,7 +147,7 @@ def verify_stage_assets(mod):
                     _, _, _, _, _, f_start, f_cnt, v_start, v_cnt, gid, _, _ = struct.unpack_from(
                         "<12I", sbc, 84 + oi * 80 + 32
                     )
-                    assert gid == oi and f_cnt > 0 and v_cnt > 0, (pname, gid, f_cnt, v_cnt)
+                    assert gid == 2 * oi - 1 and f_cnt > 0 and v_cnt > 0, (pname, gid, f_cnt, v_cnt)
                     found = False
                     for fi in range(f_start, f_start + f_cnt):
                         a, b, c = struct.unpack_from("<3H", sbc, face_off + fi * 32 + 12)
@@ -248,7 +248,7 @@ def verify_stage_assets(mod):
         num_objs = struct.unpack_from("<H", sbc_raw, 16)[0]
         assert num_objs == 7, (sbc_suffix, num_objs)
         gids = [struct.unpack_from("<I", sbc_raw, 84 + oi * 80 + 68)[0] for oi in range(num_objs)]
-        assert gids == [0, 1, 2, 3, 4, 5, 6], (sbc_suffix, gids)
+        assert gids == [0, 1, 3, 5, 7, 9, 11], (sbc_suffix, gids)
 
     # 2. Stage visuals, camp item MRL, destructible pillars, lighting SDL, and BGM/SE (`arc/stage/m70d/*.arc`).
     m70d = arc_dict(mod / "arc/stage/m70d/m70d.arc")
@@ -596,7 +596,7 @@ def decode(game, payload, number=11000001):
     assert g.run(0x39B658, res, data) == 1
     desc = g.run(0x39B848, res, 0)
     assert g.get(desc + 8) == number
-    assert g.cpu.mem_read(desc + 16, 1)[0] == 28
+    assert g.cpu.mem_read(desc + 16, 1)[0] == 70
     g.put(QUEST + 164, desc)
     spawn = g.alloc(128)
     placement = member(
@@ -1254,7 +1254,7 @@ def verify_combat(g, actor, tables, *, selection_only=False):
         (10, (90, 18, 4, 2, 40, 0x10, 0x00)),
         (12, (0, 38, 4, 2, 30, 0x10, 0x01)),
         (19, (80, 8, 10, 2, 30, 0x10, 0x01)),
-        (23, (65, 8, 4, 1, 30, 0x10, 0x01)),
+        (23, (65, 6, 4, 1, 30, 0x10, 0x01)),
         (24, (120, 14, 14, 2, 45, 0x00, 0x00)),
         (26, (0, 58, 15, 43, 0, 0x10, 0x00)),
     ):
@@ -2204,7 +2204,7 @@ def verify_lightning(
     bug, = contacts()
     assert g.half(bug + 56) == 65 and g.get(bug + 64) & 0x40
     assert g.cpu.mem_read(bug + 55, 1)[0] & 0x01 == 0x01  # unguardable
-    assert struct.unpack("<2f", g.cpu.mem_read(bug + 92, 8)) == (0., 8.)
+    assert struct.unpack("<2f", g.cpu.mem_read(bug + 92, 8)) == (0., 6.)
     original = geometry(bug)[0][2:5]
     assert original == (0., 20., 0.)
     contacts(True)
@@ -2586,7 +2586,8 @@ def check_custom(g, service):
         g.cpu.mem_write(scene_ptr + 165, bytes([orig_lang]))
     # Verify icon & HR points inherit from retail Zinogre (57, row 44).
     assert g.run(0x560CA4, 0, var_id) == g.run(0x560CA4, 0, 57)
-    assert g.run(0x264240, 0, var_row) == g.run(0x264240, 0, 44)
+    g.stub(0x255304, lambda _mgr, r, *_: 1000 + r)
+    assert g.run(0x264240, 0x1234, var_row) == g.run(0x264240, 0x1234, 44)
     # Verify DTI name uEm057_06 and actor fields (+46576 packed, +46580 base=57, +46581 sub=6).
     var_actor = g.run(0x4EBCC, var_id, 0, 0, 0, 0, 0)
     assert (
@@ -2704,9 +2705,9 @@ def check_custom(g, service):
     ordinary_key = g.get(g.get(directory + 44 * 4))
     ordinary_hash = g.get(0x15A0CE0 + ordinary_key * 8)
     g.put(keys, ordinary_hash)
-    assert g.run(custom, 112, 0, keys, label, 0, 0, 0) == 0
+    assert reg_custom(112, 1, 35, 0, 1) == 0
     other_row = g.run(0x50B64, 112)
-    assert other_row == row + 1
+    assert other_row == row + 3
     other_bank = g.get(directory + 4 * other_row)
     g.run(0x152960, 0, g.get(other_bank))
     g.run(0x152960, 0, g.get(bank))
