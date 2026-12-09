@@ -9,6 +9,8 @@
 //! `category`, `star`, and `prowler` metadata explicitly; classification and local
 //! RomFS loading hooks route them using that metadata instead of decimal ID digits.
 
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod board;
 pub mod manifest;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -1084,6 +1086,7 @@ mod runtime {
         unsafe {
             quest::publish(&SERVICE);
         }
+        super::board::install(forge::mem::text_addr());
     }
 }
 

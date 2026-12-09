@@ -84,9 +84,33 @@ pub(super) fn clear_roll(player: u32) {
     });
 }
 
+// 2ACFA4's first instruction is `vldr s1, [pc, #8]`, which Switch Forge's
+// inline-hook trampoline copies verbatim without PC-relative relocation.
+// Replicate its tail call `sub_281998(player, 28, blend=2.0, start=0.0)`
+// directly with GU's hard-float ABI instead of calling `original!(player)`.
+core::arch::global_asm!(
+    ".arm",
+    ".fpu vfpv3",
+    ".text",
+    ".align 2",
+    ".global mhgu_gs_start_roll",
+    ".hidden mhgu_gs_start_roll",
+    ".type mhgu_gs_start_roll,%function",
+    "mhgu_gs_start_roll:",
+    "mov r2, r1",
+    "mov r1, #0",
+    "vmov s1, r1",
+    "vmov.f32 s0, #2.0",
+    "mov r1, #28",
+    "bx r2",
+);
+
 // GU calls this motion starter from 2CF8A4 after accepting the drawn roll.
 #[forge::hook(offset = 0x2acfa4)]
 unsafe fn start_roll(player: u32) -> u32 {
+    unsafe extern "C" {
+        fn mhgu_gs_start_roll(player: u32, entry: u32) -> u32;
+    }
     unsafe {
         if crate::battle::local(player)
             && action::current(player) == (1, 6)
@@ -94,8 +118,8 @@ unsafe fn start_roll(player: u32) -> u32 {
         {
             movement::set_facing(player, roll.facing);
         }
+        mhgu_gs_start_roll(player, base() + 0x281998)
     }
-    original!(player)
 }
 
 /// FZ 811D5188 applies aim when a buffered release/counter branch executes.

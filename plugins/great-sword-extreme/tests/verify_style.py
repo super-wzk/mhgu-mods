@@ -9,7 +9,7 @@ import sys
 import zlib
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, arm_const as arm
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -993,6 +993,10 @@ def verify_roll_directions(g, p, neutral, action, halfword):
                     g.run(g.hooks[0x27EBBC], p)
                     action(1, 6)
                     g.run(g.hooks[ROLL_START], p, until=0x281998)
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_R0) == p
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == 28
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_S0) == 0x40000000
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_S1) == 0
                     assert g.run(g.hooks[ENCODE], p, 28) & 255 == 28, (setting, camera_yaw, relative)
                     assert g.half(p + 4076) == facing
 
@@ -1011,6 +1015,10 @@ def verify_roll_directions(g, p, neutral, action, halfword):
                     halfword(5136, 0)
                     g.cpu.mem_write(camera + 96, struct.pack("<3f", -100., 0., 0.))
                     g.run(g.hooks[ROLL_START], p, until=0x281998)
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_R0) == p
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == 28
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_S0) == 0x40000000
+                    assert g.cpu.reg_read(arm.UC_ARM_REG_S1) == 0
                     assert g.run(g.hooks[ENCODE], p, 28) & 255 == slot, (setting, camera_yaw, relative)
                     yaw = g.half(p + 4076)
                     assert yaw == g.half(p + 5280)
@@ -1023,6 +1031,14 @@ def verify_roll_directions(g, p, neutral, action, halfword):
                         along = z * math.cos(delta) - x * math.sin(delta)
                         across = x * math.cos(delta) + z * math.sin(delta)
                         assert along > 300 and abs(across) < 16, (relative, yaw, along, across)
+        # Non-GS actors share 2ACFA4 across 12 weapon vtables and must still reach
+        # 281998 with clean blend=2.0 and start=0.0 instead of a broken trampoline.
+        other = g.alloc(0x3000)
+        g.run(ROLL_START, other, until=0x281998)
+        assert g.cpu.reg_read(arm.UC_ARM_REG_R0) == other
+        assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == 28
+        assert g.cpu.reg_read(arm.UC_ARM_REG_S0) == 0x40000000
+        assert g.cpu.reg_read(arm.UC_ARM_REG_S1) == 0
     finally:
         g.put(0x2126504, previous_manager)
         g.put(p + 9536, 0)

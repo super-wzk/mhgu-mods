@@ -169,10 +169,8 @@ unsafe fn player_info(panel: u32) -> u32 {
     during_room_draw(RoomPanel::Player(panel), || original!(panel))
 }
 
-#[forge::hook(offset = 0x61225c)]
-unsafe fn quest_board(panel: u32, mode: u32, index: u32, quests: u32, page: u32) -> u32 {
-    let quest = quests.wrapping_add(index.wrapping_mul(10328));
-    during_room_draw(RoomPanel::Board { panel, quest }, || original!(panel, mode, index, quests, page))
+pub(crate) fn with_quest_board_draw(panel: u32, quest: u32, body: impl FnOnce() -> u32) -> u32 {
+    during_room_draw(RoomPanel::Board { panel, quest }, body)
 }
 
 unsafe fn room_icon(panel: u32, group: u32, part: u32) -> Option<u8> {
@@ -283,7 +281,6 @@ unsafe fn update_member_icon(panel: u32) -> u32 {
 pub(super) fn install(base: u32) {
     overhead::install(base);
     forge::install_hook!(base, player_info);
-    forge::install_hook!(base, quest_board);
     forge::install_hook!(base, member_icon);
     forge::install_hook!(base, update_member_icon);
     forge::install_hook!(base, draw);

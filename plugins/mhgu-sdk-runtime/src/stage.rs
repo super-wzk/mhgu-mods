@@ -599,8 +599,12 @@ unsafe fn arc_path_builder(a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 {
     original!(a1, a2, a3, a4, a5)
 }
 
-#[forge::hook(offset = 0x61225c)]
-unsafe fn board_row(a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 {
+/// Wrap GU's quest-board row draw (`0x61225C`, hooked once in `quest::board`)
+/// with the active quest descriptor when custom stages are registered.
+pub(crate) unsafe fn with_board_row_carrier<R>(a3: u32, a4: u32, body: impl FnOnce() -> R) -> R {
+    if !HOOKS_INSTALLED.load(Ordering::Acquire) {
+        return body();
+    }
     let desc = if a4 != 0 && unsafe { *((a4 + 10328 * a3) as *const u32) } != 0 {
         let base = forge::mem::text_addr();
         let mgr = unsafe { *((base + 0x188ae38) as *const u32) };
@@ -617,7 +621,7 @@ unsafe fn board_row(a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 {
     } else {
         0
     };
-    with_carrier_desc(desc, || original!(a1, a2, a3, a4, a5)).1
+    with_carrier_desc(desc, body).1
 }
 
 static BOARD_DETAIL_HOOK: AtomicBool = AtomicBool::new(false);
@@ -725,7 +729,6 @@ unsafe extern "C" fn register(raw: *const StageRegistration) -> i32 {
         forge::install_hook!(base, quest_map_id);
         forge::install_hook!(base, quest_entry_map_id);
         forge::install_hook!(base, quest_spawn_table);
-        forge::install_hook!(base, board_row);
         ensure_board_detail_hook();
         forge::install_hook!(base, board_icon);
         forge::install_hook!(base, board_info);
