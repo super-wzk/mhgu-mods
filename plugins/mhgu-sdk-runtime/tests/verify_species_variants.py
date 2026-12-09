@@ -362,6 +362,12 @@ def main():
     assert g.run(0x50B64, em108_var_id) == 139
     assert g.run(0x6B3FC, 0, 108) == 1 and g.run(0x6B3FC, 0, em108_var_id) == 0
     assert g.run(0x264240, 0, 138) == 50 and g.run(0x264240, 0, 139) == 75
+    # CommonLarge species have no CRO: isCroLoaded (0x4ED48) must return 0 so multi-wave
+    # unload (0x3A4A40) advances out of state 0, while load/unload (0x4ED9C/0x4EDEC) return 1.
+    for custom_id in (108, em108_var_id):
+        assert g.run(0x4ED48, custom_id) == 0
+        assert g.run(0x4ED9C, custom_id) == 1
+        assert g.run(0x4EDEC, custom_id) == 1
     v_actor = g.run(0x4EBCC, em108_var_id, 0, 0, 0, 0, 0)
     assert v_actor != 0
     assert g.get(v_actor + 46576) == em108_var_id

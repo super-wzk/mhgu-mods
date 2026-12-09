@@ -2540,7 +2540,12 @@ def check_custom(g, service):
     desc = g.run(g.get(table + 20), actor)
     assert g.get(desc + 16) == parent and g.string(g.get(desc + 4)) == "uEm111_00"
     assert g.get(table + 4) == g.get(0x1734D44 + 4)
-    assert g.run(0x4ED48, 111) == 1 and g.run(0x264240, 0, row) == 25
+    assert (
+        g.run(0x4ED48, 111) == 0
+        and g.run(0x4ED9C, 111) == 1
+        and g.run(0x4EDEC, 111) == 1
+        and g.run(0x264240, 0, row) == 25
+    )
 
     # Custom variant of a retail species (em057_06 = 0x0639):
     # MonsterBase::Native(57) + ResourceSource::Native { base: 57, overrides: [Model] } + localized name.

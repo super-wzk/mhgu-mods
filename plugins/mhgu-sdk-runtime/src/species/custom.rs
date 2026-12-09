@@ -165,21 +165,25 @@ unsafe fn module_name(id: u32) -> u32 {
         None => original!(id),
     }
 }
+// 0x4ed48 (`sub_4ED48`) checks whether a species CRO is still loaded (`sub_3CCF9C != 0`).
+// Its sole caller (`0x3a4a40`, multi-wave quest unload state 0) waits for `0` before advancing
+// to load the next wave, so `CommonLarge` species (which have no CRO) must return `0` here,
+// while `0x4ed9c` (load) and `0x4edec` (unload) return `1` like retail GU.
 macro_rules! resident {
-    ($name:ident,$pc:literal) => {
+    ($name:ident,$pc:literal,$no_cro_ret:literal) => {
         #[forge::hook(offset=$pc)]
         unsafe fn $name(id: u32) -> u32 {
             match for_kind(id, |d| d.base_template.map(|(k, _)| k.get() as u32)) {
                 Some(Some(template)) => original!(template),
-                Some(None) => 1,
+                Some(None) => $no_cro_ret,
                 None => original!(id),
             }
         }
     };
 }
-resident!(module_ready, 0x4ed48);
-resident!(module_load, 0x4ed9c);
-resident!(module_unload, 0x4edec);
+resident!(module_ready, 0x4ed48, 0);
+resident!(module_load, 0x4ed9c, 1);
+resident!(module_unload, 0x4edec, 1);
 
 #[forge::hook(offset = 0x560ca4)]
 unsafe fn icon(manager: u32, id: u32) -> u32 {
