@@ -13,6 +13,37 @@ Q_LOW = 11000001
 Q_HIGH = 11000002
 Q_G = 11000003
 Q_VILLAGE = 11000004
+Q_SINGLE_SP = 11000005
+Q_MULTI_SP = 11000006
+SP_A = (11 << 8) | 57  # 2873 (em057_11)
+SP_B = (12 << 8) | 57  # 3129 (em057_12)
+
+
+def pack_species_clone(g: Game, species_id: int, template: int = 57) -> int:
+    empty_keys = g.alloc(53 * 4)
+    buf = g.alloc(68)
+    g.cpu.mem_write(
+        buf,
+        struct.pack(
+            "<HHHHBBBBBB2xII9III",
+            species_id,
+            template,
+            template,
+            0,
+            1,  # MonsterBase::Native
+            1,  # ResourceSource::Native
+            0,  # SpeciesName::Inherit
+            0,  # SpeciesIcon::Inherit
+            0,
+            0,
+            0,
+            0,
+            *([0] * 9),
+            empty_keys,
+            0,
+        ),
+    )
+    return buf
 
 
 ELF = (ROOT / "mhgu/main.elf").read_bytes()
@@ -85,6 +116,22 @@ def main():
             "prowler": True,
             "group": [0, 0, 0],
             "unlock": {"kind": "always"},
+        },
+        {
+            "quest_id": Q_SINGLE_SP,
+            "category": "hub",
+            "star": 14,
+            "group": [0, 0, 1],
+            "unlock": {"kind": "always"},
+            "required_species": SP_A,
+        },
+        {
+            "quest_id": Q_MULTI_SP,
+            "category": "hub",
+            "star": 14,
+            "group": [0, 0, 1],
+            "unlock": {"kind": "always"},
+            "required_species": [SP_A, SP_B],
         },
     ]).encode("utf-8")
     manifest_bad_retail = json.dumps([
@@ -279,6 +326,42 @@ def main():
     g.run(0x3D7E90, script, answer, Q_G)
     assert g.cpu.mem_read(answer, 1)[0] == 0
 
+    # 5a. required_species gating (single ID and array of IDs).
+    # Before registering either species, both gated quests stay locked.
+    for qid in (Q_SINGLE_SP, Q_MULTI_SP):
+        g.cpu.mem_write(answer, b"\xff")
+        g.run(0x3D7E90, script, answer, qid)
+        assert g.cpu.mem_read(answer, 1)[0] == 0, f"expected {qid} locked before species registration"
+
+    sp_label = g.alloc(32)
+    g.cpu.mem_write(sp_label, b"mhgu::Species\0")
+    sp_svc = g.run(0x7AEF68, g.run(0x7CBDB4, sp_label, 0xFFFFFFFF) & 0x7FFFFFFF)
+    assert g.get(sp_svc + 32) == int.from_bytes(b"SPC7", "little")
+    sp_register = g.get(g.get(sp_svc + 36))
+
+    # Initialize retail Zinogre (57, row 44) DTI metadata & resource directory pointer for SPC7 clone registration.
+    g.put(0x1839618, 0x1732A68)
+    g.stub(0xC067EC, lambda *_: 0)
+    zinogre_dti = g.get(0x1731E2C + 4 * 44)
+    g.put(zinogre_dti, g.alloc(16))
+    g.put(zinogre_dti + 24, 0x3000)
+
+    # Register SP_A only -> Q_SINGLE_SP unlocks, Q_MULTI_SP stays locked until SP_B is registered.
+    rc_a = g.run(sp_register, pack_species_clone(g, SP_A))
+    assert rc_a == 0, f"sp_register(SP_A) failed with rc={rc_a}"
+    g.cpu.mem_write(answer, b"\xff")
+    g.run(0x3D7E90, script, answer, Q_SINGLE_SP)
+    assert g.cpu.mem_read(answer, 1)[0] == 1
+    g.cpu.mem_write(answer, b"\xff")
+    g.run(0x3D7E90, script, answer, Q_MULTI_SP)
+    assert g.cpu.mem_read(answer, 1)[0] == 0
+
+    # Register SP_B -> Q_MULTI_SP unlocks.
+    assert g.run(sp_register, pack_species_clone(g, SP_B)) == 0
+    g.cpu.mem_write(answer, b"\xff")
+    g.run(0x3D7E90, script, answer, Q_MULTI_SP)
+    assert g.cpu.mem_read(answer, 1)[0] == 1
+
     # 6. rQuestGroup append (`0x39BB30`) appends the 4 valid custom quests and skips protected/duplicates.
     orig_hdr = g.alloc(8 + 12)
     g.put(orig_hdr, 12)
@@ -295,7 +378,7 @@ def main():
     assert g.run(g.hooks[0x39BB30], group_obj, 0) == 1
     new_count = g.get(group_obj + 100)
     new_ptr = g.get(group_obj + 108)
-    assert new_count == 5, new_count
+    assert new_count == 7, new_count
     rows = {}
     for i in range(new_count):
         qid = g.get(new_ptr + 12 * i + 4)
@@ -307,6 +390,8 @@ def main():
         Q_HIGH: [0, 0, 0],
         Q_G: [0, 0, 1],
         Q_VILLAGE: [0, 0, 0],
+        Q_SINGLE_SP: [0, 0, 1],
+        Q_MULTI_SP: [0, 0, 1],
     }, rows
 
     # 7. Runtime example quest manifests load cleanly under ARM32.

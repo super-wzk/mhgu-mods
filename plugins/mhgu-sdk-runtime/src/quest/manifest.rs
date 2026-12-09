@@ -33,7 +33,7 @@ pub enum QuestUnlock {
 }
 
 /// Validated quest entry parsed from a JSON manifest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedQuest {
     pub quest_id: u32,
     pub category: QuestCategory,
@@ -41,7 +41,7 @@ pub struct ParsedQuest {
     pub prowler: bool,
     pub group: [u8; 3],
     pub unlock: QuestUnlock,
-    pub required_species: u16,
+    pub required_species: Vec<u16>,
     pub icons: [Option<u32>; 5],
 }
 
@@ -52,7 +52,7 @@ impl ParsedQuest {
     /// Used exclusively inside classification hooks so arbitrary `quest_id >= 10_000_000`
     /// (including IDs whose millions digit happens to be `1`, such as `11xxxxxx`)
     /// classify accurately without depending on decimal digit ranges.
-    pub const fn synthetic_class_id(self) -> u32 {
+    pub const fn synthetic_class_id(&self) -> u32 {
         let prowler = if self.prowler { 100_000 } else { 0 };
         let cat = match self.category {
             QuestCategory::Village => 0,
@@ -87,6 +87,13 @@ enum JsonUnlock {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum JsonRequiredSpecies {
+    Single(u16),
+    List(Vec<u16>),
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct JsonQuest {
     quest_id: u32,
@@ -98,7 +105,7 @@ struct JsonQuest {
     #[serde(default)]
     unlock: Option<JsonUnlock>,
     #[serde(default)]
-    required_species: u16,
+    required_species: Option<JsonRequiredSpecies>,
     #[serde(default)]
     icons: Option<Vec<Option<u32>>>,
 }
@@ -158,6 +165,24 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
                 QuestUnlock::Mirror { quest_id }
             }
         };
+        let required_species = match q.required_species {
+            None | Some(JsonRequiredSpecies::Single(0)) => Vec::new(),
+            Some(JsonRequiredSpecies::Single(id)) => alloc::vec![id],
+            Some(JsonRequiredSpecies::List(list)) => {
+                let mut deduped = Vec::with_capacity(list.len());
+                for id in list {
+                    if id == 0 {
+                        return Err(format!(
+                            "quests[{idx}]: required_species array cannot contain 0"
+                        ));
+                    }
+                    if !deduped.contains(&id) {
+                        deduped.push(id);
+                    }
+                }
+                deduped
+            }
+        };
         let mut icons = [None; 5];
         if let Some(raw_icons) = q.icons {
             if raw_icons.len() > 5 {
@@ -177,7 +202,7 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
             prowler: q.prowler,
             group: q.group,
             unlock,
-            required_species: q.required_species,
+            required_species,
             icons,
         });
     }
@@ -215,8 +240,9 @@ mod tests {
         assert!(!parsed[0].prowler);
         assert_eq!(parsed[0].synthetic_class_id(), 10301);
         assert_eq!(parsed[0].unlock, QuestUnlock::Mirror { quest_id: 10334 });
-        assert_eq!(parsed[0].required_species, 2873);
+        assert_eq!(parsed[0].required_species, vec![2873]);
         assert_eq!(parsed[0].icons, [Some(10146), None, Some(0), None, None]);
+        assert_eq!(parsed[1].required_species, Vec::<u16>::new());
         assert_eq!(parsed[1].icons, [None; 5]);
         assert_eq!(parsed[1].synthetic_class_id(), 11401);
         assert_eq!(parsed[1].unlock, QuestUnlock::Always);
@@ -226,6 +252,29 @@ mod tests {
         assert_eq!(parsed2.len(), 1);
         assert_eq!(parsed2[0].synthetic_class_id(), 100601);
         assert_eq!(parsed2[0].unlock, QuestUnlock::Locked);
+        assert!(parsed2[0].required_species.is_empty());
+    }
+
+    #[test]
+    fn parses_required_species_single_array_and_rejects_zero_in_array() {
+        let json = br#"[
+            {"quest_id":11000010,"category":"hub","star":3,"group":[0,0,0],"required_species":0},
+            {"quest_id":11000011,"category":"hub","star":3,"group":[0,0,0],"required_species":null},
+            {"quest_id":11000012,"category":"hub","star":3,"group":[0,0,0],"required_species":[]},
+            {"quest_id":11000013,"category":"hub","star":3,"group":[0,0,0],"required_species":[2873,2874,2873]}
+        ]"#;
+        let parsed = parse_manifest_bytes(json).unwrap();
+        assert!(parsed[0].required_species.is_empty());
+        assert!(parsed[1].required_species.is_empty());
+        assert!(parsed[2].required_species.is_empty());
+        assert_eq!(parsed[3].required_species, vec![2873, 2874]);
+
+        let bad = br#"[{"quest_id":11000014,"category":"hub","star":3,"group":[0,0,0],"required_species":[2873,0]}]"#;
+        assert!(
+            parse_manifest_bytes(bad)
+                .unwrap_err()
+                .contains("cannot contain 0")
+        );
     }
 
     #[test]

@@ -49,24 +49,31 @@ mod runtime {
     static BYPASS_HOOK: AtomicBool = AtomicBool::new(false);
     static ACTIVE_SCRIPT: AtomicU32 = AtomicU32::new(0);
 
-    fn manifest_entry(quest_id: u32) -> Option<ParsedQuest> {
+    fn manifest_class_id(quest_id: u32) -> Option<u32> {
         if !is_valid_custom_quest_id(quest_id) {
             return None;
         }
-        MANIFEST_QUESTS.with(|map| map.get(&quest_id).copied())
+        MANIFEST_QUESTS.with(|map| map.get(&quest_id).map(ParsedQuest::synthetic_class_id))
     }
 
-    fn manifest_class_id(quest_id: u32) -> Option<u32> {
-        manifest_entry(quest_id).map(ParsedQuest::synthetic_class_id)
+    fn manifest_category_star(quest_id: u32) -> Option<(QuestCategory, u8)> {
+        if !is_valid_custom_quest_id(quest_id) {
+            return None;
+        }
+        MANIFEST_QUESTS.with(|map| map.get(&quest_id).map(|e| (e.category, e.star)))
     }
 
     pub(crate) fn manifest_icons(quest_id: u32) -> Option<[Option<u32>; 5]> {
-        let icons = manifest_entry(quest_id)?.icons;
+        if !is_valid_custom_quest_id(quest_id) {
+            return None;
+        }
+        let icons = MANIFEST_QUESTS.with(|map| map.get(&quest_id).map(|e| e.icons))?;
         icons.iter().any(Option::is_some).then_some(icons)
     }
 
     fn is_manifest_quest(quest_id: u32) -> bool {
-        manifest_entry(quest_id).is_some()
+        is_valid_custom_quest_id(quest_id)
+            && MANIFEST_QUESTS.with(|map| map.contains_key(&quest_id))
     }
 
     fn ensure_unlock_hook() {
@@ -448,7 +455,7 @@ mod runtime {
     // `quest_id` verbatim.
     #[forge::hook(offset = 0x3bb318)]
     unsafe fn insert_counter_quest(a1: u32, quest_id: u32, bucket: u32, desc: u32) -> u32 {
-        let Some(entry) = manifest_entry(quest_id) else {
+        let Some((category, star)) = manifest_category_star(quest_id) else {
             return original!(a1, quest_id, bucket, desc);
         };
         let base = forge::mem::text_addr();
@@ -468,7 +475,7 @@ mod runtime {
         if unsafe { is_special(a1, desc, 0, 0, 1) } == 1 {
             unsafe { append_counter_bucket(a1, 23, quest_id) };
         }
-        match entry.category {
+        match category {
             QuestCategory::Village | QuestCategory::Hub => {
                 if rank_band != 5 && cleared == 0 {
                     let count_ptr = (a1 + 424 + 2 * rank_band) as *mut u16;
@@ -491,15 +498,15 @@ mod runtime {
             }
             QuestCategory::Arena => unsafe { append_counter_bucket(a1, 18, quest_id) },
             QuestCategory::Training => {
-                if (1..=3).contains(&entry.star) {
-                    unsafe { append_counter_bucket(a1, 20 + (entry.star as u32 - 1), quest_id) }
+                if (1..=3).contains(&star) {
+                    unsafe { append_counter_bucket(a1, 20 + (star as u32 - 1), quest_id) }
                 } else {
                     0
                 }
             }
             QuestCategory::SpecialPermit => {
-                if (1..=18).contains(&entry.star) {
-                    let idx = entry.star as u32 - 1;
+                if (1..=18).contains(&star) {
+                    let idx = star as u32 - 1;
                     let table = unsafe { *((a1 + 436) as *const u32) };
                     if table == 0 {
                         return 0;
@@ -667,8 +674,8 @@ mod runtime {
     unsafe fn apply_arena_training_preset(a1: u32) -> u32 {
         if a1 != 0 {
             let qid = unsafe { *((a1 + 3432) as *const u32) };
-            if let Some(entry) = manifest_entry(qid) {
-                if !matches!(entry.category, QuestCategory::Arena | QuestCategory::Training) {
+            if let Some((category, _)) = manifest_category_star(qid) {
+                if !matches!(category, QuestCategory::Arena | QuestCategory::Training) {
                     return 0;
                 }
             }
@@ -686,8 +693,8 @@ mod runtime {
         a6: u32,
         a7: u32,
     ) -> u32 {
-        if let Some(entry) = manifest_entry(quest_id) {
-            if !matches!(entry.category, QuestCategory::Arena | QuestCategory::Training) {
+        if let Some((category, _)) = manifest_category_star(quest_id) {
+            if !matches!(category, QuestCategory::Arena | QuestCategory::Training) {
                 return 0;
             }
         }
@@ -704,8 +711,8 @@ mod runtime {
         a6: u32,
         a7: u32,
     ) -> u32 {
-        if let Some(entry) = manifest_entry(quest_id) {
-            if !matches!(entry.category, QuestCategory::Arena | QuestCategory::Training) {
+        if let Some((category, _)) = manifest_category_star(quest_id) {
+            if !matches!(category, QuestCategory::Arena | QuestCategory::Training) {
                 return 0;
             }
         }
@@ -736,10 +743,14 @@ mod runtime {
 
     // --- Unlock & rQuestGroup hooks ---
 
-    fn evaluate_manifest_unlock(entry: ParsedQuest) -> UnlockDecision {
-        if entry.required_species != 0 {
-            let species_ready = SpeciesManager::current()
-                .is_some_and(|s| s.is_registered(MonsterKind::new(entry.required_species)));
+    fn evaluate_manifest_unlock(entry: &ParsedQuest) -> UnlockDecision {
+        if !entry.required_species.is_empty() {
+            let species_ready = SpeciesManager::current().is_some_and(|s| {
+                entry
+                    .required_species
+                    .iter()
+                    .all(|&id| s.is_registered(MonsterKind::new(id)))
+            });
             if !species_ready {
                 return UnlockDecision::Locked;
             }
@@ -773,9 +784,9 @@ mod runtime {
                 .unwrap_or(UnlockDecision::Native)
         });
         if matches!(decision, UnlockDecision::Native) {
-            let manifest_entry = MANIFEST_QUESTS.with(|map| map.get(&number).copied());
+            let manifest_entry = MANIFEST_QUESTS.with(|map| map.get(&number).cloned());
             if let Some(entry) = manifest_entry {
-                decision = evaluate_manifest_unlock(entry);
+                decision = evaluate_manifest_unlock(&entry);
             }
         }
         ACTIVE_SCRIPT.store(previous, Ordering::Release);
@@ -995,41 +1006,41 @@ mod runtime {
     }
 
     fn commit_parsed(entry: ParsedQuest) {
-        if !is_valid_custom_quest_id(entry.quest_id) {
+        let quest_id = entry.quest_id;
+        let group = entry.group;
+        let has_icons = entry.icons.iter().any(Option::is_some);
+        if !is_valid_custom_quest_id(quest_id) {
             forge::log::prelude::warn!(
                 "Rejecting protected retail quest_id {} from manifest",
-                entry.quest_id
+                quest_id
             );
             return;
         }
         let inserted = MANIFEST_QUESTS.with(|map| {
-            if map.contains_key(&entry.quest_id) {
+            if map.contains_key(&quest_id) {
                 return false;
             }
-            map.insert(entry.quest_id, entry);
+            map.insert(quest_id, entry);
             true
         });
         if !inserted {
             forge::log::prelude::warn!(
                 "Ignoring duplicate custom quest_id {} from manifest",
-                entry.quest_id
+                quest_id
             );
             return;
         }
-        let rc = insert_group(QuestGroup {
-            quest_id: entry.quest_id,
-            group: entry.group,
-        });
+        let rc = insert_group(QuestGroup { quest_id, group });
         if rc != 0 {
             forge::log::prelude::warn!(
                 "Failed to register group for custom quest {} (rc={rc})",
-                entry.quest_id
+                quest_id
             );
             return;
         }
         ensure_unlock_hook();
         ensure_class_hooks();
-        if entry.icons.iter().any(Option::is_some) {
+        if has_icons {
             crate::species::icon::ensure_quest_icon_hooks();
         }
     }

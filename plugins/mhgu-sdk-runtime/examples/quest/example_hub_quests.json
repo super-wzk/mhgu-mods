@@ -19,7 +19,7 @@
       "kind": "mirror",
       "quest_id": 10701
     },
-    "required_species": 2873
+    "required_species": [2873, 3129]
   },
   {
     "quest_id": 11000003,
