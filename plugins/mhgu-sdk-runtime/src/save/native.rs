@@ -144,37 +144,14 @@ fn persist(file: &Save) -> fs::Result<()> {
     let temp = path(file.slot, ".tmp");
     let backup = path(file.slot, ".bak");
     let mount = CString::new(savedata::mount_point()).unwrap();
-    let had_main = recover(file.slot, &main, &temp, &backup)?;
-    fs::stage(&temp, &bytes)?;
-    if fs::read(&temp, LIMIT)?.as_deref() != Some(&bytes) {
-        return Err(format!("verify {temp:?} expected={} bytes", bytes.len()));
+    // Clean up any legacy .tmp/.bak files left by older builds before writing directly.
+    let _ = fs::remove(&temp);
+    let _ = fs::remove(&backup);
+    fs::write_in_place(&main, &bytes)?;
+    if fs::read(&main, LIMIT)?.as_deref() != Some(&bytes) {
+        return Err(format!("verify {main:?} expected={} bytes", bytes.len()));
     }
-    if had_main {
-        fs::remove(&backup)?;
-    }
-    // Recomp can read pending creates, but RenameFile only sees committed host paths.
-    fs::commit(&mount)?;
-    if had_main {
-        fs::rename(&main, &backup)?;
-    }
-    if let Err(reason) = fs::rename(&temp, &main) {
-        if had_main {
-            fs::rename(&backup, &main)
-                .map_err(|rollback| format!("{reason}; restore: {rollback}"))?;
-        }
-        return Err(reason);
-    }
-    if let Err(reason) = fs::commit(&mount) {
-        // Forge may commit during unmount. Put the old name back first.
-        fs::rename(&main, &temp)
-            .and_then(|()| if had_main { fs::rename(&backup, &main) } else { Ok(()) })
-            .map_err(|rollback| format!("{reason}; restore: {rollback}"))?;
-        return Err(reason);
-    }
-    if had_main {
-        let _ = fs::remove(&backup).and_then(|()| fs::commit(&mount));
-    }
-    Ok(())
+    fs::commit(&mount)
 }
 
 fn create(slot: u8) {

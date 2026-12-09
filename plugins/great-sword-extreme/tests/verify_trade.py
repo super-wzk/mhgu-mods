@@ -449,32 +449,33 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
     save_character(g)
     assert g.files == before
     g.mount_available = True
-    # Start with a real previous save and an abandoned, longer staging file.
+    # Start with a real previous save and leftover legacy .tmp/.bak files.
     prior = g.files.setdefault(SAVE, character_save({}))
     temp = SAVE.replace(".json", ".tmp")
     backup = SAVE.replace(".json", ".bak")
     g.files[temp] = b"trailing data" * 1024
-    for operation, label in [("open", "open"), ("create", "create"), ("write", "write+flush"),
-                             ("read", "read"), (("rename", temp), "rename")]:
+    g.files[backup] = prior
+    for operation, label in [("open", "open"), ("set_size", "set_size"),
+                             ("write", "write+flush"), ("read", "read")]:
+        g.files[SAVE] = prior
         g.fs_failures[operation] = 0xE02
         save_character(g)
-        assert g.files[SAVE] == prior and not g.opened and not g.io_mount
+        assert not g.opened and not g.io_mount
+        assert temp not in g.files and backup not in g.files
         assert not g.fs_failures and f"slot=0: {label}" in g.logs[-1][1]
         assert "rc=0x00000e02" in g.logs[-1][1]
 
-    # Both commit phases must keep the previous sidecar and leave the session dirty on failure.
-    for phase in (1, 2):
-        g.fs_failures["commit", phase] = 0xE02
-        save_character(g)
-        assert not g.fs_failures and "slot=0: commit" in g.logs[-1][1]
-        assert g.files[SAVE] == prior and backup not in g.files
+    # Commit failure must log and leave the session dirty for retry.
+    g.fs_failures["commit", 1] = 0xE02
+    save_character(g)
+    assert not g.fs_failures and "slot=0: commit" in g.logs[-1][1]
+    assert temp not in g.files and backup not in g.files
     # Non-SaveData mounts that report UnsupportedOperation / MountNameNotFound on CommitSaveData
-    # must still complete the rename and persist the new save.
+    # must still complete the direct save without creating .tmp/.bak.
     g.fs_failures["commit", 1] = (6300 << 9) | 2
-    g.fs_failures["commit", 2] = (6001 << 9) | 2
     save_character(g)
     assert not g.fs_failures
-    assert set(g.files) == set(before) | {SAVE} and backup not in g.files
+    assert set(g.files) == set(before) | {SAVE} and temp not in g.files and backup not in g.files
     data = json.loads(g.files[SAVE])["data"]["inventory"]
     assert data["instances"]["1"]["upgrade"] == expected_upgrade
     select_character(g, 1)
@@ -578,6 +579,27 @@ def verify_save_and_quit():
     assert not g.run(instance, 1, result)
     select_character(g, 2)
     assert g.run(instance, 1, result) and g.half(result + 6) == 2
+    # Updating an existing .json overwrites in-place (SetFileSize + WriteFile) without calling
+    # CreateFile or allocating a second .tmp block.
+    assert g.run(upgrade, 1)
+    g.fs_failures["create"] = 0x3C02
+    save_character(g, 2)
+    assert g.fs_failures.pop("create", None) == 0x3C02
+    assert not g.opened and not g.io_mount
+    assert set(g.files) == {slot_save}
+    assert json.loads(g.files[slot_save])["data"]["inventory"]["instances"]["1"]["upgrade"] == 3
+    # First-time save on a fresh slot creates .json directly (no .tmp); create failure logs cleanly,
+    # and MountNameNotFound on CommitSaveData still completes the direct save.
+    select_character(g, 1)
+    assert g.run(grant, equip_id(16)) == 1
+    slot1 = SAVE.replace("-0.json", "-1.json")
+    g.fs_failures["create"] = 0xE02
+    save_character(g, 1)
+    assert not g.fs_failures and "slot=1: create" in g.logs[-1][1] and slot1 not in g.files
+    g.fs_failures["commit", 1] = (6001 << 9) | 2
+    save_character(g, 1)
+    assert not g.fs_failures and slot1 in g.files
+    assert slot1.replace(".json", ".tmp") not in g.files
     print("GU prepared and serialized saves retained a forged weapon and its upgrade on slot reload")
 
 

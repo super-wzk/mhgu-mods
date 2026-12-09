@@ -79,17 +79,27 @@ pub(super) fn remove(path: &CStr) -> Result<()> {
     check(code, "delete", path)
 }
 
-pub(super) fn stage(path: &CStr, bytes: &[u8]) -> Result<()> {
-    remove(path)?;
-    let code = unsafe {
-        import!(0x13f04a8, extern "C" fn(*const c_char, i64) -> u32)(
-            path.as_ptr(),
-            bytes.len() as i64,
-        )
+pub(super) fn write_in_place(path: &CStr, bytes: &[u8]) -> Result<()> {
+    let file = match File::open(path, 2)? {
+        Some(file) => {
+            let code = unsafe {
+                import!(0x13f04c0, extern "C" fn(u32, i64) -> u32)(file.0, bytes.len() as i64)
+            };
+            check(code, "set_size", path)?;
+            file
+        }
+        None => {
+            let code = unsafe {
+                import!(0x13f04a8, extern "C" fn(*const c_char, i64) -> u32)(
+                    path.as_ptr(),
+                    bytes.len() as i64,
+                )
+            };
+            check(code, "create", path)?;
+            File::open(path, 2)?.ok_or_else(|| format!("open created {path:?} missing"))?
+        }
     };
-    check(code, "create", path)?;
-    let file = File::open(path, 2)?.ok_or_else(|| format!("open staged {path:?} missing"))?;
-    // nn::fs::WriteOption::Flush. The result includes flushing the staged bytes.
+    // nn::fs::WriteOption::Flush. The result includes flushing the written bytes.
     let code = unsafe {
         import!(
             0x13f0454,

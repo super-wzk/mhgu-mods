@@ -263,6 +263,16 @@ class Game:
             self.files[path] = old[:offset] + bytes(self.cpu.mem_read(src, length)) + old[offset + length:]
             return 0
 
+        def set_size(handle, _, new_size, high):
+            path, mode = self.opened[handle]
+            assert mode == 2 and not high
+            old = self.files[path]
+            if new_size <= len(old):
+                self.files[path] = old[:new_size]
+            else:
+                self.files[path] = old + bytes(new_size - len(old))
+            return 0
+
         def close(handle, *_):
             path, mode = self.opened.pop(handle)
             if not (path.startswith("app:/") and mode == 1):
@@ -299,6 +309,7 @@ class Game:
         bind(0x13F043C, "size", size, require_mount=False)
         bind(0x13F0448, "read", read, require_mount=False)
         bind(0x13F0454, "write", write)
+        bind(0x13F04C0, "set_size", set_size)
         bind(0x13F046C, "close", close, require_mount=False)
         bind(0x13F0424, "delete", delete)
         bind(0x13F0430, "rename", rename)
