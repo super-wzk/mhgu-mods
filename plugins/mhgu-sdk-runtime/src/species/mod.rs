@@ -16,7 +16,7 @@ use mhgu_sdk::{
 };
 mod custom;
 mod hunt;
-mod icon;
+pub(crate) mod icon;
 mod spawn;
 mod templates;
 
@@ -146,7 +146,8 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
             }
             let path = unsafe { CStr::from_ptr(reg.icon_texture) };
             let bytes = path.to_bytes();
-            if !(196..=254).contains(&reg.icon_tile)
+            if reg.icon_tile < 196
+                || reg.icon_tile == u32::MAX
                 || !(1..64).contains(&bytes.len())
                 || !bytes.is_ascii()
                 || bytes.contains(&b'/')

@@ -42,6 +42,7 @@ pub struct ParsedQuest {
     pub group: [u8; 3],
     pub unlock: QuestUnlock,
     pub required_species: u16,
+    pub icons: [Option<u32>; 5],
 }
 
 impl ParsedQuest {
@@ -98,6 +99,8 @@ struct JsonQuest {
     unlock: Option<JsonUnlock>,
     #[serde(default)]
     required_species: u16,
+    #[serde(default)]
+    icons: Option<Vec<Option<u32>>>,
 }
 
 fn valid_star(category: QuestCategory, star: u8) -> bool {
@@ -155,6 +158,18 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
                 QuestUnlock::Mirror { quest_id }
             }
         };
+        let mut icons = [None; 5];
+        if let Some(raw_icons) = q.icons {
+            if raw_icons.len() > 5 {
+                return Err(format!(
+                    "quests[{idx}]: icons has {} entries (max 5)",
+                    raw_icons.len()
+                ));
+            }
+            for (slot, val) in raw_icons.into_iter().enumerate() {
+                icons[slot] = val;
+            }
+        }
         out.push(ParsedQuest {
             quest_id: q.quest_id,
             category: q.category,
@@ -163,6 +178,7 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
             group: q.group,
             unlock,
             required_species: q.required_species,
+            icons,
         });
     }
     Ok(out)
@@ -181,7 +197,8 @@ mod tests {
                 "star": 3,
                 "group": [0, 0, 0],
                 "unlock": { "kind": "mirror", "quest_id": 10334 },
-                "required_species": 2873
+                "required_species": 2873,
+                "icons": [10146, null, 0]
             },
             {
                 "quest_id": 11000003,
@@ -199,6 +216,8 @@ mod tests {
         assert_eq!(parsed[0].synthetic_class_id(), 10301);
         assert_eq!(parsed[0].unlock, QuestUnlock::Mirror { quest_id: 10334 });
         assert_eq!(parsed[0].required_species, 2873);
+        assert_eq!(parsed[0].icons, [Some(10146), None, Some(0), None, None]);
+        assert_eq!(parsed[1].icons, [None; 5]);
         assert_eq!(parsed[1].synthetic_class_id(), 11401);
         assert_eq!(parsed[1].unlock, QuestUnlock::Always);
 
@@ -228,6 +247,9 @@ mod tests {
 
         let unknown = br#"[{"quest_id":11000001,"category":"hub","star":3,"group":[0,0,0],"extra":1}]"#;
         assert!(parse_manifest_bytes(unknown).is_err());
+
+        let too_many_icons = br#"[{"quest_id":11000001,"category":"hub","star":3,"group":[0,0,0],"icons":[1,2,3,4,5,6]}]"#;
+        assert!(parse_manifest_bytes(too_many_icons).is_err());
 
         let self_mirror =
             br#"[{"quest_id":11000001,"category":"hub","star":3,"group":[0,0,0],"unlock":{"kind":"mirror","quest_id":11000001}}]"#;

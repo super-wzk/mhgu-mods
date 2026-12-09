@@ -83,8 +83,11 @@ pub enum SpeciesIcon {
     Inherit,
     /// Zero-based GU monster atlas tile (`0..=195`).
     Atlas(u32),
-    /// One-based EXT icon byte (`197..=255`) and a resident, extensionless GU TEX path.
-    Texture { code: u8, path: &'static CStr },
+    /// One-based icon code (`>= 197`) and a resident, extensionless GU TEX path.
+    ///
+    /// Codes `197..=255` can be stored directly in a quest `EXT` byte; codes `>= 256`
+    /// require declaring the slot in the quest manifest's `icons` field.
+    Texture { code: u32, path: &'static CStr },
 }
 
 #[derive(Clone, PartialEq, Eq)]

@@ -2516,8 +2516,8 @@ def check_custom(g, service):
             ),
         )
 
-    assert reg_custom(111, 2, 196, path, 1) == 1  # em108 owns byte 197
-    assert reg_custom(111, 2, 33, path, 1) == 2   # private tile requires 196..=254
+    assert reg_custom(111, 2, 10145, path, 1) == 1  # em108 owns code 10146 (tile 10145)
+    assert reg_custom(111, 2, 33, path, 1) == 2   # private tile requires >= 196
     assert reg_custom(111, 1, 196, 0, 1) == 2     # GU atlas tile requires < 196
     assert reg_custom(HOWLING, 1, 33, 0, 1) == 1
     assert reg_custom(111, 1, 33, 0, 1) == 0

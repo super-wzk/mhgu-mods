@@ -8,7 +8,8 @@
       "kind": "mirror",
       "quest_id": 10334
     },
-    "required_species": 2873
+    "required_species": 2873,
+    "icons": [10146]
   },
   {
     "quest_id": 11000002,
@@ -19,7 +20,8 @@
       "kind": "mirror",
       "quest_id": 10701
     },
-    "required_species": 2873
+    "required_species": 2873,
+    "icons": [10146]
   },
   {
     "quest_id": 11000003,
@@ -30,6 +32,7 @@
       "kind": "mirror",
       "quest_id": 11408
     },
-    "required_species": 2873
+    "required_species": 2873,
+    "icons": [10146]
   }
 ]

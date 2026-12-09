@@ -164,7 +164,7 @@ def build_data(native, dest):
                     struct.pack_into("<H", data, field, HOWLING)
                 if data[214:219] != bytes((61, 0, 0, 0, 0)):
                     raise ValueError(f"unexpected Shagaru quest icons {source}")
-                data[214] = 197  # First one-based icon beyond GU's two 98-tile sheets.
+                data[214] = 0  # Extended icon code 10146 is declared in quest.json.
                 data[40:46] = ex[40:46]  # no optional Shagaru break or mount objective
                 data[105:108] = (ex[105:108] if increase is None
                                  else bytes(value + increase for value in data[105:108]))

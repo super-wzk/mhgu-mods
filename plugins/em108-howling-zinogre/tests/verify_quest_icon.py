@@ -70,8 +70,9 @@ def replay():
     stock_crop = crop()
     assert g.get(sprite + 260) == stock and stock_crop[2] - stock_crop[0] == 72
     boot(g, PLUGIN, 0x5000000)
-    assert g.run(0x560CA4, 0, HOWLING) == 196 and g.run(0x560CA4, 0, 57) == zinogre
-    assert [code(i) for i in range(256)] == native[:197] + [197] + native[198:]
+    assert g.run(0x560CA4, 0, HOWLING) == 10145 and g.run(0x560CA4, 0, 57) == zinogre
+    assert [code(i) for i in range(256)] == native
+    assert code(10146) == 10146
 
     texture, manager, methods, load = (g.alloc(n) for n in (240, 4, 52, 4))
     g.put(manager, methods)

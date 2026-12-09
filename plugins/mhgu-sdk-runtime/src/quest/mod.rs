@@ -60,6 +60,11 @@ mod runtime {
         manifest_entry(quest_id).map(ParsedQuest::synthetic_class_id)
     }
 
+    pub(crate) fn manifest_icons(quest_id: u32) -> Option<[Option<u32>; 5]> {
+        let icons = manifest_entry(quest_id)?.icons;
+        icons.iter().any(Option::is_some).then_some(icons)
+    }
+
     fn is_manifest_quest(quest_id: u32) -> bool {
         manifest_entry(quest_id).is_some()
     }
@@ -1024,6 +1029,9 @@ mod runtime {
         }
         ensure_unlock_hook();
         ensure_class_hooks();
+        if entry.icons.iter().any(Option::is_some) {
+            crate::species::icon::ensure_quest_icon_hooks();
+        }
     }
 
     /// Scan `app:/nativeNX/table/quest/**/*.json` once per file and register valid custom quests.
@@ -1069,4 +1077,4 @@ mod runtime {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub(crate) use runtime::{install, scan_romfs};
+pub(crate) use runtime::{install, manifest_icons, scan_romfs};

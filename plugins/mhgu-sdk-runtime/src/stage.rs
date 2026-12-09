@@ -620,9 +620,19 @@ unsafe fn board_row(a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 {
     with_carrier_desc(desc, || original!(a1, a2, a3, a4, a5)).1
 }
 
+static BOARD_DETAIL_HOOK: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn ensure_board_detail_hook() {
+    if !BOARD_DETAIL_HOOK.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), board_detail);
+    }
+}
+
 #[forge::hook(offset = 0x613170)]
 unsafe fn board_detail(a1: u32, a2: u32, desc: u32, a4: u32) -> u32 {
-    let (custom_id, ret) = with_carrier_desc(desc, || original!(a1, a2, desc, a4));
+    let (custom_id, ret) = crate::species::icon::with_quest_icons(&[desc], || {
+        with_carrier_desc(desc, || original!(a1, a2, desc, a4))
+    });
     if let Some(id) = custom_id {
         let base = forge::mem::text_addr();
         let sys = unsafe { *((base + 0x188ca48) as *const u32) };
@@ -716,7 +726,7 @@ unsafe extern "C" fn register(raw: *const StageRegistration) -> i32 {
         forge::install_hook!(base, quest_entry_map_id);
         forge::install_hook!(base, quest_spawn_table);
         forge::install_hook!(base, board_row);
-        forge::install_hook!(base, board_detail);
+        ensure_board_detail_hook();
         forge::install_hook!(base, board_icon);
         forge::install_hook!(base, board_info);
         forge::install_hook!(base, load_stage_koware_sdls);

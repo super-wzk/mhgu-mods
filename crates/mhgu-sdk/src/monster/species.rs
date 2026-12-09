@@ -246,7 +246,7 @@ impl SpeciesManager {
             SpeciesIcon::Atlas(tile) => (ICON_KIND_ATLAS, tile, ptr::null()),
             SpeciesIcon::Texture { code, path } => (
                 ICON_KIND_TEXTURE,
-                u32::from(code.checked_sub(1).ok_or(Error::InvalidDefinition)?),
+                code.checked_sub(1).ok_or(Error::InvalidDefinition)?,
                 path.as_ptr(),
             ),
         };

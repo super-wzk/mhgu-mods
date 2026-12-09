@@ -25,7 +25,7 @@ static SPECIES: species::SpeciesDefinition = species::SpeciesDefinition {
         port::RESOURCES,
         species::SpeciesName::Single(c"极吼雷狼龙"),
         species::SpeciesIcon::Texture {
-            code: 197,
+            code: 10146,
             path: c"GUI\\frontier\\species\\em057_11",
         },
     )

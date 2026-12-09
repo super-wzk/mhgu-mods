@@ -225,7 +225,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 - **`ResourceSource::Custom(&[Resource])`**：全自定义资源槽（须提供 `ResourceSlot::Model`）。
 - **`ResourceSource::Native { base, overrides }`**：继承指定 GU 原生物种的全部 51 个资源槽，仅覆盖 `overrides` 中声明的槽位；当 `overrides` 为空且名称/HR 均继承时直接复用原版行，不消耗自定义行槽位。
 
-`SpeciesName` 支持 `Single`、`Localized([Option<&CStr>; 9])`（按 GU 九语言切换，空项回退英文或首项）或 `Inherit`；`SpeciesIcon` 支持 `Atlas(0..=195)`、`Texture { code: 197..=255, path }` 或 `Inherit`。
+`SpeciesName` 支持 `Single`、`Localized([Option<&CStr>; 9])`（按 GU 九语言切换，空项回退英文或首项）或 `Inherit`；`SpeciesIcon` 支持 `Atlas(0..=195)`、`Texture { code: u32 (>= 197), path }` 或 `Inherit`。
 
 ```rust
 use mhgu_sdk::monster::{
@@ -264,7 +264,7 @@ if let Some(species) = SpeciesManager::current() {
 
 `alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查（`None` 时继承原生模板，无原生模板时默认 `false`）。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。
 
-`SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图。为物种分配稳定且唯一的图标字节（197–255），在 EXT 对应图标栏中写同一个值。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
+`SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图，`code` 为 1-based `u32`（`>= 197`）：`197..=255` 可直接写入 `EXT` 图标栏，`>= 256` 则在自定义任务清单（`nativeNX/table/quest/**/*.json`）的可选 `icons` 数组（最多 5 项，`null` 保留 `EXT` 原字节，`0` 清空，`1..=196` 走 GU 原生图集，`>= 197` 走扩展贴图）中绑定。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
 
 内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
 
