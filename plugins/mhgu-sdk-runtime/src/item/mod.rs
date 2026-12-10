@@ -1,13 +1,20 @@
 //! Append-only custom item / material registration (`mhgu::ItemRegistry`, `ITM1`),
 //! convention-directory JSON scanning (`app:/nativeNX/table/item/**/*.json`),
-//! and item-box sidecar persistence.
+//! and character-sidecar persistence for the item box and pouch.
 
 pub mod manifest;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod facility;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod sort;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod storage;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime {
     use super::manifest::{LocalizedItemText, ParsedItem, parse_manifest_bytes};
-    use crate::save::{CHARACTER, SavedCustomItem, fs};
+    use crate::save::fs;
     use alloc::{
         collections::{BTreeMap, BTreeSet},
         ffi::CString,
@@ -32,8 +39,6 @@ mod runtime {
     const MAX_SCAN_DEPTH: usize = 3;
     const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
     const ITEM_ROW_SIZE: usize = 56;
-    const ITEM_BOX_SLOTS: usize = 2300;
-    const ITEM_BOX_OFFSET: usize = 26;
 
     #[derive(Clone, PartialEq, Eq)]
     struct CustomItem {
@@ -68,7 +73,7 @@ mod runtime {
     static EXTENDED_TABLE: Shared<ExtendedTable> = Shared::new(ExtendedTable::EMPTY);
     static SCANNED_FILES: Shared<BTreeSet<String>> = Shared::new(BTreeSet::new());
     static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
-    static BOX_LOADED: AtomicBool = AtomicBool::new(false);
+
 
     /// Write one 56-byte `rItemData` row matching GU's `0x184960` + `0x185694` layout.
     unsafe fn write_item_row(dst: *mut u8, vtable: u32, d: &ItemRowData) {
@@ -110,8 +115,9 @@ mod runtime {
         forge::install_hook!(base, bitmap_clear);
         forge::install_hook!(base, bitmap_get);
         forge::install_hook!(base, bitmap_reset);
-        forge::install_hook!(base, item_box_save);
-        forge::install_hook!(base, item_box_load);
+        super::facility::install(base);
+        super::sort::install(base);
+        super::storage::install(base);
     }
 
     fn apply_table_extension() {
@@ -254,7 +260,7 @@ mod runtime {
     }
 
     extern "C" fn is_registered_item(id: u16) -> bool {
-        mhgu_sdk::service::on_game_thread() && ITEMS.with(|m| m.contains_key(&id))
+        mhgu_sdk::service::on_game_thread() && registered(id)
     }
 
     /// Lookup localized item name (`2 * id`) or description (`2 * id + 1`) for `0xB84114`.
@@ -275,65 +281,12 @@ mod runtime {
         })
     }
 
-    fn restore_box_from_save(item_box: u32) {
-        if item_box == 0 || ITEMS.with(|m| m.is_empty()) {
-            return;
-        }
-        let entries: Vec<SavedCustomItem> =
-            CHARACTER.with(|save| save.custom_items.clone());
-        if entries.is_empty() {
-            return;
-        }
-        let base_slots = (item_box as usize + ITEM_BOX_OFFSET) as *mut u16;
-        for entry in entries {
-            if !ITEMS.with(|m| m.contains_key(&entry.item_id)) {
-                continue;
-            }
-            let count = entry.count.min(99);
-            if count == 0 {
-                continue;
-            }
-            // Idempotency: skip if this exact (slot, item_id) is already restored.
-            let target_slot = usize::from(entry.slot);
-            if target_slot < ITEM_BOX_SLOTS {
-                let existing_id = unsafe { *base_slots.add(2 * target_slot) };
-                if existing_id == entry.item_id {
-                    continue;
-                }
-                if existing_id == 0 {
-                    unsafe {
-                        *base_slots.add(2 * target_slot) = entry.item_id;
-                        *base_slots.add(2 * target_slot + 1) = count;
-                    }
-                    ACQUIRED_CUSTOM.with(|set| {
-                        set.insert(entry.item_id);
-                    });
-                    continue;
-                }
-            }
-            // Preferred slot occupied by a retail item: find first empty slot.
-            for slot in 0..ITEM_BOX_SLOTS {
-                let cur = unsafe { *base_slots.add(2 * slot) };
-                if cur == 0 {
-                    unsafe {
-                        *base_slots.add(2 * slot) = entry.item_id;
-                        *base_slots.add(2 * slot + 1) = count;
-                    }
-                    ACQUIRED_CUSTOM.with(|set| {
-                        set.insert(entry.item_id);
-                    });
-                    break;
-                }
-            }
-        }
+    pub(super) fn registered(id: u16) -> bool {
+        ITEMS.with(|items| items.contains_key(&id))
     }
 
-    pub(crate) fn restore_active_box_from_save() {
-        if !BOX_LOADED.load(Ordering::Acquire) {
-            return;
-        }
-        let item_box = unsafe { *((forge::mem::text_addr() + 0x1858438) as *const u32) };
-        restore_box_from_save(item_box);
+    pub(super) fn mark_acquired(id: u16) {
+        ACQUIRED_CUSTOM.with(|items| items.insert(id));
     }
 
     #[forge::hook(offset = 0x19355c)]
@@ -411,58 +364,6 @@ mod runtime {
             unsafe { ptr::write_bytes((mgr + 156) as *mut u8, 0, 0x178) };
         }
         mgr
-    }
-
-    #[forge::hook(offset = 0x19a55c)]
-    unsafe fn item_box_save(item_box: u32, stream: u32) -> u32 {
-        let base_slots = (item_box as usize + ITEM_BOX_OFFSET) as *mut u16;
-        let mut stripped: Vec<SavedCustomItem> = Vec::new();
-        for slot in 0..ITEM_BOX_SLOTS {
-            let id = unsafe { *base_slots.add(2 * slot) };
-            let count = unsafe { *base_slots.add(2 * slot + 1) };
-            if is_valid_custom_item_id(id) && count > 0 {
-                stripped.push(SavedCustomItem {
-                    slot: slot as u16,
-                    item_id: id,
-                    count: count.min(99),
-                });
-                unsafe {
-                    *base_slots.add(2 * slot) = 0;
-                    *base_slots.add(2 * slot + 1) = 0;
-                }
-            }
-        }
-        // Persist live custom items alongside any dormant custom items from uninstalled mods.
-        CHARACTER.with(|save| {
-            let mut merged: Vec<SavedCustomItem> = save
-                .custom_items
-                .iter()
-                .copied()
-                .filter(|entry| !ITEMS.with(|m| m.contains_key(&entry.item_id)))
-                .collect();
-            merged.extend_from_slice(&stripped);
-            save.custom_items = merged;
-        });
-
-        let ret = original!(item_box, stream);
-
-        // Restore live custom items back into the in-memory item box.
-        for entry in stripped {
-            let slot = usize::from(entry.slot);
-            unsafe {
-                *base_slots.add(2 * slot) = entry.item_id;
-                *base_slots.add(2 * slot + 1) = entry.count;
-            }
-        }
-        ret
-    }
-
-    #[forge::hook(offset = 0x19a4ec)]
-    unsafe fn item_box_load(item_box: u32, stream: u32) -> u32 {
-        let ret = original!(item_box, stream);
-        BOX_LOADED.store(true, Ordering::Release);
-        restore_box_from_save(item_box);
-        ret
     }
 
     fn collect_json_files(dir_rel: &str, depth: usize, out: &mut Vec<String>) {
@@ -549,4 +450,7 @@ mod runtime {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub(crate) use runtime::{install, lookup_gmd, restore_active_box_from_save, scan_romfs};
+pub(crate) use runtime::{install, lookup_gmd, scan_romfs};
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) use storage::{during_character_load, finish_character_load};

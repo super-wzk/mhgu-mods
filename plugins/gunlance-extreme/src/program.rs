@@ -23,7 +23,8 @@ pub const STRONG_GUARD_IMPACT: u8 = STRONG_GUARD + 2;
 pub const STRONG_GUARD_RESUME: u8 = STRONG_GUARD + 3;
 pub const STRONG_GUARD_WALK: u8 = STRONG_GUARD + 4;
 pub const STRONG_GUARD_REAR: u8 = STRONG_GUARD + 5;
-// FZ 817CD6A8 and 818046B2 test the authored playhead.
+// FZ 817CD616 opens the frontal guard before 817CD6A8 enables the full stance.
+pub const STRONG_GUARD_FRONT: f32 = 20.;
 pub const STRONG_GUARD_ACTIVE: f32 = 40.;
 pub const STRONG_GUARD_EXIT: f32 = 108.;
 

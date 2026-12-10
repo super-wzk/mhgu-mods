@@ -253,7 +253,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
             };
             // 8173208A presents the inclusive last pose for one FZ tick.
             // GU 951A80 wraps on reaching the end; its boundary is exclusive.
-            let interpolate_loop = weapon == Weapon::Tonfa
+            let interpolate_loop = matches!(weapon, Weapon::Tonfa | Weapon::MagnetSpike)
                 || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 47 | 50));
             let hold_last = (weapon == Weapon::GreatSword && group == 4 && slot == 65)
                 || (weapon == Weapon::Gunlance && group == 4 && matches!(slot, 6 | 16 | 48 | 49))
@@ -262,7 +262,7 @@ pub(crate) fn motion_assets(dat: &Path, weapon: Weapon) -> Result<Vec<arc::Asset
                 || (weapon == Weapon::MagnetSpike
                     && group == 0
                     && matches!(slot, 6 | 7 | 10 | 11 | 21 | 84))
-                || ((interpolate_loop || weapon == Weapon::MagnetSpike) && loop_frame.is_some());
+                || (interpolate_loop && loop_frame.is_some());
             let frames = frames + 2 * u32::from(hold_last);
             let male = merge(&rigs[0], male, frames as usize)?;
             let female = merge(&rigs[1], female, frames as usize)?;
@@ -422,10 +422,11 @@ fn magnet_spike_weapon_tracks(dat: &Path) -> Result<Vec<arc::Asset>> {
                 _ => anyhow::bail!("unknown w13w metadata at {group}:{slot}"),
             };
             let frames = frames + 2 * u32::from(loop_frame.is_some());
-            if loop_frame.is_some() {
+            if let Some(restart) = loop_frame {
                 for track in tracks.iter_mut().filter(|t| t.samples.len() > 1) {
                     track.samples.resize(frames as usize, *track.samples.last().unwrap());
                 }
+                finish_loop(&mut tracks, restart, frames)?;
             }
             writer.clip_with_loop(slot, frames, &tracks, loop_frame)?;
         }

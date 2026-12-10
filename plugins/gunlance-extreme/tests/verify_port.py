@@ -748,7 +748,13 @@ def verify_sprint_and_strong_guard():
     g.stub(0x2F4A2C, lambda *_: power)
     g.stub(g.originals[0x2F2BA0], lambda *_: 0)
     g.stub(g.originals[0x2F0670], lambda *_: 0)
-    g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
+    def change_action(_, group, slot, flags):
+        old_group, old_slot = state()
+        set_action(group, slot)
+        g.cpu.mem_write(actor + 9480, struct.pack("<3H", old_group, slot, old_slot))
+        return 1
+
+    g.stub(g.originals[CHANGE_ACTION], change_action)
     g.put(actor + 240, g.alloc(128))
     g.put(actor + 1188, 1)
     g.put(actor + 5068, 1)
@@ -832,8 +838,26 @@ def verify_sprint_and_strong_guard():
         step(0, held=held)
         assert state() == (16, 0x806D) and g.half(actor + 1204) == 1447
         before = len(drain)
-        step(39, held=held)
-        assert len(drain) == before and g.run(shield, actor, 0) == 0
+        step(19, held=held)
+        assert g.run(shield, actor, 0) == 0
+        for frame in (20, 39):
+            step(frame, held=held)
+            assert g.run(shield, actor, 20025) == 1
+            assert g.run(shield, actor, 20026) == 0
+            assert g.run(shield, actor, 0x8000) == 0
+        assert len(drain) == before
+        assert g.run(g.hooks[CHANGE_ACTION], actor, 32, 5, 0) == 0
+        g.put(actor + 12820, 0x100)
+        assert g.run(settle, actor, 0, damage, special) == 0
+        assert state() == (16, 0x806D)
+        g.put(actor + 12820, 0)
+        g.put(damage, 80)
+        assert g.run(settle, actor, 0, damage, special) == 1
+        assert state() == (32, 5) and g.get(damage) == 20
+
+        set_action(32, 0)
+        g.cpu.mem_write(actor + 5, b"\1")
+        step(0, held=held)
         step(40, held=held)
         assert drain[before:] == [real(-1.)] and g.run(shield, actor, 0x8000) == 1
         g.put(actor + 12820, 0x100)
@@ -982,6 +1006,33 @@ def verify_sprint_and_strong_guard():
         for frame in expected:
             g.run(0x951A80, actor)
             assert memory_float(g, actor + 1280) == frame
+
+    # GU's w09 recoil handler requests 5212 and returns to held guard 32:1.
+    set_action(32, 5)
+    g.cpu.mem_write(actor + 9480, struct.pack("<3H", 16, 5, 0x806D))
+    bank = (NX / "player/mot/frontier_gl/4.lmt").read_bytes()
+    count, = struct.unpack_from("<H", bank, 6)
+    manager, table, load, resource, data = (g.alloc(n) for n in (16, 52, 4, 176, 8 + 4 * count))
+    g.put(0x2126A64, manager)
+    g.put(manager, table)
+    g.put(table + 48, load)
+    g.put(resource + 80, 1)
+    g.put(resource + 100, data)
+    g.cpu.mem_write(data, bank[:8 + 4 * count])
+    g.stub(load, lambda *_: resource)
+    g.stub(0x957400, lambda owner, res, idx, _: g.put(owner + 3844 + 4 * idx, res))
+    encode = g.get(desc + 8)
+    recoil = g.run(encode, actor, 5212)
+    assert recoil != 0xffffffff and recoil == g.run(encode, actor, 0x10000 + 1415)
+    g.cpu.mem_write(actor + 9480, struct.pack("<3H", 32, 5, 0))
+    assert g.run(encode, actor, 5212) == 0xffffffff
+    g.cpu.mem_write(actor + 5, b"\1")
+    g.stub(0x281018, lambda *_: 0)
+    g.stub(0x28015C, lambda *_: 0)
+    g.stub(0x950BCC, lambda *_: 1)
+    g.stub(g.get(VTABLE + 760), change_action)
+    g.run(0x2C4EEC, actor)
+    assert state() == (32, 1)
 
     native = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
     hunter, _, _ = hunters(native)
@@ -3240,7 +3291,7 @@ def verify_assets():
         47: (1437, 1438), 48: (1440,), 49: (1460, 1461), 50: (1463,),
         59: (1408,), 60: (1452,), 61: (1451,),
     }
-    motions = {1014, 1015, 1016, 1030, 1031, 1099, 1447, 1448, 1449, 1450,
+    motions = {1014, 1015, 1016, 1030, 1031, 1099, 1415, 1447, 1448, 1449, 1450,
                1468, 1471, 1472, *range(1215, 1257)}
     empty = set()
     for state in range(82):

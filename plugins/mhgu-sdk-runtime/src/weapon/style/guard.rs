@@ -16,6 +16,7 @@ const GUARD_ACTIVE: u32 = 16;
 const MIN_GUARD_STAMINA: f32 = 150.;
 static ACTOR: AtomicU32 = AtomicU32::new(0);
 static SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
+static IN_PLACE_SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
 static INVULNERABILITY: AtomicU32 = AtomicU32::new(0);
 static RECOIL_TIER: AtomicU32 = AtomicU32::new(0);
 static SHARPNESS_POWER: AtomicU32 = AtomicU32::new(0);
@@ -125,7 +126,8 @@ pub(super) fn pending(actor: u32) -> bool {
 }
 
 pub(super) fn permits_private_recoil(actor: u32) -> bool {
-    SETTLING_ACTOR.load(Relaxed) == actor && pending(actor)
+    IN_PLACE_SETTLING_ACTOR.load(Relaxed) == actor
+        || (SETTLING_ACTOR.load(Relaxed) == actor && pending(actor))
 }
 
 unsafe fn recoil_slot(actor: u32) -> Option<u16> {
@@ -261,7 +263,11 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
             }
             let power: unsafe extern "C" fn(u32) -> u32 =
                 core::mem::transmute(forge::mem::text_addr() + 0x2f4a2c);
-            damage.write((rule.settle)(actor, angle_from_front(actor, angle), power(actor), damage.read()));
+            let power = power(actor);
+            let previous = IN_PLACE_SETTLING_ACTOR.swap(actor, Relaxed);
+            let chip = (rule.settle)(actor, angle_from_front(actor, angle), power, damage.read());
+            IN_PLACE_SETTLING_ACTOR.store(previous, Relaxed);
+            damage.write(chip);
             special.write(0);
             return 1;
         }

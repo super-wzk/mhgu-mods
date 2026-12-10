@@ -86,12 +86,74 @@ def pack_item_reg(
     return buf
 
 
+def verify_facilities(g, mgr, gmd, registered):
+    owner = g.alloc(13200)
+    panel = g.alloc(128)
+    g.cpu.hook_del(g.traps.pop(0x65CB3C))
+    g.stub(0x65CB3C, lambda *_: panel)
+    for addr in (0x65CBA0, 0x65CBC4, 0x560D3C, 0x561460):
+        g.stub(addr, lambda *_: 0)
+    g.stub(0x54FE8C, lambda *_: 8)
+    retail = alloc_cstr(g, "Retail")
+    g.stub(g.trampolines[0xB84114], lambda *_: retail)
+    for ident, visible in ((100, True), (registered, True), (2992, False), (0, False), (65535, False)):
+        g.cpu.mem_write(owner, bytes(13200))
+        for off in (10472, 10488, 10836, 172):
+            g.cpu.mem_write(owner + off, struct.pack("<HH", ident, 3))
+        g.put(owner + 132, 1)
+        for fn, flag, label in ((0x6FA3D8, 11818, 11828), (0x6FCFE4, 11898, 11908),
+                                 (0x6FCEA8, 12198, 12208), (0x709420, 12318, 12328)):
+            g.run(fn, owner, 0)
+            assert bool(g.cpu.mem_read(owner + flag, 1)[0] & 1) == visible, (hex(fn), ident)
+            if visible:
+                assert g.string(g.get(owner + label)) == g.string(g.run(0xB84114, gmd, 2 * ident))
+        if visible:
+            assert (g.half(owner + 11820), g.half(owner + 11822)) == (3, 8)
+        expected = max(1, g.get(g.run(0x194228, mgr, ident) + 32)) if visible else 0
+        assert g.run(0x72FA18, owner, ident, 0, 0) == expected, ident
+    # Both production and upgrade use the original item ID after accepting a category selection.
+    for index, accept, reject in ((0x6F3E00, 0x6F3E10, 0x6F4628), (0x7054F0, 0x705500, 0x705CD4)):
+        for ident in (100, registered, 0, 2992, 65535):
+            g.run(index, 0, ident, 2989, until=accept if ident in (100, registered) else reject)
+
+    # Real shop payment, including the debit and the item delivered to the box.
+    g.cpu.mem_write(owner, bytes(13200))
+    wallet, box = g.get(0x1897F78), g.get(0x1858438)
+    price = g.run(0x72FA18, owner, registered, 0, 0)
+    g.put(wallet + 36, price * 3)
+    g.cpu.mem_write(owner + 166, struct.pack("<H", registered))
+    g.cpu.mem_write(owner + 1662, struct.pack("<H", 2))
+    g.cpu.mem_write(owner + 132, b"\1\0")
+    g.run(0x72F888, owner)
+    assert g.get(wallet + 36) == price and g.run(0x199048, box, registered) == 2
+    g.put(box + 26, 0)
+    g.run(0x194408, mgr, registered)
+
+
+def verify_box_sort(g, box):
+    g.cpu.mem_write(box + 26, struct.pack("<4H", 100, 40, 100, 65))
+    g.run(0x199AE4, box)
+    assert struct.unpack("<4H", g.cpu.mem_read(box + 9226, 8)) == (100, 99, 100, 6)
+
+    stacks = [(5000, 75), (100, 20), (5000, 50), (3001, 3)]
+    raw = b"".join(struct.pack("<HH", *stack) for stack in stacks)
+    g.cpu.mem_write(box + 26, raw)
+    g.run(0x199AE4, box)
+    assert bytes(g.cpu.mem_read(box + 26, len(raw))) == raw
+    expected = (100, 20, 3001, 3, 5000, 99, 5000, 26)
+    assert struct.unpack("<8H", g.cpu.mem_read(box + 9226, 16)) == expected
+    assert g.half(box + 18426) == 0xffff
+    g.run(0x199D6C, box)
+    assert struct.unpack("<8H", g.cpu.mem_read(box + 26, 16)) == expected
+    g.cpu.mem_write(box + 26, bytes(len(raw)))
+
+
 def main():
     elf = (ROOT / "mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {
         0x19355C, 0x19222C, 0x1943D4, 0x194408, 0x19443C, 0x194460,
-        0x19A55C, 0x19A4EC, 0xB84114,
+        0x19A55C, 0x19A4EC, 0x19E180, 0x19E0AC, 0x199AE4, 0xB84114,
     }
 
     # Prepare minimal GU singletons: sScene (language), sItemData, rItemData (2991 retail rows), GMD, ItemBox.
@@ -137,7 +199,7 @@ def main():
     # 1. Zero-registration passthrough: no lazy item hooks installed yet.
     assert 0x19222C not in g.hooks
     assert 0x19443C not in g.hooks
-    assert 0x19A55C not in g.hooks
+    assert {0x19A55C, 0x19E180, 0x19E0AC, 0x199AE4, 0x6FA514, 0x72FA38}.isdisjoint(g.hooks)
     assert 0xB84114 not in g.hooks
     assert g.run(fn_is_native, 1) == 1
     assert g.run(fn_is_native, 2990) == 1
@@ -220,8 +282,13 @@ def main():
     assert g.get(row_5000 + 28) == 9000
     assert g.string(g.run(0xB84114, gmd_handle, 5000 * 2)) == "Abyssal Gem"
 
+    frontier_id = 20001
+    assert g.run(fn_register, pack_item_reg(g, item_id=frontier_id, names=n5000, descriptions=d5000)) == 0
+    verify_facilities(g, s_item, gmd_handle, frontier_id)
+    g.stub(0x13EFDC4, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))  # __aeabi_memclr8
+    verify_box_sort(g, item_box)
+
     # 5. Extended bitmap hooks (0x1943D4 / 0x194408 / 0x19443C / 0x194460) avoid OOB on sItemData + 156.
-    g.stub(0x13EFDC4, lambda dst, val, n, *_: (g.cpu.mem_write(dst, bytes([val & 0xFF]) * n), dst)[1])
     assert g.run(0x19443C, s_item, 5000) == 0
     g.run(0x1943D4, s_item, 5000)
     assert g.run(0x19443C, s_item, 5000) == 1
@@ -246,6 +313,14 @@ def main():
     g.stub(0x3DF22C, fake_read)
     g.stub(0x3DF2A8, lambda *_: 0)
 
+    update = g.hooks[0x3E6434]
+    def select(slot):
+        g.put(MANAGER + 56, 1)
+        g.put(MANAGER + 60, 14)
+        g.put(MANAGER + 64, slot)
+        g.run(update, MANAGER)
+
+    select(0)
     # Place retail (100, 15) in slot 0, custom (3001, 7) in slot 1, >4095 custom (5000, 42) in slot 2.
     g.cpu.mem_write(item_box + 26 + 0, struct.pack("<HH", 100, 15))
     g.cpu.mem_write(item_box + 26 + 4, struct.pack("<HH", 3001, 7))
@@ -264,6 +339,66 @@ def main():
     assert g.run(0x19443C, s_item, 3001) == 1
     assert g.run(0x19443C, s_item, 5000) == 1
 
+    pouch = g.alloc(256)
+    g.put(0x18584B8, pouch)
+    g.cpu.mem_write(pouch + 26, struct.pack("<HH", 100, 9))
+    g.cpu.mem_write(pouch + 26 + 31 * 4, struct.pack("<HH", 5000, 12))
+    stream_bits.clear()
+    read_pos[0] = 0
+    g.run(0x19E180, pouch, 0x1234)
+    assert stream_bits[:2] == [(100, 12), (9, 7)]
+    assert stream_bits[-2:] == [(0, 12), (0, 7)]
+    assert struct.unpack("<2H", g.cpu.mem_read(pouch + 150, 4)) == (5000, 12)
+    g.cpu.mem_write(pouch + 26, bytes(128))
+    g.run(0x19E0AC, pouch, 0x1234)
+    assert struct.unpack("<2H", g.cpu.mem_read(pouch + 26, 4)) == (100, 9)
+    assert struct.unpack("<2H", g.cpu.mem_read(pouch + 150, 4)) == (5000, 12)
+
+    buffer = g.alloc(16)
+    g.put(MANAGER + 40, buffer)
+    def save_slot_zero():
+        g.put(MANAGER + 56, 2)
+        g.put(MANAGER + 60, 20)
+        g.run(update, MANAGER)
+        g.run(update, MANAGER)
+        return json.loads(g.files["savedata:/mhgu-sdk-0.json"])
+
+    saved = save_slot_zero()
+    assert saved["data"]["custom_pouch"] == [{"slot": 31, "item_id": 5000, "count": 12}]
+    assert [e["item_id"] for e in saved["data"]["custom_items"]] == [3001, 5000]
+
+    # Emulate GU's state-14 dispatcher calling the actual pouch reader before
+    # advancing to 17. The SDK selects the sidecar only after this call returns.
+    legacy = json.loads(json.dumps(saved))
+    legacy["slot"] = 1
+    del legacy["data"]["custom_pouch"]
+    g.files["savedata:/mhgu-sdk-1.json"] = json.dumps(legacy).encode()
+    dispatcher = 0x3E6434
+    g.cpu.hook_del(g.traps.pop(dispatcher))
+    words = (
+        0xE92D4010,  # push {r4, lr}
+        0xE1A04000,  # mov r4, r0 (manager)
+        0xE59F0014,  # ldr r0, [pc, #20] (pouch)
+        0xE3A01000,  # mov r1, #0 (stub stream)
+        0xEB000000 | (((0x19E0AC - (dispatcher + 24)) // 4) & 0xFFFFFF),
+        0xE3A00011,  # mov r0, #17
+        0xE584003C,  # str r0, [r4, #60]
+        0xE8BD8010,  # pop {r4, pc}
+        0, pouch,
+    )
+    g.cpu.mem_write(dispatcher, struct.pack("<10I", *words))
+    g.cpu.ctl_remove_cache(dispatcher, dispatcher + 40)
+    for slot, expected in ((1, 0), (0, 5000)):
+        read_pos[0] = 0
+        select(slot)
+        assert g.half(pouch + 150) == expected
+        assert (g.half(pouch + 26), g.half(pouch + 28)) == (100, 9)
+    g.stub(dispatcher, g.save_update)
+    g.put(pouch + 150, 0)
+    stream_bits.clear()
+    g.run(0x19E180, pouch, 0)
+    assert "custom_pouch" not in save_slot_zero()["data"]
+
     # 7. rItemData destructor (0x19222C) restores retail buffer before GU frees it.
     freed = []
     g.stub(0x184934, lambda ptr, *_: freed.append(ptr) or 0)
@@ -278,7 +413,7 @@ def main():
     g.run(0x19222C, r_item)
     assert freed == [orig_block], freed
 
-    print("verified ITM1 custom item registration, JSON scan, 9-lang GMD, bitmap bounds, sidecar save/load, and dtor safety")
+    print("verified ITM1 custom item registration, JSON scan, 9-lang GMD, bitmap bounds, smithy/shop, box sorting, pouch/box saves, character switching, and dtor safety")
     test_runtime_example_item_manifests_load_cleanly(elf)
 
 
@@ -290,7 +425,7 @@ def test_runtime_example_item_manifests_load_cleanly(elf: bytes) -> None:
     g = Game(elf)
     g.inline_hooks |= {
         0x19355C, 0x19222C, 0x1943D4, 0x194408, 0x19443C, 0x194460,
-        0x19A55C, 0x19A4EC, 0xB84114,
+        0x19A55C, 0x19A4EC, 0x19E180, 0x19E0AC, 0x199AE4, 0xB84114,
     }
 
     scene = g.alloc(256)

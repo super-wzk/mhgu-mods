@@ -119,6 +119,13 @@ pub(crate) struct SavedCustomItem {
     pub count: u16,
 }
 
+impl SavedCustomItem {
+    fn valid(&self, slots: u16) -> bool {
+        self.slot < slots && mhgu_sdk::item::is_valid_custom_item_id(self.item_id)
+            && (1..=99).contains(&self.count)
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct CharacterData {
     pub weapons: [Option<u16>; WEAPONS],
@@ -131,6 +138,8 @@ pub(crate) struct CharacterData {
     pub species_records: BTreeMap<u16, [u16; 4]>,
     #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
     pub custom_items: alloc::vec::Vec<SavedCustomItem>,
+    #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
+    pub custom_pouch: alloc::vec::Vec<SavedCustomItem>,
 }
 
 impl CharacterData {
@@ -142,11 +151,8 @@ impl CharacterData {
                     && r[2] <= 9999
                     && r[3] <= 9999
             })
-            && self.custom_items.iter().all(|entry| {
-                entry.slot < 2300
-                    && mhgu_sdk::item::is_valid_custom_item_id(entry.item_id)
-                    && (1..=99).contains(&entry.count)
-            })
+            && self.custom_items.iter().all(|item| item.valid(2300))
+            && self.custom_pouch.iter().all(|item| item.valid(32))
             && self.weapons.iter().flatten().all(|&id| id >= 10)
             && self.equipment_sets.iter().all(|(&slot, entry)| {
                 u32::from(slot) < SETS && usize::from(entry.weapon) < WEAPONS && entry.id >= 10
@@ -163,6 +169,7 @@ pub(crate) static CHARACTER: mhgu_sdk::sync::Shared<CharacterData> =
         guild_card: GuildCard::EMPTY,
         species_records: BTreeMap::new(),
         custom_items: alloc::vec::Vec::new(),
+        custom_pouch: alloc::vec::Vec::new(),
     });
 
 #[derive(Debug, Deserialize, Serialize)]

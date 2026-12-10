@@ -36,6 +36,11 @@ pub unsafe extern "C" fn preload(_actor: u32) {
 pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     let clip = if (PRIVATE..PRIVATE * 2).contains(&request) {
         request as u16
+    } else if request == 5212
+        && unsafe { action::current(actor) } == (32, 5)
+        && unsafe { action::previous(actor) } == (action::GROUP, action::slot(crate::program::STRONG_GUARD))
+    {
+        1415 // FZ 818098A0, w09 recoil 2:10.
     } else if unsafe { sprint_sheathe(actor, request, &SHEATHE_MOTIONS) } {
         SPRINT_SHEATHE
     } else if let Some(&(_, clip)) = GROUND.iter().find(|&&(key, _)| key == request) {

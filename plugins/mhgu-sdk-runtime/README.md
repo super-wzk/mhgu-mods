@@ -6,7 +6,9 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 
 自定义任务服务（`quest/mod.rs`，`QST4`）将千万以下原版任务 ID（`< 10_000_000`）纳入保护（清单与 C ABI 均拒绝注册 `< 10_000_000` 的 `rQuestGroup` 条目，且 `0x3D7E90` 解锁钩子对 `< 10_000_000` 始终原版透传）；对千万以上自定义任务（`>= 10_000_000`）支持约定目录 `app:/nativeNX/table/quest/**/*.json` 自动扫描注册，通过清单显式声明 `category`（`village`/`hub`/`arena`/`training`/`special_permit`）、`star`、`prowler`、`group`、`unlock`（`always`/`mirror`/`locked`）与 `required_species`（支持单个物种 ID 或物种 ID 数组，全部注册后解锁），并在存在有效清单条目时惰性安装 `rQuestGroup` 追加（`0x39BB30`）、任务解锁（`0x3D7E90`）、本地 RomFS 加载与 8+ 位 `.gmd` 引用重试（`0x3BA3C8`/`0x3BA88C`/`0x2321E8` 与 DLC 缓存拦截）、柜台分桶与承接/参团/公告板同步（`0x3BB318`/`0x3BE7E4`/`0x3BF558`/`0x3C3800`/`0x3C47A0`）、斗技/训练预设隔离（`0x3C07A4`/`0x3C09EC`/`0x3C131C`/`0x3C1568`/`0x3C2038`）以及全套分类/星级路由钩子，使 `11xxxxxx` 等任意千万以上 ID 均不再依赖十进制位号段区分。离线验证见 [任务注册回放](tests/verify_quest_registry.py)。
 
-自定义素材与道具服务（`item/mod.rs`，`ITM1` / `IMS1`）保护 GU 原版 `0..=2990`（`2991` 行），仅在扫描 `app:/nativeNX/table/item/**/*.json` 或经 C ABI 注册 `2991..=65534` 的有效素材后惰性安装扩展钩子：在 `0x19355C`（`sItemData::init`）及动态注册后按只追加方式扩展 `rItemData`（56 字节行数组，`0x19222C` 析构前恢复原版缓冲避免跨分配器释放），复用共享 `0xB84114`（`0x18583AC`）提供九语言名称与说明，接管 `0x1943D4`/`0x194408`/`0x19443C`/`0x194460` 避免原版道具位图越界，并在 `0x19A55C`/`0x19A4EC` 道具箱序列化时把扩展素材剥离至角色侧车 `custom_items`（原生存档流写 `(0, 0)` 保证卸载模组不坏档，读档后按原槽位或空闲槽自动恢复，且突破原生存档 12 位 `4095` 上限）。离线验证见 [素材与道具注册回放](tests/verify_item_registry.py)。
+自定义素材与道具服务（`item/mod.rs`，`ITM1` / `IMS1`）保护 GU 原版 `0..=2990`（`2991` 行），仅在扫描 `app:/nativeNX/table/item/**/*.json` 或经 C ABI 注册 `2991..=65534` 的有效素材后惰性安装扩展钩子：在 `0x19355C`（`sItemData::init`）及动态注册后按只追加方式扩展 `rItemData`（56 字节行数组，`0x19222C` 析构前恢复原版缓冲避免跨分配器释放），复用共享 `0xB84114`（`0x18583AC`）提供九语言名称与说明，接管 `0x1943D4`/`0x194408`/`0x19443C`/`0x194460` 避免原版道具位图越界，并在道具箱和随身道具袋序列化时，把扩展道具的完整编号、格位和数量分别保存到角色侧存档的 `custom_items` 和 `custom_pouch`。对应的 GU 槽位写入空记录，读档时按角色恢复；旧存档缺少 `custom_pouch` 时按空列表处理。
+
+工房配方、按类别选料、生产与强化确认、道具商店的商品栏和结算均可识别已注册的扩展道具。整理含扩展道具的箱子时，按道具排序号排列，每组最多 99 件，沿用 GU 的预览和确认流程。离线验证见 [素材与道具注册回放](tests/verify_item_registry.py)。
 
 从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。
 
@@ -126,7 +128,7 @@ SDK 在 GU 存档对象的更新入口 `3E6434` 读取角色加载和保存的�
 
 新版从单文件读取。旧版轮换文件和交易日志留在原处，首次使用新版时从空的扩展资料开始。
 
-JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风格，`equipment_sets` 记录组合的风格 ID、武器编号和指纹。`inventory.instances` 按实例 ID 记录装备定义编号与强化级别，`inventory.decorations` 按实例 ID 保存已镶嵌的装饰品，空记录省略。`inventory.equipped` 记录当前实例，`inventory.sets` 按组合槽保存实例 ID 和原版组合指纹。`guild_card` 保存装备快照、武器类型使用次数和与原版日记条目关联的扩展资料，`species_records` 保存自定义物种与变种狩猎记录，`custom_items` 保存道具箱中扩展素材的 `(slot, item_id, count)` 侧车记录。缺少该字段时从空白记录开始。旧的 `custom_weapons` 启用标记会被忽略。
+JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风格，`equipment_sets` 记录组合的风格 ID、武器编号和指纹。`inventory.instances` 按实例 ID 记录装备定义编号与强化级别，`inventory.decorations` 按实例 ID 保存已镶嵌的装饰品，空记录省略。`inventory.equipped` 记录当前实例，`inventory.sets` 按组合槽保存实例 ID 和原版组合指纹。`guild_card` 保存装备快照、武器类型使用次数和与原版日记条目关联的扩展资料，`species_records` 保存自定义物种与变种狩猎记录，`custom_items` 和 `custom_pouch` 分别保存道具箱和随身袋中扩展道具的 `(slot, item_id, count)` 侧车记录。缺少该字段时从空白记录开始。旧的 `custom_weapons` 启用标记会被忽略。
 
 ## 风格注册与动作派发
 
@@ -193,7 +195,7 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 攻击者默认沿用 GU 模板的停顿系数和原生分档。显式时长使用 GU 场景帧。风格可以登记按有效肉质返回停顿请求的回调。运行时从 GU `178030` 或 `1748A8` 取得修正后的肉质，经 `16DB68` 消费本次结果，并由原生 `29CEC4` 倒计时。两种停顿均沿用 GU `29BEF4` 的动作播放处理。[停顿接入](src/weapon/style/attack/stop.rs) · [命中回放](../magnet-spike/tests/verify_battle.py)
 
-已注册风格的原地格挡（`Decision::InPlace`，涵盖私有动作与防御组 32 的 GP 动作）在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 直接清零伤害、授予无敌帧与体格防推挤计时（`actor + 5292`，供 GU `281920` / `17C9D0` 跳过怪物模型推挤）并回调 `on_block` 一次，跳过 GU 原生防御硬直（`32:3/4/5`）、耐力与斩味消耗，后续反击或继续原招由武器控制器按其动作表派发。本地独立风格处于私有动作时，`2AB670` 只接受本次精准格挡结算内发出的 GU 防御受击槽 `32:3/4/5/8` 请求。普通举盾的受击和无注册的情况仍走 GU。[格挡转接](src/weapon/style/guard.rs)
+已注册风格的原地格挡（`Decision::InPlace`，涵盖私有动作与防御组 32 的 GP 动作）在 GU `2F2BA0` 查询窗口、朝向和可防性，在 GU `2F0670` 直接清零伤害、授予无敌帧与体格防推挤计时（`actor + 5292`，供 GU `281920` / `17C9D0` 跳过怪物模型推挤）并回调 `on_block` 一次，跳过 GU 原生防御硬直（`32:3/4/5`）、耐力与斩味消耗，后续反击或继续原招由武器控制器按其动作表派发。本地独立风格处于私有动作时，`2AB670` 只接受本次精准格挡结算或已确认的私有防御姿势结算回调内发出的 GU 防御受击槽 `32:3/4/5/8` 请求。普通举盾的受击和无注册的情况仍走 GU。[格挡转接](src/weapon/style/guard.rs)
 
 私有防御姿势可通过 `guard::bind_in_place` 注册。风格在当前动作返回适用的格挡半角，并在确认格挡后依据 GU 的来袭角、有效防御威力和伤害选择受击动作与削血。运行时保留 GU 攻击排除和防御强化资格处理。未注册姿势或当前姿势未生效时，继续查询已有的风格防御和 GU 原生处理。
 

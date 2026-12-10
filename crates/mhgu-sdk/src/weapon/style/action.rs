@@ -326,6 +326,18 @@ pub unsafe fn play_motion(actor: u32, request: u32, start: f32, blend: f32) -> O
             // 53A06C starts the layer directly. 53A0F8 rescales the blend on
             // the next rate update using the unscaled duration from 53A1DC.
             ((actor + 4340) as *mut f32).write(blend);
+            // Match GU's 281998/281A70/281B4C: reset motion-driven quest camera
+            // overrides (FOV, target offset, fixed camera) when the local hunter
+            // starts a new motion so Hunter Art camera state cannot leak across
+            // a direct custom-motion transition.
+            if ((actor + 5068) as *const u8).read() & 1 != 0 {
+                let manager = (crate::memory::entry(0x184d750) as *const u32).read();
+                if manager != 0 {
+                    let reset: unsafe extern "C" fn(u32) -> u32 =
+                        core::mem::transmute(crate::memory::entry(0x19998));
+                    reset(manager);
+                }
+            }
             ((actor + 1204) as *const u16).read()
         })
     }

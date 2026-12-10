@@ -1685,21 +1685,35 @@ pub(super) unsafe extern "C" fn strong_guard(
         half_angle: 0x8000,
         settle: settle_strong_guard,
     };
+    static FRONT: InPlaceGuard = InPlaceGuard {
+        half_angle: 20025, // mhfdat +0x65c, w09 base half-angle of 110 degrees.
+        settle: settle_guard_startup,
+    };
     let (group, slot) = unsafe { action::current(actor) };
-    let active = match action::custom_id(group, slot) {
+    if unsafe { action::waiting_to_start(actor) || !strong_guard_stamina(actor) } {
+        return core::ptr::null();
+    }
+    match action::custom_id(group, slot) {
         Some(program::STRONG_GUARD) => {
             let sample = unsafe { MotionFrame::sample(actor) };
-            sample.blend <= 0. && sample.frame >= program::STRONG_GUARD_ACTIVE
+            if sample.blend > 0. || sample.next < program::STRONG_GUARD_FRONT {
+                core::ptr::null()
+            } else if sample.next < program::STRONG_GUARD_ACTIVE {
+                &FRONT
+            } else {
+                &RULE
+            }
         }
         Some(program::STRONG_GUARD_IMPACT | program::STRONG_GUARD_RESUME | program::STRONG_GUARD_WALK) =>
-            true,
-        _ => false,
-    };
-    if active && unsafe { !action::waiting_to_start(actor) && strong_guard_stamina(actor) } {
-        &RULE
-    } else {
-        core::ptr::null()
+            &RULE,
+        _ => core::ptr::null(),
     }
+}
+
+unsafe extern "C" fn settle_guard_startup(actor: u32, _: u16, _: u32, damage: i32) -> i32 {
+    // 81744DA0 selects ordinary recoil 2:10 before the full stance opens.
+    unsafe { native!(0x2ab670, actor, 32, 5, 0) };
+    damage / 4
 }
 
 unsafe extern "C" fn settle_strong_guard(actor: u32, angle: u16, power: u32, damage: i32) -> i32 {

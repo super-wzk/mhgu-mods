@@ -131,7 +131,7 @@ fn use_character(slot: u8, result: fs::Result<Save>, retry: bool) {
     PENDING.with(|pending| *pending = None);
     CHARACTER.with(|current| *current = save.as_ref().map(|s| s.data.clone()).unwrap_or_default());
     SESSION.with(|session| *session = save.map(|saved| Session { saved, retry }));
-    crate::item::restore_active_box_from_save();
+    crate::item::finish_character_load();
 }
 
 fn persist(file: &Save) -> fs::Result<()> {
@@ -217,7 +217,11 @@ unsafe fn update(manager: u32) -> u32 {
     unsafe {
         let mode = read::<u32>(manager, 56);
         let before = read::<u32>(manager, 60);
-        let out = original!(manager);
+        let out = if matches!(mode, 1 | 4 | 5) && before == 14 {
+            crate::item::during_character_load(|| original!(manager))
+        } else {
+            original!(manager)
+        };
         let after = read::<u32>(manager, 60);
         match (mode, before, after) {
             (0, 6, 9) if read::<u8>(manager, 108) == 1 => {
