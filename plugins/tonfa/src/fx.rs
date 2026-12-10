@@ -48,6 +48,21 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             ..sample
         },
     );
+    if matches!(clip, 1022 | 1023)
+        && window.contains(&8.)
+        && unsafe { mhgu_sdk::weapon::style::hunter::local() } == Some(actor)
+    {
+        // 817BFD78 projects each wrist independently, then emits with zero rotation.
+        for node in [14, 18] {
+            let joint = u32::from(JOINTS[node - 2]);
+            if let Some(mut point) = unsafe { particle::joint_position(actor, joint) } {
+                if let Some((floor, surface)) = unsafe { particle::ground_heights(actor, point) } {
+                    point[1] = floor.max(surface.unwrap_or(floor));
+                }
+                unsafe { FX.emit(JUMP_GROUND, Anchor::World(point, 0)) };
+            }
+        }
+    }
     if clip == 1210 {
         unsafe { effects::sharpen(&FX, actor, &window, SHARPEN_SPARKS) };
     }
@@ -321,6 +336,7 @@ const PIERCE_WAVE: usize = PAIR_ROUTE - 3;
 const PIERCE_DESCENT: usize = PAIR_ROUTE - 2;
 const PIERCE_DESCENT_DELAYED: usize = PAIR_ROUTE - 1;
 const SHARPEN_SPARKS: usize = PIERCE_WAVE - 2;
+const JUMP_GROUND: usize = SHARPEN_SPARKS - 1;
 
 fn wrist_pair(actor: u32, route: usize) {
     if let Some(parent) = unsafe { particle::parent(actor) } {

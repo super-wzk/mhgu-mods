@@ -1741,6 +1741,51 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     g.cpu.mem_write(joint, saved_joint)
     g.put(actor + 4072, 0)
 
+    # 817BFD78: clips 1022/1023 sample both wrists at frame 8. Each
+    # burst keeps its own X/Z and falls back to the wrist Y on a missed probe.
+    jump = layers(-28)
+    assert len(jump) == 20
+    delays = []
+    for selector in jump:
+        efl = archive[rf"effect\frontier_tf\e{selector}", 0x6D5AE854]
+        params = 48 + struct.unpack_from("<I", efl, 64)[0]
+        delays.append(struct.unpack_from("<I", efl, params + 100)[0])
+    assert set(delays) == {0, 6, 12, 18}
+    wrists = {8: (10., 80., -20.), 12: (-32., 90., 42.)}
+    ground_manager = g.get(0x21270E0)
+    g.put(0x21270E0, g.alloc(4))
+    def jump_joint(owner, bone, *_):
+        if bone in wrists:
+            g.cpu.mem_write(joint + 48, struct.pack("<3f", *wrists[bone]))
+        return joint
+    def jump_floor(_, owner, point, end):
+        x, _, _ = struct.unpack("<3f", g.cpu.mem_read(point, 12))
+        if x < 0 and state_id == 12:
+            return 0
+        sp = g.cpu.reg_read(UC_ARM_REG_SP)
+        g.cpu.mem_write(g.get(sp + 4), struct.pack("<f", 17. if x > 0 else 23.))
+        g.cpu.mem_write(g.get(sp + 8) + 20, struct.pack("<f", -100001.))
+        return 1
+    stub(0xC1628, jump_joint)
+    stub(0x18192C, jump_floor)
+    for state_id in (11, 12):
+        private(state_id, 0)
+        emits.clear()
+        buttons(0, 6)
+        assert not any(n in jump for n, _ in emits)
+        buttons(0, 8)
+        buttons(0, 8)
+        buttons(0, 10)
+        bursts = [(n, u) for n, u in emits if n in jump]
+        assert [n for n, _ in bursts] == jump * 2, (state_id, bursts)
+        positions = [struct.unpack("<3f", g.cpu.mem_read(u + 304, 12)) for _, u in bursts]
+        assert positions == [(10., 17., -20.)] * len(jump) + [
+            (-32., 23. if state_id == 11 else 90., 42.)] * len(jump)
+    g.put(0x21270E0, ground_manager)
+    stub(0x18192C, lambda *_: 0)
+    stub(0xC1628, lambda *_: joint)
+    g.cpu.mem_write(joint, saved_joint)
+
     # The aerial EX dodge uses the scene root, independent of the animated hips.
     # FZ 817BD6FC emits mode 3 at the hunter yaw, including nonzero facing.
     rows = struct.iter_unpack("<5H2B3h", (ROOT / "target/assets/motion_fx.bin").read_bytes())

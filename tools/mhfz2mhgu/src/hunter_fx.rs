@@ -215,6 +215,8 @@ fn convert_assets(
             motion = motion.chunks_exact(18)
                 .filter(|row| row[..2] != 1210u16.to_le_bytes())
                 .flatten().copied().collect();
+            // 817BFDC8 / 817BFDE8 emit this ground burst outside the clip timeline.
+            playback.delayed_bank(&load_bank(4010)?, 4010, &[39])?;
             playback.sharpen()?;
             // Family 101 discharge and the aerial follow-up from 817C069C.
             let pierce = load_bank(4010)?;
