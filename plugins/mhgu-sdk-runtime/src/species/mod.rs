@@ -16,6 +16,7 @@ use mhgu_sdk::{
 };
 mod custom;
 mod hunt;
+mod notes;
 pub(crate) mod icon;
 mod spawn;
 mod templates;
@@ -330,6 +331,7 @@ pub(crate) fn install() {
         hunting_record: query_hunting_record,
     };
     unsafe {
+        species::notes::publish(&notes::SERVICE);
         species::publish(&SERVICE);
     }
 }

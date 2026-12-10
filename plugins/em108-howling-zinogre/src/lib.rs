@@ -10,12 +10,12 @@ use mhgu_sdk::monster::{
 mod breaks;
 mod combat;
 mod hunter_status;
+#[path = "../target/assets/bindings.rs"]
+mod port;
 mod reaction;
 mod sound;
 mod tail;
 mod turn;
-#[path = "../target/assets/bindings.rs"]
-mod port;
 
 static SPECIES: species::SpeciesDefinition = species::SpeciesDefinition {
     alerts_hunters: Some(true),
@@ -23,13 +23,52 @@ static SPECIES: species::SpeciesDefinition = species::SpeciesDefinition {
     ..species::SpeciesDefinition::custom(
         port::SPECIES,
         port::RESOURCES,
-        species::SpeciesName::Single(c"极吼雷狼龙"),
+        species::SpeciesName::Localized(note_text(
+            c"Howling Zinogre",
+            c"極吼雷狼龍",
+            c"极吼雷狼龙",
+        )),
         species::SpeciesIcon::Texture {
             code: 10146,
             path: c"GUI\\frontier\\species\\em057_11",
         },
     )
 };
+const fn note_text(
+    en: &'static core::ffi::CStr,
+    traditional: &'static core::ffi::CStr,
+    simplified: &'static core::ffi::CStr,
+) -> species::notes::NoteText {
+    [
+        None,
+        Some(en),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(traditional),
+        Some(simplified),
+    ]
+}
+
+static NOTE: species::notes::MonsterNote = species::notes::MonsterNote {
+    description: note_text(
+        c"A fanged wyvern seen in the Sanctuary.\r\nThunderbugs gather around its body as it\r\ncharges its forelegs with lightning.",
+        c"現身於古跡的牙龍種。\r\n雷光蟲聚集在牠身邊，\r\n蓄積的雷電會纏繞前肢。",
+        c"出没于古迹的牙龙种。\r\n雷光虫聚集在它身边，\r\n蓄积的雷电会缠绕前肢。",
+    ),
+    tips: note_text(
+        c"Watch its forelegs when it charges.\r\nA paw slam can lead straight into another\r\nstrike. Keep moving when thunderbugs\r\ngather nearby.",
+        c"蓄電時留意牠的前爪。\r\n一次拍擊之後還可能有連擊。\r\n若雷光蟲在身邊聚集，應立即移動。",
+        c"蓄电时留意它的前爪。\r\n一次拍击之后还可能有连击。\r\n若雷光虫在身边聚集，及时移动。",
+    ),
+    unlock: species::notes::NoteUnlock::AfterHunt,
+    family: Some(12), // GU's Fanged Wyvern classification.
+    danger: 0,
+    capturable: true,
+};
+
 static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
 static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     on_spawn: Some(spawned),
@@ -142,7 +181,14 @@ extern "C" fn bind() {
         return;
     }
     match monster::register(&PORT) {
-        Ok(()) => READY.store(true, Ordering::Release),
+        Ok(()) => {
+            if let Some(manager) = species::SpeciesManager::current()
+                && let Err(error) = manager.register_note(port::SPECIES, &NOTE)
+            {
+                forge::log::prelude::error!("em108-howling-zinogre monster notes: {error:?}");
+            }
+            READY.store(true, Ordering::Release);
+        }
         Err(error) => forge::log::prelude::error!("em108-howling-zinogre: {error:?}"),
     }
 }

@@ -104,7 +104,7 @@ pub(super) fn publish_row(layout: u32, inherit_row: Option<u32>, keys: &Resource
     }
 }
 
-fn current_language() -> usize {
+pub(super) fn current_language() -> usize {
     let sys = unsafe { *((forge::mem::text_addr() + 0x188ca48) as *const u32) };
     if sys != 0 {
         unsafe { *((sys + 165) as *const u8) as usize }
@@ -213,6 +213,9 @@ unsafe fn rank_points(manager: u32, row: u32) -> u32 {
 }
 #[forge::hook(offset = 0x55bc4c)]
 unsafe fn display(manager: u32, group: u32, row: u32) -> u32 {
+    if group == 17 && let Some(text) = crate::species::notes::message(row) {
+        return text;
+    }
     if group == 3 {
         let lang = current_language();
         match for_row(row, |d| {
@@ -289,6 +292,14 @@ pub(crate) fn install_resource_hook() {
     }
 }
 
+pub(super) fn install_display() {
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if !INSTALLED.swap(true, Ordering::AcqRel) {
+        let base = forge::mem::text_addr();
+        forge::install_hook!(base, display);
+    }
+}
+
 pub(super) fn install() {
     if CUSTOM_HOOKS_INSTALLED.swap(true, Ordering::AcqRel) {
         return;
@@ -302,7 +313,7 @@ pub(super) fn install() {
     forge::install_hook!(base, icon);
     forge::install_hook!(base, species_flags);
     forge::install_hook!(base, rank_points);
-    forge::install_hook!(base, display);
+    install_display();
     forge::install_hook!(base, message);
     forge::install_hook!(base, card_bit);
     unsafe {

@@ -270,6 +270,8 @@ if let Some(species) = SpeciesManager::current() {
 
 `SpeciesManager` 提供 `is_native`、`is_registered`、`is_available` 与 `hunting_record` 查询，并按完整打包物种 ID 关联任务、个体及角色狩猎记录。已发布的物种与变种应保持编号稳定；同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
 
+物种登记成功后，可用 `SpeciesManager::register_note(kind, &MonsterNote)` 将其加入「猎人笔记 → 怪物列表」。这个可选接口使用独立服务 `mhgu::MonsterNotes`（`MNT1`）。说明至少提供一种语言，狩猎提示可省略。文本按 GU 的九种语言排列，缺译时优先使用英语。支持立即公开（`Always`）或该角色首次讨伐／捕获后公开（`AfterHunt`）。原版列表有 123 条，扩展最多登记 132 条；重复登记相同资料可成功，冲突会返回错误。[接口定义](src/monster/species/notes.rs) · [极吼登记示例](../../plugins/em108-howling-zinogre/src/lib.rs)
+
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。任务运行时能力位于 [quest](src/quest/mod.rs)，通过 `QuestManager::current()` 获取游戏线程句柄，调用 `is_unlocked` 查询 GU 原生解锁状态或通过 `register_unlock` 登记 `UnlockCallback`（无注册或全部返回 `Native` 时走 GU 原生判定）；宿主机离线任务二进制编解码（`QuestGroup`、`QuestData`、`.qdl` 的 `QuestLink`、`.gmd` 的 `QuestGmd`）位于 [mhgu-resource::quest](../mhgu-resource/src/quest.rs)。见[物种接口](src/monster/species.rs)和[极吼样例](../../plugins/em108-howling-zinogre/README.md)。
 
 ## 怪物行为扩展

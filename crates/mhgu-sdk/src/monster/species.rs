@@ -1,6 +1,7 @@
 //! Register independent quest species, custom variants, and their lifecycles.
 use super::{MonsterKind, behavior, context::MonsterContext};
 use core::{ffi::c_char, marker::PhantomData, ptr};
+pub mod notes;
 mod resources;
 #[doc(hidden)]
 pub use resources::ResourceKeys;

@@ -9,6 +9,8 @@ mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod gu;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod species;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
