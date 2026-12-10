@@ -78,12 +78,17 @@ unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
 unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     if slot <= 4 {
         if let Some(res) = unsafe { crate::equipment::prepare_native_part(actor, slot, part) } {
+            clear_retry(actor, slot as usize);
             return res;
         }
-        return original!(actor, slot, part);
+        let res = original!(actor, slot, part);
+        unsafe { repair_stale_prepare(actor, slot, part) };
+        return res;
     }
     if !(7..=8).contains(&slot) {
-        return original!(actor, slot, part);
+        let res = original!(actor, slot, part);
+        unsafe { repair_stale_prepare(actor, slot, part) };
+        return res;
     }
     let index = (slot - 7) as usize;
     let role = unsafe { read(actor + 5064) };
@@ -98,7 +103,11 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
                 Load::Pending => return 0,
                 Load::Missing => {
                     return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
-                        .unwrap_or_else(|| original!(actor, slot, part));
+                        .unwrap_or_else(|| {
+                            let res = original!(actor, slot, part);
+                            unsafe { repair_stale_prepare(actor, slot, part) };
+                            res
+                        });
                 }
             };
             // The Great Sword template requests only its primary slot. Wait
@@ -110,15 +119,24 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
             {
                 return 0;
             }
+            clear_retry(actor, slot as usize);
             unsafe { supply(part, mesh) };
             return 0;
         }
         return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
-            .unwrap_or_else(|| original!(actor, slot, part));
+            .unwrap_or_else(|| {
+                let res = original!(actor, slot, part);
+                unsafe { repair_stale_prepare(actor, slot, part) };
+                res
+            });
     }
     if role != 2 {
         return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
-            .unwrap_or_else(|| original!(actor, slot, part));
+            .unwrap_or_else(|| {
+                let res = original!(actor, slot, part);
+                unsafe { repair_stale_prepare(actor, slot, part) };
+                res
+            });
     }
     if REQUESTS.with(|jobs| jobs[index]) != Some((actor, part)) {
         return unsafe { crate::equipment::prepare_native_part(actor, slot, part) }
@@ -150,53 +168,39 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     0
 }
 
-// Recover hunter parts (both quest and lobby/town, including roaming peers)
-// when GU's 288D10 -> 152960 lookup returned 0 during a rapid scene transition
-// or peer actor rebuild (leaving state=1, pending!=MAX).
+// One-shot stale-archive repair directly at 288D10 (prepare).
+// When a cached rArchive (flags&1==1) had its child rModel evicted during a
+// scene transition or peer rebuild, 288D10's 152960 lookup leaves part+4996 == 0
+// even though the actor holds a live archive ticket. Releasing that stale
+// ticket and re-requesting once via 2899FC fixes the timing at the source
+// without polling state==1 or interrupting normal async loads / empty slots.
 #[derive(Clone, Copy)]
-struct RecoverySlot {
-    pending: u32,
-    stage: u8,
-    attempts: u8,
-    wait: u8,
-}
-
-impl RecoverySlot {
-    const EMPTY: Self = Self {
-        pending: u32::MAX,
-        stage: 0,
-        attempts: 0,
-        wait: 0,
-    };
-}
-
-#[derive(Clone, Copy)]
-struct ActorRecovery {
+struct ActorRetry {
     actor: u32,
     last_used: u32,
-    slots: [RecoverySlot; 9],
+    retried_pending: [u32; 9],
 }
 
-impl ActorRecovery {
+impl ActorRetry {
     const EMPTY: Self = Self {
         actor: 0,
         last_used: 0,
-        slots: [RecoverySlot::EMPTY; 9],
+        retried_pending: [u32::MAX; 9],
     };
 }
 
-struct RecoveryTable {
+struct RetryTable {
     tick: u32,
-    entries: [ActorRecovery; 8],
+    entries: [ActorRetry; 8],
 }
 
-impl RecoveryTable {
+impl RetryTable {
     const EMPTY: Self = Self {
         tick: 0,
-        entries: [ActorRecovery::EMPTY; 8],
+        entries: [ActorRetry::EMPTY; 8],
     };
 
-    fn entry_mut(&mut self, actor: u32) -> &mut ActorRecovery {
+    fn entry_mut(&mut self, actor: u32) -> &mut ActorRetry {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         if let Some(idx) = self.entries.iter().position(|e| e.actor == actor) {
@@ -214,70 +218,70 @@ impl RecoveryTable {
                     .min_by_key(|(_, e)| e.last_used)
                     .map_or(0, |(i, _)| i)
             });
-        self.entries[idx] = ActorRecovery {
+        self.entries[idx] = ActorRetry {
             actor,
             last_used: tick,
-            slots: [RecoverySlot::EMPTY; 9],
+            retried_pending: [u32::MAX; 9],
         };
         &mut self.entries[idx]
     }
 }
 
-static PART_RECOVERY: Shared<RecoveryTable> = Shared::new(RecoveryTable::EMPTY);
-const MAX_RECOVERY_ATTEMPTS: u8 = 3;
+static PART_RETRY: Shared<RetryTable> = Shared::new(RetryTable::EMPTY);
 
 pub(crate) fn forget_actor(actor: u32) {
     if actor == 0 {
         return;
     }
-    PART_RECOVERY.with(|table| {
+    PART_RETRY.with(|table| {
         for entry in &mut table.entries {
             if entry.actor == actor {
-                *entry = ActorRecovery::EMPTY;
+                *entry = ActorRetry::EMPTY;
             }
         }
     });
 }
 
-unsafe fn native_model_key(actor: u32, slot: usize, model_id: u32) -> u32 {
-    unsafe {
-        if slot <= 6 {
-            if slot <= 4 && model_id >= u32::from(mhgu_sdk::armor::NATIVE_ARMOR_MODEL_LIMIT) {
-                return 0;
-            }
-            let get_gender: unsafe extern "C" fn(u32) -> u32 =
-                core::mem::transmute(read(read(actor) + 356));
-            let gender = get_gender(actor);
-            gu!(0x286658, actor, gender, slot as u32, model_id)
-        } else {
-            let equip = read(actor + 5060);
-            if equip == 0 {
-                return 0;
-            }
-            let kind = *((equip + 1236) as *const u8);
-            let native_limit = mhgu_sdk::weapon::WeaponKind::from_gu(kind)
-                .map_or(200, |k| u32::from(mhgu_sdk::weapon::native::native_model_limit(k)));
-            if model_id >= native_limit {
-                return 0;
-            }
-            gu!(0x286ac0, actor, u32::from(kind), (slot - 7) as u32, model_id)
-        }
+fn clear_retry(actor: u32, slot: usize) {
+    if actor == 0 || slot >= 9 {
+        return;
     }
+    PART_RETRY.with(|table| {
+        if let Some(entry) = table.entries.iter_mut().find(|e| e.actor == actor) {
+            entry.retried_pending[slot] = u32::MAX;
+        }
+    });
 }
 
-unsafe fn release_ticket(res_mgr: u32, actor: u32, ticket: u32) {
+unsafe fn release_ticket(res_mgr: u32, actor: u32, ticket: u32) -> bool {
     unsafe {
         let arc = read(actor + 9796 + 4 * ticket);
         if arc != 0 {
             gu!(0x152f6c, res_mgr, arc, actor);
             set(actor, 9796 + 4 * ticket, 0u32);
+            true
+        } else {
+            false
         }
     }
 }
 
-unsafe fn recover_failed_parts(manager: u32, actor: u32) {
+unsafe fn repair_stale_prepare(actor: u32, slot: u32, part: u32) {
     unsafe {
+        let slot_idx = slot as usize;
+        if slot_idx >= 9 || part == 0 || read(part + 48) != actor {
+            return;
+        }
+        let role = read(actor + 5064);
+        if role != 0 && role != 1 {
+            return;
+        }
         if (read(actor + 5068) & 8) != 0 || read(actor + 9344) != 0 {
+            return;
+        }
+        let pending = read(part + 4988);
+        if pending == u32::MAX || read(part + 4996) != 0 {
+            clear_retry(actor, slot_idx);
             return;
         }
         let base = forge::mem::text_addr();
@@ -285,90 +289,28 @@ unsafe fn recover_failed_parts(manager: u32, actor: u32) {
         if res_mgr == 0 {
             return;
         }
-        let is_extended_weapon = manager != 0 && equipment(manager, actor).is_some();
-        let mut actions: [(u8, u32, u32); 9] = [(0, 0, 0); 9]; // (action: 1=probe/rebind, 2=rerequest, part, pending)
-        PART_RECOVERY.with(|table| {
+        let ticket = if slot <= 6 {
+            16 + slot
+        } else if slot == 7 {
+            23
+        } else {
+            24
+        };
+        if read(actor + 9796 + 4 * ticket) == 0 {
+            // No archive ticket was requested (e.g. empty offhand / hidden slot).
+            return;
+        }
+        let should_retry = PART_RETRY.with(|table| {
             let entry = table.entry_mut(actor);
-            for slot in 0..9usize {
-                if slot >= 7 && is_extended_weapon {
-                    entry.slots[slot] = RecoverySlot::EMPTY;
-                    continue;
-                }
-                let part = read(actor + 9092 + 4 * slot as u32);
-                if part == 0 || read(part + 48) != actor {
-                    entry.slots[slot] = RecoverySlot::EMPTY;
-                    continue;
-                }
-                let state = read(part + 4984);
-                let pending = read(part + 4988);
-                let st = &mut entry.slots[slot];
-                if pending == u32::MAX {
-                    *st = RecoverySlot::EMPTY;
-                    continue;
-                }
-                if state != 1 {
-                    continue;
-                }
-                if st.pending != pending {
-                    *st = RecoverySlot {
-                        pending,
-                        stage: 0,
-                        attempts: 0,
-                        wait: 2,
-                    };
-                }
-                if st.wait > 0 {
-                    st.wait -= 1;
-                    continue;
-                }
-                if st.stage == 1 {
-                    st.stage = 0;
-                    st.wait = 10;
-                    actions[slot] = (2, part, pending);
-                } else if st.attempts < MAX_RECOVERY_ATTEMPTS {
-                    st.attempts += 1;
-                    actions[slot] = (1, part, pending);
-                }
+            if entry.retried_pending[slot_idx] == pending {
+                false
+            } else {
+                entry.retried_pending[slot_idx] = pending;
+                true
             }
         });
-        for (slot, (action, part, pending)) in actions.into_iter().enumerate() {
-            if action == 1 {
-                let key = native_model_key(actor, slot, pending);
-                let found = if key != 0 {
-                    gu!(0x152960, res_mgr, key)
-                } else {
-                    0
-                };
-                if found != 0 {
-                    gu!(0x887660, found);
-                    gu!(0x306e98, part, 3);
-                    PART_RECOVERY.with(|table| {
-                        if let Some(entry) = table.entries.iter_mut().find(|e| e.actor == actor) {
-                            entry.slots[slot].wait = 10;
-                        }
-                    });
-                } else {
-                    // The rArchive is cached with flags&1==1 while its child rModel is gone.
-                    // Release the stale ticket and re-request via native 2899FC after 2 frames.
-                    let ticket = if slot <= 6 {
-                        16 + slot as u32
-                    } else if slot == 7 {
-                        23
-                    } else {
-                        24
-                    };
-                    release_ticket(res_mgr, actor, ticket);
-                    PART_RECOVERY.with(|table| {
-                        if let Some(entry) = table.entries.iter_mut().find(|e| e.actor == actor) {
-                            let st = &mut entry.slots[slot];
-                            st.stage = 1;
-                            st.wait = 2;
-                        }
-                    });
-                }
-            } else if action == 2 {
-                gu!(0x2899fc, actor, slot as u32, pending);
-            }
+        if should_retry && release_ticket(res_mgr, actor, ticket) {
+            gu!(0x2899fc, actor, slot, pending);
         }
     }
 }
@@ -384,13 +326,11 @@ unsafe fn update_parts(actor: u32) -> u32 {
         } else {
             return result;
         }
-        let role = read(actor + 5064);
-        if role != 0 && role != 1 {
+        if read(actor + 5064) != 1 {
             return result;
         }
         let manager = read(forge::mem::text_addr() + 0x1885b58);
-        recover_failed_parts(manager, actor);
-        if role != 1 || manager == 0 {
+        if manager == 0 {
             return result;
         }
         if !(0..4).any(|slot| read(manager + 28 + slot * 4) == actor) {

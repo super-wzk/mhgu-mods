@@ -986,7 +986,7 @@ impl Battle {
             if matches!(state, 40 | 41 | 44 | 45) && unsafe { movement::step_off_ledge(actor, 0) } {
                 return true;
             }
-            if matches!(state, 40..=42 | 44..=46)
+            if matches!(state, 40 | 41 | 44 | 45)
                 && stroke.map_or(input.command(13), |s| {
                     s.pressed & PadButton::Y as u16 != 0
                         && s.held & (PadButton::R as u16 | PadButton::Zl as u16) == 0

@@ -534,6 +534,10 @@ def replay(repo, root):
     ):
         begin_jump(slot=57, sword=sword)
         press(button, button, yaw, strength)
+        g.cpu.mem_write(actor + 5, b"\x02")
+        for stock, flags in ((36, 0), (43, 0), (59, 0), (60, 0x1000), (74, 0)):
+            g.run(g.hooks[0x2AB670], actor, 16, stock, flags)
+            assert state() == (16, 57), (sword, stock, flags, state())
         land(57)
         assert state() == (16, 0x8000 + expected), (sword, button, yaw, state())
 

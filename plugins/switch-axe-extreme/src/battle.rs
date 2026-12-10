@@ -1498,9 +1498,11 @@ pub unsafe extern "C" fn request(actor: u32, r: *const ActionRequest) -> u32 {
         }
         if unsafe { native!(0x2a2444, actor) != 0 }
             && ((req.slot < 56 && unsafe { is_forward_roll(actor, current) })
+                || ((req.slot < 75 || req.slot == 800)
+                    && unsafe { landing::recovering(actor, current) })
                 || (matches!(req.slot, 0..=7 | 19 | 20 | 35 | 38 | 800)
-                    && (unsafe { landing::recovering(actor, current) }
-                        || (movement::ground_idle(current) && unsafe { style_idle_input(actor) }))))
+                    && movement::ground_idle(current)
+                    && unsafe { style_idle_input(actor) }))
         {
             return style::PASS;
         }

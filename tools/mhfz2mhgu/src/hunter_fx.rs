@@ -224,11 +224,15 @@ fn convert_assets(
             )?;
             playback.split_delayed_bank(&pierce, 4010, 38, 2)?;
             // 81ED0690 applies the three stages to both wrists; 81ECD974
-            // uses the same paired effect callbacks for the evade bonus.
-            playback.bank(&load_bank(4012)?, 4012, &[17, 18, 19, 30])?;
+            // uses the same paired effect callbacks for the evade bonus, and
+            // 81ECD848 repeats 4012:31 on both wrists while the bonus lasts.
+            let evade = load_bank(4012)?;
+            playback.bank(&evade, 4012, &[17, 18, 19])?;
+            playback.delayed_bank(&evade, 4012, &[30])?;
+            playback.bank(&evade, 4012, &[31])?;
             // 816B30E2 uses family 4011 for the periodic blood pulse.
             playback.bank(&load_bank(4011)?, 4011, &[1])?;
-            playback.bank(&load_bank(4012)?, 4012, &[13, 14, 15, 16])?;
+            playback.bank(&evade, 4012, &[13, 14, 15, 16])?;
             playback.bank(&load_bank(4010)?, 4010, &[0, 1, 2, 4, 5])?;
             playback.bank(&load_bank(4010)?, 4010, &[17, 21])?;
             // 81ED18A4 adds these five charge stages outside the MOT timeline.

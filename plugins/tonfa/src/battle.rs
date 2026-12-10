@@ -33,6 +33,7 @@ struct Battle {
     guard_point: bool,
     peer_tier: u8,
     peer_evade_bonus: bool,
+    peer_evade_pulse: crate::fx::EvadeBonusLights,
     punch_count: u8,
     dance_lights: crate::fx::DanceLights,
     punch: mhfz_sdk::effects::MotionClock,
@@ -89,6 +90,7 @@ unsafe extern "C" fn decode_position(actor: u32, sample: remote::PositionSample)
             let bonus = sample.weapon & 1 != 0;
             if bonus && !b.peer_evade_bonus {
                 crate::fx::evade_bonus(actor);
+                b.peer_evade_pulse.reset();
             }
             b.peer_evade_bonus = bonus;
         }
@@ -114,6 +116,12 @@ unsafe extern "C" fn observe(local: u32) {
                 let (group, id) = unsafe { action::current(actor) };
                 if !action::custom(group, id) {
                     unsafe { b.public(actor) };
+                }
+                if b.peer_evade_pulse.advance(
+                    b.peer_evade_bonus && unsafe { action::weapon_drawn(actor) },
+                    mhgu_sdk::combat::collision::scene_frames(),
+                ) {
+                    crate::fx::evade_bonus_pulse(actor);
                 }
             }
         });
@@ -627,6 +635,13 @@ impl Battle {
                 unsafe { movement::record_airborne_evade(actor, movement::DrawnEvade::Step) };
             }
         }
+        if id >= program::SPRINT {
+            // SPRINT, BRAKE and HOP are FZ group-0 common actions: 81ECF5CA returns
+            // both pistons to normal drawn length (1 + form) even when chained from an attack.
+            for side in 0..2 {
+                self.pistons.change(actor, side, 1 + self.form, 0.);
+            }
+        }
         unsafe { self.events(actor, &mut cursor, local) };
         self.cursor = Some(cursor);
         true
@@ -996,9 +1011,11 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                     return 0;
                 }
                 if open {
-                    if stroke.map_or(input.command(13), |s| {
-                        s.keys & PadButton::Y as u16 != 0 && s.held & PadButton::R as u16 == 0
-                    }) && unsafe { action::transition_to(actor, 1, 2) }
+                    if sprint
+                        && stroke.map_or(input.command(13), |s| {
+                            s.keys & PadButton::Y as u16 != 0 && s.held & PadButton::R as u16 == 0
+                        })
+                        && unsafe { action::transition_to(actor, 1, 2) }
                     {
                         return 0;
                     }

@@ -123,7 +123,7 @@ fn common_clip(actor: u32, request: u32) -> Option<u16> {
         5001 => Some(if impact { 1020 } else { 1001 }),
         5003 if unsafe { action::current(actor) } == (1, 2) && {
             let (group, slot) = unsafe { action::previous(actor) };
-            matches!(action::custom_id(group, slot), Some(40..=42 | 44..=46))
+            matches!(action::custom_id(group, slot), Some(40 | 41 | 44 | 45))
         } =>
         {
             Some(if impact { 1463 } else { 1462 })

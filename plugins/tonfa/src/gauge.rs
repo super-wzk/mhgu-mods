@@ -36,6 +36,7 @@ struct Gauges {
     decay: f32,
     decay_max: f32,
     evade_bonus: f32,
+    evade_bonus_pulse: crate::fx::EvadeBonusLights,
     landed_hit: bool,
     resonance: f32,
     resonance_peak: f32,
@@ -56,6 +57,7 @@ const EMPTY: Gauges = Gauges {
     decay: 0.,
     decay_max: 0.,
     evade_bonus: 0.,
+    evade_bonus_pulse: crate::fx::EvadeBonusLights::new(),
     landed_hit: false,
     resonance: 0.,
     resonance_peak: 0.,
@@ -129,7 +131,7 @@ pub fn tick(
     public_slow: bool,
     dance_hits: Option<u8>,
 ) {
-    LOCAL.with(|g| {
+    let pulse_actor = LOCAL.with(|g| {
         g.dance_hits = dance_hits;
         // 81ED20A8, 81ED2022 and 81ED1F1C disable EX gain throughout the fist dance.
         g.ex_enabled = !matches!(id, Some(57 | 58 | 118..=126 | 137 | 138));
@@ -140,6 +142,7 @@ pub fn tick(
                 0.
             };
         }
+        let pulse = g.evade_bonus_pulse.advance(g.evade_bonus > 0., elapsed);
         let slow = public_slow
             || matches!(
                 id,
@@ -185,7 +188,11 @@ pub fn tick(
             }
             g.resonance = (g.resonance - 2.).max(0.);
         }
+        pulse.then_some(g.actor)
     });
+    if let Some(actor) = pulse_actor {
+        crate::fx::evade_bonus_pulse(actor);
+    }
 }
 
 pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::AttackScene<'_>) {
@@ -207,6 +214,7 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
             }
             if !invulnerable && strike.bonus {
                 g.evade_bonus = 2. * f32::from(param(1446));
+                g.evade_bonus_pulse.reset();
                 show_bonus = true;
                 strike.bonus = false;
             }

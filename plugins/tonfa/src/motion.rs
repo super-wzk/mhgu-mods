@@ -8,7 +8,7 @@ use mhgu_sdk::weapon::style::{
 };
 
 pub static SHEATHE: mhgu_sdk::weapon::style::remote::Sheathe =
-    mhfz_sdk::motion::sheathe_motions(&[crate::program::SPRINT, crate::program::BRAKE], 1010);
+    mhfz_sdk::motion::sheathe_motions(&[crate::program::SPRINT], 1010);
 const PRIVATE: u32 = 0x10000;
 pub const WHETSTONE: u32 = 5255;
 static BANKS: MotionBanks = MotionBanks::new([

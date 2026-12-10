@@ -8,6 +8,7 @@
 target
 __pycache__/
 .venv/
+.ruff_cache/
 /dist/
 /plugins/style-registry/dist/
 /plugins/style-registry/style_registry.nro

@@ -316,7 +316,7 @@ pub const FULL_HALO: usize = ROUTES.len() / 4 - 7;
 pub const ARMED_HALO: usize = FULL_HALO + 1;
 const PISTON_ROUTE: usize = FULL_HALO - 5;
 const FIST_PROGRESS: usize = PISTON_ROUTE - 4;
-const PAIR_ROUTE: usize = TAIL_BLEED - 4;
+const PAIR_ROUTE: usize = TAIL_BLEED - 5;
 const PIERCE_WAVE: usize = PAIR_ROUTE - 3;
 const PIERCE_DESCENT: usize = PAIR_ROUTE - 2;
 const PIERCE_DESCENT_DELAYED: usize = PAIR_ROUTE - 1;
@@ -344,6 +344,38 @@ fn wrist_pair(actor: u32, route: usize) {
 
 pub fn evade_bonus(actor: u32) {
     wrist_pair(actor, PAIR_ROUTE + 3);
+}
+
+pub fn evade_bonus_pulse(actor: u32) {
+    wrist_pair(actor, PAIR_ROUTE + 4);
+}
+
+/// 81ECD848 emits 4012:31 on both wrists every 4 Frontier 30 Hz ticks (8 GU frames)
+/// while the evade bonus remains active.
+#[derive(Default)]
+pub struct EvadeBonusLights(f32);
+
+impl EvadeBonusLights {
+    pub const fn new() -> Self {
+        Self(0.)
+    }
+
+    pub fn reset(&mut self) {
+        self.0 = 0.;
+    }
+
+    pub fn advance(&mut self, active: bool, elapsed: f32) -> bool {
+        if !active {
+            self.0 = 0.;
+            return false;
+        }
+        self.0 += elapsed;
+        if self.0 >= 8. {
+            self.0 %= 2.;
+            return true;
+        }
+        false
+    }
 }
 
 /// 81ED0690 counts 30 Hz updates during the dance and its finisher.

@@ -992,10 +992,22 @@ def replay():
     step_public(5001, 0)
     if ext == (9, 9):
         assert piston_slots(5001, 1) == (28, 28)
+        # Chaining directly into drawn sprint (200) retracts pistons back to 1 + form.
+        set_action(16, 0x8000 | 200)
+        pad.poll(0)
+        pad.dispatch()
+        assert piston_slots(0x10000 | 1008, 1) == (29, 29)
         set_action(1, 0)
         step_public(5001, 0)
         assert piston_slots(5001, 1) == (29, 29)
+    # Sheathing from SPRINT (200) uses sprint-brake sheathe 1010; sheathing from
+    # BRAKE (201) uses standing sheathe 1003 so it does not replay the brake.
     set_action(1, 2)
+    g.cpu.mem_write(actor + 9480, struct.pack("<H", 16))
+    g.cpu.mem_write(actor + 9484, struct.pack("<H", 0x8000 | 200))
+    assert g.run(ENCODE, actor, 5003) == g.run(ENCODE, actor, 0x10000 | 1010)
+    g.cpu.mem_write(actor + 9484, struct.pack("<H", 0x8000 | 201))
+    assert g.run(ENCODE, actor, 5003) == g.run(ENCODE, actor, 0x10000 | 1003)
     g.put(actor + 10057, 0)
     step_public(5003, 36)
     before = piston_slots(5003, 0)
@@ -1359,7 +1371,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         return list(range(first, first + count))
 
     # The four strokes and the finish use the converted wrist pose.
-    sparks, flash = layers(-26), layers(-25)
+    sparks, flash = layers(-27), layers(-26)
     assert len(sparks) == 3
     assert len(flash) == 6
     for selector, delay, width_at_birth in zip(flash, (0, 0, 0, 0, 0, 2), (1.5, 2., 3., 7.5, 1., 2.)):
@@ -1589,10 +1601,30 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     private(6, 0)
     emits.clear()
     evade()
-    bonus_layers = layers(-18)
+    bonus_layers = layers(-19)
     bonus_units = [unit for selector, unit in emits if selector in bonus_layers]
     assert bonus_layers and len(bonus_units) == 2 * len(bonus_layers), emits
     assert {(g.get(unit + 320), g.half(unit + 194)) for unit in bonus_units} == {
+        (actor + 600, 8), (actor + 600, 12)
+    }
+    bonus_delays = []
+    for selector in bonus_layers:
+        efl = archive[(rf"effect\frontier_tf\e{selector}", 0x6D5AE854)]
+        joint_params = 48 + struct.unpack_from("<I", efl, 64)[0]
+        bonus_delays.append(struct.unpack_from("<I", efl, joint_params + 100)[0])
+    assert bonus_delays == [0, 2, 0, 2], bonus_delays
+    # 81ECD848 repeats 4012:31 on both wrists every 4 Frontier ticks (8 GU frames)
+    # while the evade bonus remains active.
+    pulse_layers = layers(-18)
+    assert len(pulse_layers) == 2, pulse_layers
+    emits.clear()
+    for _ in range(3):
+        buttons(0, 0)
+    assert not any(selector in pulse_layers for selector, _ in emits), emits
+    buttons(0, 0)
+    pulse_units = [unit for selector, unit in emits if selector in pulse_layers]
+    assert len(pulse_units) == 2 * len(pulse_layers), emits
+    assert {(g.get(unit + 320), g.half(unit + 194)) for unit in pulse_units} == {
         (actor + 600, 8), (actor + 600, 12)
     }
     boosted = draw_power()
@@ -1626,7 +1658,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0xC1628, lambda *_: joint)
 
     # Family 101 emits one world wave, independent of a hit or the two MOT rings.
-    wave, descent, delayed = layers(-24), layers(-23), layers(-22)
+    wave, descent, delayed = layers(-25), layers(-24), layers(-23)
     pierce_layers = wave + descent + delayed
     offsets = list(struct.iter_unpack("<3f", (ROOT / "target/assets/pierce_offsets.bin").read_bytes()))
     assert len(offsets) == len(wave)
@@ -2357,7 +2389,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     set_action(16, 0x8000 | 125)
     buttons(0, 46)
     progress = [layers(route) for route in range(-16, -12)]
-    colors = [set(layers(route)) for route in range(-21, -18)]
+    colors = [set(layers(route)) for route in range(-22, -19)]
 
     def check_color(tier):
         layers_seen = [(selector, unit) for selector, unit in emits if selector in set.union(*colors)]
