@@ -1,6 +1,7 @@
 //! Event requests for converted Frontier EFL resources. GU owns emission,
 //! particle curves, attachment, rendering and destruction.
 use mhfz_sdk::effects::{self, MotionClock, MotionEvent};
+use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::weapon::style::{
     action::MotionFrame,
     particle::{self, Anchor, Bank, TrackedUnits},
@@ -51,6 +52,9 @@ enum Attachment {
     Follow(u8),
 }
 unsafe fn attachment(p: u32, mode: Attachment) -> Option<Anchor> {
+    if !unsafe { hunter::in_displayed_area(p) } {
+        return None;
+    }
     unsafe {
         Some(match mode {
             Attachment::Burst(joint) => Anchor::World(anchor(p, joint), field(p, 4076)),
@@ -124,6 +128,9 @@ pub(super) unsafe fn motion_events(
     previous: f32,
     sample: MotionFrame,
 ) {
+    if !unsafe { hunter::in_displayed_area(p) } {
+        return;
+    }
     let frame = sample.frame;
     unsafe {
         match clip {

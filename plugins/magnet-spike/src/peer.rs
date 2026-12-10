@@ -345,7 +345,7 @@ pub(super) unsafe fn launch_sound(actor: u32, index: usize, offset: [f32; 3]) {
 
 unsafe extern "C" fn tick(actor: u32, state: u8) {
     let Some(index) = index_of(actor) else { return };
-    if !unsafe { hunter::local().is_some_and(|local| hunter::area(local) == hunter::area(actor)) } {
+    if !unsafe { hunter::local().is_some_and(|local| hunter::visible_to(actor, local)) } {
         return;
     }
     PEERS.update(index, actor, |replay, _| unsafe {
@@ -384,7 +384,7 @@ unsafe extern "C" fn observe(local: u32) {
             }
         });
         let present =
-            actor != 0 && unsafe { hunter::is_quest(actor) && Some(hunter::area(actor)) == area };
+            actor != 0 && unsafe { hunter::is_quest(actor) && Some(hunter::area(actor)) == area && hunter::in_displayed_area(actor) };
         PEERS.update(index, if present { actor } else { 0 }, |saved, _| {
             if !present {
                 return;

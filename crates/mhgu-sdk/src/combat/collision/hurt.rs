@@ -117,6 +117,11 @@ pub struct Monster<'a> {
 }
 
 impl Monster<'_> {
+    /// Whether effects on this collision target belong to GU's displayed area.
+    pub fn in_displayed_area(&self) -> bool {
+        crate::stage::active_area().is_none_or(|active| active == self.area)
+    }
+
     pub fn spawn(&self) -> MonsterSpawn {
         self.spawn
     }
@@ -339,7 +344,7 @@ impl Monster<'_> {
         joint: u16,
         accepted: impl FnMut(u32),
     ) {
-        if self.joint_position(joint).is_some()
+        if self.in_displayed_area() && self.joint_position(joint).is_some()
             && let Some(parent) = unsafe { particle::parent(self.actor.addr()) }
         {
             unsafe {

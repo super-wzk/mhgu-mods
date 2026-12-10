@@ -684,7 +684,7 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
         if !program::ACTIONS.contains(id)
             || hunter::equipped_weapon(actor) != Some(crate::WEAPON)
             || !hunter::local()
-                .is_some_and(|local| read::<u8>(local, 4180) == read::<u8>(actor, 4180))
+                .is_some_and(|local| hunter::visible_to(actor, local))
         {
             return;
         }
@@ -785,7 +785,7 @@ unsafe extern "C" fn observe(local: u32) {
         PEERS.visit_live(crate::WEAPON, |_, actor, b| {
             let (group, slot) = action::current(actor);
             if action::custom_id(group, slot).is_none()
-                || read::<u8>(actor, 4180) != read::<u8>(local, 4180)
+                || !hunter::visible_to(actor, local)
             {
                 b.cursor = None;
                 b.trail.clear();
@@ -805,7 +805,7 @@ pub unsafe fn live(index: usize, actor: u32) -> bool {
             Roster::current().and_then(|roster| PEERS.live(index - 1, &roster, crate::WEAPON))
                 == Some(actor)
                 && hunter::local()
-                    .is_some_and(|local| read::<u8>(local, 4180) == read::<u8>(actor, 4180))
+                    .is_some_and(|local| hunter::area(actor) == hunter::area(local))
         }
     }
 }

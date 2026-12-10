@@ -106,14 +106,18 @@ impl Sequence {
             unsafe {
                 match event {
                     Event::Opening(route) => {
-                        crate::fx::shock(route, point, yaw);
+                        if hunter::in_displayed_area(self.owner) {
+                            crate::fx::shock(route, point, yaw);
+                        }
                         crate::sound::shock(self.owner, point);
                     }
-                    Event::Flash(route) => crate::fx::shock(route, point, yaw),
-                    Event::LocalFlash(route) if local => crate::fx::shock(route, point, yaw),
-                    Event::LocalFlash(_) => {}
+                    Event::Flash(route) | Event::LocalFlash(route) => {
+                        if (matches!(event, Event::Flash(_)) || local) && hunter::in_displayed_area(self.owner) {
+                            crate::fx::shock(route, point, yaw);
+                        }
+                    }
                     Event::Hit(index, flash) => {
-                        if let Some(route) = flash {
+                        if let Some(route) = flash.filter(|_| hunter::in_displayed_area(self.owner)) {
                             crate::fx::shock(route, point, yaw);
                         }
                         self.spawn(

@@ -316,7 +316,7 @@ impl Battle {
         !self.peer
             || unsafe {
                 style::hunter::local()
-                    .is_some_and(|local| read::<u8>(local, 4180) == read::<u8>(actor, 4180))
+                    .is_some_and(|local| mhgu_sdk::weapon::style::hunter::visible_to(actor, local))
             }
     }
 

@@ -88,7 +88,7 @@ unsafe extern "C" fn decode_position(actor: u32, sample: remote::PositionSample)
         if sample.weapon <= 3 {
             b.form = sample.weapon & 2;
             let bonus = sample.weapon & 1 != 0;
-            if bonus && !b.peer_evade_bonus {
+            if bonus && !b.peer_evade_bonus && unsafe { hunter::in_displayed_area(actor) } {
                 crate::fx::evade_bonus(actor);
                 b.peer_evade_pulse.reset();
             }
@@ -101,14 +101,13 @@ unsafe extern "C" fn decode_position(actor: u32, sample: remote::PositionSample)
 }
 unsafe extern "C" fn observe(local: u32) {
     let roster = unsafe { Roster::current() };
-    let area = unsafe { hunter::area(local) };
     for index in 0..remote::PLAYER_COUNT {
         let actor = roster
             .as_ref()
             .and_then(|r| r.peer(index))
             .filter(|&a| {
                 remote::is_position_event_peer(crate::STYLE.id, a)
-                    && unsafe { hunter::area(a) == area }
+                    && unsafe { hunter::visible_to(a, local) }
             })
             .unwrap_or(0);
         PEERS.update(index, actor, |slot, _| {
@@ -566,7 +565,7 @@ impl Battle {
         self.cursor = None;
         self.charge_fx.clear();
         self.release_pending = false;
-        self.particles.trails.clear();
+        self.particles = crate::fx::Timeline::default();
         self.airborne = false;
         unsafe { action::abort_weapon_motion(actor) };
     }
@@ -1168,7 +1167,7 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
     let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else {
         return;
     };
-    if !unsafe { hunter::local().is_some_and(|h| hunter::area(h) == hunter::area(actor)) } {
+    if !unsafe { hunter::local().is_some_and(|h| hunter::visible_to(actor, h)) } {
         return;
     }
     PEERS.update(index, actor, |slot, _| unsafe {

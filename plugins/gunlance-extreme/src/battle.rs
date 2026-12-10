@@ -1968,7 +1968,7 @@ unsafe extern "C" fn peer(actor: u32, state: u8) {
         if !program::ACTIONS.contains(state)
             || hunter::equipped_weapon(actor) != Some(crate::WEAPON)
             || !hunter::local()
-                .is_some_and(|local| read::<u8>(local, 4180) == read::<u8>(actor, 4180))
+                .is_some_and(|local| hunter::visible_to(actor, local))
         {
             return;
         }
@@ -2013,7 +2013,7 @@ unsafe extern "C" fn observe(local: u32) {
             let (group, slot) = action::current(actor);
             if (group, slot) == (32, 0) { motion::finish_guard_raise(actor); }
             let state = action::custom_id(group, slot);
-            let same_area = read::<u8>(actor, 4180) == read::<u8>(local, 4180);
+            let same_area = hunter::visible_to(actor, local);
             battle.update_muzzle(
                 state,
                 elapsed,

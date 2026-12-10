@@ -2,6 +2,8 @@
 
 持刀冲刺中靠近可攀台阶会使用 GU 的攀爬动作，跑出平台边缘时转入持刀下落。
 
+联机时，队友的回避强化腕光只在本机显示其所在区域时出现。棍影在动作结束、受击中断或换区时回收；龙气穿击离开下落动作后会取消尚未发出的第二层冲击。
+
 穿龙棍以独立武器（类型编号 17）登记，使用 MHF-Z 的极之型动作；其装备条目与主／副手模型路径配置于 [equipment.json](equipment.json)（由 JSON 内的 `"weapon": 17` 指定武器类型，与存放子目录名无关），打包至 `nativeNX/table/equipment/weapon/w17/tonfa.json` 由 `mhgu-sdk-runtime` 自动扫描加载，插件仅通过 `part_motion::bind_offhand_template`（`WOFT`）一次性登记双棍通用的副手动作模板与活塞层。工房的「试作型穿龙棍」使用日版装备行 11767 的 wi010 模型，可用 300z 购买，或花费 150z 与一瓶回复药制作，其 `wi010` 独立音库通过插件向 `EEF1` 登记的 `frontier_tf:sound_bank` 模板与 `equipment.json` 中的 `frontier_tf:trial_sound` 预设绑定，其余装备默认使用 `frontier_tf/weapon`。辿异轰龙路线在工房显示为「死兆･加利」，使用 wk007 模型和 G 位轰龙素材。该模型的薄片使用 GU 双面材质。
 
 | 操作 | 动作 |

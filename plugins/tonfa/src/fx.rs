@@ -1,5 +1,6 @@
 use mhfz_sdk::effects::{self, MotionClock};
 use mhgu_sdk::geometry::Angle;
+use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::weapon::style::{
     action::MotionFrame,
     particle::{self, Anchor, Bank},
@@ -29,9 +30,25 @@ pub unsafe extern "C" fn allow_shell_effect(actor: u32, effect: u32) -> bool {
 pub struct Timeline {
     pub clock: MotionClock,
     pub trails: crate::trail::Trails,
+    area: Option<u8>,
     descent_delay: Option<(f32, u16)>,
 }
 pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: MotionFrame, from: f32) {
+    let area = unsafe { hunter::area(actor) };
+    if track
+        .area
+        .replace(area)
+        .is_some_and(|previous| previous != area)
+        || !unsafe { hunter::in_displayed_area(actor) }
+    {
+        track.trails.clear();
+        track.descent_delay = None;
+        track.clock.seek(clip, from);
+        return;
+    }
+    if clip != 1463 {
+        track.descent_delay = None;
+    }
     if let Some((delay, roll)) = &mut track.descent_delay {
         *delay -= mhgu_sdk::combat::collision::scene_frames();
         if *delay <= 0. {
@@ -250,6 +267,9 @@ pub fn has_release(id: u8) -> bool {
 }
 
 pub unsafe fn start_release(actor: u32) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     if let Some(parent) = unsafe { particle::parent(actor) } {
         unsafe {
             FX.emit(
@@ -266,6 +286,9 @@ pub unsafe fn start_release(actor: u32) {
 }
 
 pub unsafe fn ground_release(actor: u32, id: u8) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     let Some(mut point) = (unsafe { particle::joint_position(actor, u32::from(JOINTS[0])) }) else {
         return;
     };
@@ -294,6 +317,9 @@ pub unsafe fn ground_release(actor: u32, id: u8) {
 /// FZ 81DE1B3C/81DE1B82 are the family-100 constructors for rows 105..110.
 /// They rotate the forward offset by hunter yaw and add it to the piston tip.
 pub unsafe fn muzzle(actor: u32, offhand: bool) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     let (slot, tip, x) = if offhand {
         (9124, 17, -2.)
     } else {
@@ -313,6 +339,9 @@ pub unsafe fn muzzle(actor: u32, offhand: bool) {
 
 /// The EX charge plume is sampled at FZ hunter joint 14 (GU wrist 8).
 pub unsafe fn charged_wrist(actor: u32) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     let Some(matrix) = (unsafe { particle::joint_matrix(actor, u32::from(JOINTS[12])) }) else {
         return;
     };
@@ -339,6 +368,9 @@ const SHARPEN_SPARKS: usize = PIERCE_WAVE - 2;
 const JUMP_GROUND: usize = SHARPEN_SPARKS - 1;
 
 fn wrist_pair(actor: u32, route: usize) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     if let Some(parent) = unsafe { particle::parent(actor) } {
         // 81DE2726 takes hunter joints 14/18 for the unrotated pair.
         for source in [14, 18] {
@@ -436,6 +468,9 @@ fn fist_tier(count: u8) -> usize {
 }
 
 pub fn fist_progress(actor: u32, count: u8) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     // 81DE1BC8 increments on strike creation, even if the punch misses.
     // 81ED04A6 chooses the selector; 81ED04DC alternates FZ nodes 18 and 14.
     let tier = fist_tier(count);
@@ -448,6 +483,9 @@ pub fn fist_progress(actor: u32, count: u8) {
 }
 
 pub fn piston_flash(actor: u32, side: usize, clip: u8) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     // 817BDD04 dispatches bank 4010 from each hand's secondary MOT.
     let route = match clip {
         7 => 0,
@@ -475,6 +513,7 @@ pub fn piston_flash(actor: u32, side: usize, clip: u8) {
 pub fn bind_charge(style: u32) -> bool {
     extern "C" fn released(unit: u32) {
         AURAS.forget(unit);
+        crate::trail::released(unit);
     }
     AURAS.bind(style, released)
 }
@@ -504,13 +543,20 @@ impl Charge {
         time: mhfz_sdk::action::Time,
         local: bool,
     ) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            self.clear();
+            return;
+        }
         // 81ED37F8 supplies the three rows to 81ED18A4. Clip 1409
         // reaches its third stage on frame 60 of the second pass.
         let (first, second, last, cycle, period) = match (id, clip) {
             (46 | 59, 1416) => (14., 94., 154., 0, 50.),
             (87, 1403) => (0., 30., 64., 0, 24.),
             (94, 1409) => (40., 100., 60., 1, 50.),
-            _ => return,
+            _ => {
+                self.clear();
+                return;
+            }
         };
         if time.blend > 0. {
             return;
@@ -525,6 +571,7 @@ impl Charge {
             0
         };
         if stage == 0 {
+            self.clear();
             return;
         }
         if stage > self.stage {

@@ -6,6 +6,16 @@
 //! localized quest-board names; quests reference them directly in
 //! `questData.ext` (`data[20] = id` for day or `id + 100` for night).
 
+/// Area currently displayed by GU's scene (4DF890).
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub fn active_area() -> Option<u8> {
+    use crate::memory::{Field, singleton};
+    let scene = unsafe { singleton(0x188ca48) }?;
+    let mode = scene.get::<u32>(Field::at(28));
+    let offset = if matches!(mode, 5 | 6 | 8) { 73 } else { 77 };
+    Some(scene.get::<u8>(Field::at(offset)))
+}
+
 /// First non-retail map ID available to content plugins.
 pub const FIRST_CUSTOM_MAP: u8 = 28;
 /// Highest custom map ID that stays below GU's `+100` night flag range.

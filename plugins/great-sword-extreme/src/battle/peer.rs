@@ -218,7 +218,7 @@ unsafe extern "C" fn observe(local: u32) {
         let elapsed = read::<f32>(local, 28).max(0.);
         PEERS.visit_live(0, |_, actor, b| {
             let (group, slot) = action::current(actor);
-            if !action::custom(group, slot) || read::<u8>(actor, 4180) != read::<u8>(local, 4180) {
+            if !action::custom(group, slot) || !mhgu_sdk::weapon::style::hunter::visible_to(actor, local) {
                 b.cancel();
             } else if !guard_success_action(actor) {
                 b.peer_guard = GuardBody::Off;

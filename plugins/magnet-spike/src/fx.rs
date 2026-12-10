@@ -621,7 +621,9 @@ impl BoostEffects {
         active: u8,
         local: bool,
     ) {
-        let area = (unsafe { hunter::area(actor) } == observer_area).then_some(observer_area);
+        let area =
+            (unsafe { hunter::area(actor) == observer_area && hunter::in_displayed_area(actor) })
+                .then_some(observer_area);
         if self.area != area {
             self.pulses.clear();
             self.area = area;

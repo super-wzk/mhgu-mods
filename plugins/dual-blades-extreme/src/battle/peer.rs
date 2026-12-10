@@ -128,7 +128,7 @@ unsafe extern "C" fn observe(local: u32) {
                 drawn,
                 current.0 == action::GROUP && !matches!(custom, Some(SPRINT | BRAKE)),
             );
-            let visible = drawn && read::<u8>(local, 4180) == read::<u8>(actor, 4180);
+            let visible = drawn && mhgu_sdk::weapon::style::hunter::visible_to(actor, local);
             b.effects.sharpen_glint(
                 actor,
                 visible && b.polish.active(),

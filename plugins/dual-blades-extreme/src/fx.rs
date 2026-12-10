@@ -1,6 +1,7 @@
 //! Frontier effects played by GU's native particle manager.
 use crate::read;
 use mhfz_sdk::effects::MotionClock;
+use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::{
     geometry::Angle,
     weapon::style::{
@@ -92,6 +93,9 @@ impl Effects {
     }
 
     pub(super) unsafe fn motion_events(&mut self, actor: u32, clip: u16, sample: MotionFrame) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         unsafe {
             for e in self.motion.advance(MOTION_ROWS, clip, sample) {
                 match (e.kind, e.bank) {
@@ -252,6 +256,9 @@ impl Effects {
     }
 
     pub(super) unsafe fn sharpen_slash(&mut self, actor: u32, ticks: u16) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         unsafe {
             self.history.sharpen(actor, self.phase, ticks);
             self.bank()
@@ -260,6 +267,9 @@ impl Effects {
     }
 
     pub(super) unsafe fn sharpen(&mut self, actor: u32) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         unsafe {
             if let Some(matrix) = particle::joint_matrix(actor, u32::from(BLADE_JOINTS[0])) {
                 self.bank().emit(
@@ -301,6 +311,9 @@ impl Effects {
 }
 
 pub(super) unsafe fn evade(actor: u32) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         // FZ 811EE130 follows the scene root with an offset in its local pose.
         if let Some(parent) = particle::parent(actor) {

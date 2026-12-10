@@ -142,6 +142,9 @@ impl Effect {
 
 // 816B278E and 816B1DA4 both sample joints with replacement.
 fn scatter(monster: &Monster<'_>, group: usize, flashes: u8, mut emit: impl FnMut([f32; 3])) {
+    if !monster.in_displayed_area() {
+        return;
+    }
     let mut joints = [0u16; 255];
     let mut count = 0;
     for (part, joint) in monster.hurt_part_joints() {
@@ -183,7 +186,7 @@ fn hit_flash(
                     .find_map(|(_, j)| monster.joint_position(j))
             })
         });
-    if let Some(point) = position {
+    if let Some(point) = position.filter(|_| monster.in_displayed_area()) {
         unsafe {
             fx::FX.emit(
                 route,
@@ -579,7 +582,7 @@ impl Target {
                         core::array::from_fn(|i| point[i] + delta[i] / 3.)
                     }
                 });
-                if let Some(point) = burst.point {
+                if let Some(point) = burst.point.filter(|_| monster.in_displayed_area()) {
                     unsafe { fx::FX.emit(29 + tier, Anchor::World(point, fx::finishing_yaw())) };
                 }
                 if let Some(caster) = caster {
@@ -593,7 +596,7 @@ impl Target {
             if heavy
                 && before > -60.
                 && burst.remaining <= -60.
-                && monster.is_some()
+                && monster.is_some_and(Monster::in_displayed_area)
                 && let Some(mut point) = burst.point
             {
                 if let Some((floor, _)) = unsafe { particle::ground_heights(local, point) } {
@@ -801,7 +804,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                     Effect::Sharpen => {
                         if !tried_drop && monster.locally_owned() {
                             tried_drop = true;
-                            if monster.drop_material(point) {
+                            if monster.drop_material(point) && monster.in_displayed_area() {
                                 unsafe { fx::FX.emit(46, Anchor::World(point, 0)) };
                             }
                         }

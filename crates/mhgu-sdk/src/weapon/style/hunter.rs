@@ -79,6 +79,26 @@ pub unsafe fn area(actor: u32) -> u8 {
     unsafe { ((actor + 4180) as *const u8).read() }
 }
 
+/// Is the hunter in the area GU is displaying? During scene setup, use the local hunter.
+///
+/// # Safety
+/// The actor must be a live hunter on the game thread.
+pub unsafe fn in_displayed_area(actor: u32) -> bool {
+    let owner = unsafe { area(actor) };
+    crate::stage::active_area().or_else(|| unsafe { local().map(|hunter| area(hunter)) })
+        == Some(owner)
+}
+
+/// Check a peer against both the observer and the displayed scene during area transitions.
+///
+/// # Safety
+/// Both actors must be live hunters on the game thread.
+pub unsafe fn visible_to(actor: u32, observer: u32) -> bool {
+    let owner = unsafe { area(actor) };
+    owner == unsafe { area(observer) }
+        && crate::stage::active_area().is_none_or(|area| area == owner)
+}
+
 /// # Safety
 /// The actor must be a live quest hunter on the game thread.
 pub unsafe fn is_alive(actor: u32) -> bool {

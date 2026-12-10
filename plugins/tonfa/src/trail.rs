@@ -1,5 +1,6 @@
 //! Weapon-11 trails use the distance between two animated joints and the
 //! first joint's orientation (81F8A174). Each hand and foot has its own strip.
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhfz_sdk::trail::{self, Blade, Sample};
 use mhgu_sdk::{
@@ -14,6 +15,28 @@ const SPANS: &[u8; 8] = include_bytes!("../target/assets/trail_spans.bin");
 const ROOT_ROUTE: usize = 13;
 static VERSION: AtomicU32 = AtomicU32::new(0);
 static POSES: [Shared<Option<(u32, Sample)>>; 16] = [const { Shared::new(None) }; 16];
+
+// Short overlapping trail emitters can still be alive after their pose disappears.
+static UNITS: Shared<Vec<(usize, u32)>> = Shared::new(Vec::new());
+
+pub(super) fn released(unit: u32) {
+    UNITS.with(|units| {
+        if let Some(index) = units.iter().position(|&(_, handle)| handle == unit) {
+            units.swap_remove(index);
+        }
+    });
+}
+
+fn stop_strip(slot: usize) {
+    POSES[slot].with(|pose| *pose = None);
+    // Stopping a unit can synchronously invoke the release callback.
+    while let Some(unit) = UNITS.with(|units| {
+        let index = units.iter().position(|&(owner, _)| owner == slot)?;
+        Some(units.swap_remove(index).1)
+    }) {
+        unsafe { particle::stop_unit(unit) };
+    }
+}
 
 unsafe extern "C" fn snapshot<const SLOT: usize>(out: *mut Sample) -> u32 {
     POSES[SLOT].with(|pose| match *pose {
@@ -96,7 +119,7 @@ impl Trails {
     pub fn clear(&mut self) {
         for channel in 0..4 {
             if self.active & (1 << channel) != 0 {
-                POSES[channel * 4 + self.player].with(|p| *p = None);
+                stop_strip(channel * 4 + self.player);
             }
         }
         self.active = 0;
@@ -115,7 +138,7 @@ impl Trails {
             ..Strip::default()
         };
         self.active |= 1 << channel;
-        POSES[4 * channel + self.player].with(|p| *p = None);
+        stop_strip(4 * channel + self.player);
     }
 
     pub fn time(&mut self, clip: u16, frame: f32) -> f32 {
@@ -145,7 +168,7 @@ impl Trails {
             strip.remaining -= dt;
             if strip.remaining <= 0. {
                 self.active &= !(1 << channel);
-                POSES[slot].with(|p| *p = None);
+                stop_strip(slot);
                 continue;
             }
             strip.pose_in -= dt;
@@ -180,9 +203,10 @@ impl Trails {
             }
             if strip.emit_in <= 0. {
                 unsafe {
-                    crate::fx::FX.emit(
+                    crate::fx::FX.emit_tracked(
                         ROOT_ROUTE + slot,
                         Anchor::World(movement::position(actor), 0),
+                        |unit| UNITS.with(|units| units.push((slot, unit))),
                     )
                 };
                 strip.emit_in = 4. + strip.emit_in % 4.;

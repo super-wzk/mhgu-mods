@@ -175,7 +175,8 @@ pub(crate) extern "C" fn receive(event: &PositionEvent) {
         return;
     };
     let area = unsafe { hunter::area(actor) };
-    let same_area = unsafe { hunter::local().is_some_and(|local| hunter::area(local) == area) };
+    let same_area =
+        unsafe { hunter::local().is_some_and(|local| hunter::visible_to(actor, local)) };
     if !same_area && control != EVADE {
         return;
     }

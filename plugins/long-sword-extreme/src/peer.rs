@@ -82,7 +82,7 @@ pub(super) unsafe fn collision_pass(slot: Slot) {
         if let Some(battle) = playback {
             unsafe { battle.submit_counter_strike(actor) };
             let (group, index) = unsafe { action::current(actor) };
-            if !matches!(action::custom_id(group, index), Some(48..=53 | 71 | 72)) {
+            if !unsafe { hunter::in_displayed_area(actor) } || !matches!(action::custom_id(group, index), Some(48..=53 | 71 | 72)) {
                 battle.clear_action_effects();
             }
         }

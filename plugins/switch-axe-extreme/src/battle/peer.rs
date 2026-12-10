@@ -117,7 +117,7 @@ unsafe extern "C" fn peer_frame(local: u32) {
                     BLADE_KIND[index].store(0, Relaxed);
                 }
                 let Some(battle) = playback else { return };
-                if read::<u8>(actor, 4180) != read::<u8>(local, 4180) {
+                if !mhgu_sdk::weapon::style::hunter::visible_to(actor, local) {
                     battle.clear_visuals();
                     return;
                 }

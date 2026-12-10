@@ -5,6 +5,7 @@ use crate::{
     read,
 };
 use mhfz_sdk::effects::{self, MotionEvent};
+use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::{
     geometry::Angle,
     weapon::style::{
@@ -82,6 +83,9 @@ impl DashCharge {
     }
 
     pub(super) unsafe fn update(&mut self, actor: u32) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         if self.pending_flash == 0 && self.pending_auras == [0; DASH_CHARGE_AURAS] {
             return;
         }
@@ -137,6 +141,9 @@ impl DashSlash {
     }
 
     pub(super) unsafe fn opening(&self, actor: u32) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         if let Some(parent) = unsafe { particle::parent(actor) } {
             unsafe {
                 DASH_SLASH_UNITS[self.slot.0].emit_layers(
@@ -155,6 +162,9 @@ impl DashSlash {
     }
 
     pub(super) unsafe fn impact(&self, actor: u32) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         unsafe {
             let units = &DASH_SLASH_UNITS[self.slot.0];
             units.emit_layers(
@@ -193,6 +203,9 @@ impl Stab {
     }
 
     pub(super) unsafe fn pulse(&self, actor: u32, strong: bool, counter: bool, index: usize) {
+        if !unsafe { hunter::in_displayed_area(actor) } {
+            return;
+        }
         let z = crate::program::STAB_REACH * if strong { 0.75 } else { 1. };
         unsafe {
             let anchor = if counter {
@@ -271,6 +284,9 @@ pub(super) fn install() {
 }
 
 pub(super) unsafe fn joint(actor: u32, joint: i16, route: usize) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     if let Some(parent) = unsafe { particle::parent(actor) } {
         unsafe {
             PARTICLES.emit(
@@ -286,6 +302,9 @@ pub(super) unsafe fn joint(actor: u32, joint: i16, route: usize) {
 }
 
 pub(super) unsafe fn world(actor: u32, pos: [f32; 3], route: usize) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         PARTICLES.emit(route, Anchor::World(pos, read(actor, 4076)));
     }
@@ -299,6 +318,9 @@ pub(super) unsafe fn mark(
     position: [f32; 3],
     route: usize,
 ) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         // 6BE88 exposes the common actor's particle parent on hunter and monster vtables.
         let parent = read::<u32>(read(monster, 0), 304);
@@ -318,6 +340,9 @@ pub(super) unsafe fn mark(
 // FZ 81F967E0 type 7 uses the grounded hunter's floor height for the sparks.
 // Returns true when the footfall cue has been submitted for this dry step.
 pub(super) unsafe fn dash_ground(actor: u32, charged: bool, sound_due: bool) -> bool {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return false;
+    }
     unsafe {
         // FZ uses node 0's evaluated position, and the hunter's current floor height.
         // GU's equivalent is the evaluated root (176), before the next movement update.
@@ -357,6 +382,9 @@ unsafe fn forward_anchor(actor: u32, height: f32, distance: f32) -> Anchor {
 }
 
 pub(super) unsafe fn discharge(actor: u32, tier: usize, yaw: u16) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         // Frontier samples the sword hand plus half the standard reach. Its
         // dry impact uses 4007:4; the two common water effects replace it.
@@ -405,6 +433,9 @@ unsafe fn motion_event(
     clip: u16,
     event: MotionEvent,
 ) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         let MotionEvent {
             kind,
@@ -517,6 +548,9 @@ unsafe fn motion_event(
 }
 
 pub(super) unsafe fn trail(actor: u32, channel: usize) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         PARTICLES.emit(
             [35, 63, 64, 65, 66, 67, 68, 69, 70, 71][channel],
@@ -558,6 +592,9 @@ pub(super) unsafe fn parry(actor: u32) {
 }
 
 pub(super) unsafe fn spirit_flash(actor: u32, blue: bool) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         let first = if blue { 44 } else { 36 };
         mhfz_sdk::effects::sword_flash(&PARTICLES, actor, first);
@@ -566,6 +603,9 @@ pub(super) unsafe fn spirit_flash(actor: u32, blue: bool) {
 }
 
 pub(super) unsafe fn spirit_full(actor: u32) {
+    if !unsafe { hunter::in_displayed_area(actor) } {
+        return;
+    }
     unsafe {
         if let Some(parent) = particle::parent(actor) {
             let anchor = Anchor::Joint {

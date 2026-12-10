@@ -1565,6 +1565,21 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     assert len(units) == len(layers(-3)), emits
     buttons(x, 64)
     assert units <= set(stops) and {n for n, _ in emits} >= set(layers(-1))
+    aura = set(layers(-1))
+    held = {u for selector, u in emits if selector in aura}
+    assert held
+    saved_scene = g.get(0x188CA48)
+    scene = g.alloc(128)
+    g.put(0x188CA48, scene)
+    owner_area = g.cpu.mem_read(actor + 4180, 1)[0]
+    g.cpu.mem_write(scene + 77, bytes([owner_area ^ 1]))
+    emits.clear()
+    buttons(x, 66)
+    assert held <= set(stops) and not any(n in aura for n, _ in emits)
+    g.cpu.mem_write(scene + 77, bytes([owner_area]))
+    buttons(x, 68)
+    assert {n for n, _ in emits if n in aura} == aura
+    g.put(0x188CA48, saved_scene)
     before = charge()
     assert before >= 500, before
     buttons(x | r, 76)
@@ -1781,6 +1796,20 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         positions = [struct.unpack("<3f", g.cpu.mem_read(u + 304, 12)) for _, u in bursts]
         assert positions == [(10., 17., -20.)] * len(jump) + [
             (-32., 23. if state_id == 11 else 90., 42.)] * len(jump)
+    # The hunter may still have the old area while GU already displays the next.
+    original_scene = g.get(0x188CA48)
+    scene = g.alloc(128)
+    g.put(0x188CA48, scene)
+    owner_area = g.cpu.mem_read(actor + 4180, 1)[0]
+    for mode, field in ((0, 77), (5, 73), (6, 73), (8, 73)):
+        g.put(scene + 28, mode)
+        for visible in (False, True):
+            g.cpu.mem_write(scene + field, bytes([owner_area if visible else owner_area ^ 1]))
+            private(11, 0)
+            emits.clear()
+            buttons(0, 8)
+            assert [n for n, _ in emits if n in jump] == (jump * 2 if visible else [])
+    g.put(0x188CA48, original_scene)
     g.put(0x21270E0, ground_manager)
     stub(0x18192C, lambda *_: 0)
     stub(0xC1628, lambda *_: joint)

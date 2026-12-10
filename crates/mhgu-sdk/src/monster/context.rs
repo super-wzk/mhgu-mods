@@ -177,10 +177,7 @@ impl<'a> MonsterContext<'a> {
 
     /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
     pub fn active_area() -> Option<u8> {
-        let scene = unsafe { singleton(0x188ca48) }?;
-        let mode = scene.get::<u32>(Field::at(28));
-        let offset = if matches!(mode, 5 | 6 | 8) { 73 } else { 77 };
-        Some(scene.get::<u8>(Field::at(offset)))
+        crate::stage::active_area()
     }
 
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).

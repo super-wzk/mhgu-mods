@@ -291,7 +291,7 @@ def replay(*, inputs_only=False):
             g.put(obj + 80, 1)
             audio_banks[obj] = (name.rsplit("\\", 1)[-1], cues)
             return obj
-        assert flags == 1
+        assert flags == (2 if kind == 0x2124DF0 else 1), (name, hex(kind), flags)
         if kind == 0x1857810:
             return shapes[name]
         obj = g.alloc(176)

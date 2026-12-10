@@ -361,6 +361,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     # packet to the corresponding hunter on the receiving machine.
     session, packet = g.alloc(128), g.alloc(200)
     g.put(0x188CA48, session)
+    g.cpu.mem_write(session + 77, b"\x01")  # Display the room shared by these hunters.
     for addr in (
         0x2AC690,
         0x2E9B7C,
