@@ -5,7 +5,7 @@ import struct
 
 from unicorn.arm_const import UC_ARM_REG_SP
 
-from verify_style import CHANGE_ACTION, COLLISION_PASS, DECODE, DISPATCH, ENCODE, WEAPON_DISPATCH
+from verify_style import CHANGE_ACTION, COLLISION_PASS, DECODE, DISPATCH, ENCODE, INIT_HUNTER, WEAPON_DISPATCH
 
 
 def capture_action(g, actor):
@@ -734,18 +734,29 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     g.cpu.hook_del(g.traps.pop(g.originals[COLLISION_PASS]))
     g.cpu.mem_write(first + 4180, b"\0")
 
-    # A respawn retires the active mark in place. Replay a new repel attack
-    # after returning to idle and observe only the hunter-side rear flash.
+    # The same spawn and peer slot survive in this fixture. A new hunt must
+    # remove the old mark even though the local hunter has stock equipment.
+    equipped = g.get(local + 5060)
+    g.put(local + 5060, g.alloc(1500))
+    assert g.run(g.hooks[INIT_HUNTER], local) == 7
+    g.put(local + 5060, equipped)
+
+    def check_unmarked_repel():
+        receive(first, idle_boost[0])
+        observe(2.)
+        repel_effects.clear()
+        receive(first, repel)
+        frame(first, 0.)
+        observe(4.)
+        assert not repel_effects
+        observe(2.)
+        assert [entry[0] for entry in repel_effects] == list(range(126, 142))
+
+    check_unmarked_repel()
+    # Receive a fresh mark, then retire it by respawning the monster in place.
+    mark_receive(newer)
     g.cpu.mem_write(status + 23744, b"\10")
-    receive(first, idle_boost[0])
-    observe(2.)
-    repel_effects.clear()
-    receive(first, repel)
-    frame(first, 0.)
-    observe(4.)
-    assert not repel_effects
-    observe(2.)
-    assert [entry[0] for entry in repel_effects] == list(range(126, 142))
+    check_unmarked_repel()
     g.cpu.mem_write(clock, struct.pack("<f", 2.))
 
     receive(first, repeated_flight)

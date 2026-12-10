@@ -173,7 +173,6 @@ pub unsafe extern "C" fn preload(actor: u32) {
     {
         crate::battle::begin_hunt(actor);
     }
-    crate::dragon::reset();
     unsafe {
         BANKS.bind_for_hunt(actor, [1002, 1211, 1401]);
         crate::media::preload();

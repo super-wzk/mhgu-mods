@@ -33,6 +33,14 @@ static PEERS: PeerStates<Replay> = PeerStates::new();
 // published mode outside the exclusively borrowed replay cursor.
 static POSES: PeerStates<PeerPose> = PeerStates::new();
 
+pub(super) fn reset() {
+    for index in 0..remote::PLAYER_COUNT {
+        PEERS.update(index, 0, |_, _| {});
+        POSES.update(index, 0, |_, _| {});
+        magnet::network::clear_peer(index);
+    }
+}
+
 #[derive(Default)]
 struct PeerPose {
     pose: WeaponPose,

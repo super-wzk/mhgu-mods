@@ -868,9 +868,9 @@ def replay():
         finally:
             g.cpu.mem_write(contact + 46, flags)
 
-    def elapsed(frames):
+    def elapsed(frames, selected=True):
         g.cpu.mem_write(clock + 104, struct.pack("<f", frames))
-        g.run(callbacks[b"StyleResolvedHurtV1"], scene, 1)
+        g.run(callbacks[b"StyleResolvedHurtV1"], scene, int(selected))
 
     def damage():
         return struct.unpack("<8h", g.cpu.mem_read(status + 1160, 16))
@@ -1019,7 +1019,7 @@ def replay():
     after = piston_slots(5003, 0)
     assert after[0] in retracted and after[1] in retracted, after
     g.cpu.mem_write(actor + 1268, struct.pack("<f", 0.))
-    verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds)
+    verify_part_fx(g, actor, monster, contact, hit, elapsed, emits, routes, sounds)
     # Drain any previous resonance and start every measurement from the same
     # low C tier. The HUD timer reports a rounded 64-cell fraction.
     for group, slot, expected in ((1, 0, 56), (16, 0x8000 | 200, 62),
@@ -2545,7 +2545,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     return emits, routes, sounds
 
 
-def verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds):
+def verify_part_fx(g, actor, monster, contact, hit, elapsed, emits, routes, sounds):
     def selectors(route):
         start, count = routes[route]
         return set(range(start, start + count))
@@ -2577,6 +2577,25 @@ def verify_part_fx(g, monster, contact, hit, elapsed, emits, routes, sounds):
     assert not emitted()
     elapsed(1)
     assert emitted() == selectors(-7)
+    emits.clear()
+    # Re-enter with stock equipment and the same monster slot and spawn identity.
+    # A peer's halo can tick with this weapon, but only within its original hunt.
+    elapsed(120, False)
+    assert emitted() == selectors(-7)
+    equipped = g.get(actor + 5060)
+    g.put(actor + 5060, g.alloc(1376))
+    init = 0x29B7D4
+    g.stub(g.originals[init], lambda *_: 1)
+    assert g.run(g.hooks[init], actor) == 1
+    g.cpu.hook_del(g.traps.pop(g.originals[init]))
+    emits.clear()
+    elapsed(120, False)
+    assert not emitted(), emitted()
+    g.put(actor + 5060, equipped)
+    for count in range(1, 21):
+        emits.clear()
+        hit(36)
+        assert emitted() == selectors(8 if count < 10 else 7 if count < 20 else 6)
     emits.clear()
     sounds.clear()
     point = (50., 80., 110.)

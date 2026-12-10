@@ -6,7 +6,7 @@ use mhgu_sdk::{
     sync::Shared,
     weapon::{
         Element,
-        style::{hunter, particle, remote::Roster, world_contact},
+        style::{action::melee, hunter, particle, remote::Roster, world_contact},
     },
 };
 
@@ -516,9 +516,28 @@ pub(super) unsafe fn preload() {
     unsafe { SHAPE.preload() };
 }
 
+extern "C" fn begin_hunt() {
+    crate::sound::clear_blasts();
+    CONTACTS.with(|contacts| {
+        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
+            hit.contact.iter().next().unwrap().disable();
+            hit.owner = 0;
+        }
+    });
+}
+
 pub(super) fn bind() -> bool {
+    // Shells use world contacts. Only the hunt boundary is needed here.
+    extern "C" fn ignore_strike(
+        _: u32, _: &mhgu_sdk::combat::collision::hurt::MonsterSpawn, _: melee::StrikePower, _: f32,
+    ) {}
+    static HUNT: melee::MonsterStrikes = melee::MonsterStrikes {
+        begin_hunt,
+        contact: ignore_strike,
+    };
     unsafe {
-        world_contact::bind(crate::STYLE_ID, expand)
+        melee::bind_monster_strikes(crate::STYLE_ID, &HUNT)
+            && world_contact::bind(crate::STYLE_ID, expand)
             && world_contact::bind_pass(crate::STYLE_ID, pass)
             && world_contact::bind_impact(crate::STYLE_ID, impact)
     }

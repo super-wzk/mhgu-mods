@@ -5,7 +5,7 @@ use mhgu_sdk::{
     combat::collision::hurt::{HurtScene, Monster, MonsterSpawn},
     sync::Shared,
     weapon::style::{
-        action::melee::PartContact,
+        action::melee::{self, PartContact},
         hunter, movement,
         particle::{self, Anchor},
         remote,
@@ -93,7 +93,16 @@ impl Target {
 static TARGETS: Shared<[Option<Target>; 10]> = Shared::new([None; 10]);
 static BLEED_CLOCK: Shared<f32> = Shared::new(0.);
 
-pub fn reset() {
+// Monster state also belongs to peers when the local hunter uses another weapon.
+pub static HUNT: melee::MonsterStrikes = melee::MonsterStrikes {
+    begin_hunt: reset,
+    contact: ignore_strike,
+};
+
+// Dragon energy needs the hurt part supplied by bind_part_impact.
+extern "C" fn ignore_strike(_: u32, _: &MonsterSpawn, _: melee::StrikePower, _: f32) {}
+
+extern "C" fn reset() {
     TARGETS.with(|slots| slots.fill(None));
     BLEED_CLOCK.with(|clock| *clock = 0.);
     crate::media::flush_pierce(0);

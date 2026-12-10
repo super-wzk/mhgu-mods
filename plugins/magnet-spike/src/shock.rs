@@ -252,6 +252,11 @@ unsafe fn begin(actor: u32, init: impl FnOnce(&mut Sequence)) {
     });
 }
 
+pub(super) fn reset_hunt() {
+    // GU owns intrusive links to the contact storage until it drains the pass.
+    SEQUENCES.with(|sequences| sequences.iter_mut().for_each(Sequence::stop));
+}
+
 pub(super) fn reset(actor: u32) {
     if actor != 0 {
         crate::native_media::reset(Some(actor));

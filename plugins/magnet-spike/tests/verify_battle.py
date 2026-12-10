@@ -1271,6 +1271,15 @@ def verify_evade_contact(g, actor, reset, press, expect, set_action, tick, sound
     assert [layer for layer, _, _ in shock_fx] == [205, 206, 205, 206]
     shock_fx.clear()
 
+    # The next flashes are due at age 2. Keep the hunter and area, but enter
+    # a new hunt with a stock weapon so Magnet Spike preload cannot reset them.
+    equipped = g.get(actor + 5060)
+    g.put(actor + 5060, g.alloc(1500))
+    assert g.run(g.hooks[INIT_HUNTER], actor) == 7
+    for _ in range(8):
+        assert not shock_contacts(g, collision) and not shock_fx
+    g.put(actor + 5060, equipped)
+
     step(A, 117, 1481)
     for _ in range(7):
         contact(1, 900.)

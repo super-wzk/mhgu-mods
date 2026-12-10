@@ -31,6 +31,10 @@ static NEXT: AtomicU8 = AtomicU8::new(0);
 static NEXT_EVADE: AtomicU8 = AtomicU8::new(0);
 static SHOTS: PeerStates<Replay> = PeerStates::new();
 
+pub(crate) fn clear_peer(index: usize) {
+    SHOTS.update(index, 0, |_, _| {});
+}
+
 pub(super) fn marked_target(actor: u32, member: usize) -> Option<Target> {
     let mut target = None;
     SHOTS.update(member, actor, |peer, _| {

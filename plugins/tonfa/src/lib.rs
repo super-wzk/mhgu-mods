@@ -107,6 +107,7 @@ fn register() -> Result<(), RegisterError> {
         || !mhgu_sdk::weapon::style::action::melee::bind_part_impact(STYLE.id, gauge::impact)
         || !mhgu_sdk::weapon::style::input::bind_filter(STYLE.id, controls::poll)
         || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
+        || !mhgu_sdk::weapon::style::action::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
         || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
         || !rules::bind(STYLE.id, &RULES)

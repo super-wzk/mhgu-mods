@@ -13,7 +13,7 @@ NX = ROOT / "dist/gunlance-extreme/romfs/nativeNX"
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
 from verify_native_fx import emit_model_layer, model_renderer
 from verify_style import (
-    character_save,CHANGE_ACTION, DISPATCH, WEAPON_DISPATCH, api_for, boot,
+    character_save,CHANGE_ACTION, COLLISION_PASS, INIT_HUNTER, DISPATCH, WEAPON_DISPATCH, api_for, boot,
                           guild_evade_table, hunters, load_registered_style, quest_arc, quest_entries, setup_controller)
 
 ADD_HEAT = 0x11AA480
@@ -2338,6 +2338,7 @@ def verify_actions():
     assert sounds.count((weapon_bank, 20)) == 1
     stopped.clear()
     g.cpu.mem_write(a + 4180, b"\x01")
+    g.put(feedback.scene + 28, 5)  # Quest scene uses the displayed area at +73.
     feedback.follow_area()
     tick(61)
     assert sum(unit_selectors[unit] in selector_ids(54) for unit in stopped) == 4, stopped
@@ -2613,6 +2614,26 @@ def verify_actions():
     dispatch()
     assert state() == 84
     print("GU Gunlance: standing B through the Guild table enters the Frontier backhop")
+    # Wyvern Fire queued four world-space cues. Keep the hunter address and
+    # area, deliver the first cue, then enter the next hunt with a stock weapon.
+    saved_clock = g.get(0x2126764)
+    clock = g.alloc(128)
+    g.put(0x2126764, clock)
+    manager = g.alloc(1024)
+    g.stub(g.originals[COLLISION_PASS], lambda *_: 0)
+    g.put(a + 5060, g.alloc(1500))
+    sounds.clear()
+    g.put(clock + 104, real(10))
+    g.run(g.hooks[COLLISION_PASS], manager)
+    assert (common_bank, 135) in sounds, sounds
+    sounds.clear()
+    g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
+    assert g.run(g.hooks[INIT_HUNTER], a) == 7
+    g.put(clock + 104, real(32))
+    g.run(g.hooks[COLLISION_PASS], manager)
+    assert not sounds, sounds
+    g.put(a + 5060, equipment)
+    g.put(0x2126764, saved_clock)
     feedback.close()
     return g, weapon, blade_matrix, pivot, tip, proofs | local_charge_proofs
 

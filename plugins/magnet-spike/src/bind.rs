@@ -109,6 +109,10 @@ extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetCont
 
 extern "C" fn begin_hunt() {
     METERS.with(Meters::clear);
+    crate::magnet::reset();
+    crate::peer::reset();
+    crate::native_media::reset(None);
+    crate::shock::reset_hunt();
     reset_camera();
 }
 

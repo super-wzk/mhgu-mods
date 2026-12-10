@@ -269,9 +269,6 @@ extern "C" fn part_clip(pose: Pose) -> Clip {
 
 pub unsafe extern "C" fn preload(actor: u32) {
     ROLL.clear();
-    crate::magnet::reset();
-    crate::native_media::reset(None);
-    crate::shock::reset(actor);
     unsafe {
         BANKS.bind_for_hunt(actor, [1002, 1201, 1440]);
         crate::combat::preload();

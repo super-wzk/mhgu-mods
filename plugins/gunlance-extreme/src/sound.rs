@@ -26,6 +26,10 @@ struct Blast {
 }
 static BLASTS: Shared<Vec<Blast>> = Shared::new(Vec::new());
 
+pub(super) fn clear_blasts() {
+    BLASTS.with(Vec::clear);
+}
+
 pub(super) unsafe fn blast(owner: u32, ticks: u8, cue: u8, position: [f32; 3]) {
     let area = unsafe { hunter::area(owner) };
     BLASTS.with(|pending| pending.push(Blast {
