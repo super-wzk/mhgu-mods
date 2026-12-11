@@ -2,6 +2,10 @@
 
 本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)、MHF-Z 资源转换工具与 8 种武器移植插件。
 
+## 砦蟹分支
+
+`monster-port/shen-gaoren` 收录砦蟹插件源码和资源装配脚本。砦蟹可作为独立内容目录加到配套边境与月迅龙上，三者共用一份上游 `mhgu-sdk.nro`。从集会所 G★4《迫近的仙高人》进入七区砦场地。[版本、构建与安装说明](tools/shen-gaoren/README.md)
+
 ## 月迅龙分支
 
 `monster-port/lucent` 收录月迅龙内容源码与资源装配工具。公共 SDK 扩展已合入上游，月迅使用上游的 MonsterWorldAttack 扫掠。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
