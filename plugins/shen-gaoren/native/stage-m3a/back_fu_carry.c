@@ -1,8 +1,7 @@
-/* Explicit single-hunter back lab. FU 09AD6558..6640 transports a supported
+/* FU 09AD6558..6640 transports each supported
  * hunter through inverse(old bone) then current bone BEFORE ground checking.
  * GU 2E846C wrapper supplies that order, including its cache shortcut.
  * GU still decides actual floor, attributes, landing, jump and body push.
- * No 4U windows, permanent glue, forced air/action setter, or time scaling.
  */
 #include "back_surface.h"
 #include "back_fu_contact.h"
@@ -17,7 +16,26 @@ typedef struct {
     unsigned selected,attributes_valid;
     unsigned char primary[48];
 } Ride;
-Ride shen_back_ride;
+static Ride rides[4];
+
+/* Bind the callback's live hunter to the same GU registry used for targeting.
+ * A replacement hunter in the slot starts with a fresh contact history. */
+static Ride *ride_for(unsigned player) {
+    if (!player || !shen_back_surface.owner)
+        return 0;
+    unsigned registry = AT(unsigned, MAIN, 0x1885b58);
+    if (!registry)
+        return 0;
+    for (unsigned slot = 0; slot < sizeof(rides) / sizeof(rides[0]); ++slot) {
+        if (AT(unsigned, registry, 0x1c + 4 * slot) != player)
+            continue;
+        Ride *ride = &rides[slot];
+        if (ride->player != player)
+            *ride = (Ride){.player = player};
+        return ride;
+    }
+    return 0;
+}
 typedef struct {
     unsigned sequence,player,owner,update,reason,bound,air,category,action,native_result;
     float before[3],after[3],delta[3],ground_y;
@@ -36,12 +54,12 @@ _Static_assert(sizeof(RideRow)==80,"ride log ABI");
 /* reasons: 1 acquire, 2 transported, 3 same matrix/update, 4 no support,
  * 5 player action/air, 6 owner/area/life, 7 invalid matrix, 8 paused, 9 release.
  * Grounded category1 is a GU lab adapter, not an asserted full FU mapping. */
-static void logrow(unsigned pl,unsigned reason,const float *before,const float *delta,unsigned hit) {
+static void logrow(const Ride *ride,unsigned pl,unsigned reason,const float *before,const float *delta,unsigned hit) {
     RideRow r;
     for(unsigned j=0;j<sizeof(r);j++)((volatile unsigned char *)&r)[j]=0;
-    r.sequence=shen_back_ride_log.sequence+1;r.player=pl;
+    r.sequence=shen_back_ride_log.sequence+1;r.player=ride->player;
     r.owner=shen_back_surface.owner;r.update=shen_back_surface.updates;r.reason=reason;
-    r.bound=shen_back_ride.bound;r.native_result=hit;
+    r.bound=ride->bound;r.native_result=hit;
     if(pl) {
         r.air=AT(unsigned char,pl,0x2505);r.category=AT(unsigned short,pl,0x2506);
         r.action=AT(unsigned short,pl,0x250a);r.ground_y=AT(float,pl,0x10f0);
@@ -59,8 +77,12 @@ static void logrow(unsigned pl,unsigned reason,const float *before,const float *
 }
 void shen_back_ride_reset(void) {
     /* Do not dereference a hunter during owner destruction. */
-    if(shen_back_ride.bound)logrow(0,9,0,0,0);
-    for(unsigned j=0;j<sizeof(shen_back_ride);j++)((volatile unsigned char *)&shen_back_ride)[j]=0;
+    for (unsigned slot = 0; slot < sizeof(rides) / sizeof(rides[0]); ++slot) {
+        Ride *ride = &rides[slot];
+        if (ride->bound)
+            logrow(ride, 0, 9, 0, 0, 0);
+        *ride = (Ride){0};
+    }
 }
 /* General affine inverse, not transpose: retains nonuniform bone scale.
  * Compared directly with original FU inversion/transport in the check. */
@@ -90,29 +112,29 @@ static unsigned eligible(unsigned pl) {
     if(AT(unsigned char,pl,0x2505)!=0 || AT(unsigned short,pl,0x2506)!=1)return 5;
     return 0;
 }
-void shen_back_ride_before(unsigned pl) {
-    Ride *r=&shen_back_ride;ShenBackSurface *s=&shen_back_surface;
-    if(!r->bound || r->player!=pl)return;
+static void ride_before(Ride *r, unsigned pl) {
+    ShenBackSurface *s=&shen_back_surface;
+    if(!r->bound)return;
     r->selected=0;
     unsigned reason=eligible(pl);
     if(reason || r->owner!=s->owner || r->entry!=s->entry) {
-        r->bound=0;logrow(pl,reason?reason:6,0,0,0);return;
+        r->bound=0;logrow(r,pl,reason?reason:6,0,0,0);return;
     }
-    if(!(AT(float,pl,0x1c)>0)) {logrow(pl,8,0,0,0);return;}
+    if(!(AT(float,pl,0x1c)>0)) {logrow(r,pl,8,0,0,0);return;}
     /* Source edge retention must run even when the native shortcut could
      * otherwise reuse the previous height without a fresh query. */
     AT(unsigned char,pl,0x2ed0)=0;
     /* Read the matrix already consumed by C0F618, never the latest queued
      * skeleton pose. B13638/B13B9C store the current matrix at entry+38. */
     const float *current=(const float *)AT(unsigned,s->entry,0x38);
-    if(!current){r->bound=0;logrow(pl,7,0,0,0);return;}
+    if(!current){r->bound=0;logrow(r,pl,7,0,0,0);return;}
     unsigned changed=0;
     for(unsigned j=0;j<16;j++)if(current[j]!=r->matrix[j])changed=1;
-    if(!changed) {logrow(pl,3,0,0,0);return;}
+    if(!changed) {logrow(r,pl,3,0,0,0);return;}
     float before[3],after[3],delta[3];
     for(unsigned j=0;j<3;j++)before[j]=AT(float,pl,0x40+j*4);
     if(!shen_back_transport(r->matrix,current,before,after)) {
-        r->bound=0;logrow(pl,7,0,0,0);return;
+        r->bound=0;logrow(r,pl,7,0,0,0);return;
     }
     for(unsigned j=0;j<3;j++) {
         delta[j]=after[j]-before[j];AT(float,pl,0x40+j*4)=after[j];
@@ -123,7 +145,7 @@ void shen_back_ride_before(unsigned pl) {
     for(unsigned j=0;j<16;j++)r->matrix[j]=current[j];
     r->update=s->updates;
     AT(unsigned char,pl,0x2ed0)=0; /* invalidate old floor-height shortcut */
-    logrow(pl,2,before,delta,0);
+    logrow(r,pl,2,before,delta,0);
 }
 unsigned shen_back_contact_matches(const void *hit) {
     ShenBackSurface *s=&shen_back_surface;
@@ -188,8 +210,8 @@ static int source_support(unsigned pl,float *y,float *normal) {
  * Secondary layout from 181CC0..181D04: present+4, properties+10,
  * normal+30, height+40. Never copy a full contact over these smaller blocks. */
 int shen_back_source_ground(unsigned pl,float *y,void *hit,void *attr,int native_hit) {
-    Ride *r=&shen_back_ride;ShenBackSurface *s=&shen_back_surface;
-    if(!r->bound || r->player!=pl || eligible(pl) || !(AT(float,pl,0x1c)>0) || !r->attributes_valid)return native_hit;
+    Ride *r=ride_for(pl);ShenBackSurface *s=&shen_back_surface;
+    if(!r || !r->bound || eligible(pl) || !(AT(float,pl,0x1c)>0) || !r->attributes_valid)return native_hit;
     float source_y=0,normal[3];int fu=source_support(pl,&source_y,normal);
     FloorRow row;
     for(unsigned j=0;j<sizeof(row);j++)((volatile unsigned char *)&row)[j]=0;
@@ -224,31 +246,33 @@ int shen_back_source_ground(unsigned pl,float *y,void *hit,void *attr,int native
     shen_back_floor_log.sequence=row.sequence;
     return result;
 }
-void shen_back_ride_after(unsigned pl) {
-    Ride *r=&shen_back_ride;ShenBackSurface *s=&shen_back_surface;
-    if(r->bound && r->player!=pl)return; /* single hunter debug profile */
+static void ride_after(Ride *r, unsigned pl) {
+    ShenBackSurface *s=&shen_back_surface;
     unsigned reason=eligible(pl);
-    if(reason) {if(r->bound){r->bound=0;logrow(pl,reason,0,0,0);}return;}
+    if(reason) {if(r->bound){r->bound=0;logrow(r,pl,reason,0,0,0);}return;}
     if(!(AT(float,pl,0x1c)>0))return;
     float y=0;int hit=support(pl,&y);
     if(!hit && r->bound && r->selected) {float normal[3];hit=source_support(pl,&y,normal);}
     if(!hit || __builtin_fabsf(y-AT(float,pl,0x10f0))>.02f ||
        __builtin_fabsf(y-AT(float,pl,0x44))>.02f) {
-        if(r->bound){r->bound=0;logrow(pl,4,0,0,hit);}return;
+        if(r->bound){r->bound=0;logrow(r,pl,4,0,0,hit);}return;
     }
     unsigned was=r->bound;
     r->player=pl;r->owner=s->owner;r->entry=s->entry;r->update=s->updates;r->bound=1;
     const float *current=(const float *)AT(unsigned,s->entry,0x38);
-    if(!current){r->bound=0;logrow(pl,7,0,0,0);return;}
+    if(!current){r->bound=0;logrow(r,pl,7,0,0,0);return;}
     for(unsigned j=0;j<16;j++)r->matrix[j]=current[j];
     for(unsigned j=0;j<48;j++)r->primary[j]=AT(unsigned char,pl,0x1060+j);
     r->attributes_valid=1;
-    if(!was)logrow(pl,1,0,0,hit);
+    if(!was)logrow(r,pl,1,0,0,hit);
 }
 unsigned shen_back_ground_entry(unsigned pl) {
-    shen_back_ride_before(pl);
+    Ride *ride = ride_for(pl);
+    if (ride)
+        ride_before(ride, pl);
     unsigned result=shen_back_original_ground(pl);
-    shen_back_ride_after(pl);
+    if (ride)
+        ride_after(ride, pl);
     return result;
 }
 
@@ -258,8 +282,8 @@ unsigned shen_back_ground_entry(unsigned pl) {
  * responsibility for the fuse, bone following, effects, hitbox and cleanup.
  */
 unsigned shen_back_bomb_attachment(unsigned pl,unsigned *owner,unsigned *bone,float *local) {
-    Ride *r=&shen_back_ride;ShenBackSurface *s=&shen_back_surface;
-    if(r->bound && r->player==pl && r->owner==s->owner && r->entry==s->entry &&
+    Ride *r=ride_for(pl);ShenBackSurface *s=&shen_back_surface;
+    if(r && r->bound && r->owner==s->owner && r->entry==s->entry &&
        !eligible(pl) && (AT(unsigned char,pl,0x1066)&12)==12) {
         unsigned action=AT(unsigned short,pl,0x250a);
         unsigned bones=AT(unsigned,s->owner,0x494),map=AT(unsigned,s->owner,0x498);
