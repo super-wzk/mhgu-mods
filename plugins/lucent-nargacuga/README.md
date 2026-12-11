@@ -4,7 +4,7 @@
 
 ## SDK 依赖
 
-月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `lucent_nargacuga.nro` 和配套资源。验收使用上游 `5f95a8c775df6654cc1f8e21b5c77efe188d6668` 构建的 SDK，包含精确斩味、MRW1 捕获及部位破坏报酬、`MonsterWorldAttack` 的 MWS1 扫掠接口。构建脚本会单独输出配套 SDK。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `lucent_nargacuga.nro` 和配套资源。验收使用上游 `a728e39978f145809a3e0b619b2ea269cefd115b` 构建的 SDK，包含精确斩味、MRW1 捕获及部位破坏报酬、`MonsterWorldAttack` 的 MWS1 扫掠接口。构建脚本会单独输出配套 SDK。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
 
 ## 目录
 
