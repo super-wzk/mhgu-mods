@@ -72,9 +72,8 @@ unsigned shen_secondary_step(void*state,const float*camera){
   ShenProjectileTransform t={0};float matrix[16];
   for(unsigned j=0;j<3;j++){
    t.position[j]=pos[j]*s->unit+s->origin[j];p.scale[j]*=s->unit;
-   t.trig[2*j]=((PvTrig)(SHEN_GAME_BASE+0x13efde8))(p.angles[j]);
-   t.trig[2*j+1]=((PvTrig)(SHEN_GAME_BASE+0x13efdf4))(p.angles[j]);
   }
+  sample_draw_rotation(&p,t.trig);
   for(unsigned j=0;j<4;j++)t.camera[5*j]=1.f;
   shen_projectile_draw_matrix(&p,&t,matrix);
   if(s->tokens[i] && !shen_fx_publish(s->tokens[i],matrix,p.color,p.uv,p.billboard))

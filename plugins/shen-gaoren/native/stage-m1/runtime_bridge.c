@@ -158,6 +158,7 @@ void shen_m1_runtime_debug_route(float *out) {
     out[5]=5200.f-length(RUNTIME_P2_X-RUNTIME_P1_X,RUNTIME_P2_Z-RUNTIME_P1_Z);
 #endif
 }
+#ifndef SHEN_DISABLE_HOT_TRACE
 static void rt_log(GuM1Runtime *r,void *obj,u32 type,u32 result) {
     RuntimeLog *l=&r->logs[r->log_head];rt_zero(l,sizeof(*l));
     GuM1Driver *d=&r->driver;
@@ -207,6 +208,9 @@ static void rt_log(GuM1Runtime *r,void *obj,u32 type,u32 result) {
     r->log_head=(r->log_head+1u)%RUNTIME_RING;
     if(r->log_count<RUNTIME_RING)r->log_count++;else r->log_dropped++;
 }
+#else
+#define rt_log(r,obj,type,result) ((void)0)
+#endif
 u32 shen_m1_runtime_log_pop(GuM1Runtime *r,RuntimeLog *out,u32 capacity) {
     u32 n=r->log_count<capacity?r->log_count:capacity;
     for(u32 i=0;i<n;i++) {
@@ -479,6 +483,7 @@ int shen_m1_runtime_motion(GuM1Runtime *r,void *obj) {
 #ifdef SHEN_DEATH_PORT
     if(death_motion(r,obj))return DRIVER_MOVED;
 #endif
+#ifndef SHEN_DISABLE_HOT_TRACE
     if(r->owner==(u32)obj && !shen_m1_diagnostic.failed) {
         volatile u32 *v=shen_m1_diagnostic.context;
         v[0]=r->owner;v[1]=r->life;v[2]=r->wait_pose_pending;v[3]=r->driver.pending;
@@ -488,6 +493,7 @@ int shen_m1_runtime_motion(GuM1Runtime *r,void *obj) {
         rt_copy((void *)(v+13),&r->driver.ratio,4);
         v[14]=r->driver.control.phase;v[15]=r->start_ready;
     }
+#endif
     /* The wrapper has just established its native root option. Preserve that
      * particular bit on handback, rather than restoring an entry-time value
      * over 71D9C..71DA8's decision. Other objects are never touched. */

@@ -35,6 +35,11 @@ typedef struct {
 } ProjectileState;
 static ProjectileState state;
 
+typedef struct {
+    Shot *shot;
+    unsigned view;
+} ShotPresentation;
+
 static float sine(float rad) {
     return ((NativeTrig)(shen_game_base + 0x13efde8u))(rad);
 }
@@ -62,8 +67,9 @@ static void release_resource(unsigned res) {
 }
 
 static void present(void *user, const ShenEvent3State *flight, unsigned phase, unsigned mode) {
-    Shot *shot = user;
-    unsigned view = ((unsigned (*)(void))(shen_game_base + 0x4971cu))();
+    const ShotPresentation *presentation = user;
+    Shot *shot = presentation->shot;
+    unsigned view = presentation->view;
     if (phase == E3_PRESENT_CHILDREN) {
         shen_projectile_visual_step(&shot->visual, flight->position, flight->subtype, shot->area == view);
         return;
@@ -81,8 +87,9 @@ static void present(void *user, const ShenEvent3State *flight, unsigned phase, u
     shen_secondary_event(&event);
 }
 
-static unsigned move(Shot *shot) {
-    unsigned live = shen_event3_move_present(&shot->flight, 1.f, ground, shot, present, shot) != 0;
+static unsigned move(Shot *shot, unsigned view) {
+    ShotPresentation presentation = {shot, view};
+    unsigned live = shen_event3_move_present(&shot->flight, 1.f, ground, shot, present, &presentation) != 0;
     if (!live) shen_projectile_visual_stop(&shot->visual);
     return live;
 }
@@ -129,7 +136,8 @@ int shen_shot_emit(unsigned actor, unsigned subtype, unsigned sequence, unsigned
     };
     shen_projectile_visual_begin(&shot->visual, subtype, landing, seed.pitch, seed.yaw);
     shot->accepted = 0;
-    shot->live = move(shot);
+    unsigned view = ((unsigned (*)(void))(shen_game_base + 0x4971cu))();
+    shot->live = move(shot, view);
     return shot->live;
 }
 
@@ -151,11 +159,10 @@ void shen_shot_retire(unsigned owner) {
     state = (ProjectileState){0};
 }
 
-void shen_shot_update(unsigned actor, unsigned update) {
+void shen_shot_update(unsigned actor, unsigned update, unsigned view) {
     shen_fx_preload();
     if (state.owner != actor) return;
 
-    unsigned view = ((unsigned (*)(void))(shen_game_base + 0x4971cu))();
     if (state.view != view) {
         shen_secondary_owner_stop(actor);
         state.view = view;
@@ -170,7 +177,7 @@ void shen_shot_update(unsigned actor, unsigned update) {
             shen_event3_hit_context(&shot->flight);
             cancel(shot);
         }
-        shot->live = move(shot);
+        shot->live = move(shot, view);
         if (shot->live) shen_event3_descriptor(&shot->flight);
         if (!shot->live || shot->flight.phase != 2 || shot->area != area) {
             cancel(shot);

@@ -13,6 +13,12 @@ fn main() {
     println!("cargo:rerun-if-changed=link/switch32.ld");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-env-changed=SHEN_ZIG");
+    println!("cargo:rerun-if-env-changed=SHEN_NATIVE_TRACE");
+    let trace_flags: &[&str] = if env::var("SHEN_NATIVE_TRACE").as_deref() == Ok("1") {
+        &[]
+    } else {
+        &["-DSHEN_DISABLE_HOT_TRACE"]
+    };
     let mut objects = Vec::new();
     for unit in ["sdk_controller.c", "motion_entry.S", "projectile.c", "stage-m1/event3_runtime.c", "stage-m3b/gu_castle_hud.c", "stage-m4/gu_ai_input.c", "stage-m2/gu_hunter_input.c",
         "stage-m4/gu_hit_observer.c", "stage-m2/gu_part_input.c", "stage-m3b/gu_combat_visual.c",
@@ -33,7 +39,7 @@ fn main() {
             "-DSHEN_M2_REACTIONS", "-DSHEN_COMBAT_PARTS", "-DSHEN_COMBAT_VISUAL",
             "-DSHEN_BODY_PORT", "-DSHEN_FOOT_ATTACKS", "-DSHEN_QUEST_BACK", "-DSHEN_BACK_FU_CARRY", "-DSHEN_INTRO",
             "-DSHEN_QUEST_ID=10011580u", "-DSHEN_EM_ID=531u", "-c",
-        ]).arg(src).arg("-o").arg(&obj));
+        ]).args(trace_flags).arg(src).arg("-o").arg(&obj));
         objects.push(obj);
     }
     run(Command::new(&zig).args(["ar", "rcs"]).arg(out.join("libshen.a")).args(objects));

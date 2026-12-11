@@ -19,7 +19,7 @@ static int (*original_think)(void *, unsigned);
 
 extern int shen_shot_emit(u32 actor, u32 kind, u32 sequence, u32 pitch, u32 yaw);
 extern void shen_shot_retire(u32 owner);
-extern void shen_shot_update(u32 owner, u32 update);
+extern void shen_shot_update(u32 owner, u32 update, u32 view);
 
 static int emit_event(void *user, void *actor, const struct Event *event) {
     (void)user;
@@ -71,7 +71,7 @@ void shen_sdk_action(void *actor) {
     shen_module_token = ++update_serial;
     if (runtime.life == RT_RUNNING && runtime.owner == (u32)actor &&
         FIELD(float, actor, 0x1c) > 0)
-        shen_shot_update((u32)actor, update_serial);
+        shen_shot_update((u32)actor, update_serial, player_area);
     RuntimeInput input = {update_serial, 0, 0, ready};
     shen_m1_runtime_action(&runtime, actor, &input, original_action);
     if (shen_body_resource.owner == (u32)actor && runtime.life != RT_RELEASED &&

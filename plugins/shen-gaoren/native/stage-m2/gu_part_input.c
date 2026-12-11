@@ -89,18 +89,23 @@ unsigned shen_m2_part_begin_hook(void *unused,ShenNativeHookFrame *f) {
     /* Pending overlap is diagnostic loss, never permission to alter a hit. */
     if(shen_m2_parts.pending){shen_m2_parts.unpaired++;return PART_MAIN+0x9d6f8;}
     ShenPartHit *r=&shen_m2_parts.active;
+#ifndef SHEN_DISABLE_HOT_TRACE
     for(unsigned i=0;i<sizeof(*r)/sizeof(unsigned);i++)((unsigned volatile *)r)[i]=0;
+#endif
     r->token=shen_module_token;r->owner=(unsigned)obj;r->area=PF(unsigned char,obj,0x1054);
     r->site=site;r->body=body;r->host_part=f->r[1];r->input=(int)f->r[2];r->kind=(int)f->r[3];
+    r->bone_a=body?PF(unsigned short,body,0):0;
+#ifndef SHEN_DISABLE_HOT_TRACE
     void *rec=PF(void *,obj,0x1428);
     r->before=r->host_part<8?PF(unsigned short,rec,0x488+2*r->host_part):0;
     if(body) {
-        r->bone_a=PF(unsigned short,body,0);r->bone_b=PF(unsigned short,body,2);
+        r->bone_b=PF(unsigned short,body,2);
         r->shape=PF(unsigned short,body,4);r->hitzone=PF(unsigned short,body,6);
         r->body_part=PF(unsigned short,body,8);r->flags=PF(unsigned short,body,10);
         r->mask=PF(unsigned short,body,12);
     }
     r->hp=PF(int,rec,0x370);r->host_action=PF(unsigned short,obj,0x73e0);
+#endif
     shen_m2_parts.pending=1;
 #ifdef SHEN_HUNTER_SOURCES
     shen_m4_hit_begin(PART_MAIN,f->r,shen_module_token,r->area);
@@ -110,12 +115,14 @@ unsigned shen_m2_part_begin_hook(void *unused,ShenNativeHookFrame *f) {
 void shen_sdk_part_end(unsigned owner, unsigned caller, int effective) {
     ShenPartHit *r=&shen_m2_parts.active;
     if(shen_m2_parts.pending && r->owner==owner && caller==PART_MAIN+r->site+4) {
-        void *rec=PF(void *,r->owner,0x1428);
         r->effective=effective;
 #ifdef SHEN_HUNTER_SOURCES
         shen_m4_hit_end(r->owner,r->effective);
 #endif
+#ifndef SHEN_DISABLE_HOT_TRACE
+        void *rec=PF(void *,r->owner,0x1428);
         r->after=r->host_part<8?PF(unsigned short,rec,0x488+2*r->host_part):0;
+#endif
 #ifdef SHEN_M2_REACTIONS
 #ifdef SHEN_BODY_PORT
         if(shen_body_binding.owner==r->owner) {
@@ -127,12 +134,14 @@ void shen_sdk_part_end(unsigned owner, unsigned caller, int effective) {
 #endif
         shen_m2_reaction_contact(r->owner,r->bone_a,r->effective,(unsigned)r->kind);
 #endif
+#ifndef SHEN_DISABLE_HOT_TRACE
         r->sequence=++shen_m2_parts.total;
         unsigned volatile *dst=(unsigned volatile *)&shen_m2_parts.rows[shen_m2_parts.head];
         for(unsigned i=0;i<sizeof(*r)/sizeof(unsigned);i++)dst[i]=((unsigned volatile *)r)[i];
         shen_m2_parts.head=(shen_m2_parts.head+1)%PART_RING;
         if(shen_m2_parts.count<PART_RING)shen_m2_parts.count++;
         else shen_m2_parts.overwritten++;
+#endif
         shen_m2_parts.pending=0;
     }
 }

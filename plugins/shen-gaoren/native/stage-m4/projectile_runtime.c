@@ -20,6 +20,16 @@ typedef struct {
 unsigned shen_projectile_visual_errors;
 typedef float (__attribute__((pcs("aapcs-vfp"))) *PvTrig)(float);
 
+static void sample_draw_rotation(const ShenProjectileDraw *draw, float trig[6]) {
+    /* The matrix uses only X for rotation 1 and only Z for rotation 3. */
+    unsigned first = draw->rotation == 3 ? 2 : 0;
+    unsigned end = draw->rotation == 1 ? 1 : 3;
+    for (unsigned axis = first; axis < end; ++axis) {
+        trig[2 * axis] = ((PvTrig)(SHEN_GAME_BASE + 0x13efde8))(draw->angles[axis]);
+        trig[2 * axis + 1] = ((PvTrig)(SHEN_GAME_BASE + 0x13efdf4))(draw->angles[axis]);
+    }
+}
+
 static int ysr_finite(float value) { return __builtin_isfinite(value); }
 static unsigned ysr_read(unsigned address) { return *(const unsigned *)address; }
 
@@ -51,11 +61,8 @@ static void shen_projectile_visual_step(ShenProjectileVisual*s,const float *posi
   /* Every init of this source family sets5A=1: no depth write. Do not silently
    * render an unsupported depth-writing branch with the shared material. */
   if(!p.supported||p.depth_write)goto failed;
-  for(unsigned j=0;j<3;j++) {
-   t.position[j]=PD_AT(float,child,0x10+4*j);
-   t.trig[2*j]=((PvTrig)(SHEN_GAME_BASE+0x13efde8))(p.angles[j]);
-   t.trig[2*j+1]=((PvTrig)(SHEN_GAME_BASE+0x13efdf4))(p.angles[j]);
-  }
+  for(unsigned j=0;j<3;j++) t.position[j]=PD_AT(float,child,0x10+4*j);
+  sample_draw_rotation(&p,t.trig);
   for(unsigned j=0;j<4;j++)t.camera[5*j]=1;
   /* Store camera-free local matrix; render_prepare uses the real draw camera
    * afresh, including camera changes between two source updates. */

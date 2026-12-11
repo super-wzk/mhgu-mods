@@ -50,8 +50,12 @@ int shen_body_resource_apply(unsigned main,void *obj) {
      * current native values, but never save our own pointers as the baseline. */
     for(unsigned i=0;i<7;i++)
         if(!BF(unsigned,record,0x418+4*i))return unavailable(obj,5);
-    if(!shen_body_bind(&shen_body_binding,(unsigned)obj,(void *)rows,51)){
-        return unavailable(obj,6);
+    /* Loaded BDD rows are static. A new resource or binding needs the full
+     * check. Native meat pointers can reset on the same binding. */
+    if(s->resource!=resource || shen_body_binding.owner!=(unsigned)obj ||
+       shen_body_binding.rows!=rows) {
+        if(!shen_body_bind(&shen_body_binding,(unsigned)obj,(void *)rows,51))
+            return unavailable(obj,6);
     }
     if(!s->owner)s->attaches++;
     s->owner=(unsigned)obj;s->record=record;s->resource=resource;s->rows=rows;s->camera=camera;
