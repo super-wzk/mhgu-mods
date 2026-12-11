@@ -23,6 +23,7 @@ static RENDERING: AtomicBool = AtomicBool::new(false);
 // Retain a single real primary unit for the first emission-to-draw trace.
 static TRACED_REQUEST: AtomicBool = AtomicBool::new(false);
 static TRACED_UNIT: AtomicU32 = AtomicU32::new(0);
+static TRACED_CALLBACK: AtomicBool = AtomicBool::new(false);
 static TRACED_DRAW: AtomicBool = AtomicBool::new(false);
 static TRACED_SUBMIT: AtomicBool = AtomicBool::new(false);
 static RENDERER: ModelRenderer = ModelRenderer { matches, draw };
@@ -57,22 +58,31 @@ unsafe fn packet_for(generator: u32) -> Option<(u32, Packet)> {
     if child == 0 {
         return None;
     }
-    let parent = if unsafe { read::<u32>(child, 0) } == forge::mem::text_addr() + 0x17317dc {
-        unsafe { read(child, 0x374) }
-    } else {
-        child
-    };
+    // emit_tracked allocates the base emitter (328900). Its native child
+    // constructor 3273F0 stores the emitter at +210. Follow the emitter's
+    // two live child slots, as Lucent does, independent of the child class.
     LIVE.with(|live| {
         live.iter()
-            .find(|&&(unit, _)| unit == parent)
+            .find(|&&(unit, _)| unsafe {
+                read::<u32>(unit, 0x150) == child || read::<u32>(unit, 0x154) == child
+            })
             .and_then(|&(unit, packet)| packet.map(|packet| (unit, packet)))
     })
 }
 
 unsafe extern "C" fn draw(native: DrawModel, generator: u32, _: u32, context: u32, gain: u32) -> u32 {
     unsafe {
-        let Some((unit, packet)) = packet_for(generator) else { return 0 };
+        let sample = packet_for(generator);
         let particle: u32 = read(generator, 0xb0);
+        if !TRACED_CALLBACK.swap(true, Ordering::Relaxed) {
+            let child: u32 = read(generator, 8);
+            let emitter = sample.map_or(0, |(unit, _)| unit);
+            let count: u16 = read(generator, 0xd0);
+            forge::log::prelude::info!(
+                "shen-gaoren: acid callback child={child:#x} emitter={emitter:#x} particle={particle:#x} count={count}"
+            );
+        }
+        let Some((unit, packet)) = sample else { return 0 };
         if particle == 0 || read::<u32>(particle, 4) != 0 || read::<u16>(generator, 0xd0) != 1 {
             return 0;
         }
