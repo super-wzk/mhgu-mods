@@ -1,0 +1,8 @@
+[package]
+name = "lucent-icon-tool"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[dependencies]
+mhgu-resource = { path = "../../../crates/mhgu-resource" }
+image = { version = "0.25", default-features = false, features = ["png"] }
