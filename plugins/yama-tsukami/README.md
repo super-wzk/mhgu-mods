@@ -24,6 +24,8 @@ SDK 在 GU `0x9D6F8` 按物种分发有效伤害，霸种冥雷龙用它更新�
 
 Test-007 的启动日志显示，浮岳校验了砦蟹音乐跳板覆盖的第二个 ARM 指令，导致物种登记提前退出。Test-008 将曲目索引切换移到 `0xB6D734`，并按 Forge 的两个 ARM 指令覆盖范围核对其他挂钩。成功登记会输出 `registered species 0x0313 for quest 10011581`。
 
+Test-009 修正动作分派和死亡分派的 ARM 返回值。控制器接管时保留 C 返回值，GU 共用更新在 `0xAE12C` 和 `0xAE140` 以 `1` 判断是否继续刷新模型与骨骼。Test-008 的包装在返回前把它恢复成了 actor 地址。古塔任务内屏蔽营地送货猫，私有地图归档移除 10 个宿主可破坏物的场景描述。全图使用原版转换跨度 43860，分区地图沿用图像转换时的区域投影。七区本体显示和上述地图改动待玩家实测。
+
 ## 构建和装配
 
 使用 Rust nightly、`rust-src`、Forge CLI、Zig 0.14.1 和 Python 3.12+。从 [build.ps1](../../tools/yama-tsukami/build.ps1) 执行构建、PNG 转换、装配和启动器检查。参数如下。
@@ -31,7 +33,7 @@ Test-007 的启动日志显示，浮岳校验了砦蟹音乐跳板覆盖的第�
 | 参数 | 输入 |
 | --- | --- |
 | `-Zig`、`-ForgeBin` | Zig 程序和包含 cargo-forge 的目录 |
-| `-Native` | `port-lab/mg006-independent-002/nro_port/package_stage3/10-MHGU-SevenMonsters/romfs/nativeNX` |
+| `-Native` | 002 的 `port-lab/mg006-independent-002/nro_port/package_stage3/10-MHGU-SevenMonsters/romfs/nativeNX`，Test-009 使用该版本的 `nro_port/runtime_stage3/mods/10-MHGU-SevenMonsters/romfs/nativeNX` 副本，所有输入哈希与 Test-008 相同 |
 | `-LegacyTools` | 旧源码 `port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools` |
 | `-FormatTool` | 砦蟹参考提交 `4fcf6ba5578b7f9fb44459ab677a5f40314f6f1b` 内的 `plugins/lucent-nargacuga/package.py` |
 | `-IconPng`、`-IconTool` | 原浮岳 `项目文档/浮岳龙/icon.png` 和已构建的 `lucent-icon-tool.exe` |

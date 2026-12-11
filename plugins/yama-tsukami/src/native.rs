@@ -15,6 +15,9 @@ unsafe extern "C" {
     fn m91_bomb_after(actor: u32);
     fn m2_threat_contact(hit: *const u32, accepted: i32);
     fn yama_map_layer(map: u32, view: u32) -> u32;
+    fn yama_whole_map_record(source: u32, map: u32) -> u32;
+    fn yama_area_map_record(source: u32, map: u32) -> u32;
+    fn yama_hide_delivery_cat() -> u32;
     fn m86_host_rage_visual(actor: u32) -> u32;
     fn m1_red_blood(actor: u32) -> u32;
     fn yama_bgm_select(ctl: u32, boss: u32, has: u32, id: u32) -> u32;
@@ -52,6 +55,8 @@ static mut ACTION_ORIGINAL: *const c_void = ptr::null();
 static mut BACK_BEFORE_ORIGINAL: *const c_void = ptr::null();
 static mut BACK_AFTER_ORIGINAL: *const c_void = ptr::null();
 static mut MAP_ORIGINAL: *const c_void = ptr::null();
+static mut WHOLE_MAP_ORIGINAL: *const c_void = ptr::null();
+static mut AREA_MAP_ORIGINAL: *const c_void = ptr::null();
 static mut RAGE_ORIGINAL: *const c_void = ptr::null();
 static mut BLOOD_ORIGINAL: *const c_void = ptr::null();
 static mut MUSIC_DEFAULT_ORIGINAL: *const c_void = ptr::null();
@@ -78,6 +83,7 @@ unsafe extern "C" fn dispatch() {
         "vpush {{d0-d7}}",
         "bl {controller}",
         "cmp r0,#0",
+        "strne r0,[sp,#64]",
         "vpop {{d0-d7}}",
         "pop {{r0-r3,r12,lr}}",
         "bxne lr",
@@ -96,6 +102,7 @@ unsafe extern "C" fn observe() {
         "vpush {{d0-d7}}",
         "bl {death}",
         "cmp r0,#0",
+        "strne r0,[sp,#64]",
         "bne 1f",
         "ldr r0,[sp,#64]",
         "bl {controller}",
@@ -331,6 +338,56 @@ unsafe extern "C" fn tower_map_layer() {
     );
 }
 
+macro_rules! map_record {
+    ($name:ident, $callback:ident, $original:ident) => {
+        #[unsafe(naked)]
+        unsafe extern "C" fn $name() {
+            naked_asm!(
+                "push {{r0-r3,r12,lr}}",
+                "vpush {{d0-d7}}",
+                "mov r1,r4",
+                "bl {record}",
+                "str r0,[sp,#64]",
+                "vpop {{d0-d7}}",
+                "pop {{r0-r3,r12,lr}}",
+                "ldr r12,1f",
+                "2: ldr r12,[pc,r12]",
+                "bx r12",
+                "1: .word {original} - (2b + 8)",
+                record = sym $callback,
+                original = sym $original,
+            );
+        }
+    };
+}
+
+map_record!(tower_whole_record, yama_whole_map_record, WHOLE_MAP_ORIGINAL);
+map_record!(tower_area_record, yama_area_map_record, AREA_MAP_ORIGINAL);
+
+#[unsafe(naked)]
+unsafe extern "C" fn tower_delivery_cat() {
+    naked_asm!(
+        "push {{r0-r3,r12,lr}}",
+        "vpush {{d0-d7}}",
+        "bl {hide}",
+        "cmp r0,#0",
+        "vpop {{d0-d7}}",
+        "pop {{r0-r3,r12,lr}}",
+        "movw r1,#0x3cff",
+        "bicne r1,r1,#2",
+        "sxtb r0,r0",
+        "ldr r12,1f",
+        "2: ldr r12,[pc,r12]",
+        "ldr r2,3f",
+        "add r12,r12,r2",
+        "bx r12",
+        "1: .word {base} - (2b + 8)",
+        "3: .word 0x6a0d30",
+        hide = sym yama_hide_delivery_cat,
+        base = sym yama_main,
+    );
+}
+
 macro_rules! return_zero_if_claimed {
     ($name:ident, $callback:ident, $original:ident) => {
         #[unsafe(naked)]
@@ -518,7 +575,10 @@ pub fn install() -> bool {
     let base = forge::mem::text_addr();
     type Detour = unsafe extern "C" fn();
     let hooks: &[(u32, u32, Detour, *mut *const c_void)] = &[
+        (0x61b608, 0xe58400e0, tower_whole_record, &raw mut WHOLE_MAP_ORIGINAL),
         (0x61bacc, 0xe3500000, tower_map_layer, &raw mut MAP_ORIGINAL),
+        (0x61c394, 0xe584015c, tower_area_record, &raw mut AREA_MAP_ORIGINAL),
+        (0x6a0d28, 0xe3031cff, tower_delivery_cat, ptr::null_mut()),
         (0xa3fac, 0xe92d4c70, rage_visual, &raw mut RAGE_ORIGINAL),
         (0xbd8b0, 0xe30b15f4, red_blood, &raw mut BLOOD_ORIGINAL),
         (0x171b74, 0xe5d60042, threat_171b74, &raw mut THREAT_171B74_ORIGINAL),
@@ -562,6 +622,9 @@ pub fn install() -> bool {
     ];
     // These wrappers skip the second displaced instruction themselves.
     let displaced = [
+        (0x61b60c, 0xe3a03000),
+        (0x61c398, 0xe28d9020),
+        (0x6a0d2c, 0xe6af0070),
         (0x16be9c, 0xeb003317),
         (0x2e85a0, 0xebfa64e1),
         (0xae228, 0xebffe7c2),

@@ -171,6 +171,11 @@ def stage(overlay):
     for rel in rels:
         rows = []
         for name, kind, data in overlay.source_arc(rel):
+            # The old Tower suppressed the host's breakable prop loader.
+            # SDK resolves these SDLs by private map key and returns no asset
+            # when absent. The map's breakable placement table is already empty.
+            if kind == 0x4C0DB839 and re.search(r"-k\d\d$", name):
+                continue
             if kind == 0x6FF78212 and name == r"stage\m01d\m01d":
                 assert u32(data, 4) == 12 and len(data) == 8 + 20 * 12
                 data = data[:4] + struct.pack("<I", AREAS) + data[8:8 + 20 * AREAS]
