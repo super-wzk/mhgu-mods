@@ -81,6 +81,7 @@
 ## 资源槽与运行时编号
 
 - 砦蟹怪物 ARC 为 `arc/enemy/em019_02.arc`。酸弹使用 `effect/pel/shen/projectile`、`effect/pel/shen/secondary` 以及 `effect/mod/shen/`、`effect/efl/shen/` 下的资产。MWS1 扫掠句柄由 SDK 按怪物对象分配。
+- GU 第 35 槽 `actiontune` 继承大名盾蟹的键 `enemy\action_tune\em019_00_actiontune`，类型为 `0x496F8F22`。砦蟹 ARC 中该键使用与原版宿主逐字节相同的 FUP。GU 在武器碰撞扫描前需要该槽参与资源就绪判定。[怪物 ARC 装配](../tools/shen-gaoren/package.py)
 - 登场镜头使用砦蟹 LCM 轨道 `70`。音乐序列 `0x9F0`、`0x9F1`、`0x9F2` 分别用于行军、五区和登场，来自 `sound/bgm/battle/bgm_fu_shen.stqr`，曲目重定向限于任务 `10011580`。[镜头入口](../plugins/shen-gaoren/native/stage-m4/gu_intro.c) · [音乐作用域](../plugins/shen-gaoren/native/music.c)
 - 下列 36 个槽属于砦蟹自己的物种资源表，其他物种可以在各自表中使用相同槽号。常规大名盾蟹使用原生资源表。[资源槽定义](../plugins/shen-gaoren/src/resources.rs)
 

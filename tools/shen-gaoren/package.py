@@ -332,6 +332,19 @@ def stage(overlay):
 def monster(overlay):
     rows = overlay.source_arc(MONSTER_ARC)
     assert len(rows) == 494
+    source_tune = r"enemy\action_tune\em019_02_actiontune"
+    host_tune = r"enemy\action_tune\em019_00_actiontune"
+    action_tune_type = 0x496F8F22
+    tunes = [(kind, data) for name, kind, data in rows if name == source_tune]
+    assert len(tunes) == 1, source_tune
+    kind, data = tunes[0]
+    assert kind == action_tune_type and data.startswith(b"FUP\0"), source_tune
+    # The old 002 FUP is byte-identical to GU 1.4's Daimyo Hermitaur FUP.
+    assert digest(data) == "7f7b39e8a7315a4cba48db29c7a6bdd8e1cacf8c2ae15cadc4f89b6e3ac23169", source_tune
+    # GU requires slot 35 for collision readiness. As with Lucent's ARC, publish
+    # the FUP under the inherited host key used by the species resource table.
+    rows = [(host_tune if name == source_tune else name, kind, data)
+            for name, kind, data in rows]
     resources = re.findall(r'path: c"([^"]+)"', (PLUGIN / "src/resources.rs").read_text(encoding="utf8"))
     names = {name for name, _, _ in rows}
     missing = {resource.replace(r"\\", "\\") for resource in resources} - names
