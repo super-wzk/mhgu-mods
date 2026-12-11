@@ -203,17 +203,23 @@ impl<'a> Contact<'a> {
     /// # Safety
     /// The manager must be the live argument to GU 16ABAC on the game thread.
     pub unsafe fn enqueue(self, manager: u32) {
+        if !unsafe { self.is_enqueued(manager) } {
+            let add: unsafe extern "C" fn(u32) = unsafe { core::mem::transmute(entry(0x1696e4)) };
+            unsafe { add(self.as_raw()) };
+        }
+    }
+
+    pub(crate) unsafe fn is_enqueued(self, manager: u32) -> bool {
         unsafe {
             let mut next = ((manager + 8224) as *const u32).read();
             while next != 0 {
                 if next == self.as_raw() {
-                    return;
+                    return true;
                 }
                 next = ((next + 44) as *const u32).read();
             }
-            let add: unsafe extern "C" fn(u32) = core::mem::transmute(entry(0x1696e4));
-            add(self.as_raw());
         }
+        false
     }
 
     /// Submit a sphere at a fixed world position instead of expanding a bone-relative shape.

@@ -9,8 +9,6 @@ mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod projectile;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_rewards;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod gu;
@@ -50,7 +48,6 @@ mod entry {
         crate::stage::install();
         crate::species::install();
         monster::install(base);
-        crate::projectile::install();
         crate::monster_rewards::install();
         item::install(base);
         equipment::install(base);
