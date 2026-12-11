@@ -56,7 +56,7 @@ unsafe extern "C" {
     pub fn shen_sdk_created(actor: u32);
 }
 
-const SITES: [(u32, u32, unsafe extern "C" fn()); 37] = [
+const SITES: [(u32, u32, unsafe extern "C" fn()); 42] = [
     (0x82538, 0xe92d4830, shen_sdk_think),
     (0xdc3900, 0xe92d4010, shen_sdk_action),
     (0x951168, 0xe92d4830, shen_sdk_motion_entry),
@@ -93,6 +93,12 @@ const SITES: [(u32, u32, unsafe extern "C" fn()); 37] = [
     (0x57ad90, 0xe1a04000, shen_castle_rows_entry),
     (0x61537c, 0xe5970000, shen_castle_detail_entry),
     (0x6242d4, 0xe59f0128, shen_castle_items_entry),
+    // Keep the original BL/BLX sites and their link addresses.
+    (0x16c310, 0xe5902370, shen_body_query_push),
+    (0x17d084, 0xe5902370, shen_body_query_hurt),
+    (0x17eb20, 0xe5902370, shen_body_query_contact),
+    (0xa95d04, 0xe58d0004, shen_fx_submit_first),
+    (0xa96f9c, 0xe58d0004, shen_fx_submit_second),
     (0x38211c, 0xe92d4ff0, shen_sdk_reward),
 ];
 
@@ -101,50 +107,13 @@ fn requires_original(site: u32) -> bool {
         | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954 | 0x4e60d4 | 0xb6d72c | 0x38211c)
 }
 
-// These branch leaves share their second word with a different entry.
-// Keep the single-word veneer used by 002 while registering the redirect with Forge.
-const SHORT_SITES: [(u32, [u32; 2], unsafe extern "C" fn()); 8] = [
-    (0x1f90, [0xea000ea2, 0xe3a00001], shen_facility_init_tramp),
-    (0x1f9c, [0xea000ea1, 0xea000ea1], shen_facility_tick_tramp),
-    (0xdb70dc, [0xeacc4b2d, 0xe92d4800], shen_sdk_destroy_tail),
-    (0x16c318, [0xe12fff32, 0xe3500000], shen_body_query_push),
-    (0x17d08c, [0xe12fff32, 0xe3500001], shen_body_query_hurt),
-    (0x17eb28, [0xe12fff32, 0xe3500001], shen_body_query_contact),
-    (0xa95d0c, [0xeb07e99b, 0xe59d9034], shen_fx_submit_first),
-    (0xa96fa4, [0xeb07e4f5, 0xe59d9034], shen_fx_submit_second),
+// The map carrier's init/tick and Daimyo's complete destructor are one-word
+// branch leaves. Redirect their virtual dispatch without touching adjacent code.
+const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 3] = [
+    (0x172f2e8, 0x21a4, shen_facility_init_tramp),
+    (0x172f2ec, 0x21ac, shen_facility_tick_tramp),
+    (0x17b44e8, 0xdb70dc, shen_sdk_destroy_tail),
 ];
-
-const VENEER_WINDOW: u32 = 0x40000;
-static mut VENEERS: [u32; (VENEER_WINDOW / 4 + 2) as usize] =
-    [0; (VENEER_WINDOW / 4 + 2) as usize];
-
-fn short_veneer(site: u32) -> Option<(u32, u32)> {
-    let start = (&raw mut VENEERS) as u32;
-    let pc = site + 8;
-    let veneer = start + (pc.wrapping_sub(start) & (VENEER_WINDOW - 1));
-    let distance = veneer.checked_sub(pc)?;
-    let immediate = distance / VENEER_WINDOW;
-    (immediate <= 0xff).then_some((veneer, 0xe28ff700 | immediate))
-}
-
-unsafe fn install_short(site: u32, second: u32, detour: unsafe extern "C" fn()) -> bool {
-    let Some((veneer, branch)) = short_veneer(site) else {
-        return false;
-    };
-    let jump = [0xe51ff004u32, veneer];
-    let code = site as *mut u32;
-    let stub = veneer as *mut u32;
-    unsafe {
-        stub.write(0xe51ff004);
-        stub.add(1).write(detour as u32);
-        let first = code.read_volatile();
-        code.write_volatile(branch);
-        let patch = forge::sys::patch::forge_patch_create(site, jump.as_ptr().cast(), 8, true);
-        code.add(1).write_volatile(second);
-        code.write_volatile(if patch.enabled { branch } else { first });
-        patch.enabled
-    }
-}
 
 pub fn install() -> bool {
     let base = forge::mem::text_addr();
@@ -155,17 +124,10 @@ pub fn install() -> bool {
             return false;
         }
     }
-    for (site, expected, _) in SHORT_SITES {
-        let address = base + site;
-        let actual = unsafe { (address as *const [u32; 2]).read() };
-        if actual != expected || short_veneer(address).is_none() {
-            forge::log::prelude::error!("shen-gaoren: invalid short GU entry {site:x}: {actual:x?}");
-            return false;
-        }
-    }
-    for (site, [_, second], detour) in SHORT_SITES {
-        if !unsafe { install_short(base + site, second, detour) } {
-            forge::log::prelude::error!("shen-gaoren: cannot redirect short GU entry {site:x}");
+    for (slot, target, _) in VIRTUAL_SITES {
+        let actual = unsafe { ((base + slot) as *const u32).read() };
+        if actual != base + target {
+            forge::log::prelude::error!("shen-gaoren: GU virtual slot {slot:x} points to {actual:x}");
             return false;
         }
     }
@@ -191,6 +153,17 @@ pub fn install() -> bool {
         shen_sdk_set_music_hooks(originals[15], originals[16]);
         shen_sdk_set_reward_hook(originals[SITES.len() - 1]);
         shen_sdk_init(base);
+    }
+    for (slot, _, detour) in VIRTUAL_SITES {
+        let address = base + slot;
+        let replacement = detour as u32;
+        let patch = unsafe {
+            forge::sys::patch::forge_patch_create(address, (&raw const replacement).cast(), 4, true)
+        };
+        if !patch.enabled || unsafe { (address as *const u32).read_volatile() } != replacement {
+            forge::log::prelude::error!("shen-gaoren: cannot redirect GU virtual slot {slot:x}");
+            return false;
+        }
     }
     true
 }

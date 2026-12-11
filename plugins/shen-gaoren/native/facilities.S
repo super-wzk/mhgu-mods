@@ -489,7 +489,7 @@ shen_facility_flags_spawn_tramp:
 .ltorg
 
 /* The draw submits with r3 -> matrix, r6 -> UV, and saved generator at sp+44.
- * Recreate BL's return when tail-calling the shared GU model submit. */
+ * Resume at the original BL so the shared renderer retains its caller PC. */
 .macro SHEN_FX_SUBMIT name, resume
 .global \name
 .hidden \name
@@ -503,25 +503,27 @@ shen_facility_flags_spawn_tramp:
     bl shen_fx_draw_packet
     vpop {d0-d7}
     pop {r0-r3, ip, lr}
-    push {r0, ip}
-    SHEN_ADDR lr, \resume
-    pop {r0, ip}
-    SHEN_JUMP 0xc90380
+    str r0, [sp, #4]
+    ldr r0, [sp, #0x38]
+    SHEN_JUMP \resume
 .endm
-SHEN_FX_SUBMIT shen_fx_submit_first, 0xa95d10
-SHEN_FX_SUBMIT shen_fx_submit_second, 0xa96fa8
+SHEN_FX_SUBMIT shen_fx_submit_first, 0xa95d0c
+SHEN_FX_SUBMIT shen_fx_submit_second, 0xa96fa4
 
-/* Preserve the original BLX return for each of the three body queries. */
-.macro SHEN_BODY_QUERY name, resume
+/* Rebuild the argument registers from the two displaced instructions.
+ * The saved native return identifies the caller and the bypass continuation. */
+.macro SHEN_BODY_QUERY name, owner, resume
 .global \name
 .hidden \name
 .type \name,%function
 \name:
+    ldr r2, [r0, #0x370]
+    mov r0, \owner
     push {r0, ip}
     SHEN_ADDR lr, \resume
     pop {r0, ip}
     b shen_body_condition_entry
 .endm
-SHEN_BODY_QUERY shen_body_query_push, 0x16c31c
-SHEN_BODY_QUERY shen_body_query_hurt, 0x17d090
-SHEN_BODY_QUERY shen_body_query_contact, 0x17eb2c
+SHEN_BODY_QUERY shen_body_query_push, r5, 0x16c31c
+SHEN_BODY_QUERY shen_body_query_hurt, sl, 0x17d090
+SHEN_BODY_QUERY shen_body_query_contact, sb, 0x17eb2c

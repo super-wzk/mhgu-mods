@@ -12,7 +12,7 @@ unsigned shen_body_condition_hook(void *unused,ShenNativeHookFrame *f) {
     switch(site) {
     case 0x16c318:body=f->r[7];break;
     case 0x17d08c:case 0x17eb28:body=f->r[7]-44;break;
-    default:return f->r[2];
+    default:return f->r[14]-4;
     }
     unsigned owner=f->r[0];
     if(f->r[2]==BODY_MAIN+0xa3cb0 && shen_body_resource.owner==owner &&
@@ -22,7 +22,6 @@ unsigned shen_body_condition_hook(void *unused,ShenNativeHookFrame *f) {
         f->r[0]=(shen_body_binding.mask&f->r[1])!=0;
         return f->r[14];
     }
-    /* Displaced BLX r2: keep its target and link; the veneer already retains
-     * core/VFP registers and flags, including the original stack arguments. */
-    return f->r[2];
+    /* Execute GU's original BLX r2 with the restored registers. */
+    return f->r[14]-4;
 }
