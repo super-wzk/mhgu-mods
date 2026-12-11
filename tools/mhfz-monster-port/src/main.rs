@@ -5,6 +5,7 @@ mod bindings;
 mod combat;
 mod effects;
 mod gathering;
+mod legacy_ai;
 mod motion;
 mod sound;
 mod tail;
@@ -62,11 +63,16 @@ struct Profile {
     textures_member: usize,
     motion_member: usize,
     motion_groups: Option<Vec<usize>>,
+    #[serde(default)]
+    synchronized_motion_tags: Vec<u16>,
+    #[serde(default)]
+    omitted_motion_slots: Vec<usize>,
     root: usize,
     tag: u16,
     #[serde(default)]
     root_motion: bool,
     behavior: Option<Behavior>,
+    legacy_ai: Option<legacy_ai::Profile>,
     combat: Option<combat::Profile>,
     effects: Option<effects::Profile>,
     sound: Option<sound::Profile>,
@@ -249,12 +255,17 @@ fn main() -> Result<()> {
         object_count > profile.detached_objects.len(),
         "no body objects remain"
     );
-    let groups = f
+    let mut groups = f
         .objects()
         .enumerate()
         .filter(|(i, _)| !profile.detached_objects.contains(i))
         .map(|(i, o)| mesh(o, &rig).with_context(|| format!("model object {i}")))
         .collect::<Result<Vec<_>>>()?;
+    let tail_group = profile.tail.as_ref().map(|tail| {
+        tail::visibility_group(
+            tail, &mut groups, object_count, &profile.detached_objects, profile.appearance.is_some(),
+        )
+    }).transpose()?;
     let bones = rig
         .joints
         .iter()
@@ -364,15 +375,8 @@ fn main() -> Result<()> {
             profile.detached_objects.contains(&tail.object),
             "tail mesh is still on body"
         );
-        ensure!(
-            tail.attached_object < object_count
-                && !profile.detached_objects.contains(&tail.attached_object),
-            "missing attached tail mesh"
-        );
         let offset = tail_offset.context("tail requires a gathering profile and a matching source row")?;
-        let group = (0..tail.attached_object)
-            .filter(|i| !profile.detached_objects.contains(i))
-            .count();
+        let group = tail_group.context("missing tail visibility group")?;
         let joint = *rig.by_id.get(&tail.joint).context("missing tail joint")?;
         ensure!(
             group < 512 && joint < 255,
@@ -397,10 +401,7 @@ fn main() -> Result<()> {
     let (lmt, count) = motion::convert(
         &pac::member(&pac, profile.motion_member)?,
         &rig,
-        profile.root,
-        profile.tag,
-        profile.motion_groups.as_deref(),
-        profile.root_motion,
+        &profile,
     )?;
     assets.push(Asset {
         name: format!(r"{dir}\mot\fz_pose"),
@@ -463,6 +464,18 @@ fn main() -> Result<()> {
         Some(fx) => effects::convert(fx, &pac, &args.romfs, &args.dat, &em_var, &rig, &mut assets)?,
         None => String::new(),
     };
+    let legacy_bindings = if let Some(ai) = &profile.legacy_ai {
+        ensure!(profile.behavior.is_none(), "multiple AI profiles");
+        let elf = fs::read(args.vita.as_ref().context("legacy_ai requires --vita")?)?;
+        assets.push(Asset {
+            name: format!(r"enemy\cmd_tbl\{em_var}_cmdtbl"),
+            kind: arc::COMMAND,
+            data: legacy_ai::idle_commands()?,
+        });
+        legacy_ai::extract(ai, &behavior::Vita::new(&elf)?)?
+    } else {
+        String::new()
+    };
     let mut bindings = bindings::encode(profile.target, profile.target_variant, &assets, &motions)?;
     if !source_macros.is_empty() {
         bindings.push_str(&format!("pub const SOURCE_MACROS: &[u8] = &{source_macros:?};\n"));
@@ -477,6 +490,7 @@ fn main() -> Result<()> {
     bindings.push_str(&tail_bindings);
     bindings.push_str(&attack_bindings);
     bindings.push_str(&particle_bindings);
+    bindings.push_str(&legacy_bindings);
     if let Some(sound) = &profile.sound {
         sound::convert(sound, &args.dat, &em_var, &rig, &mut assets, &mut bindings)?;
     }

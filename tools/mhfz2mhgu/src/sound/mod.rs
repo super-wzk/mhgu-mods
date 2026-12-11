@@ -128,11 +128,11 @@ pub fn monster(
     snp: &[u8],
     requests: &[u8],
     program: u8,
-    last_request: u8,
+    cues: &[u8],
     path: &str,
 ) -> Result<Vec<Asset>> {
-    let bank = Bank::monster(snp, requests, program, last_request)?;
-    bank_assets(&bank, (0..=last_request).collect(), path, 1, |i| {
+    let bank = Bank::monster(snp, requests, program, cues)?;
+    bank_assets(&bank, cues.iter().copied().collect(), path, 1, |i| {
         format!(r"{path}\w{i:02}")
     })
 }

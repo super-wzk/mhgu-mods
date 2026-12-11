@@ -1,0 +1,703 @@
+"""Replay the packaged quest and Supremacy state transitions with the local GU ELF."""
+
+import argparse
+import json
+import math
+import struct
+import sys
+from pathlib import Path
+
+from target_and_fx import check_target, particle_fixture
+from unicorn import UC_HOOK_CODE, arm_const as arm
+
+REPO = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
+from verify_identity import Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense, member
+
+TAG = "em110_09"
+KIND = 2414
+G_RANK = 11000007
+TIERS = (
+    (11000008, 10334, 3, (24, 26, 20), 5904, 1.0),
+    (11000009, 10701, 7, (47, 69, 62), 10872, 0.90),
+    (G_RANK, 11408, 14, (80, 122, 118), 18000, 0.70),
+)
+
+
+def verify(native, romfs, number, template, star, difficulty, hp, defense):
+    arc = native / f"arc/enemy/{TAG}.arc"
+    quest = native / f"loc/arc/quest/q{number:07d}.arc"
+    material_ids = {
+        row["id"] for row in json.loads(
+            (native / "table/item/supremacy_doragyurosu.json").read_text()
+        )["items"]
+    }
+    manifest_path = "table/quest/supremacy_doragyurosu.json"
+    manifest = (native / manifest_path).read_bytes()
+    entries = json.loads(manifest)
+    assert sorted(row["quest_id"] for row in entries) == sorted(row[0] for row in TIERS)
+    entry, = (row for row in entries if row["quest_id"] == number)
+    assert (entry["category"], entry["star"], entry["icons"], entry["required_species"]) == ("hub", star, [10095], KIND)
+    assert entry["group"] == [0, 0, int(number == G_RANK)] and not entry["prowler"]
+    assert entry["unlock"] == {"kind": "mirror", "quest_id": template}
+    links = member(quest, rf"loc\quest\questLink\questLink_{number}")
+    key = f"rem_7{number % 100000:05d}"
+    assert key.encode() in links and b"b_m16em110_09" in links
+    assert links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
+    reward = member(quest, rf"quest\rem\{key}")
+    assert reward[8:10] == b"\x01\x06"
+    assert list(struct.iter_unpack("<HBB", reward[24:52])) == [
+        (26114, 1, 22), (25423, 1, 20), (21338, 1, 18),
+        (21339, 1, 11), (21314, 1, 18), (21315, 1, 11), (0, 0, 255),
+    ]
+    game = Game((REPO / "mhgu/main.elf").read_bytes())
+    game.grid_hooks |= {
+        0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
+    }
+    classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
+    game.grid_hooks |= {0x3D7E90, 0x3C47A0}
+    game.inline_hooks |= game.grid_hooks | set(classify.values())
+    cpu = game.cpu
+
+    def write(address, fmt, *values):
+        cpu.mem_write(address, struct.pack("<" + fmt, *values))
+
+    def patch(address, handler):
+        if address in game.traps:
+            cpu.hook_del(game.traps.pop(address))
+        game.stub(address, handler)
+
+    def load(path, size, reader, vtable=0):
+        blob = member(arc, path)
+        res, data = game.alloc(size), game.alloc(len(blob))
+        game.put(res, vtable)
+        cpu.mem_write(data, blob)
+
+        def stream(buf, src, *_):
+            write(buf, "5I", 0x1787AD8, 0, src, 0, len(blob))
+            return buf
+
+        def read(buf, dest, count, *_):
+            offset = game.get(buf + 12)
+            assert offset + count <= len(blob)
+            cpu.mem_write(dest, blob[offset:offset + count])
+            game.put(buf + 12, offset + count)
+            return count
+
+        patch(0x8260D4, stream)
+        patch(0x82710C, read)
+        assert game.run(reader, res, data) == 1
+        return res
+
+    # Register the same CommonLarge parent that GU creates during its startup.
+    parent = 0x18533F8
+    name = game.alloc(16)
+    cpu.mem_write(name, b"uFestaEnemy\0")
+    game.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
+    game.put(parent, 0x17351C4)
+
+    game.files[f"app:/nativeNX/{manifest_path}"] = manifest
+    game.io_mount = True
+    boot(game, SDK_NRO, 0x9000000)
+    game.io_mount = False
+    script, cache, answer = game.alloc(2304), game.alloc(4), game.alloc(4)
+    game.put(script + 567 * 4, 1)
+    game.put(script + 568 * 4, cache)
+    game.put(script + 569 * 4, 1)
+
+    def check_unlock(has_species):
+        for unlocked in (0, 1):
+            game.put(cache, template | (unlocked << 31))
+            write(answer, "B", 255)
+            game.run(0x3D7E90, script, answer, number)
+            assert cpu.mem_read(answer, 1)[0] == (unlocked if has_species else 0)
+
+    check_unlock(False)
+    assert 0x9D6F8 not in game.hooks and 0xC0528 not in game.hooks
+    assert game.run(0x50B64, KIND) == 0xFFFFFFFF
+    boot(game, native / "plugins/em110_supremacy_doragyurosu.nro", 0x5000000)
+    assert 0x9D6F8 in game.hooks and 0xC0528 in game.hooks, game.logs
+    assert game.run(0x50B64, KIND) == 137
+
+    check_unlock(True)
+    assert game.run(0x3C47A0, 0, number) == 1
+    menu = game.alloc(256)
+    for rank, predicate in classify.items():
+        assert game.run(predicate, menu, number) == int(rank == star)
+    ext = member(quest, rf"loc\quest\questData\questData_{number:07d}")
+    assert ext == (native / f"loc/quest/questData/questData_{number}.ext").read_bytes()
+    assert ext[18] == star and tuple(ext[105:108]) == difficulty
+    for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
+        msg = f"questData_{number}_{lang}"
+        assert f"{number}_{lang}".encode() in ext
+        assert member(quest, rf"{lang}\quest\questData\{msg}") == (native / lang / f"quest/questData/{msg}.gmd").read_bytes()
+    species = decode(game, ext, number, map_id=16, species=KIND, native=native, position=None)
+    actor = create(game, species, common_large=True)
+    load_defense(game, actor, arc, TAG, KIND)
+    status = game.get(actor + 5160)
+    desc = game.get(QUEST + 164)
+    for address, size in (
+        (0x188CA48, 8192), (0x2126764, 4096), (0x1851FE0, 12000),
+        (0x188AE38, 65536), (0x1857830, 11000),
+    ):
+        game.put(address, game.alloc(size))
+    roster, clock = game.get(0x1851FE0), game.get(0x2126764)
+    game.put(game.get(0x188CA48) + 28, 5)
+    game.put(roster + 28, actor)
+    write(clock + 104, "f", 1.)
+    game.put(QUEST + 224, number)
+    game.run(0x3ABC00, QUEST, until=0x3AC0B8)
+    assert (game.get(QUEST + 236), game.half(QUEST + 240), game.half(QUEST + 242)) == (0x109, KIND, 1)
+
+    nan = member(romfs / "nativeNX/loc/arc/resident.arc", r"enemy\resident\em_nando_tbl")
+    count = struct.unpack_from("<I", nan, 8)[0]
+    assert nan[:4] == b"NAN\0" and len(nan) == 16 + 32 * count
+    resource, data = game.alloc(112), game.alloc(len(nan) - 16)
+    cpu.mem_write(data, nan[16:])
+    game.put(resource + 100, data)
+    game.put(resource + 104, count)
+    game.put(roster + 9596, resource)
+    cpu.mem_write(status + 924, bytes(cpu.mem_read(desc + 105, 3)))
+    write(status + 912, "f", 1.)
+    assert game.get(game.run(0x71078, actor)) == 7200
+    game.run(0xC04D8, actor, 1)
+    game.run(0xC0528, actor)
+    actual_hp = game.get(status + 884)
+    (actual_defense,) = struct.unpack("<f", cpu.mem_read(status + 904, 4))
+    assert actual_hp == hp and math.isclose(actual_defense, defense, abs_tol=1e-6)
+    print(f"GU quest {number}: Hub star {star}, HP {actual_hp}, defense {actual_defense:.2f}, unlock, target and rewards verified")
+    if number != G_RANK:
+        return
+
+    for address in (0x7AF37C, 0x7AF3A0):
+        patch(address, game.alloc)
+    header = member(arc, rf"enemy\hit_data\{TAG}_attackdata")
+    hde, raw = game.alloc(112), game.alloc(len(header))
+    cpu.mem_write(raw, header)
+    game.put(hde + 100, raw)
+    game.put(hde + 104, raw + 16)
+    game.put(actor + 30164, hde)
+    hts = load_attack_shapes(game, member(arc, rf"enemy\hit_data\{TAG}_hitsize"))
+    game.put(actor + 30172, hts)
+
+    clips = []
+
+    def play(_, clip, *_args):
+        clips.append(clip)
+        game.put(actor + 1280, cpu.reg_read(arm.UC_ARM_REG_S1))
+        write(actor + 1206, "B", 0)
+
+    # Supply world and renderer services absent from the bounded replay.
+    for address in (
+        0xC46C8, 0x4EEAA4, 0xBCAA0, 0x194E8, 0x31B16C, 0x887648,
+        0x887660, 0x53A0F8, 0x53A154, 0x16ABAC, game.trampolines[0xADB3C],
+    ):
+        patch(address, lambda *_: 0)
+    patch(0xAFF40, play)
+    patch(game.trampolines[0x9DD40], lambda *_: 0)
+    patch(0x13EFDC4, lambda dest, length, *_: cpu.mem_write(dest, bytes(length)) or dest)
+    write(status + 416, "2B", 1, 0)
+    write(status + 564, "B", 255)
+    write(actor + 29728, "B", 1)
+    write(status + 908, "3f", 1., 1., 1.)
+
+    def action():
+        return tuple(cpu.mem_read(actor + 29664, 2))
+
+    def tick(ended=False):
+        write(actor + 1206, "B", 4 if ended else 0)
+        game.run(0xADB3C, actor)
+
+    def rate():
+        game.run(0xC0528, actor)
+        return struct.unpack("<f", cpu.mem_read(status + 900, 4))[0]
+
+    baseline = rate()
+    game.put(status + 884, 1000)
+    game.put(status + 880, 410)
+    check_target(game, native, actor, status, patch, tick, clips)
+    print("GU sight and height limits, damage threat, rear turn, lost hover target and 2:1 landing verified")
+
+    pel = member(arc, r"effect\frontier_em110_09\particles")
+    emitted, fx_parent = particle_fixture(game, actor, patch, pel)
+    game.put(actor + 1172, 1)
+    game.put(actor + 1176, 1)
+    # Every 20 GU samples before awakening, even without an attack contact.
+    patch(0x27C8F8, lambda *_: 9)
+    write(status + 1285, "B", 2)
+    write(clock + 104, "f", 20.)
+    write(actor + 29664, "2B", 3, 128)
+    tick()
+    assert action() == (3, 128) and clips == [1], (action(), clips)
+    assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
+        (sel, j) for j in (38, 60) for sel in range(91, 100)]
+    emitted.clear()
+    write(status + 948, "H", 1)
+    tick()
+    assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
+        (sel, 38) for sel in range(91, 100)]
+    write(status + 948, "H", 0)
+    write(status + 1285, "B", 0)
+    write(clock + 104, "f", 1.)
+    game.put(actor + 1172, 0)
+    game.put(actor + 1176, 0)
+    game.put(status + 880, 409)
+    tick()
+    assert action() == (3, 240), action()
+    tick()
+    assert clips == [1, 68], clips
+    tick(True)
+    assert action() == (3, 241), action()
+    for _ in range(119):
+        tick()
+    assert action() == (3, 241), action()
+    tick()
+    assert action() == (3, 242), action()
+    tick()
+    assert clips[-1] == 54, clips
+
+    manager = game.get(0x1857830)
+    game.run(game.hooks[0x16ABAC], manager)
+    contact = game.get(manager + 8224)
+    assert contact and game.half(contact + 56) == 100, (contact, game.half(contact + 56) if contact else 0)
+    assert struct.unpack("<2f", cpu.mem_read(contact + 92, 8)) == (2., 10.)
+    assert game.get(contact + 64) & 0x20
+    assert game.run(game.hooks[0x1696FC], contact) == 1
+    shape = struct.unpack("<B3x7f", cpu.mem_read(manager + 8240, 32))
+    assert shape[0] == 1 and math.isclose(shape[1], 1100., abs_tol=0.001), shape
+    write(contact + 5, "B", 0)  # Retire the inspected contact while the collision tick is stubbed.
+
+    assert math.isclose(rate(), baseline + 2., abs_tol=0.0001)
+    for _ in range(2):
+        assert game.run(0x9D6F8, actor, 0, 10, 0) > 0
+    assert math.isclose(rate(), baseline + 2. * 116 / 120, abs_tol=0.0001)
+    for _ in range(30):
+        tick()
+    assert math.isclose(rate(), baseline + 2. * 117 / 120, abs_tol=0.0001)
+    for source in (0, 0, 1):
+        game.run(0x9DD40, actor, 0, source, 10, 0)
+    flash = [(selector, parent) for selector, _, parent, _ in emitted if selector == 129]
+    assert len(flash) == 2, flash
+    assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
+    print("GU quest, rewards, CommonLarge actor, 40% boundary, rise contact and per-hit suppression verified")
+
+    mapping, bones = game.alloc(256), game.alloc(160 * 64)
+    cpu.mem_write(mapping, bytes(range(64)) + b"\xFF" * 192)
+    game.put(actor + 1176, mapping)
+    game.put(actor + 1172, bones)
+    for joint in range(64):
+        write(bones + 160 * joint + 64, "3f", float(joint) * 10., 120., 0.)
+    terrain = game.alloc(64)
+    game.put(0x21270E0, terrain)
+    floor_y = 0.
+
+    def floor(*_):
+        sp = cpu.reg_read(arm.UC_ARM_REG_SP)
+        write(game.get(sp + 4), "f", floor_y)
+        return 1
+
+    patch(0x18192C, floor)
+    patch(0x27C8F8, lambda *_: 0)
+    collect_world = 0x16abac
+
+    def positions(power, radius, kind=1):
+        game.put(manager + 8224, 0)
+        game.run(game.hooks[collect_world], manager)
+        hit = game.get(manager + 8224)
+        points = []
+        while hit:
+            if game.half(hit + 56) == power:
+                game.put(manager + 10288, 0)
+                assert game.run(game.hooks[0x1696FC], hit) == 1
+                s = struct.unpack("<B3x7f", cpu.mem_read(manager + 8240, 32))
+                assert s[0] == kind and math.isclose(s[1], radius, abs_tol=0.001), s
+                points.append(s[2:5])
+            hit = game.get(hit + 44)
+        return points
+
+    def sample(frame):
+        write(actor + 1280, "f", frame)
+        tick()
+
+    # Part 4 uses the third threshold and the hit direction captured before
+    # GU clears its damage scratch fields. The target stays in front.
+    for index, expected in enumerate((61, 61, 74, 61, 61, 69)):
+        write(status + 84, "I", 0)
+        write(status + 464, "3f", 0., 0., 1500.)
+        write(status + 1158, "H", 0xC000 if index < 3 else 0x4000)
+        game.run(0x99DB8, actor, 4, 1)
+        write(status + 1158, "H", 0)
+        write(status + 23755, "B", 4 << 3)
+        write(status + 417, "B", 0)
+        write(actor + 29664, "2B", 10, 7)
+        tick()
+        assert clips[-1] == expected, (index, clips[-1])
+    tick(True)
+    assert clips[-1] == 70
+    for _ in range(9):
+        tick(True)
+        assert clips[-1] == 70
+    tick(True)
+    assert clips[-1] == 71
+
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 168)
+    tick()
+    assert clips[-1] == 16
+    tick(True)
+    for _ in range(3):
+        assert clips[-1] == 140
+        sample(20.)
+        assert clips[-1] == 140
+        game.put(manager + 8224, 0)
+        sample(66.)
+        game.run(game.hooks[collect_world], manager)
+        contact = game.get(manager + 8224)
+        assert contact and game.get(contact + 44), contact
+        while contact:
+            write(contact + 5, "B", 0)
+            contact = game.get(contact + 44)
+        tick(True)
+    assert clips[-1] == 22
+
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 171)
+    tick()
+    assert clips[-1] == 119
+    for clip in (119, 120):
+        emitted.clear()
+        for frame in range(1, 9):
+            sample(float(frame))
+        arcs = [(sel, joint) for sel, joint, parent, _ in emitted
+                if parent == fx_parent and sel >= 138]
+        assert len(arcs) == 2, (clip, arcs)
+        assert arcs[0][1] == arcs[1][1]
+        if clip == 119:
+            tick(True)
+            assert clips[-1] == 120
+    emitted.clear()
+    for frame in range(46, 54):
+        sample(float(frame))
+    assert not any(parent == fx_parent and sel >= 138 for sel, _, parent, _ in emitted)
+    assert math.isclose(struct.unpack("<f", cpu.mem_read(status + 920, 4))[0], 1.3, abs_tol=0.0001)
+    print("GU native hit direction, third stagger, three full clip 140 passes and 3:40 arcs verified")
+
+    # Legacy macro 3:2 enters 16, then clip 110. Frame 70 emits six independent shots.
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 133)
+    tick()
+    assert clips[-1] == 16
+    tick(True)
+    assert clips[-1] == 110, clips
+    sample(69.)
+    assert not positions(65, 150.)
+    sample(70.)
+    launches = positions(65, 150.)
+    assert len(launches) == 6 and len(set(launches)) == 6, launches
+    assert sum(sel == 134 for sel, *_ in emitted) == 6
+    sample(71.)
+    sample(72.)
+    moved = positions(65, 150.)
+    assert len(moved) == 6 and all(175 < math.dist(a, b) < 180 for a, b in zip(launches, moved))
+    floor_y = 1000.
+    sample(73.)
+    sample(74.)
+    assert not positions(65, 150.)
+    floor_y = 0.
+
+    # The guest receives the same motion marker with no authority to create contacts.
+    write(actor + 29728, "B", 0)
+    write(status + 417, "B", 0)
+    tick()
+    tick(True)
+    emitted.clear()
+    sample(70.)
+    assert sum(sel == 134 for sel, *_ in emitted) == 6 and not positions(65, 150.)
+    floor_y = 1000.
+    sample(71.)
+    sample(72.)
+    assert sum(sel == 136 for sel, *_ in emitted) == 6
+    assert sum(sel == 137 for sel, *_ in emitted) == 6
+    floor_y = 0.
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 162)
+    tick()
+    emitted.clear()
+    sample(88.)
+    assert sum(sel == 130 for sel, *_ in emitted) == 6 and not positions(65, 330.)
+    write(actor + 29728, "B", 1)
+    print("GU rage joint effects, severed tail, guest ball, impact and ground-bolt presentation verified")
+
+    # Legacy macro 3:31 enters clip 136. Across two GU samples shell 58 moves 125 units.
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 162)
+    tick()
+    assert clips[-1] == 136, clips
+    sample(88.)
+    start = positions(65, 330.)
+    assert len(start) == 6, start
+    sample(89.)
+    sample(90.)
+    end = positions(65, 330.)
+    assert len(end) == 6
+    assert all(math.isclose(math.dist(a, b), 125., abs_tol=0.001) for a, b in zip(start, end)), (start, end)
+    print("GU six independent lightning balls, terrain termination and moving floor bolt verified")
+
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 194)
+    tick()
+    assert clips[-1] == 168
+    sample(116.)
+    assert len(positions(80, 700.)) == 1
+    sample(210.)
+    assert len(positions(100, 500.)) == 1
+    sample(230.)
+    assert not positions(80, 700.)
+    sample(246.)
+    assert not positions(100, 500.)
+    sample(280.)
+    assert len(positions(10, 1400., kind=2)) == 1
+    write(status + 1285, "B", 2)
+    write(status + 1292, "f", 100.)
+    emitted.clear()
+    write(clock + 104, "f", 6.)
+    sample(281.)
+    assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
+        (sel, j) for j in (2, 57) for sel in range(91, 100)]
+    write(clock + 104, "f", 1.)
+    assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 2000.
+    assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
+    write(status + 1285, "B", 0)
+    print("GU clip 168 shell handoff, awake strike, discharge capsule and enrage minimum verified")
+
+    def elevation():
+        return struct.unpack("<f", cpu.mem_read(status + 68, 4))[0]
+
+    def begin_flight():
+        write(status + 417, "B", 0)
+        write(actor + 29664, "2B", 3, 196)
+        tick()
+        assert clips[-1] == 106
+        sample(60.)
+        assert 200. < elevation() < 400., elevation()
+
+    begin_flight()
+    sample(164.)
+    peak = elevation()
+    assert math.isclose(peak, 3200., abs_tol=0.01), peak
+    tick(True)
+    assert clips[-1] == 107
+    for _ in range(5):
+        tick(True)
+        assert clips[-1] == 107
+    tick(True)
+    assert clips[-1] == 108 and elevation() == peak
+    patch(0x49C68, lambda *_: 0)
+    for frame in range(44, 64):
+        sample(float(frame))
+    assert clips[-1] == 109 and elevation() == 0., (clips, elevation())
+    tick(True)
+    assert clips[-1] == 51
+
+    begin_flight()
+    write(actor + 29664, "2B", 10, 7)
+    write(status + 417, "B", 0)
+    tick()
+    assert clips[-1] == 131
+    for _ in range(20):
+        tick()
+        if clips[-1] == 133:
+            break
+    assert clips[-1] == 133 and elevation() == 0.
+    tick(True)
+    assert clips[-1] == 70
+    tick(True)
+    assert clips[-1] == 71
+    print("GU ascent, hover, dive and air stagger verified")
+
+    # Supply the scene services around native damage settlement and corpse creation.
+    for address in (
+        0xAAB9C, 0xBCC04, 0x8172C, 0x9DD40, 0x49858, 0x274CE4, 0x19384,
+        0x227B3C, 0x49624, 0x276278, 0x526F70, 0x65DD68, 0x88F524, 0xC4354,
+        0x69BFC,
+    ):
+        patch(address, lambda *_: 0)
+    patch(0x13EFDAC, lambda dest, count, *_: cpu.mem_write(dest, bytes(count)))
+    game.put(0x18570D0, game.alloc(8192))
+    game.put(0x1896F5C, game.alloc(8192))
+    heap = game.run(0x7AA47C, 0)
+    allocate = game.alloc(4)
+    game.put(game.get(heap) + 28, allocate)
+    patch(allocate, lambda _heap, size, *_: game.alloc(size))
+    parts = load(rf"enemy\dt_base\{TAG}_dtbparts", 216, 0x5575C, 0x1733020)
+    game.run(0x70A4C, actor, parts)
+    tune = load(rf"enemy\data\{TAG}_dttune", 296, 0x57740)
+    game.put(actor + 30188, tune)
+    banks = game.alloc(20)
+    corpse = [
+        (21, 1, 21337), (18, 1, 21338), (14, 1, 21339), (20, 1, 21313),
+        (12, 1, 21314), (8, 1, 21315), (3, 1, 21444), (4, 1, 24351),
+    ]
+    tail = [
+        (22, 1, 21319), (18, 1, 21320), (12, 1, 21321), (18, 1, 21316),
+        (12, 1, 21317), (8, 1, 21318), (10, 1, 24351),
+    ]
+    assert material_ids == {item for _, _, item in tail + corpse} | {26114, 25423}
+    for i in range(5):
+        path = rf"enemy\hagi\hagi_s{i}_{TAG}"
+        data = member(arc, path)
+        assert data[8] == 0 and data[5] == 8
+        assert list(struct.iter_unpack("<BBH", data[26:58])) == tail + [(255, 255, 0)]
+        assert list(struct.iter_unpack("<BBH", data[58:90])) == corpse
+        game.put(banks + i * 4, load(path, 456, 0x39AD9C))
+    game.run(0x70D20, actor, banks)
+
+    model_path = rf"enemy\em110\{TAG}\mod\{TAG}"
+    model = member(arc, model_path, 0x58A15856)
+    draws = struct.unpack_from("<H", model, 8)[0]
+    draw_offset = struct.unpack_from("<I", model, 48)[0]
+    tail_slots = []
+    for i in range(draws):
+        binding = struct.unpack_from("<I", model, draw_offset + 48 * i + 4)[0]
+        if binding & 0xFFF == 11:
+            tail_slots.append(binding >> 12 & 0xFFF)
+    assert tail_slots == [14, 15, 53], tail_slots
+    assert struct.unpack_from("<H", member(arc, model_path + "_tail", 0x58A15856), 6)[0] == 0
+
+    gather, point = game.alloc(192), game.alloc(160)
+    game.put(0x1889EC0, gather)
+    game.put(point + 76, 7)
+    patch(0x31B6E0, lambda *_: point)
+    write(status + 23856, "h", -1)
+    write(status + 23864, "i", -1)
+    write(status + 23976, "2H", 100, 100)
+    write(status + 24228, "H", 0xFFFF)
+    write(actor + 5164, "f", 1.)
+    write(actor + 5170, "B", 255)
+    write(QUEST + 80, "B", 2)
+    write(roster + 10796, "B", 2)
+    assert game.get(game.get(actor) + 1056) == 0xAC6C4
+    carve_calls = []
+    cpu.hook_add(UC_HOOK_CODE, lambda *_: carve_calls.append(True), begin=0xAC6C4, end=0xAC6C4)
+    game.run(0x9CE0C, actor)
+    for i in range(8):
+        game.run(0x99DB8, actor, i, 0)
+    write(status + 904, "f", 1.)
+
+    # Exercise the independent tail with real typed part damage and the GU child release.
+    child = actor + 30496
+    game.put(child, 0x17345E8)
+    write(actor + 96, "3f", 1., 1., 1.)
+    write(actor + 272, "I", 0xFFFFFFFF)
+    write(actor + 30288, "H", KIND)
+    write(status + 428, "2f", 1., 1.)
+    write(bones + 160 * 59 + 48, "3f", 1., 0., 0.)
+    for addr in (0xC0838C, 0xC067EC, 0x49964, 0xA4410):
+        patch(addr, lambda *_: 0)
+    cpu.reg_write(arm.UC_ARM_REG_R10, actor)
+    game.run(0xB9F1C, until=0xB9F98)
+    game.run(0x9D1A8, actor, 7)
+    game.run(0x99DB8, actor, 7, 0)
+    threshold = game.half(status + 1044)
+    assert threshold > 0
+    param = game.alloc(32)
+    write(param + 12, "f", 1.)
+    patch(0xBAAAC, lambda *_: param)
+    patch(0x76AFC, lambda *_: 0)
+
+    def part_hit(channel, damage):
+        write(status + 1092, "B", 1)
+        game.run(0x9D6F8, actor, 7, 1, 0)
+        game.run(0x9D8B4, actor, 7, channel, damage, 0, 0)
+        game.run(0x97DDC, actor)
+        game.run(0x9D67C, actor)
+
+    part_hit(2, threshold + 1)
+    tick()
+    assert game.half(status + 1044) == threshold
+    assert game.half(status + 948) & 1 == 0 and game.get(actor + 272) & (1 << 11)
+    part_hit(1, threshold)
+    tick()
+    assert game.half(status + 948) & 1 == 1 and game.get(actor + 272) & (1 << 11) == 0
+    assert cpu.mem_read(child + 5239, 1) == b"\x3b"
+
+    option = member(arc, rf"enemy\em_option\mot\{TAG}_option")
+    slot = struct.unpack_from("<I", option, 12)[0]
+    child_clips = []
+    patch(game.get(game.get(child) + 116), lambda _, clip, *_rest: child_clips.append(clip))
+
+    def tail_sample(_, root, quat, unused):
+        cpu.mem_write(root, option[slot + 16:slot + 28] + bytes(4))
+        write(quat, "4f", 0., 0., 0., 1.)
+
+    def tail_floor(_, __, ___, hit):
+        write(hit, "B", 1)
+        cpu.reg_write(arm.UC_ARM_REG_S0, 0)
+
+    patch(0x956FC8, tail_sample)
+    patch(0x49AF8, tail_floor)
+    patch(0x4983C, lambda *_: 0)
+    patch(0x13EFDE8, lambda *_: cpu.reg_write(arm.UC_ARM_REG_S0, 0))
+    patch(0x13EFDF4, lambda *_: cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000))
+    game.run(0x7383C, child, actor)
+    assert child_clips == [1] and cpu.mem_read(child + 5232, 1) == b"\2"
+    write(child + 1206, "B", 4)
+    game.run(0x7383C, child, actor)
+    assert cpu.mem_read(child + 5232, 1) == b"\3"
+    tail_point, out, qty = game.alloc(160), game.alloc(2), game.alloc(1)
+    game.put(tail_point + 76, 8)
+    created = []
+
+    def allocate_tail_point(*_):
+        created.append(tail_point)
+        return tail_point
+
+    patch(0x31B6E0, allocate_tail_point)
+    game.run(0x7383C, child, actor)
+    game.run(0x7383C, child, actor)
+    assert created == [tail_point] and game.half(tail_point + 78) == 1
+    for roll, expected in enumerate(item for weight, _, item in tail for _ in range(weight)):
+        patch(0x3F8344, lambda *_, r=roll: r)
+        assert game.run(0x319318, tail_point, out, qty) == 1
+        assert game.half(out) == expected and cpu.mem_read(qty, 1) == b"\1"
+    patch(0x31B6E0, lambda *_: point)
+    print("GU typed cutting threshold, independent tail landing and all native tail carve rolls verified")
+    # Restore the actual action request for the separate death settlement below.
+    cpu.hook_del(game.traps.pop(0x76AFC))
+
+    # GU's readers above use synthetic streams. Sound resources use the real
+    # scene resource manager, which is outside this collision/settlement replay.
+    game.put(0x2126A64, 0)
+    begin_flight()
+    write(status + 1092, "B", 1)
+    game.run(0x9D6F8, actor, 0, 2000, 0)
+    game.run(0x97DDC, actor)
+    assert game.get(status + 880) == 0
+    game.run(0x9D67C, actor)
+    assert action() == (11, 0), action()
+    assert game.half(QUEST + 242) == 0
+    tick()
+    assert clips[-1] == 131 and not carve_calls, (clips, carve_calls)
+    tick(True)
+    assert clips[-1] == 132
+    for _ in range(20):
+        tick()
+        if clips[-1] == 133:
+            break
+    assert clips[-1] == 133 and elevation() == 0.
+    sample(50.)
+    assert clips[-1] == 134 and not carve_calls
+    tick(True)
+    assert carve_calls == [True] and game.half(point + 78) == 3
+    assert game.get(status + 23864) == 7
+    print("GU airborne death, one quest credit and one three-use corpse carve verified")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("romfs", type=Path)
+    parser.add_argument("--native", type=Path, default=ROOT / "dist" / ROOT.name / "romfs/nativeNX")
+    args = parser.parse_args()
+    for tier in TIERS:
+        verify(args.native, args.romfs, *tier)

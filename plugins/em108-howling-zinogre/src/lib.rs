@@ -193,29 +193,8 @@ extern "C" fn bind() {
     }
 }
 
-extern "C" fn bind_stage() {
-    let Some(mgr) = mhgu_sdk::stage::StageManager::current() else {
-        return;
-    };
-    let names = [
-        Some(c"古跡"),
-        Some(c"Historical Site"),
-        Some(c"Site historique"),
-        Some(c"Sitio histórico"),
-        Some(c"Historische Stätte"),
-        Some(c"Sito storico"),
-        Some(c"고적"),
-        Some(c"古跡"),
-        Some(c"古迹"),
-    ];
-    if let Err(error) = mgr.register(mhgu_sdk::stage::MapId(70), 2, names) {
-        forge::log::prelude::error!("em108-howling-zinogre stage register: {error:?}");
-    }
-}
-
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
 fn start() {
-    mhgu_sdk::stage::when_ready(bind_stage);
     monster::when_ready(bind);
 }

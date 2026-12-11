@@ -170,9 +170,17 @@ def main():
     assert g.run(0x3A30F4, QUEST) == 16
     assert g.run(0x152960, 0, 41513 + 13 * 16 + 1) == SENTINEL_NATIVE
 
-    # 6. Packaged m70 IPS/IPL must load cleanly through GU sub_319900 / sub_319D74 / sub_31A4F4
+    # 6. The standalone map registers without a monster or custom quest manifest.
+    m70 = ROOT / "plugins/frontier-maps/dist/frontier-maps/romfs/nativeNX"
+    assert g.run(fn_is_registered, 70) == 0
+    plugin = g.load(m70 / "plugins/frontier_maps.nro", 0x5000000)
+    g.run(plugin["forge_onLoad"], MANAGER)
+    g.run(plugin["forge_onInit"], MANAGER)
+    assert g.run(fn_is_registered, 70) == 1 and 0x3D7E90 not in g.hooks
+
+    # Packaged m70 IPS/IPL must load cleanly through GU sub_319900 / sub_319D74 / sub_31A4F4
     #    without reading past EOF or overflowing heap buffers into trailing poison words.
-    arc_path = ROOT / "plugins/em108-howling-zinogre/dist/em108-howling-zinogre/romfs/nativeNX/loc/arc/stage/map_com/m70.arc"
+    arc_path = m70 / "loc/arc/stage/map_com/m70.arc"
     arc_bytes = arc_path.read_bytes()
     cnt, = struct.unpack_from("<H", arc_bytes, 6)
     extracted = {}

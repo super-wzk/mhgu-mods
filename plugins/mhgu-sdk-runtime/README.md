@@ -6,6 +6,8 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 
 自定义任务服务（`quest/mod.rs`，`QST4`）将千万以下原版任务 ID（`< 10_000_000`）纳入保护（清单与 C ABI 均拒绝注册 `< 10_000_000` 的 `rQuestGroup` 条目，且 `0x3D7E90` 解锁钩子对 `< 10_000_000` 始终原版透传）；对千万以上自定义任务（`>= 10_000_000`）支持约定目录 `app:/nativeNX/table/quest/**/*.json` 自动扫描注册，通过清单显式声明 `category`（`village`/`hub`/`arena`/`training`/`special_permit`）、`star`、`prowler`、`group`、`unlock`（`always`/`mirror`/`locked`）与 `required_species`（支持单个物种 ID 或物种 ID 数组，全部注册后解锁），并在存在有效清单条目时惰性安装 `rQuestGroup` 追加（`0x39BB30`）、任务解锁（`0x3D7E90`）、本地 RomFS 加载与 8+ 位 `.gmd` 引用重试（`0x3BA3C8`/`0x3BA88C`/`0x2321E8` 与 DLC 缓存拦截）、柜台分桶与承接/参团/公告板同步（`0x3BB318`/`0x3BE7E4`/`0x3BF558`/`0x3C3800`/`0x3C47A0`）、斗技/训练预设隔离（`0x3C07A4`/`0x3C09EC`/`0x3C131C`/`0x3C1568`/`0x3C2038`）以及全套分类/星级路由钩子，使 `11xxxxxx` 等任意千万以上 ID 均不再依赖十进制位号段区分。离线验证见 [任务注册回放](tests/verify_quest_registry.py)。
 
+任务清单的可选字段 `required_map` 接收一个自定义基础地图 ID（`28..=99`）。夜晚任务填写同一个基础 ID，`+100` 只写入任务数据。登记该地图后，任务才可按原有规则开放、接取、发布或参团。使用 GU 原生地图的任务省略该字段。
+
 自定义素材与道具服务（`item/mod.rs`，`ITM1` / `IMS1`）保护 GU 原版 `0..=2990`（`2991` 行），仅在扫描 `app:/nativeNX/table/item/**/*.json` 或经 C ABI 注册 `2991..=65534` 的有效素材后惰性安装扩展钩子：在 `0x19355C`（`sItemData::init`）及动态注册后按只追加方式扩展 `rItemData`（56 字节行数组，`0x19222C` 析构前恢复原版缓冲避免跨分配器释放），复用共享 `0xB84114`（`0x18583AC`）提供九语言名称与说明，接管 `0x1943D4`/`0x194408`/`0x19443C`/`0x194460` 避免原版道具位图越界，并在道具箱和随身道具袋序列化时，把扩展道具的完整编号、格位和数量分别保存到角色侧存档的 `custom_items` 和 `custom_pouch`。对应的 GU 槽位写入空记录，读档时按角色恢复；旧存档缺少 `custom_pouch` 时按空列表处理。
 
 工房配方、按类别选料、生产与强化确认、道具商店的商品栏和结算均可识别已注册的扩展道具。整理含扩展道具的箱子时，按道具排序号排列，每组最多 99 件，沿用 GU 的预览和确认流程。离线验证见 [素材与道具注册回放](tests/verify_item_registry.py)。
@@ -214,6 +216,10 @@ GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 
 怪物图鉴服务 `MNT1` 在首次登记有效条目时接入 GU 的怪物列表。打开列表时在已解锁的原版条目后追加当前角色可见的物种，详情沿用原版的资料、生态和狩猎提示页。名称和图标来自物种登记，讨伐、捕获与体型来自该角色已有的狩猎记录。扩展体型以相对标准个体的百分比显示。图鉴解锁无需额外存档字段。[图鉴回放](../em108-howling-zinogre/tests/verify_notes.py)
 
 ## 怪物行为服务
+
+怪物插件可按物种登记 `monster::hit::register_damage_queued` 和 `register_attack_rate_bonus`。前者在 GU `9D6F8` 成功提交伤害后逐笔派发，后者在 `C0528` 写入原生攻击系数后叠加有限数值。`register_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽，其他来源使用 `u8::MAX`。硬直阈值事件内可读取 `MonsterContext::damage_reaction_yaw` 取得 GU 保存的受击反应角。每个回调入口按需挂接，其他物种维持 GU 原生流程。[霸种成品回放](../em110-supremacy-doragyurosu/tests/verify_port.py)
+
+`MonsterContext::motion_ended` 查询 GU 动作完成状态，`restart_motion_sequence` 将当前动作回调的片段游标归零。拥有怪物模拟权的回调可调用 `extend_enrage`，给 GU 已进入活跃态的怒计时设置下限。原生动作和怒状态的转换继续由 GU 处理。
 
 GU 在 826B4 初始化怪物时调用 7109C 获取原生表。SDK 在本机控制的实例上依次查找 `nativeNX/enemy/<类名去掉 u 后转小写>/main.em`、`main.emc`。加载器读取 EM 文件头的 `version 1;`，核对 `species N;` 与当前怪物种类，再使用编译出的 GU 命令表。独立 EMC 直接读取。原有表的槽位必须全部覆盖。无匹配资源或首次加载失败时沿用原版。已有资源更新失败时，新实例可继续使用同种类且覆盖原始槽位的上次有效版本。已绑定的实例保留脚本及宏续行指针直到析构，下一实例初始化时读取更新。[三层格式与导出](../../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)
 

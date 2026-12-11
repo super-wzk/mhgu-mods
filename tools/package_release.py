@@ -1,4 +1,4 @@
-"""Assemble the built SDK runtime and weapon overlays as a packed release."""
+"""Assemble the built SDK, weapons, monsters and maps as a packed release."""
 
 import argparse
 from collections import defaultdict
@@ -20,9 +20,12 @@ SDK = "mhgu-sdk"
 SDK_FOLDER = "0-mhgu-sdk"
 WEAPONS_FOLDER = "1-frontier-weapons"
 MONSTERS_FOLDER = "2-frontier-monsters"
+MAPS_FOLDER = "3-frontier-maps"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
+SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
+FRONTIER_MAPS = "frontier-maps"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -155,7 +158,11 @@ def write_arc(path, resources):
     path.write_bytes(out)
 
 
-def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_zinogre=False):
+def package(
+    *, include_magnet_spike=False, include_tonfa=False,
+    include_howling_zinogre=False, include_supremacy_doragyurosu=False,
+    include_frontier_maps=False,
+):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     runtime, other = read_overlay(SDK)
     if other:
@@ -205,15 +212,38 @@ def package(*, include_magnet_spike=False, include_tonfa=False, include_howling_
             dst = release / relative
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dst)
-        if include_howling_zinogre:
-            native = Path("romfs/nativeNX")
-            source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
-            if not (source / "plugins/em108_howling_zinogre.nro").is_file():
-                raise ValueError(f"Build {HOWLING_ZINOGRE} before assembling the release")
-            if not (source / "table/quest/howling_zinogre.json").is_file():
-                raise ValueError(f"Rebuild {HOWLING_ZINOGRE} to generate table/quest/howling_zinogre.json")
-            monsters_nx = release / MONSTERS_FOLDER / native
-            shutil.copytree(source, monsters_nx,
+        native = Path("romfs/nativeNX")
+        monsters_nx = release / MONSTERS_FOLDER / native
+        for enabled, plugin, manifest in (
+            (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre"),
+            (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu"),
+        ):
+            if not enabled:
+                continue
+            source = PLUGINS / plugin / "dist" / plugin / native
+            nro = f"plugins/{plugin.replace('-', '_')}.nro"
+            for required in (nro, f"table/quest/{manifest}.json"):
+                if not (source / required).is_file():
+                    raise ValueError(f"Build {plugin} before assembling the release (missing {required})")
+            if plugin == HOWLING_ZINOGRE and (source / "loc/arc/stage/map_com/m70.arc").is_file():
+                raise ValueError(f"Rebuild {plugin} to remove the old bundled m70 map")
+            for file in source.rglob("*"):
+                if not file.is_file() or file.name == ".DS_Store" or file.name.startswith("._"):
+                    continue
+                relative = file.relative_to(source)
+                dst = monsters_nx / relative
+                if dst.exists():
+                    if dst.read_bytes() != file.read_bytes():
+                        raise ValueError(f"Conflicting monster resources at {relative}")
+                    continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, dst)
+        if include_frontier_maps or include_howling_zinogre:
+            source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
+            for required in ("plugins/frontier_maps.nro", "loc/arc/stage/map_com/m70.arc"):
+                if not (source / required).is_file():
+                    raise ValueError(f"Build {FRONTIER_MAPS} before assembling the release (missing {required})")
+            shutil.copytree(source, release / MAPS_FOLDER / native,
                             ignore=shutil.ignore_patterns(".DS_Store", "._*"))
         previous = Path(staging) / "previous"
         if destination.exists():
@@ -263,6 +293,10 @@ if __name__ == "__main__":
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true",
                         help="include Howling Zinogre and its three Sanctuary quests")
+    parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
+                        help="include Supremacy Doragyurosu and its three Hub quests")
+    parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
+                        help="include the Frontier map pack, automatically included with Howling Zinogre")
     parser.add_argument(
         "--7z", nargs="?", const="", default=None, dest="archive", metavar="PATH",
         help="also compress the release into a .7z archive (defaults to dist/mhgu边境-YYYYMMDDHHMM.7z)",
@@ -272,6 +306,8 @@ if __name__ == "__main__":
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
         include_howling_zinogre=args.include_howling_zinogre,
+        include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
+        include_frontier_maps=args.include_frontier_maps,
     )
     print(release)
     if args.archive is not None:

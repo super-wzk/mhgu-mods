@@ -1,4 +1,4 @@
-//! Monster-to-hunter confirmed hit callback and pending reaction/ailment accessors.
+//! Monster damage submission, attack rate and confirmed hunter hit callbacks.
 
 use super::{MonsterKind, context::MonsterContext};
 use crate::{
@@ -131,4 +131,62 @@ pub fn register(kind: MonsterKind, callback: HunterHitFn) -> bool {
 #[doc(hidden)]
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
+}
+
+/// Called for each positive damage submission accepted by GU for an owned monster.
+/// Several submissions in one scene frame produce separate callbacks.
+pub type DamageQueuedFn = extern "C" fn(ctx: &MonsterContext<'_>, part: u8, amount: i32);
+
+/// Optional species bonus added to the attack rate after GU recalculates it.
+pub type AttackRateBonusFn = extern "C" fn(ctx: &MonsterContext<'_>) -> f32;
+
+/// A positive GU hit credited to a hunter roster slot, or `u8::MAX` for other sources.
+pub type DamageCreditFn = extern "C" fn(ctx: &MonsterContext<'_>, source: u8);
+
+const DAMAGE_CREDIT_SERVICE: service::Endpoint<DamageCreditService> =
+    service::Endpoint::new(c"mhgu::MonsterDamageCredit", *b"MDC1");
+
+#[repr(C)]
+#[doc(hidden)]
+pub struct DamageCreditService {
+    pub register: unsafe extern "C" fn(MonsterKind, DamageCreditFn) -> bool,
+}
+
+pub fn register_damage_credit(kind: MonsterKind, callback: DamageCreditFn) -> bool {
+    unsafe { DAMAGE_CREDIT_SERVICE.find_on_game_thread() }
+        .is_some_and(|service| unsafe { (service.register)(kind, callback) })
+}
+
+/// # Safety
+/// Provider only, during initialization with a process-lifetime service.
+#[doc(hidden)]
+pub unsafe fn publish_damage_credit(api: &'static DamageCreditService) -> bool {
+    unsafe { DAMAGE_CREDIT_SERVICE.publish(api) }
+}
+
+const DAMAGE_SERVICE: service::Endpoint<DamageService> =
+    service::Endpoint::new(c"mhgu::MonsterDamageQueued", *b"MDQ1");
+
+#[repr(C)]
+#[doc(hidden)]
+pub struct DamageService {
+    pub register: unsafe extern "C" fn(MonsterKind, DamageQueuedFn) -> bool,
+    pub register_attack_bonus: unsafe extern "C" fn(MonsterKind, AttackRateBonusFn) -> bool,
+}
+
+pub fn register_damage_queued(kind: MonsterKind, callback: DamageQueuedFn) -> bool {
+    unsafe { DAMAGE_SERVICE.find_on_game_thread() }
+        .is_some_and(|service| unsafe { (service.register)(kind, callback) })
+}
+
+pub fn register_attack_rate_bonus(kind: MonsterKind, callback: AttackRateBonusFn) -> bool {
+    unsafe { DAMAGE_SERVICE.find_on_game_thread() }
+        .is_some_and(|service| unsafe { (service.register_attack_bonus)(kind, callback) })
+}
+
+/// # Safety
+/// Provider only, during initialization with a process-lifetime service.
+#[doc(hidden)]
+pub unsafe fn publish_damage(api: &'static DamageService) -> bool {
+    unsafe { DAMAGE_SERVICE.publish(api) }
 }

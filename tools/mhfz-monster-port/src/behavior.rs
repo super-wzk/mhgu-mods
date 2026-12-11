@@ -97,7 +97,7 @@ fn leaf(mut s: &[u8], mut emit: impl FnMut(u8, u8, &mut Vec<u8>) -> Result<()>) 
     }
 }
 
-fn encode(groups: &[Vec<Vec<u8>>]) -> Result<Vec<u8>> {
+pub(super) fn encode(groups: &[Vec<Vec<u8>>]) -> Result<Vec<u8>> {
     fn write(data: &mut [u8], off: usize, n: usize) -> Result<()> {
         data[off..off + 4].copy_from_slice(&u32::try_from(n)?.to_le_bytes());
         Ok(())

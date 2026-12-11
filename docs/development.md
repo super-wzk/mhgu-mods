@@ -13,7 +13,8 @@
 | [tools/mhfz2mhgu](../tools/mhfz2mhgu/README.md) | 宿主资源转换 CLI。`mhf-resource` 读 FZ 格式，`mhgu-resource` 读写 GU 格式，`src/hunter.rs` 等负责具体移植映射。 |
 | [tools/mhfz-monster-port](../tools/mhfz-monster-port/README.md) · [tools/mhfz-stage-port](../tools/mhfz-stage-port/README.md) | 怪物移植工具与边境场地移植工具（古迹 `m70`）；自定义任务统一通过 `nativeNX/table/quest/**/*.json` 由 `mhgu-sdk.nro` 自动扫描注册。 |
 | [tools/frontier_package.py](../tools/frontier_package.py) | 各插件 `package.py` 共用的 Forge 构建、ARC 解包与原子重建 `dist/` 辅助模块。 |
-| [tools/package_release.py](../tools/package_release.py) | 将 SDK 与武器、怪物模组组装到 `dist/mods`，可一并加入磁斩锤、穿龙棍和极吼雷狼龙。 |
+| [边境地图插件](../plugins/frontier-maps/README.md) | 共用地图注册 NRO 和资源打包入口，当前收录古迹 `m70`。 |
+| [tools/package_release.py](../tools/package_release.py) | 将 SDK、武器、怪物和地图模组组装到 `dist/mods`。 |
 
 各武器当前的派生、槽、技能、特效和联机实现可在[极之型武器实现与回归](weapon-style-implementation.md)按功能查阅。
 
@@ -92,11 +93,13 @@ python3 tools/package_release.py
 
 穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 22 个文件。
 
-按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成单体模组后，可在整合包中加入下位、上位和 G 位古迹（`m70`）任务。八种武器和极吼共用 `0-mhgu-sdk/`。怪物、古迹场地资源、任务清单 `table/quest/howling_zinogre.json` 与任务文件统一收入 `2-frontier-monsters/`，整包共 3 个模组目录、84 个文件。追加 `--7z` 可直接将 `dist/mods` 下的全部模组目录打成 `.7z` 整合包（优先使用 `7zz`/`7z`，否则回退到 `bsdtar` 的 LZMA2 7zip 格式）。
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成极吼和边境地图两个模组。整合包使用 `--include-howling-zinogre` 时，将怪物和三个任务收入 `2-frontier-monsters/`，并自动将地图包收入 `3-frontier-maps/`。单独添加地图包时使用 `--include-frontier-maps`。打包回归使用相同开关。追加 `--7z` 可将 `dist/mods` 下的各个模组目录归档为 `.7z`。
+
+按[霸种冥雷龙构建说明](../plugins/em110-supremacy-doragyurosu/README.md#构建与使用)生成模组后，在组装和 `tools/tests/verify_packed_release.py` 上追加 `--include-supremacy-doragyurosu`。敌人 ARC、NRO、EMC、任务图标、素材清单和集会所下位 ★3、上位 ★7、G★4 任务收入 `2-frontier-monsters/`。开关可与 `--include-howling-zinogre` 共用。
 
 ### 边境内容编号约定（地图、任务、素材与装备）
 
-- **移植地图（`MapId`）**：统一分配在 **`m70`–`m89`**（`70..=89`，位于 `mhgu-sdk` 自定义区间 `28..=99` 内，完整兼容 GU 原生 `+100` 夜晚编码 `170..=189`；当前古迹为 `m70`）。
+- **移植地图（`MapId`）**：统一分配在 **`m70`–`m89`**。边境地图插件注册各张地图的基础编号，引用该地图的任务填写 `required_map`。例如古迹填写 `70`，夜晚只在任务数据中编码为 `170`。
 - **边境任务 ID**：统一使用 **`11xxxxxx`**（`11_000_000..=11_999_999`；如极吼集会所下位 ★3 `11000001`、上位 ★7 `11000002`、G★4 `11000003`）。
   - 千万以上自定义任务 ID（`>= 10_000_000`）**不再依赖十进制位号段区分**，而是通过约定目录 `nativeNX/table/quest/**/*.json` 清单显式声明 `category`（`village`/`hub`/`arena`/`training`/`special_permit`）、`star`、`prowler`、`group`、`unlock`（`always`/`mirror`/`locked`）与 `required_species`（单个物种 ID 或物种 ID 数组），由 `mhgu-sdk-runtime` 统一路由分类、柜台星级与本地 RomFS 加载。
   - 千万以下任务 ID（`< 10_000_000`）纳入原版保护：`mhgu-sdk-runtime` 拒绝在清单或 C ABI 中注册 `< 10_000_000` 的任务分组，且 `quest_open` 解锁钩子对 `< 10_000_000` 始终原版透传。
@@ -122,7 +125,8 @@ python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-to
 | 约定目录装备清单与原生装备表 | [约定目录装备回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py)核对零注册时原生直通、`weapon/`·`armor/`·`amulet/` 目录载体隔离、单文件单类别隔离（禁止在同一清单混写武器、防具与护石）与统一完整字段名（拒绝旧别名与 `deny_unknown_fields` 未知键）、武器类型仅由清单顶层 `"weapon"` 字段决定（拒绝 `weapon/` 顶层数组 `[...]`、缺省顶层 `"weapon"` 及 `equipments[]`/`derivations[]` 单条 `"weapon"`；不依目录名推断，`weapon/w00/` 下顶层声明 `"weapon": 18` 可正常注册）、**强制显式稳定 `id` 及原版武器类型/装备编号双重保护**（拒绝省略/`null`/`0` `id`、`0..=15` 原版武器类型与超限索引、全武器统一拒绝旧版 `purchase_price`/`sale_price`/`recipe.zenny` 与无效 `price`/`price_change_level`/`limit_level`、扩展武器 `id` `0..=255`、原生武器各武器种 `0..native_weapon_count(kind)`、防具 `0..=1286`、护石 `0..=10` 及其 `NWP1`/`ARM1`/`AML1`/`WPN8`/`WTR3`（含移除的 `SALE`）C ABI 保护）、**只追加不覆盖原版**（拒绝显式 `w14 < 150` / 其余武器 `< 200` / 防具 `< 800` 模型与 PWL 覆盖、带自定义资源时显式 `model_id: 0`，跳过碰撞索引及原版已有武器的派生修补）、省略或填 `null` 的自定义资源运行时 `model_id` 自动分配、防具数字 `part`（`0..=4`）扁平声明、同 `id` 跨文件合并与 `levels[]` 自动推导 `rArmorSeriesData`/`rArmorBuildData`（`0x12875C` + 原生 `0xDA2F8`/`0xDA244`/`0xCF4F0` 验证）、`nativeNX/table/equipment/` 多 JSON 清单扫描（内联/顶层/子武器反向 `derived_from` 延迟挂接，含乱序清单与代码晚注册父武器）、原生武器/防具/护石表与 `sub_13DDB0`/`sub_13DAC4`、九语言 GMD 查询、模型与 ARC 前缀解析，以及 `WOFT` 副手模板动态绑定。[武器派生回放](../plugins/mhgu-sdk-runtime/tests/verify_weapon_derivation.py)核对非 `wXX` 目录下扩展武器正向与反向 `derived_from` 派生的等级锁定提示、目标预览/对比、超槽珠子返还道具箱、实例原地转换、存档重载及纯派生满级武器分支。 |
 | 装备特效模板、预设与内建模板 | [装备特效回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py)核对零绑定与纯预设清单不安装惰性特效钩子、仅新增装备与 `srqr_no >= 200` 及 `"mhgu:"` 命名空间保留保护、全部 5 个内建模板（`mhgu:draw_group`、`mhgu:material_anim`、`mhgu:bone_gimmick`、`mhgu:sound_bank`、`mhgu:particle`）与粒子提前释放回收、防具系列/部位/幻化外观解析、第三方 `EEF1` 模板的 9 种 `ParamType`、跨清单嵌套预设链（含显式 `null` 清空复原默认值）、自定义 `bind_state_provider` 与参数校验错误码。扩展武器独立音库预设切换亦由[磁斩锤战斗与音效回放](../plugins/magnet-spike/tests/verify_battle.py)覆盖。 |
 | 装备战斗/数值词条与内建词条 | [装备词条回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py)核对 `ETR1` 发布及无词条/仅 `trait_presets` 时零惰性钩子直通（兼由[约定目录装备回放](../plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py)校验零注册）、只追加与 `"mhgu:"` 保护（含禁止狂龙词条绑防具）、全部 5 个可调参内建 `mhgu:*` 词条（`mhgu:bladescale`、`mhgu:evade_reload`、`mhgu:chaotic_affinity`、`mhgu:deviant_gauge`、`mhgu:enhanced_close_coating`）的默认与调参行为、防具按 `record + 6` 实际装备绑定且隔离 `record + 8` 幻化外观、多词条叠加不重复结算、第三方 `ETR1` 插件模板的跨清单预设链、`on_evade`/`on_art_gauge`/`on_crit_roll`/`on_stats` 与数值染色校验，以及 [运行时示例清单与插件模板](../plugins/mhgu-sdk-runtime/examples/README.md) 的宿主机解析与 ARM32 实机加载验收。 |
-| 自定义地图注册与场景资源 | [地图注册回放](../plugins/mhgu-sdk-runtime/tests/verify_stage.py)核对未注册时的原版透传、自定义 `MapId`（`28..=99`）的五路碰撞/模型/区域关联表（`53872`）路径合成、夜晚回退白天与切回原版地图；[极吼成品回放](../plugins/em108-howling-zinogre/tests/verify_identity.py)进一步校验古迹 `m70` 的 `SBC`、`SIS`、`rAreaInfo`、`MOD`/`MRL` 着色器与顶点色、七语言小地图 `TEX`/`.gui` 及无原版 `m16` 残留。 |
+| 自定义地图注册与场景资源 | [地图注册回放](../plugins/mhgu-sdk-runtime/tests/verify_stage.py)核对古迹独立加载、未注册时的原版透传、场地资源路径与夜晚回退白天。[极吼成品回放](../plugins/em108-howling-zinogre/tests/verify_identity.py)核对古迹的碰撞、营地交互、渲染资源和小地图，验证缺图时锁定、拒绝接取及参团，并检查地图登记后的原有解锁条件。 |
+| 霸种冥雷龙与独立讨伐任务 | [霸种成品回放](../plugins/em110-supremacy-doragyurosu/tests/verify_port.py)覆盖任务目标和报酬、觉醒和压制蓄积、雷球、地走雷、飞行与坠落、断尾和剥取分布、讨伐结算及本体剥取。 |
 | 自定义物种图鉴 | [极吼图鉴回放](../plugins/em108-howling-zinogre/tests/verify_notes.py)检查零登记、解锁与角色切换、原版和扩展条目混排、三页详情与多语言回退。 |
 | 自定义任务清单与千万以下保护 | [任务注册回放](../plugins/mhgu-sdk-runtime/tests/verify_quest_registry.py)核对零注册原版直通（零钩子）、`< 10_000_000` 原版任务 ID 保护（清单与 `QST4` C ABI 拒绝注册、`0x3D7E90` 透传原生）、`nativeNX/table/quest/**/*.json` 扫描追加 `rQuestGroup`、重复 ID 拒绝覆写、`11xxxxxx` 等任意千万以上 ID 的清单元数据分类路由（集会所/村/星级/非 DLC/本地 RomFS 加载）以及 `always`/`mirror`/`locked` 与 `required_species`（单物种/多物种数组）解锁门控。 |
 | 自定义素材与道具注册 | [素材与道具注册回放](../plugins/mhgu-sdk-runtime/tests/verify_item_registry.py)核对零注册原版直通、原版 `0..=2990` 保护、`nativeNX/table/item/**/*.json` 自动扫描与 `ITM1` C ABI 注册（含超 12 位 `id = 5000`）、`rItemData` 只追加扩展与 `0x19222C` 析构恢复、九语言 `0xB84114`（`0x18583AC`）GMD 查询、`0x1943D4`/`408`/`43C`/`460` 位图防越界以及 道具箱（`0x19A55C`/`0x19A4EC`）和随身袋（`0x19E180`/`0x19E0AC`）的侧存档剥离与恢复、跨角色加载、箱内合堆排序，以及工房素材栏和道具商店的价格与扣款。 |

@@ -9,7 +9,8 @@ import zlib
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from package_release import (
-    HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MONSTERS_FOLDER, PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, TONFA, WEAPONS, WEAPONS_FOLDER,
+    FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER, MONSTERS_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, WEAPONS, WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -51,7 +52,7 @@ def sound_refs(data):
     assert at == len(data)
 
 
-def verify_weapon_effects(resources, ordered, namespace, expected):
+def verify_model_effects(resources, ordered, namespace, expected):
     key = (rf"effect\{namespace}\particles", KINDS[".pel"])
     pel = resources[key]
     assert pel[:8] == b"PEL\0\x0f\0\0\0"
@@ -77,11 +78,17 @@ def verify_weapon_effects(resources, ordered, namespace, expected):
     assert pel[at:] == bytes(4)
 
 
-def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False, include_howling_zinogre=False):
+def verify_payloads(
+    release, *, include_magnet_spike=False, include_tonfa=False,
+    include_howling_zinogre=False, include_supremacy_doragyurosu=False,
+    include_frontier_maps=False,
+):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
-    if include_howling_zinogre:
+    if include_howling_zinogre or include_supremacy_doragyurosu:
         folders.append(MONSTERS_FOLDER)
+    if include_frontier_maps or include_howling_zinogre:
+        folders.append(MAPS_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / SDK_FOLDER
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
@@ -89,29 +96,56 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
     expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
+    native = Path("romfs/nativeNX")
+    destination = release / MONSTERS_FOLDER / native
+    monster_files = set()
     if include_howling_zinogre:
-        native = Path("romfs/nativeNX")
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
-        destination = release / MONSTERS_FOLDER / native
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
-                 "table/quest/howling_zinogre.json",
-                 "arc/stage/m70d/a00.arc", "arc/stage/m70d/a01.arc", "arc/stage/m70d/m70d.arc",
-                 "loc/arc/stage/map_com/m70.arc",
-                 "sound/bgm/map/m70d/wav/m70a00d.opus", "sound/bgm/map/m70d/wav/m70a01d.opus"}
-        for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
-            files.update((f"{lang}/arc/stage/map_com/m70_{lang}.arc",
-                          f"{lang}/arc/stage/mapUI/m70d/a00_ui_{lang}.arc",
-                          f"{lang}/arc/stage/mapUI/m70d/a01_ui_{lang}.arc"))
+                 "table/quest/howling_zinogre.json"}
         for quest in ("11000001", "11000002", "11000003"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
                          for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
-        assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == files
         for relative in files:
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
+        monster_files.update(files)
+    if include_supremacy_doragyurosu:
+        source = PLUGINS / SUPREMACY_DORAGYUROSU / "dist" / SUPREMACY_DORAGYUROSU / native
+        files = {
+            "plugins/em110_supremacy_doragyurosu.nro", "arc/enemy/em110_09.arc",
+            "GUI/frontier/species/em110_09.tex", "enemy/em110_09/main.emc",
+            "table/quest/supremacy_doragyurosu.json",
+            "table/item/supremacy_doragyurosu.json",
+        }
+        effects = assets(destination / "arc/enemy/em110_09.arc")
+        verify_model_effects(effects, list(effects), "frontier_em110_09", 144)
+        for quest in (11000008, 11000009, 11000007):
+            files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
+                          f"loc/quest/questLink/questLink_{quest}.qdl"))
+            files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
+                         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
+        for relative in files:
+            assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
+        monster_files.update(files)
+    assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == monster_files
+    expected_files += len(monster_files)
+    if include_frontier_maps or include_howling_zinogre:
+        source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
+        maps = release / MAPS_FOLDER / native
+        files = {"plugins/frontier_maps.nro", "arc/stage/m70d/a00.arc",
+                 "arc/stage/m70d/a01.arc", "arc/stage/m70d/m70d.arc", "loc/arc/stage/map_com/m70.arc",
+                 "sound/bgm/map/m70d/wav/m70a00d.opus", "sound/bgm/map/m70d/wav/m70a01d.opus"}
+        for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
+            files.update((f"{lang}/arc/stage/map_com/m70_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m70d/a00_ui_{lang}.arc",
+                          f"{lang}/arc/stage/mapUI/m70d/a01_ui_{lang}.arc"))
+        assert {p.relative_to(maps).as_posix() for p in maps.rglob("*") if p.is_file()} == files
+        for relative in files:
+            assert (maps / relative).read_bytes() == (source / relative).read_bytes(), relative
         expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
@@ -124,7 +158,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         routes = (PLUGINS / TONFA / "target/assets/routes.bin").read_bytes()
         # Each route is one contiguous range in the package's PEL.
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
-        verify_weapon_effects(resources, list(resources), "frontier_tf", last_start + last_count)
+        verify_model_effects(resources, list(resources), "frontier_tf", last_start + last_count)
     if include_magnet_spike:
         magnet = release / WEAPONS_FOLDER
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
@@ -162,7 +196,7 @@ def verify_payloads(release, *, include_magnet_spike=False, include_tonfa=False,
         motion_keys = [key for key in resources if key[1] == KINDS[".lmt"]]
         routes = (PLUGINS / MAGNET_SPIKE / "target/assets/frontier_ms_routes.bin").read_bytes()
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
-        verify_weapon_effects(resources, ordered, "frontier_ms", last_start + last_count)
+        verify_model_effects(resources, ordered, "frontier_ms", last_start + last_count)
         anchors = [(0x4005, 0x4007), (0x4004,), (0x4005, 0x4007), (0x4004,)] + [(255,)] * 4
         for selector, joints in enumerate(anchors, 1):
             hts = resources[rf"player\hit\frontier_ms\melee_{selector}", KINDS[".hts"]]
@@ -412,6 +446,8 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
+    parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
+    parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)

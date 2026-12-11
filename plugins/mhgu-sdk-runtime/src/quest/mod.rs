@@ -31,6 +31,7 @@ mod runtime {
     use mhgu_sdk::{
         monster::{MonsterKind, species::SpeciesManager},
         quest::{self, QuestGroup, UnlockCallback, UnlockDecision, is_valid_custom_quest_id},
+        stage::StageManager,
         sync::Shared,
     };
 
@@ -76,6 +77,16 @@ mod runtime {
     fn is_manifest_quest(quest_id: u32) -> bool {
         is_valid_custom_quest_id(quest_id)
             && MANIFEST_QUESTS.with(|map| map.contains_key(&quest_id))
+    }
+
+    fn manifest_map_ready(quest_id: u32) -> Option<bool> {
+        if !is_valid_custom_quest_id(quest_id) {
+            return None;
+        }
+        let required_map = MANIFEST_QUESTS.with(|map| map.get(&quest_id).map(|q| q.required_map))?;
+        Some(required_map.is_none_or(|id| {
+            StageManager::current().is_some_and(|stage| stage.is_registered(id))
+        }))
     }
 
     fn ensure_unlock_hook() {
@@ -290,12 +301,12 @@ mod runtime {
     }
 
     // `sub_3C47A0` validates a quest before accepting/posting: retail returns 1 for
-    // non-DLC quests, and 0 only when a DLC quest fails link/cache validation
-    // (which triggers message 6/119: "quest data invalid or outdated").
+    // non-DLC quests and validates DLC link/cache state. Manifest quests with
+    // a map dependency must also resolve the same map when accepting a room post.
     #[forge::hook(offset = 0x3c47a0)]
     unsafe fn validate_quest_accept(a1: u32, quest_id: u32) -> u32 {
-        if is_manifest_quest(quest_id) {
-            return 1;
+        if let Some(ready) = manifest_map_ready(quest_id) {
+            return u32::from(ready);
         }
         original!(a1, quest_id)
     }
@@ -545,7 +556,10 @@ mod runtime {
     unsafe fn post_quest(a1: u32, a2: u32, a3: u32, a4: u32) -> u32 {
         if a2 != 0 {
             let quest_id = unsafe { *(a2 as *const u32) };
-            if is_manifest_quest(quest_id) {
+            if let Some(ready) = manifest_map_ready(quest_id) {
+                if !ready {
+                    return 0;
+                }
                 unsafe {
                     *((a1 + 44824) as *mut u8) = 0;
                     *((a1 + 56488) as *mut u8) = 0;
@@ -624,7 +638,10 @@ mod runtime {
                 let entry_id = unsafe { *(slot_base as *const u32) };
                 if entry_id != 0 {
                     let qid = unsafe { *((slot_base + 20) as *const u32) };
-                    if is_manifest_quest(qid) {
+                    if let Some(ready) = manifest_map_ready(qid) {
+                        if !ready {
+                            return 0;
+                        }
                         unsafe {
                             *((a1 + 44824) as *mut u8) = 0;
                             *((a1 + 3456) as *mut u32) = 0;
@@ -776,6 +793,12 @@ mod runtime {
     unsafe fn quest_open(script: u32, answer: u32, number: u32) -> u32 {
         if BYPASS_HOOK.load(Ordering::Acquire) || !is_valid_custom_quest_id(number) {
             return original!(script, answer, number);
+        }
+        if manifest_map_ready(number) == Some(false) {
+            unsafe {
+                *(answer as *mut u8) = 0;
+            }
+            return 0;
         }
         let previous = ACTIVE_SCRIPT.swap(script, Ordering::AcqRel);
         let mut decision = UNLOCK_CALLBACKS.with(|callbacks| {

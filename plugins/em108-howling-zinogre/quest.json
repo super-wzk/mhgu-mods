@@ -9,6 +9,7 @@
       "quest_id": 10334
     },
     "required_species": 2873,
+    "required_map": 70,
     "icons": [10146]
   },
   {
@@ -21,6 +22,7 @@
       "quest_id": 10701
     },
     "required_species": 2873,
+    "required_map": 70,
     "icons": [10146]
   },
   {
@@ -33,6 +35,7 @@
       "quest_id": 11408
     },
     "required_species": 2873,
+    "required_map": 70,
     "icons": [10146]
   }
 ]

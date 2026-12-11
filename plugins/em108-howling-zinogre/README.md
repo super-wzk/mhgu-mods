@@ -2,11 +2,11 @@
 
 **当前是可游玩的移植测试版。** 先前版本已在禁足地实机确认出场、接战和换招。本轮离线检查覆盖五个距离档、21 个选招子脚本，并将三个任务分别回放至讨伐登记和 60 秒返程倒计时。尸体三次和断尾一次剥取均已验证到 GU 背包收件。新版的技能雷光虫、地面轨迹、电罩回收、音效和连续狩猎仍待实机对照；联机表现也待验证。
 
-三个集会所讨伐任务均在移植自 MHF-Z 的**古迹（`m70`，原版 `st460` 营地 + `st461` 战斗区）1 区**，使用雷狼龙变种 11 **em057_11（`0x0B39`，对齐 MHF-Z 物种 146 变种 11，经 `MonsterBase::CommonLarge` + `ResourceSource::Custom` 完全隔离原版雷狼龙行为与资源）**，并通过 `mhgu_sdk::stage` 注册独立地图 ID `70`（2 个区域，任务数据 `questData.ext` 直接写入 `70`，无需模板地图或资源覆盖表）。三个任务采用边境 `11xxxxxx` 编号并通过 `table/quest/howling_zinogre.json` 由 `mhgu-sdk.nro` 自动扫描注册（下位 `11000001` 与上位 `11000002` 的 `rQuestGroup` 均为 `[0, 0, 0]`，不继承上位天廻龙模板 `0010701` 的 ★7 关键任务组 `17`；G 位 `11000003` 保留 `[0, 0, 1]` 非关键分组）；每场沿用对应天廻龙任务的补给与开放条件，七种语言主目标均指向极吼、无支线目标且报酬栏保持为空。依据见[任务结算物品](#任务结算物品)。
+三个集会所讨伐任务均在移植自 MHF-Z 的**古迹（`m70`，原版 `st460` 营地 + `st461` 战斗区）1 区**，使用雷狼龙变种 11 **em057_11（`0x0B39`，对齐 MHF-Z 物种 146 变种 11，经 `MonsterBase::CommonLarge` + `ResourceSource::Custom` 完全隔离原版雷狼龙行为与资源）**。任务数据 `questData.ext` 使用地图 ID `70`，任务清单用 `required_map` 依赖[古迹地图插件](../frontier-maps/README.md)。三个任务采用边境 `11xxxxxx` 编号并通过 `table/quest/howling_zinogre.json` 由 `mhgu-sdk.nro` 自动扫描注册（下位 `11000001` 与上位 `11000002` 的 `rQuestGroup` 均为 `[0, 0, 0]`，不继承上位天廻龙模板 `0010701` 的 ★7 关键任务组 `17`；G 位 `11000003` 保留 `[0, 0, 1]` 非关键分组）；每场沿用对应天廻龙任务的补给与开放条件，七种语言主目标均指向极吼、无支线目标且报酬栏保持为空。依据见[任务结算物品](#任务结算物品)。
 
 该角色首次讨伐或捕获极吼雷狼龙并完成结算后，可在「猎人笔记 → 怪物列表」查看它的独立条目。已有极吼狩猎记录的角色可直接查阅。条目包含狩猎次数、体型记录、生态说明及对付蓄电前爪和雷光虫的提示，提供简中、繁中和英语。
 
-古迹地图由 [mhfz-stage-port](../../tools/mhfz-stage-port/README.md) 在 `package.py` 打包时基于 `mhf-resource` 与 `mhgu-resource` 类型化编解码器自动转换：完整解析 `st460.pac`（0 区营地平移 `(-11250, 0, -11000)`）与 `st461.pac`（1 区战斗区平移 `(-8044, 0, -8600)` 居中至原点）的 `Entry[31]` NSO 场景包、`meta.obj` 子对象变换、`c1`/`c2`/`c4` 轨道与白昼天气槽 `Slot 1` 可见性筛选以及外围六根完整遗迹石柱实例（`0x0636..0x0665`），输出带烘焙顶点色/材质色（`COLOR_SOURCE_WORD` 与无纹理材质白图回退）的静态 `MOD`——对 `st461` 主地面 `sub[39]` 等高不透明占比底座按条带拆出不透明 `DSZTestWrite` 内场地面进 `tier = 0`，将远景云海/外围谷底（`tier = 2`）排在近地地面贴花与流水波沫（`tier = 3`）之前绘制避免深渊反穿覆；受光地形 `MaterialStd`（`0x5fb0ebe4`，含 `Cutout` 草木花叶、柔混 `BSBlendAlpha` + `DSZTest` 流水波沫层、加法水波高光 `st460 sub[38]` 与地表过渡贴花）与无光照 `MaterialConstant`（`0x23823d1b`，含不透明深度写入渐变天穹、第 3 层平铺云雾与营地西走廊正交交叉火把火焰 `sub[80..87]`），并直接通过 GU 原生 `MRL v0x22` 动画块（`CBMaterial` `0x6c801214`、`target = 0x85008d01`、与原版 `60Hz` 时钟 `1:1` 对应，零运行时插件钩子）驱动 0/1 区连续流水与薄雾 UV 滚动（含互质整数近似双轴无缝循环 `st461 sub[37]`）、营地 4×4 水面波纹与多相位走廊火把步进翻页（限 mip 防跨格渗色），以及单调云海平缓 U 轴飘动（含营地 `21250`/`8571` 帧双层视差云与战斗区 `20000` 帧云海；跳过静态日轮光晕与无骨骼绕飞海鸟 `st461 sub[32..34]`）；五路 `SBC\xff` 碰撞（含 1 区六根完整石柱 `chunk 13` 的水平凸包墙体阻挡、四档地面脚步材质与完整地面/墙面相机碰撞 `-a-cam`，按围墙泛洪连通域裁去围墙外地板与深渊斜坡）、接地至 `y = 0` 的营地床铺/支给箱/纳品箱（越过箱体碰撞围栏）、沿西侧封口墙全宽布置的 4 柱体重叠换区门与单向首领场的 `SIS\0`、`rAreaInfo`、`rSetItemData`、重定位后的区域音效，以及直接裁剪并重采样 MHF-Z 原版 `$MHFZ_DAT/map.txb[58]` 小地图、对齐 `dword_18977A8[2 * 16]` 半跨度 `15000`（总览）与 `DEC[16]`（分域）与 `rAreaInfo` 偏移的七语言 `256×256` `map_com`/`mapUI` ARC，并将 `b_m70em057_11` 出生点设于古迹 1 区 `(0, 0, -800)`（正对南侧 `(-64, 0, 1925)` 入场的猎人）。新转换后的古迹 1 区石柱墙体阻挡、主地面深写与绘制序修复、原版小地图投影、白昼天空/云海飘动、草叶镂空、流水滚动、营地水面高光与火把火焰动画的游戏内实机表现仍待实机确认。
+古迹的地形、碰撞、石柱破坏、营地设施、小地图和音频均随[独立地图](../frontier-maps/README.md)发布。极吼任务在古迹 1 区使用出生点 `(0, 0, -800)`。场地转换细节见[场地转换工具](../../tools/mhfz-stage-port/README.md)。石柱碰撞与天空、流水和火把等表现仍待实机确认。
 
 | 位阶 | 极吼任务 ID | 天廻龙模板 | GU 主怪强度三项原始档值（模板 → 极吼） |
 | --- | --- | --- | --- |
@@ -26,12 +26,13 @@
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py
+python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 ```
 
-将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 和 `plugins/em108-howling-zinogre/dist/em108-howling-zinogre/` 作为两个模组启用。任务分组由插件在运行时通过 `mhgu::Quest` 动态追加到 `rQuestGroup`，不再覆写原版 `loc/arc/village/common.arc`。
+将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`、`plugins/frontier-maps/dist/frontier-maps/` 和 `plugins/em108-howling-zinogre/dist/em108-howling-zinogre/` 作为三个模组启用。任务分组通过 SDK 追加到 `rQuestGroup`。地图未登记时，三个讨伐任务保持锁定。
 
-使用[整合包](../../docs/development.md#安装和确认)时，将压缩包内各模组目录（`0-mhgu-sdk/`、`1-frontier-weapons/`、`2-frontier-monsters/`）解压到 MHGURecomp 的 `mods/`，原先单独安装的 `em108-howling-zinogre/` 可移除后改用 `2-frontier-monsters/`。
+用[整合包](../../docs/development.md#安装和确认)安装时，将 `0-mhgu-sdk/`、`1-frontier-weapons/`、`2-frontier-monsters/` 和 `3-frontier-maps/` 解压到 MHGURecomp 的 `mods/`。升级旧版时整目录替换极吼模组，避免旧地图资源和新版地图包同时加载。
 
 ### 任务结算物品
 
