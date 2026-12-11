@@ -295,4 +295,6 @@ if let Some(species) = SpeciesManager::current() {
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。`spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](src/monster/world.rs)
 
+世界攻击的扫掠扩展 `MWS1` 从 HDS 行与已加载的单形状 HTS 组创建 shell 接触体。调用 `spawn_world_shell_attack` 后，用现有世界攻击句柄逐次提交 `sweep_world_attack`，由上次与当前位置和半径形成世界空间胶囊。一次提交只参与下一轮 GU 扫描，原生命中序号随句柄保留。`world_attack_contact` 读取最近一轮的接触字节，`255` 表示提交后未命中，`None` 表示该轮未提交或未获得形状槽。按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[胶囊接口](src/monster/world/sweep.rs)
+
 物种可通过 `direction::register(kind, rows)` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](src/monster/direction.rs)

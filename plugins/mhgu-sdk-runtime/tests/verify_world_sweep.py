@@ -1,0 +1,130 @@
+"""Replay a monster world sweep through GU's native capsule and hit dispatch."""
+
+import struct
+from pathlib import Path
+
+from gu_replay import MANAGER, SDK_NRO, Game
+from verify_equipment_registry import find_service, install_fake_heap
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def verify(elf):
+    g = Game(elf)
+    g.inline_hooks = g.inline_hooks | {0x16B15C}
+    install_fake_heap(g)
+    g.put(0x188A12C, g.run(0x7AA47C, 0))  # Shell base destructor's allocator.
+    ex = g.load(SDK_NRO, 0x6000000)
+    g.run(ex["forge_onLoad"], MANAGER)
+    g.run(ex["forge_onInit"], MANAGER)
+    api = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
+    spawn, sweep, contact = struct.unpack("<3I", g.cpu.mem_read(api, 12))
+    cancel = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1") + 4)
+
+    def write(addr, fmt, *values):
+        g.cpu.mem_write(addr, struct.pack(fmt, *values))
+
+    def byte(addr):
+        return g.cpu.mem_read(addr, 1)[0]
+
+    manager, owner, status = (g.alloc(size) for size in (10400, 48000, 26000))
+    g.put(0x1857830, manager)
+    g.put(owner + 5160, status)
+    g.put(status + 880, 1000)
+    write(status + 900, "<f", 1.)
+    write(owner + 29728, "<B", 1)
+    roster = g.alloc(64)
+    g.put(0x1851FE0, roster)
+    g.put(roster + 28, owner)
+    hts, header, groups, group, shapes, shape, methods = (
+        g.alloc(size) for size in (128, 16, 4, 12, 4, 48, 80)
+    )
+    g.put(hts, methods)
+    g.put(methods + 64, 0x16A4D8)
+    g.put(methods + 68, 0x16A4E4)
+    g.put(hts + 100, header)
+    g.put(hts + 104, groups)
+    g.put(header + 8, 1)
+    g.put(groups, group)
+    g.put(group + 4, 1)
+    g.put(group + 8, shapes)
+    g.put(shapes, shape)
+    write(shape, "<HH", 0xFFFE, 0)
+
+    target, armor, vtable, noop, ready = (g.alloc(n) for n in (16000, 1024, 2600, 4, 4))
+    g.stub(noop, lambda *_: 0)
+    g.stub(ready, lambda *_: 1)
+    g.put(target, vtable)
+    g.put(target + 5060, armor)
+    g.put(target + 5068, 1)
+    write(target + 5078, "<3H", 150, 150, 150)
+    g.put(vtable + 136, ready)
+    for offset in (148, 152, 176, 360, 432, 440, 520, 624, 1704):
+        g.put(vtable + offset, noop)
+    g.put(vtable + 1264, g.get(0x174A354 + 1264))
+    for entry in (
+        0x17260C, 0x258FFC, 0x5CEB4, 0x2A67F4, 0x2F0B08, 0x2F2BA0, 0x2F0998,
+        0x17FC78, 0x2F331C, 0x2864C4, 0x2864D4, 0x2864E0, 0x27C8F8, 0x5CF90,
+    ):
+        g.stub(entry, lambda *_: 0)
+    g.stub(0x276748, lambda _, i, *unused: target if i == 0 else 0)
+
+    def scan(distance=0., used=0, reset_list=True):
+        if reset_list:
+            g.put(manager + 8224, 0)
+        g.put(manager + 10288, used)
+        write(manager + 28, "<B3x7f", 2, 2., 0., distance - 1., 0., 0., distance + 1., 0.)
+        g.run(0x16B15C, manager)
+
+    scan()
+    assert g.get(manager + 10288) == 0 and 0x172BF0 not in g.hooks
+    released = []
+    g.stub(0x887660, lambda res, *_: released.append(res) or 0)
+    row = bytearray(56)
+    struct.pack_into("<hBB", row, 4, 40, 33, 0)
+    struct.pack_into("<I", row, 40, 0x3F800000)
+    cfg, capsule = g.alloc(64), g.alloc(40)
+    write(cfg, "<56sIBBBx", bytes(row), hts, 0, 1, 2)
+    write(capsule, "<8fHHI", -260., 0., 0., 260., 0., 0., 100., 100., 40, 30, 2)
+    identity = g.run(spawn, owner, cfg)
+    assert identity != 0 and 0x172BF0 not in g.hooks
+    assert g.run(sweep, owner, identity, capsule) == 1
+    scan(used=64)
+    assert g.get(manager + 10288) == 64 and g.run(contact, owner, identity) == 0xFFFFFFFF
+    scan()
+    assert g.get(manager + 10288) == 0 and 0x172BF0 not in g.hooks
+
+    assert g.run(sweep, owner, identity, capsule) == 1
+    scan(distance=120.)
+    native = g.get(manager + 8224)
+    serial = g.half(native + 52)
+    assert g.run(contact, owner, identity) == 255
+    assert byte(target + 12822) == 0
+
+    # Reuse the same shot, supplying current per-pass power and poison.
+    write(capsule + 32, "<HH", 20, 18)
+    assert g.run(sweep, owner, identity, capsule) == 1
+    scan()
+    shape_data = struct.unpack("<B3x7f", g.cpu.mem_read(manager + 8240, 32))
+    assert shape_data == (2, 100., 260., 0., 0., -260., 0., 0.)
+    assert g.get(manager + 8224) == native and g.half(native + 52) == serial
+    assert (byte(target + 12822), g.half(target + 12828), g.half(target + 12830)) == (33, 20, 18)
+    assert g.run(contact, owner, identity) == 2
+    assert 0x172BF0 in g.hooks
+    scan()
+    assert g.run(contact, owner, identity) == 0xFFFFFFFF
+
+    assert g.run(sweep, owner, identity, capsule) == 1
+    scan()
+    g.run(cancel, owner, identity)
+    scan(reset_list=False)
+    assert not released
+    scan()
+    assert released == [hts]
+    assert g.run(sweep, owner, identity, capsule) == 0
+
+
+if __name__ == "__main__":
+    verify((ROOT / "mhgu/main.elf").read_bytes())
+    print("Monster world sweep: native scan, damage, poison, serial, capacity and release OK")

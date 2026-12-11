@@ -8,6 +8,11 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+mod sweep;
+pub use sweep::{WorldCapsuleSweep, WorldShellAttack};
+#[doc(hidden)]
+pub use sweep::{finish_sweeps, prepare_sweeps, sweep_monster_reaction};
+
 const SERVICE: service::Endpoint<Service> =
     service::Endpoint::new(c"mhgu::MonsterWorldAttack", *b"MWA1");
 #[repr(C)]
@@ -168,6 +173,7 @@ pub unsafe fn publish() {
         PITCHED_SERVICE.publish(&PITCHED);
         SERVICE.publish(&SERVICE_API);
         ATTACHED_SERVICE.publish(&ATTACHED);
+        sweep::publish();
     }
 }
 
@@ -204,6 +210,7 @@ unsafe extern "C" fn cancel(actor: u32, id: u32) {
             }
         }
     });
+    sweep::cancel(actor, id);
 }
 /// Retire independent contacts before GU destroys their owner.
 /// # Safety
@@ -218,8 +225,24 @@ pub unsafe fn retire(actor: u32) {
             }
         }
     });
+    sweep::retire(actor);
     super::direction::retire(actor);
 }
+
+fn next_id() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn owner_is_live(owner: u32, spawn: MonsterSpawn, area: u8) -> bool {
+    unsafe { singleton(0x1851fe0) }.is_some_and(|roster| {
+        (0..10).any(|i| roster.get::<u32>(Field::at(28 + 4 * i)) == owner)
+    }) && unsafe { MonsterContext::from_raw(owner) }.is_some_and(|c| {
+        c.spawn() == spawn && c.area() == area && c.locally_owned() && c.health().0 > 0
+    })
+}
+
 unsafe extern "C" fn create(actor: u32, attack: &WorldAttack) -> u32 {
     spawn_contact(actor, attack.row, attack.elapsed, Some((attack, 0)))
 }
@@ -282,8 +305,7 @@ fn spawn_contact(actor: u32, row: u16, elapsed: f32, world: Option<(&WorldAttack
             slots[i].area = ctx.area();
         }
         let s = &mut slots[i];
-        static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
-        s.id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        s.id = next_id();
         let hit = s.storage.iter().next().unwrap();
         let init: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32, u32) =
             unsafe { core::mem::transmute(entry(0x168be8)) };
@@ -407,16 +429,7 @@ pub unsafe fn enqueue(manager: u32) {
                 }
                 continue;
             }
-            let live =
-                unsafe { singleton(0x1851fe0) }.is_some_and(|roster| {
-                    (0..10).any(|i| roster.get::<u32>(Field::at(28 + 4 * i)) == hit.owner_address())
-                }) && unsafe { MonsterContext::from_raw(hit.owner_address()) }.is_some_and(|c| {
-                    c.spawn() == s.spawn
-                        && c.area() == s.area
-                        && c.locally_owned()
-                        && c.health().0 > 0
-                });
-            if live {
+            if owner_is_live(hit.owner_address(), s.spawn, s.area) {
                 unsafe { hit.enqueue(manager) }
             } else {
                 hit.disable()
