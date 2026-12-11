@@ -29,6 +29,8 @@ unsafe extern "C" {
     fn shen_hp_poison_entry();
     fn shen_body_damage_entry();
     fn shen_foot_result_entry();
+    fn shen_map_overview();
+    fn shen_map_detail();
     fn shen_facility_init_tramp();
     fn shen_facility_tick_tramp();
     fn shen_facility_spear_resource_tramp();
@@ -109,7 +111,9 @@ fn requires_original(site: u32) -> bool {
 
 // The map carrier's init/tick and Daimyo's complete destructor are one-word
 // branch leaves. Redirect their virtual dispatch without touching adjacent code.
-const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 3] = [
+const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 5] = [
+    (0x1774de4, 0x61bde8, shen_map_overview),
+    (0x1775560, 0x61cacc, shen_map_detail),
     (0x172f2e8, 0x21a4, shen_facility_init_tramp),
     (0x172f2ec, 0x21ac, shen_facility_tick_tramp),
     (0x17b44e8, 0xdb70dc, shen_sdk_destroy_tail),

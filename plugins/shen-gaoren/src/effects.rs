@@ -21,6 +21,7 @@ static LIVE: Shared<Vec<(u32, Option<Packet>)>> = Shared::new(Vec::new());
 static OBSERVING: AtomicBool = AtomicBool::new(false);
 static RENDERING: AtomicBool = AtomicBool::new(false);
 // Retain a single real primary unit for the first emission-to-draw trace.
+static TRACED_REQUEST: AtomicBool = AtomicBool::new(false);
 static TRACED_UNIT: AtomicU32 = AtomicU32::new(0);
 static TRACED_DRAW: AtomicBool = AtomicBool::new(false);
 static TRACED_SUBMIT: AtomicBool = AtomicBool::new(false);
@@ -153,11 +154,19 @@ extern "C" fn shen_fx_preload() {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn shen_fx_emit(bank: u32, route: u32, position: *const [f32; 3]) -> u32 {
-    if !OBSERVING.load(Ordering::Acquire) || !RENDERING.load(Ordering::Acquire) {
-        return 0;
-    }
+    let observing = OBSERVING.load(Ordering::Acquire);
+    let rendering = RENDERING.load(Ordering::Acquire);
     let primary = bank == 0;
     let bank = if primary { &PRIMARY } else { &SECONDARY };
+    if primary && !TRACED_REQUEST.swap(true, Ordering::Relaxed) {
+        let pel = unsafe { bank.resource() };
+        forge::log::prelude::info!(
+            "shen-gaoren: acid request selector={route} pel={pel:#x} observer={observing} renderer={rendering}"
+        );
+    }
+    if !observing || !rendering {
+        return 0;
+    }
     let mut unit = 0;
     unsafe {
         let position = position.read();
@@ -188,13 +197,19 @@ unsafe extern "C" fn shen_fx_publish(
         uv: unsafe { uv.read() },
         billboard: billboard != 0,
     };
-    i32::from(LIVE.with(|live| {
+    let live_unit = LIVE.with(|live| {
         let Some((_, slot)) = live.iter_mut().find(|(key, _)| *key == unit) else {
             return false;
         };
         *slot = Some(packet);
         true
-    }))
+    });
+    if live_unit {
+        // GU also uses the emitter pose before dispatching a model draw.
+        let position = [packet.matrix[12], packet.matrix[13], packet.matrix[14]];
+        unsafe { particle::move_world_unit(unit, position) };
+    }
+    i32::from(live_unit)
 }
 
 #[unsafe(no_mangle)]

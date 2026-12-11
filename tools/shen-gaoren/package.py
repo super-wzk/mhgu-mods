@@ -343,8 +343,15 @@ def monster(overlay):
     assert [u32(music, sequences + 140 * i) for i in range(3)] == [0x9F0, 0x9F1, 0x9F2]
     overlay.emit(music_path.replace("\\", "/") + ".stqr", music)
     hagi = 0x33A84E14
+    # GU can satisfy a Bank lookup from the monster ARC before reading loose files.
+    banks = {r"effect\pel\shen\projectile": 3, r"effect\pel\shen\secondary": 6}
     updated = []
     for name, kind, data in rows:
+        if name in banks and kind == 0x5A525C16:
+            rel = name.replace("\\", "/") + ".pel"
+            assert overlay.read(overlay.source / rel) == data, rel
+            data = particle_bank(data, banks.pop(name))
+            overlay.emit(rel, data)
         if kind == hagi and name.endswith("_em019_02"):
             assert len(data) == 346 and data[:4] == bytes.fromhex("03011214")
             data = bytearray(data)
@@ -353,6 +360,7 @@ def monster(overlay):
                     old = u16(data, offset + 2)
                     struct.pack_into("<H", data, offset + 2, ITEMS.get(old, old))
         updated.append((name, kind, bytes(data)))
+    assert not banks, banks
     overlay.arc(MONSTER_ARC, updated)
 
 
@@ -392,12 +400,10 @@ def main():
     quests(overlay)
     monster(overlay)
     stage(overlay)
-    for group in ("mod", "efl", "pel"):
+    for group in ("mod", "efl"):
         for asset in sorted((overlay.source / f"effect/{group}/shen").iterdir()):
             if asset.is_file():
                 data = overlay.read(asset)
-                if group == "pel":
-                    data = particle_bank(data, {"projectile.pel": 3, "secondary.pel": 6}[asset.name])
                 overlay.emit(asset.relative_to(overlay.source).as_posix(), data)
     for track in ("intro", "march", "final"):
         path = f"sound/bgm/battle/wav/bgm_fu_shen_{track}.opus"

@@ -35,6 +35,10 @@ def prepare(args):
     lucent.prepare(args)
     shutil.copy2(SCRIPT.with_name("launch.cmd"), args.output / "launch.cmd")
     out = args.output.resolve()
+    hp = args.runtime / "cheats/HP.txt"
+    if hp.is_file():
+        shutil.copy2(hp, out / "cheats/HP.txt")
+    shutil.copy2(SCRIPT.with_name("README.md"), out / "README.md")
     moon = out / "mods/3-lucent-nargacuga"
     moon_path = "plugins/lucent_nargacuga.nro"
     installed_moon = moon / "romfs/nativeNX" / moon_path

@@ -243,6 +243,38 @@ int shen_facility_scope(void) {
         FIELD(u8, desc, 16) == 61u && scene && FIELD(u8, scene, 0x48) == 2u;
 }
 
+/* hud_gu.py authored the atlas at a 60000-unit span and the detail textures
+ * with the day m01 DEC records. GU loads the same textures through carrier 2.
+ * These two HUD virtuals write pixel offsets from the centre of the texture.
+ * Keep GU's overview area lookup (including its r3 area argument). */
+typedef void (*MapProject)(u32 hud, const float *world, float *pixel, u32 area);
+
+void shen_map_overview(u32 hud, const float *world, float *pixel, u32 area) {
+    ((MapProject)(main_base + 0x61bde8))(hud, world, pixel, area);
+    if (FIELD(u32, hud, 0x94) != 2 || !shen_facility_scope()) return;
+    u32 rec = FIELD(u32, hud, 0xe0);
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        float scale = FIELD(float, hud, 0x70 + 4 * axis);
+        if (scale > 0.f) {
+            float bias = 2.f * FIELD(float, rec, 0x3c + 4 * axis);
+            pixel[axis] = (pixel[axis] - bias) * ((256.f / 60000.f) / scale);
+        }
+    }
+}
+
+void shen_map_detail(u32 hud, const float *world, float *pixel, u32 arg) {
+    u32 area = FIELD(u32, hud, 0x98);
+    if (FIELD(u32, hud, 0x94) != 2 || area >= 7 || !shen_facility_scope()) {
+        ((MapProject)(main_base + 0x61cacc))(hud, world, pixel, arg);
+        return;
+    }
+    u32 rec = FIELD(u32, main_base, 0x1774dec + (14 + area) * 4);
+    float scale = FIELD(float, rec, 0x2c) * (128.f / 10000.f);
+    float z = world[2];
+    pixel[0] = world[0] * scale + 2 * FIELD(short, rec, 0x30);
+    pixel[1] = z * scale + 2 * FIELD(short, rec, 0x32);
+}
+
 extern unsigned shen_castle_rows_hook(void *, ShenNativeHookFrame *);
 extern unsigned shen_castle_detail_hook(void *, ShenNativeHookFrame *);
 extern unsigned shen_castle_items_hook(void *, ShenNativeHookFrame *);
