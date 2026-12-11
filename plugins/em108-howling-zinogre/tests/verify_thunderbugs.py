@@ -141,6 +141,8 @@ class ElfImage:
 def check(plugin, arc, sdk, bindings):
     g = quest_game()
     bind_atan2(g)
+    g.grid_hooks = g.grid_hooks | {0x178B00}
+    g.inline_hooks |= {0x16B15C, 0x178B00}
     boot(g, ElfImage(sdk) if sdk.read_bytes().startswith(b"\x7fELF") else sdk, 0x9000000)
     label = g.alloc(40)
     g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV1\0")
@@ -266,7 +268,7 @@ def check(plugin, arc, sdk, bindings):
         return 1
     g.stub(0x3267D0, emit)
 
-    def contacts():
+    def contacts(swept=False):
         g.put(manager + 8224, 0)
         g.run(g.hooks[0x16ABAC], manager)
         hit = g.get(manager + 8224)
@@ -279,9 +281,10 @@ def check(plugin, arc, sdk, bindings):
             assert g.get(hit + 64) & 0x40
             g.put(manager + 10288, 0)
             assert g.run(g.hooks[0x1696FC], hit) == 1
-            kind, radius, x, y, z = struct.unpack("<B3x4f", g.cpu.mem_read(manager + 8240, 20))
-            assert (kind, radius) == (1, 100.), (kind, radius)
-            result[hit] = (x, y, z)
+            kind, radius, *points = struct.unpack("<B3x7f", g.cpu.mem_read(manager + 8240, 32))
+            assert (kind, radius) == (2 if swept else 1, 100.), (kind, radius)
+            start, end = tuple(points[:3]), tuple(points[3:])
+            result[hit] = (start, end) if swept else start
             hit = g.get(hit + 44)
         return result
 
@@ -329,12 +332,25 @@ def check(plugin, arc, sdk, bindings):
     assert len(child_units) == 8 * len(children), (children, emitted[:16])
     before = len(emitted)
     raw = next(iter(launched))
+    serial = g.half(raw + 52)
     g.put(raw + 96, bits(8.))
     tick(1.)
     assert contacts() == launched and g.get(raw + 96) == bits(8.)
     tick(7.)
-    moved = contacts()
-    assert launched.keys() == moved.keys()
+    swept = contacts(swept=True)
+    assert len(swept) == 8 * 4
+    paths = {}
+    for primary, origin in launched.items():
+        legs = [hit for hit in swept if g.half(hit + 52) == g.half(primary + 52)]
+        assert len(legs) == 4 and legs[-1] == primary
+        point = origin
+        for leg in legs:
+            start, end = swept[leg]
+            assert start == point and 199 < math.dist(start, end) < 201
+            point = end
+        paths[primary] = legs
+    assert g.half(raw + 52) == serial
+    moved = {hit: swept[hit][1] for hit in launched}
     assert all(p[1] in (180., 188.) for p in moved.values())
     assert not any(k in children for _, k, _ in emitted[before:])
     for i, unit in enumerate(sorted(core_units)):
@@ -356,12 +372,11 @@ def check(plugin, arc, sdk, bindings):
                     300 + sum(200 * math.cos(a) for a in angles))
         assert any(math.dist(expected, p) < 0.12 for p in moved.values()), expected
 
-    # Put the hunter first at the old muzzle, then on the same serial after
-    # four movement ticks. GU 16BB38 tests the expanded sphere; 178B00
+    # Probe the native hunter receiver on both sides of the bend.
+    # GU 16BB38 tests the expanded shape; 178B00
     # computes thunder damage and 2F0F04 commits the resulting HP change.
-    serial, (x, y, z) = next(iter(moved.items()))
     g.put(manager + 10288, 0)
-    assert g.run(g.hooks[0x1696FC], serial) == 1
+    assert g.run(g.hooks[0x1696FC], raw) == 1
     hunter, armor, virtuals, noop = g.alloc(16000), g.alloc(1024), g.alloc(2600), g.alloc(4)
     g.stub(noop, lambda *_: 0)
     g.put(g.get(actor) + 148, noop)
@@ -372,27 +387,65 @@ def check(plugin, arc, sdk, bindings):
     g.put(hunter + 12896, 31)
     g.put(status + 900, bits(1.))
     g.cpu.mem_write(hunter + 5078, struct.pack("<3H", 150, 150, 150))
-    for off in (148, 152, 360, 432, 440, 520, 624, 1704):
+    for off in (148, 152, 360, 432, 436, 440, 520, 528, 548, 624, 1704):
         g.put(virtuals + off, noop)
     g.put(virtuals + 1264, g.get(0x174A354 + 1264))
-    for pc in (0x2F0B08, 0x2F2BA0, 0x2F0998, 0x17FC78, 0x2F331C, 0x2864C4,
-               0x2864D4, 0x2864E0, 0x27C8F8, 0x5CF90):
+    for pc in (0x2F0B08, 0x2F2BA0, 0x2F0998, 0x17FC78, 0x2864C4,
+               0x2864D4, 0x2864E0, 0x27C8F8, 0x2A9820, 0x5CF90):
         g.stub(pc, lambda *_: 0)
+    g.stub(0x27BCD0, lambda *_: 1)
     def capsule(x, y, z):
         g.cpu.mem_write(manager + 28 + 32 * 31,
                         struct.pack("<B3x7f", 2, 2, x, y - 3, z, x, y + 3, z))
-    capsule(100., 200., 300.)
-    g.run(0x16BB38, manager, serial, hunter)
-    assert g.half(hunter + 12828) == 0
-    capsule(x, y, z)
+    chord_mid = tuple((a + b) * .5 for a, b in zip(launched[raw], moved[raw]))
+    leg = paths[raw][1]
+    bend = swept[leg][1]
+    dx, dz = bend[0] - chord_mid[0], bend[2] - chord_mid[2]
+    offset = 98. / math.hypot(dx, dz)
+    # Both probes lie near the radius boundary. The inside of the old chord
+    # misses every real leg, and the outside of the bend hits its middle leg.
+    capsule(chord_mid[0] - dx * offset, chord_mid[1], chord_mid[2] - dz * offset)
+    for segment in paths[raw]:
+        g.put(manager + 10288, 0)
+        assert g.run(g.hooks[0x1696FC], segment) == 1
+        g.run(0x16BB38, manager, segment, hunter)
+        assert g.half(hunter + 12828) == 0
+    capsule(bend[0] + dx * offset, bend[1], bend[2] + dz * offset)
+    g.put(manager + 10288, 0)
+    assert g.run(g.hooks[0x1696FC], leg) == 1
     for defense, resist, expected in [(0, 0, 75), (80, 25, 28)]:
         g.cpu.mem_write(armor + 842, struct.pack("<h", defense))
         g.cpu.mem_write(armor + 848, struct.pack("<h", resist))
-        g.run(0x16BB38, manager, serial, hunter)
+        # Simulate a full shape pool on the second resolution. The hunter
+        # resolver temporarily re-expands the same swept HDE and restores it.
+        if defense:
+            g.put(leg + 28, 64)
+            g.put(manager + 10288, 64)
+        saved = bytes(g.cpu.mem_read(manager + 8240, 32))
+        g.run(g.hooks[0x16BB38], manager, leg, hunter)
         assert g.half(hunter + 12828) == expected, g.half(hunter + 12828)
+        assert g.run(0x16BA4C, 0, hunter + 12772, serial) != 0
+        assert g.cpu.mem_read(hunter + 12822, 1) == b"\x02"
+        ailments = (g.half(hunter + 12838), g.half(hunter + 12860))
+        assert ailments == ((60, 0) if resist else (30, 41)), (resist, ailments)
+        if defense:
+            assert g.get(leg + 28) == g.get(manager + 10288) == 64
+            assert bytes(g.cpu.mem_read(manager + 8240, 32)) == saved
         hp = g.half(hunter + 5078)
         g.run(0x2F0F04, hunter, expected, g.alloc(4))
         assert g.half(hunter + 5078) == hp - expected
+        assert (g.get(hunter + 10320) >> 4) & 3 == 2
+
+    # The next pass must see the current sphere, without leaving a stale trail.
+    g.put(manager + 8224, 0)
+    g.stub(0x17260C, lambda *_: 0)
+    g.run(0x16B15C, manager)
+    assert contacts() == moved
+    g.put(manager + 10288, 0)
+    assert g.run(g.hooks[0x1696FC], raw) == 1
+    g.cpu.mem_write(hunter + 12828, b"\0\0")
+    g.run(0x16BB38, manager, raw, hunter)
+    assert g.half(hunter + 12828) == 0
 
     # The owner can leave the launching action without cancelling a live shell.
     g.cpu.mem_write(actor + 29664, bytes((1, 6)))
@@ -432,6 +485,9 @@ def check(plugin, arc, sdk, bindings):
                 300. - 500. * math.cos(yaw * math.tau / 65536))
         assert len(flying) == 12
         assert sum(math.dist(p, back) < 0.05 for p in flying.values()) == 4, (clip, back, flying.values())
+        tick(2.)
+        next_positions = contacts()
+        assert next_positions.keys() == flying.keys() and next_positions != flying
         tick(240.)
         assert not contacts()
     g.put(status + 84, 0)
@@ -556,13 +612,13 @@ def check(plugin, arc, sdk, bindings):
         tick(10.)
         assert burst_units <= set(stopped) and (shot_core | shot_children) <= set(stopped)
         assert not any(k in sparks or k in bugs or k in core or k in children for _, k, _ in emitted[before:])
-        assert len(contacts()) == 8
+        assert len(contacts(swept=True)) == 8 * 5
         tick(200.)
     finally:
         g.put(0x188CA48, 0)
         g.put(0x1896F5C, 0)
     print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
-    print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, retained radius-100 thunder spheres, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
+    print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, clip 151 radius-100 sweep with the same HDE serial, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
     check_lightning_tiles(plugin, arc, sdk, core, children)
 
 
