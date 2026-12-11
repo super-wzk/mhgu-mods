@@ -109,15 +109,27 @@ fn requires_original(site: u32) -> bool {
         | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954 | 0x4e60d4 | 0xb6d72c | 0x38211c)
 }
 
-// The map carrier's init/tick and Daimyo's complete destructor are one-word
-// branch leaves. Redirect their virtual dispatch without touching adjacent code.
-const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 5] = [
+// The map carrier's init and tick are single-instruction branch leaves.
+const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 4] = [
     (0x1774de4, 0x61bde8, shen_map_overview),
     (0x1775560, 0x61cacc, shen_map_detail),
     (0x172f2e8, 0x21a4, shen_facility_init_tramp),
     (0x172f2ec, 0x21ac, shen_facility_tick_tramp),
-    (0x17b44e8, 0xdb70dc, shen_sdk_destroy_tail),
 ];
+
+/// Redirect the complete destructor on the SDK's writable Shen vtable.
+/// The species registry clones the retail table before `install` runs.
+pub unsafe fn bind_destroy(actor: u32) {
+    let base = forge::mem::text_addr();
+    let table = unsafe { (actor as *const *mut u32).read() };
+    let target = shen_sdk_destroy_tail as *const () as u32;
+    let original = unsafe { table.read() };
+    if table as u32 != base + 0x17b44e8 && original == base + 0xdb70dc {
+        unsafe { table.write(target) };
+    } else if original != target {
+        forge::log::prelude::error!("shen-gaoren: unexpected complete destructor {original:x}");
+    }
+}
 
 pub fn install() -> bool {
     let base = forge::mem::text_addr();

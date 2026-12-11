@@ -28,11 +28,17 @@ static HOOKS: BehaviorHooks = BehaviorHooks { on_spawn: Some(spawned), ..Behavio
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
+    if !REGISTERED.load(Ordering::Acquire) {
+        return;
+    }
     if ctx.kind() != SHEN || ctx.sub_kind() != 2 {
         forge::log::prelude::error!("shen-gaoren: unexpected native species or variant");
         return;
     }
-    unsafe { native::shen_sdk_created(ctx.actor_address()) };
+    unsafe {
+        native::bind_destroy(ctx.actor_address());
+        native::shen_sdk_created(ctx.actor_address());
+    }
 }
 
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {

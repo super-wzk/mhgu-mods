@@ -228,6 +228,7 @@ int shen_m1_runtime_init(GuM1Runtime *r,const RuntimeConfig *config) {
 static void rt_release(GuM1Runtime *r,void *obj,u32 reason) {
 #ifdef SHEN_INTRO
     intro_cancel(&r->driver.control.gu,obj);
+    shen_intro_music_stop((unsigned)obj,1);
 #endif
 #ifdef SHEN_FOOT_ATTACKS
     shen_foot_release(obj,reason);
@@ -522,7 +523,10 @@ int shen_m1_runtime_motion(GuM1Runtime *r,void *obj) {
  * Main thread must observe this BEFORE the allocator reuses the address. */
 void shen_m1_runtime_resetowner(GuM1Runtime *r,void *obj) {
 #ifdef SHEN_INTRO
-    if(r->owner==(u32)obj)intro_cancel(&r->driver.control.gu,obj);
+    if(r->owner==(u32)obj) {
+        intro_cancel(&r->driver.control.gu,obj);
+        shen_intro_music_stop((unsigned)obj,1);
+    }
 #endif
 #ifdef SHEN_DEATH_PORT
     death_reset(obj);
