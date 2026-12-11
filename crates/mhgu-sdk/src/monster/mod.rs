@@ -372,3 +372,8 @@ mod tests {
         assert!(MonsterKind(0x1001).is_small());
     }
 }
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod projectile;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod rewards;
