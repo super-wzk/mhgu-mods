@@ -41,6 +41,8 @@ extern "C" fn register_species() {
     };
     if let Err(error) = manager.register(&definition) {
         forge::log::prelude::error!("yama-tsukami species: {error:?}");
+    } else {
+        forge::log::prelude::info!("yama-tsukami: registered species 0x0313 for quest 10011581");
     }
 }
 

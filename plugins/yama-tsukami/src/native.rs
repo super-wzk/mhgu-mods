@@ -55,7 +55,6 @@ static mut MAP_ORIGINAL: *const c_void = ptr::null();
 static mut RAGE_ORIGINAL: *const c_void = ptr::null();
 static mut BLOOD_ORIGINAL: *const c_void = ptr::null();
 static mut MUSIC_DEFAULT_ORIGINAL: *const c_void = ptr::null();
-static mut MUSIC_SEQUENCE_ORIGINAL: *const c_void = ptr::null();
 static mut BOMB_CREATE_ORIGINAL: *const c_void = ptr::null();
 static mut BOMB_UPDATE_ORIGINAL: *const c_void = ptr::null();
 static mut FK_ORIGINAL: *const c_void = ptr::null();
@@ -170,13 +169,14 @@ unsafe extern "C" fn before_contact(manager: u32, slot: u32, hunter: u32, point:
     }
 }
 
-// Displaced instructions are native BLs. LR receives the original return
-// address and GU's register and stack arguments reach the wrapper unchanged.
+// Forge writes a branch and its literal, covering two ARM instructions.
+// Replay the argument setup immediately before the BL and return past both.
 macro_rules! arm_call {
-    ($name:ident, $callback:path, $return_to:literal) => {
+    ($name:ident, $callback:path, $return_to:literal, $setup:literal) => {
         #[unsafe(naked)]
         unsafe extern "C" fn $name() {
             naked_asm!(
+                $setup,
                 "ldr r12, 1f",
                 "2: ldr r12,[pc,r12]",
                 "ldr lr, 3f",
@@ -189,8 +189,8 @@ macro_rules! arm_call {
         }
     };
 }
-arm_call!(contact_call, before_contact, 0x16bea0);
-arm_call!(back_ray_call, m90_ground_collect, 0x2e85a4);
+arm_call!(contact_call, before_contact, 0x16bea0, "mov r0,r6");
+arm_call!(back_ray_call, m90_ground_collect, 0x2e85a4, "ldr r0,[r0]");
 
 unsafe extern "C" fn after_bones(actor: u32) {
     unsafe {
@@ -199,7 +199,7 @@ unsafe extern "C" fn after_bones(actor: u32) {
         m90_back_after_bones(actor);
     }
 }
-arm_call!(back_bones_call, after_bones, 0xae22c);
+arm_call!(back_bones_call, after_bones, 0xae22c, "mov r0,r5");
 
 unsafe extern "C" fn bomb_create(hunter: u32, mode: u32) -> u32 {
     unsafe {
@@ -230,11 +230,11 @@ unsafe extern "C" fn reward(output: u32, slot: u32, pool: u32, count: u32, flags
         native(output, slot, pool, count, flags)
     }
 }
-arm_call!(reward_15d830, reward, 0x15d834);
-arm_call!(reward_381e60, reward, 0x381e64);
-arm_call!(reward_382fd4, reward, 0x382fd8);
-arm_call!(reward_387afc, reward, 0x387b00);
-arm_call!(reward_506404, reward, 0x506408);
+arm_call!(reward_15d830, reward, 0x15d834, "str r5,[sp]");
+arm_call!(reward_381e60, reward, 0x381e64, "mov r3,r5");
+arm_call!(reward_382fd4, reward, 0x382fd8, "mov r0,r4");
+arm_call!(reward_387afc, reward, 0x387b00, "mov r3,r7");
+arm_call!(reward_506404, reward, 0x506408, "add r0,sp,#8");
 
 unsafe extern "C" fn battle_music(ctl: u32, boss: u32, has: u32, id: u32) -> u32 {
     unsafe {
@@ -246,10 +246,10 @@ unsafe extern "C" fn battle_music(ctl: u32, boss: u32, has: u32, id: u32) -> u32
         native(ctl, boss, has, id)
     }
 }
-arm_call!(music_4de1bc, battle_music, 0x4de1c0);
-arm_call!(music_4e4524, battle_music, 0x4e4528);
-arm_call!(music_4e567c, battle_music, 0x4e5680);
-arm_call!(music_4e5b00, battle_music, 0x4e5b04);
+arm_call!(music_4de1bc, battle_music, 0x4de1c0, "mov r0,r8");
+arm_call!(music_4e4524, battle_music, 0x4e4528, "sub r1,r11,#4");
+arm_call!(music_4e567c, battle_music, 0x4e5680, "mov r0,r4");
+arm_call!(music_4e5b00, battle_music, 0x4e5b04, "mov r0,r4");
 
 #[unsafe(naked)]
 unsafe extern "C" fn default_music() {
@@ -269,6 +269,8 @@ unsafe extern "C" fn default_music() {
     );
 }
 
+// The Shen entry detour occupies B6D72C..B6D733. Resume at the two
+// successors of the native CMP/BEQ with the chosen STQR and index table.
 #[unsafe(naked)]
 unsafe extern "C" fn music_sequence() {
     naked_asm!(
@@ -276,14 +278,24 @@ unsafe extern "C" fn music_sequence() {
         "vpush {{d0-d7}}",
         "mov r0,r2",
         "bl {select}",
+        "ldr r3,[r0,#0xb4]",
         "str r0,[sp,#72]",
+        "str r3,[sp,#76]",
+        "cmp r3,#0",
         "vpop {{d0-d7}}",
         "pop {{r0-r3,r12,lr}}",
-        "ldr r12, 1f",
+        "ldr r12,1f",
         "2: ldr r12,[pc,r12]",
+        "push {{lr}}",
+        "ldreq lr,3f",
+        "ldrne lr,4f",
+        "add r12,r12,lr",
+        "pop {{lr}}",
         "bx r12",
-        "1: .word {original} - (2b + 8)",
-        select = sym yama_bgm_sequence, original = sym MUSIC_SEQUENCE_ORIGINAL,
+        "1: .word {base} - (2b + 8)",
+        "3: .word 0xb6d770",
+        "4: .word 0xb6d73c",
+        select = sym yama_bgm_sequence, base = sym yama_main,
     );
 }
 
@@ -512,32 +524,32 @@ pub fn install() -> bool {
         (0x171b74, 0xe5d60042, threat_171b74, &raw mut THREAT_171B74_ORIGINAL),
         (0x17420c, 0xe5960040, threat_17420c, &raw mut THREAT_17420C_ORIGINAL),
         (0x177780, 0xe5960040, threat_177780, &raw mut THREAT_177780_ORIGINAL),
-        (0x4de1bc, 0xeb001fc4, music_4de1bc, ptr::null_mut()),
-        (0x4e4524, 0xeb0006ea, music_4e4524, ptr::null_mut()),
-        (0x4e567c, 0xeb000294, music_4e567c, ptr::null_mut()),
-        (0x4e5b00, 0xeb000173, music_4e5b00, ptr::null_mut()),
+        (0x4de1b8, 0xe1a00008, music_4de1bc, ptr::null_mut()),
+        (0x4e4520, 0xe24b1004, music_4e4524, ptr::null_mut()),
+        (0x4e5678, 0xe1a00004, music_4e567c, ptr::null_mut()),
+        (0x4e5afc, 0xe1a00004, music_4e5b00, ptr::null_mut()),
         (0x4e656c, 0xe3a00001, default_music, &raw mut MUSIC_DEFAULT_ORIGINAL),
-        (0xb6d730, 0xe59230b4, music_sequence, &raw mut MUSIC_SEQUENCE_ORIGINAL),
+        (0xb6d734, 0xe3530000, music_sequence, ptr::null_mut()),
         (0x97de4, 0xed2d8b08, damage_begin, &raw mut DAMAGE_BEGIN_ORIGINAL),
         (0x9a838, 0xe30013ae, damage_end, &raw mut DAMAGE_END_ORIGINAL),
         (0x2ab678, 0xe1a04000, suctions_action, &raw mut ACTION_ORIGINAL),
         (0x2e847c, 0xe1a04000, back_before, &raw mut BACK_BEFORE_ORIGINAL),
         (0x2e895c, 0xe24bd018, back_after, &raw mut BACK_AFTER_ORIGINAL),
-        (0x2e85a0, 0xebfa64e1, back_ray_call, ptr::null_mut()),
-        (0xae228, 0xebffe7c2, back_bones_call, ptr::null_mut()),
+        (0x2e859c, 0xe5900000, back_ray_call, ptr::null_mut()),
+        (0xae224, 0xe1a00005, back_bones_call, ptr::null_mut()),
         (0x2fde74, 0xe92d4070, unsafe { core::mem::transmute(bomb_create as *const ()) }, &raw mut BOMB_CREATE_ORIGINAL),
         (0x45fb3c, 0xe92d4010, unsafe { core::mem::transmute(bomb_update as *const ()) }, &raw mut BOMB_UPDATE_ORIGINAL),
-        (0x15d830, 0xeb089239, reward_15d830, ptr::null_mut()),
-        (0x381e60, 0xeb0000ad, reward_381e60, ptr::null_mut()),
-        (0x382fd4, 0xebfffc50, reward_382fd4, ptr::null_mut()),
-        (0x387afc, 0xebffe986, reward_387afc, ptr::null_mut()),
-        (0x506404, 0xebf9ef44, reward_506404, ptr::null_mut()),
+        (0x15d82c, 0xe58d5000, reward_15d830, ptr::null_mut()),
+        (0x381e5c, 0xe1a03005, reward_381e60, ptr::null_mut()),
+        (0x382fd0, 0xe1a00004, reward_382fd4, ptr::null_mut()),
+        (0x387af8, 0xe1a03007, reward_387afc, ptr::null_mut()),
+        (0x506400, 0xe28d0008, reward_506404, ptr::null_mut()),
         (0xa6d3b4, 0xe92d4ff0, effect_matrix, &raw mut MATRIX_ORIGINAL),
         (0xa59fc, 0xe92d4070, dispatch as unsafe extern "C" fn(), &raw mut DISPATCH_ORIGINAL),
         (0xa5c40, 0xe92d4070, observe as unsafe extern "C" fn(), &raw mut OBSERVE_ORIGINAL),
         (0x94e2a4, 0xe92d47f0, unsafe { core::mem::transmute(bug_fk as *const ()) }, &raw mut FK_ORIGINAL),
         (0xbf340, 0xe92d4830, recovery_floor, &raw mut FLOOR_ORIGINAL),
-        (0x16be9c, 0xeb003317, contact_call, ptr::null_mut()),
+        (0x16be98, 0xe1a00006, contact_call, ptr::null_mut()),
         (0x1796d0, 0xe5d60000, suctions_pending, &raw mut PENDING_ORIGINAL),
         (0x2ee508, 0xe92d4ff0, suctions_consumer, &raw mut CONSUMER_ORIGINAL),
         (0x2ef930, 0xe1d700f0, suctions_reaction, &raw mut REACTION_ORIGINAL),
@@ -548,7 +560,23 @@ pub fn install() -> bool {
         (0x16dddc, 0xe92d4800, suctions_shape, &raw mut SHAPE_ORIGINAL),
         (0x16929c, 0xed941a18, source_lifetime, &raw mut LIFETIME_ORIGINAL),
     ];
-    for &(offset, expected, _, _) in hooks {
+    // These wrappers skip the second displaced instruction themselves.
+    let displaced = [
+        (0x16be9c, 0xeb003317),
+        (0x2e85a0, 0xebfa64e1),
+        (0xae228, 0xebffe7c2),
+        (0x15d830, 0xeb089239),
+        (0x381e60, 0xeb0000ad),
+        (0x382fd4, 0xebfffc50),
+        (0x387afc, 0xebffe986),
+        (0x506404, 0xebf9ef44),
+        (0x4de1bc, 0xeb001fc4),
+        (0x4e4524, 0xeb0006ea),
+        (0x4e567c, 0xeb000294),
+        (0x4e5b00, 0xeb000173),
+        (0xb6d738, 0x0a00000c),
+    ];
+    for (offset, expected) in hooks.iter().map(|&(offset, expected, _, _)| (offset, expected)).chain(displaced) {
         let word = unsafe { ((base + offset) as *const u32).read() };
         if word != expected {
             forge::log::prelude::error!("yama-tsukami: GU entry {offset:x} has instruction {word:x}");
