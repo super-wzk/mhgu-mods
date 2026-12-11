@@ -126,13 +126,17 @@ impl Ball {
                 offset: [0.; 2],
                 effect,
             };
-            if ball.update(ctx, elapsed) {
+            if ball.advance(ctx, elapsed, false) {
                 crate::with_state(ctx, |s| s.balls.push(ball));
             }
         }
     }
 
     pub fn update(&mut self, ctx: &mut MonsterContext<'_>, frames: f32) -> bool {
+        self.advance(ctx, frames, true)
+    }
+
+    fn advance(&mut self, ctx: &mut MonsterContext<'_>, frames: f32, swept: bool) -> bool {
         if !ctx.locally_owned() {
             self.contact = None;
         }
@@ -174,7 +178,9 @@ impl Ball {
                 }
                 return false;
             }
-            if let Some(id) = self.contact {
+            if let Some(id) = self.contact
+                && !(swept && ctx.sustain_world_attack_swept(id, position))
+            {
                 ctx.sustain_world_attack(id, position);
             }
             if let Some(effect) = &self.effect {

@@ -42,6 +42,7 @@ enum Heading {
     HunterOffset(i16),
 }
 
+#[derive(Clone, Copy)]
 struct Recorded {
     raw: u32,
     owner: u32,
@@ -131,6 +132,15 @@ pub(super) fn record(ctx: &MonsterContext<'_>, row: u16, hit: Contact<'_>) {
             serial: hit.0.get(Field::at(52)),
             heading,
         });
+    });
+}
+
+pub(super) fn copy_for_segment(source: u32, raw: u32) {
+    DIRECTIONS.with(|state| {
+        state.contacts.retain(|entry| entry.raw != raw);
+        if let Some(&original) = state.contacts.iter().find(|entry| entry.raw == source) {
+            state.contacts.push(Recorded { raw, ..original });
+        }
     });
 }
 

@@ -23,6 +23,7 @@ struct Shot {
     core: OwnedEffect,
     children: OwnedEffect,
     contact: Option<u32>,
+    swept: bool,
     position: [f32; 3],
     heading: u16,
     horizontal_step: [f32; 2],
@@ -57,6 +58,13 @@ impl Shot {
             self.position[0] += self.horizontal_step[0];
             self.position[1] += self.vertical;
             self.position[2] += self.horizontal_step[1];
+            if self.swept
+                && let Some(id) = self.contact
+            {
+                if !ctx.sustain_world_attack_swept(id, self.position) {
+                    ctx.sustain_world_attack(id, self.position);
+                }
+            }
         }
         self.ticks_left > 0
     }
@@ -111,6 +119,7 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
         }
         if shot.ticks != before
             && let Some(id) = shot.contact
+            && !shot.swept
         {
             ctx.sustain_world_attack(id, shot.position);
         }
@@ -193,6 +202,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             core: Default::default(),
             children: Default::default(),
             contact: None,
+            swept: clip == 151,
             position,
             heading,
             horizontal_step: [speed * sin, speed * cos],

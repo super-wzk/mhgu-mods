@@ -190,6 +190,7 @@ unsafe fn resolved_collision_pass(manager: u32) -> u32 {
     unsafe { crate::world_contact::prepare_sweeps(manager) };
     let result = original!(manager);
     unsafe { mhgu_sdk::monster::world::finish_sweeps(manager) };
+    unsafe { mhgu_sdk::monster::world::finish_hde_sweeps() };
     // 16B15C starts with 17260C, which clears the previous damage and
     // status buffers through 9D67C. Observer damage belongs to this pass.
     if RESOLVED_HURT.is_empty() {
