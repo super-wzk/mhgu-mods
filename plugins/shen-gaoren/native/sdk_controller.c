@@ -115,16 +115,17 @@ void shen_module_death_retire(void *actor) {
 }
 
 typedef int (*PartDamage)(u32, u32, u32, u32);
-static PartDamage original_part_damage;
 static void (*original_visual)(void *);
 static void (*original_destroy)(void *);
 extern unsigned shen_m2_part_begin_hook(void *, ShenNativeHookFrame *);
 extern void shen_sdk_part_end(u32, u32, int);
 extern void shen_combat_visual_apply(void *);
 
-int shen_sdk_part_damage(ShenNativeHookFrame *frame) {
+int shen_sdk_part_damage(ShenNativeHookFrame *frame, u32 return_offset) {
+    frame->r[14] = main_base + return_offset;
     shen_m2_part_begin_hook(0, frame);
-    int effective = original_part_damage(frame->r[0], frame->r[1], frame->r[2], frame->r[3]);
+    PartDamage queue_damage = (PartDamage)(main_base + 0x9d6f8);
+    int effective = queue_damage(frame->r[0], frame->r[1], frame->r[2], frame->r[3]);
     shen_sdk_part_end(frame->r[0], frame->r[14], effective);
     return effective;
 }
@@ -156,8 +157,7 @@ int shen_sdk_destroy_tail(void *actor) {
     return ((int (*)(void *))(main_base + 0xc9d98u))(actor);
 }
 
-void shen_sdk_set_combat_hooks(void *part, void *visual, void *destroy) {
-    original_part_damage = part;
+void shen_sdk_set_combat_hooks(void *visual, void *destroy) {
     original_visual = visual;
     original_destroy = destroy;
 }

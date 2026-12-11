@@ -3,14 +3,18 @@ use core::ffi::c_void;
 unsafe extern "C" {
     fn shen_sdk_init(base: u32);
     fn shen_sdk_set_hooks(think: *const c_void, action: *const c_void, motion: *const c_void);
-    fn shen_sdk_set_combat_hooks(part: *const c_void, visual: *const c_void, destroy: *const c_void);
+    fn shen_sdk_set_combat_hooks(visual: *const c_void, destroy: *const c_void);
     fn shen_sdk_set_back_hooks(bones: *const c_void, ground: *const c_void, ray: *const c_void, bomb: *const c_void);
     fn shen_sdk_set_camera_hooks(update: *const c_void, reset: *const c_void);
     fn shen_sdk_set_music_hooks(select: *const c_void, sequence: *const c_void);
     fn shen_sdk_think();
     fn shen_sdk_action();
     fn shen_sdk_motion_entry();
-    fn shen_sdk_part_entry();
+    fn shen_sdk_part_171b70();
+    fn shen_sdk_part_1733b8();
+    fn shen_sdk_part_174208();
+    fn shen_sdk_part_175300();
+    fn shen_sdk_part_17777c();
     fn shen_sdk_visual();
     fn shen_sdk_destroy();
     fn shen_sdk_destroy_tail();
@@ -58,11 +62,10 @@ unsafe extern "C" {
     pub fn shen_sdk_created(actor: u32);
 }
 
-const SITES: [(u32, u32, unsafe extern "C" fn()); 42] = [
+const SITES: [(u32, u32, unsafe extern "C" fn()); 46] = [
     (0x82538, 0xe92d4830, shen_sdk_think),
     (0xdc3900, 0xe92d4010, shen_sdk_action),
     (0x951168, 0xe92d4830, shen_sdk_motion_entry),
-    (0x9d6f8, 0xe92d4bf0, shen_sdk_part_entry),
     (0xdb997c, 0xe92d4ff0, shen_sdk_visual),
     (0xdb70e0, 0xe92d4800, shen_sdk_destroy),
     (0x9a844, 0xe19010b1, shen_sdk_reaction_entry),
@@ -101,11 +104,26 @@ const SITES: [(u32, u32, unsafe extern "C" fn()); 42] = [
     (0x17eb20, 0xe5902370, shen_body_query_contact),
     (0xa95d04, 0xe58d0004, shen_fx_submit_first),
     (0xa96f9c, 0xe58d0004, shen_fx_submit_second),
+    // Replay the argument move and call the live GU damage entry. SDK owns that entry.
+    (0x171b6c, 0xe1a03009, shen_sdk_part_171b70),
+    (0x1733b4, 0xe1a0300b, shen_sdk_part_1733b8),
+    (0x174204, 0xe1a03007, shen_sdk_part_174208),
+    (0x1752fc, 0xe1a0300b, shen_sdk_part_175300),
+    (0x177778, 0xe1a00005, shen_sdk_part_17777c),
     (0x38211c, 0xe92d4ff0, shen_sdk_reward),
 ];
 
+// The second displaced instruction at each hit site is the stock BL.
+const PART_CALLS: [(u32, u32); 5] = [
+    (0x171b70, 0xebfcaee0),
+    (0x1733b8, 0xebfca8ce),
+    (0x174208, 0xebfca53a),
+    (0x175300, 0xebfca0fc),
+    (0x17777c, 0xebfc97dd),
+];
+
 fn requires_original(site: u32) -> bool {
-    matches!(site, 0x82538 | 0xdc3900 | 0x951168 | 0x9d6f8 | 0xdb997c | 0xdb70e0
+    matches!(site, 0x82538 | 0xdc3900 | 0x951168 | 0xdb997c | 0xdb70e0
         | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954 | 0x4e60d4 | 0xb6d72c | 0x38211c)
 }
 
@@ -140,6 +158,13 @@ pub fn install() -> bool {
             return false;
         }
     }
+    for (site, expected) in PART_CALLS {
+        let word = unsafe { ((base + site) as *const u32).read() };
+        if word != expected {
+            forge::log::prelude::error!("shen-gaoren: GU damage call {site:x} has instruction {word:x}");
+            return false;
+        }
+    }
     for (slot, target, _) in VIRTUAL_SITES {
         let actual = unsafe { ((base + slot) as *const u32).read() };
         if actual != base + target {
@@ -163,10 +188,10 @@ pub fn install() -> bool {
     }
     unsafe {
         shen_sdk_set_hooks(originals[0], originals[1], originals[2]);
-        shen_sdk_set_combat_hooks(originals[3], originals[4], originals[5]);
-        shen_sdk_set_back_hooks(originals[7], originals[8], originals[9], originals[10]);
-        shen_sdk_set_camera_hooks(originals[11], originals[12]);
-        shen_sdk_set_music_hooks(originals[15], originals[16]);
+        shen_sdk_set_combat_hooks(originals[3], originals[4]);
+        shen_sdk_set_back_hooks(originals[6], originals[7], originals[8], originals[9]);
+        shen_sdk_set_camera_hooks(originals[10], originals[11]);
+        shen_sdk_set_music_hooks(originals[14], originals[15]);
         shen_sdk_set_reward_hook(originals[SITES.len() - 1]);
         shen_sdk_init(base);
     }

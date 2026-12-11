@@ -15,16 +15,33 @@ shen_sdk_motion_entry:
     b shen_sdk_original_motion
 .size shen_sdk_motion_entry, .-shen_sdk_motion_entry
 
-.global shen_sdk_part_entry
-.hidden shen_sdk_part_entry
+/* Replay the last argument move before GU's BL and supply its return offset.
+ * LR is available as scratch here because the displaced BL overwrites it. */
+.macro SHEN_PART_CALL name, dest, source, site
+.global \name
+.hidden \name
+.type \name,%function
+\name:
+    mov \dest, \source
+    ldr lr, =(\site + 4)
+    b shen_sdk_part_entry
+.size \name, .-\name
+.endm
+SHEN_PART_CALL shen_sdk_part_171b70, r3, sb, 0x171b70
+SHEN_PART_CALL shen_sdk_part_1733b8, r3, fp, 0x1733b8
+SHEN_PART_CALL shen_sdk_part_174208, r3, r7, 0x174208
+SHEN_PART_CALL shen_sdk_part_175300, r3, fp, 0x175300
+SHEN_PART_CALL shen_sdk_part_17777c, r0, r5, 0x17777c
+.ltorg
+
 .type shen_sdk_part_entry,%function
 shen_sdk_part_entry:
     sub sp, sp, #72
     stmia sp, {r0-r12}
     add ip, sp, #72
     str ip, [sp, #52]
-    str lr, [sp, #56]
     mov r0, sp
+    mov r1, lr
     bl shen_sdk_part_damage
     ldr lr, [sp, #56]
     add sp, sp, #72
