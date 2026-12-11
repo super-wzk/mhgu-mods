@@ -1,0 +1,200 @@
+{
+  "source_commit": "e9b480b321928d18a80a2eca81f3fb261d0c3a64",
+  "files": [
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_battle_attack.h",
+      "target": "native/include/legacy_battle_attack.h",
+      "sha256": "6a09f52f10b6e48247bbf0c2b5ef242720af06c8bfda9e63506b89f37f7d4097"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_combat_effect_bridge.inc",
+      "target": "native/include/legacy_combat_effect_bridge.inc",
+      "sha256": "7a7da662312d741b021df55184ff6183be1d588a54f50829a8688a2a66c3ce72"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_attack.h",
+      "target": "native/include/legacy_gu_attack.h",
+      "sha256": "729b00d7139e12888f427aab18d86ff11edd333916f85dbe732ab0a014e4250a"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_attack.inc",
+      "target": "native/include/legacy_gu_attack.inc",
+      "sha256": "4c2134f505feeda5248eb9df3e167c428e2acc96bb5ee80886a654de30ddeb33"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_segment.h",
+      "target": "native/include/legacy_gu_segment.h",
+      "sha256": "ad01e6d1c0eee24e098600a1b20e77703d7c6f1d59b17e333fa1aeea4f8e7591"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_segment.inc",
+      "target": "native/include/legacy_gu_segment.inc",
+      "sha256": "b17dfac3ae764b0b9f39f35b6ed6722c62febd1f73fa4b0681bc5603ed927a66"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_shell.h",
+      "target": "native/include/legacy_gu_shell.h",
+      "sha256": "7e1ebffe48edec5824714c444c6f115c6b5fe50a1bf373ee321143e0452a0e62"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_shell.inc",
+      "target": "native/include/legacy_gu_shell.inc",
+      "sha256": "6e0e8d9d1636ec0292ea048f29265651df5b8c1413144280a95920419e346887"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_gu_shell_compat.inc",
+      "target": "native/include/legacy_gu_shell_compat.inc",
+      "sha256": "75454484b9616e388895c6ff2be2556d92cbf3b82236fb40d140cc53803c36a9"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_hit_assets.h",
+      "target": "native/include/legacy_hit_assets.h",
+      "sha256": "a8c85c6aa9e7346c002f0ae832d68138b2d5fd7d0229442fe18e4858de6d328f"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_hit_resources.h",
+      "target": "native/include/legacy_hit_resources.h",
+      "sha256": "445421b1ff754df17543c51acf0307571d179315572461f71028969735d33ce5"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_hit_resources.inc",
+      "target": "native/include/legacy_hit_resources.inc",
+      "sha256": "69b77b7d168420c2f6c7a28b530cdd8f77c34976271503ad2e8f5fd17cc259e7"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_hit_runtime.h",
+      "target": "native/include/legacy_hit_runtime.h",
+      "sha256": "73a946fb4fe50935cab169255dd7ee4578004236b9e49296daefd6d65df0eef3"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_hit_runtime.inc",
+      "target": "native/include/legacy_hit_runtime.inc",
+      "sha256": "69be3057cee1adde5e675e407b59eb6db3fd0c84f44f8ad8059b22b7e09c0130"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_host_effect_bridge.h",
+      "target": "native/include/legacy_host_effect_bridge.h",
+      "sha256": "e74019bb94e09bcd6319197de60bd1fd7d9d8beb17f1a80d494ccea0812394ce"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_math.h",
+      "target": "native/include/legacy_math.h",
+      "sha256": "a256e7219d78d14b1e7c483eddf9525cbc68168b298ed598c58e85da339c864b"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_native_fade.h",
+      "target": "native/include/legacy_native_fade.h",
+      "sha256": "c505c51ddadc0206d44258033caa0f74fce11ad5380bacd60bd4cea89f0eb840"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_native_spikes.h",
+      "target": "native/include/legacy_native_spikes.h",
+      "sha256": "c46d8402912be2edc1616cd3796b29cf4457f102259b2b093b43f0369e4f8b52"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_presentation_service.h",
+      "target": "native/include/legacy_presentation_service.h",
+      "sha256": "e78b00d929be495301dec03a0ecc51fac26e1298b1fcf50b47b946cee2d9e738"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_resource_bridge.h",
+      "target": "native/include/legacy_resource_bridge.h",
+      "sha256": "5810a7ff2785a8043153e3be0589ab70502d972d35d65112b4bf5ac8a0243950"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_resource_bridge.inc",
+      "target": "native/include/legacy_resource_bridge.inc",
+      "sha256": "a3e17dae2f0119af86b7a3481430f95f753026246b21934c1f59885d91a7b6b1"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_source_emissions.h",
+      "target": "native/include/legacy_source_emissions.h",
+      "sha256": "feb808a5ca1b3b874427b377a74072c8ae9b1477dd4f2044ae6ae27c09fc5c14"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_source_fade.h",
+      "target": "native/include/legacy_source_fade.h",
+      "sha256": "0b23e0c9d494db5d8324c37e9870eeafa775fd0d450f8cba6fe3543e14aa2728"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_stdlib.h",
+      "target": "native/include/legacy_stdlib.h",
+      "sha256": "37eb35a5f2b51fdec258643726aeebfd5e040f6a6cd0a70312a3880e521be07a"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/legacy_string.h",
+      "target": "native/include/legacy_string.h",
+      "sha256": "6d8b5382f02010c339c10b5db1a2b436ebbb27c38e55547776300c51ad24ef7c"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/include/lucent_compat.h",
+      "target": "native/include/lucent_compat.h",
+      "sha256": "c685045612d38cacfffd294d6835d0ecf5cd53f48989dba485ed66c3b995972f"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_config.h",
+      "target": "native/lucent_config.h",
+      "sha256": "503c146798df54dbee314e4e031159f7c7889225fbd21e7540a8c3d5d48064e7"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_lucent_fade.c",
+      "target": "native/lucent_lucent_fade.c",
+      "sha256": "e0922b1d84a9cd23730cb9f3370ab88d99b09fcdb5b46f7b6d1f5c3053d9c9c9"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_lucent_services.c",
+      "target": "native/lucent_lucent_services.c",
+      "sha256": "dbfbac14cc488c1d76b7dc5f5a083e33ddd8b9f8d92833dd66fa78584d3af8fe"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_quest.c",
+      "target": "native/lucent_quest.c",
+      "sha256": "e80c1f998fa668ae1982765fd0090fa860b9c0513826bbaa5a3f22fb60739c9f"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_attack.c",
+      "target": "native/lucent_svc_attack.c",
+      "sha256": "e6c80df84f02ef1879c77b92a58363869414ffaabad923be748049e2c6a0d68f"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_fx.c",
+      "target": "native/lucent_svc_fx.c",
+      "sha256": "f90e238b55e01b20f067bc9ea1f1b4d63d4cf0f48c23d48755eb5b34b2d735c1"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_hitres.c",
+      "target": "native/lucent_svc_hitres.c",
+      "sha256": "2e2e7fce9f57c6f782282146fd55c46456eacf22dbdfd40e7d870fc46cf2c83c"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_hits.c",
+      "target": "native/lucent_svc_hits.c",
+      "sha256": "2ff5cf69dd27170b1e61b54c81b254629f92879a1f63d05a66b4f954564adf32"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_resources.c",
+      "target": "native/lucent_svc_resources.c",
+      "sha256": "8e3621d4271313e078fcafe890b96fcf3a1e7b3d863c0eb5ba2a3caf97d90625"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_segment.c",
+      "target": "native/lucent_svc_segment.c",
+      "sha256": "0d8803484ef4449166a5ea4f8b071e824c7c7b75624002ce03a50aa07a6267a4"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/monsters/lucent_nargacuga/module/lucent_svc_shell.c",
+      "target": "native/lucent_svc_shell.c",
+      "sha256": "b92dac61e09eea00723bb8ca4e730bb8b7238152ec25f0b40dddab7b243821b5"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/module/game.h",
+      "target": "native/game.h",
+      "sha256": "60e8b5bd648fbea467e217b0575c1ef0b57dbae39f7c3683cd14a08a6f42edeb"
+    },
+    {
+      "source": "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/module/util.h",
+      "target": "native/util.h",
+      "sha256": "a97306c8692e60f4321c80ffaa1e5cb6afb0578d8f086bc1dd96831d4280f846"
+    }
+  ]
+}
