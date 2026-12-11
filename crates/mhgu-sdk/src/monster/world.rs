@@ -1,5 +1,6 @@
 //! Monster-owned HDE contacts with an independent lifetime and world or animated HTS shapes.
 use super::context::MonsterContext;
+use crate::combat::collision::Contact;
 use crate::{
     combat::collision::{ContactPool, hurt::MonsterSpawn},
     memory::{Field, Object, entry, singleton},
@@ -43,6 +44,11 @@ const PITCHED_SERVICE: service::Endpoint<PitchedService> =
     service::Endpoint::new(c"mhgu::MonsterPitchedWorldAttack", *b"MPW1");
 #[repr(transparent)]
 struct PitchedService(unsafe extern "C" fn(u32, &WorldAttack, u16) -> u32);
+
+const SWEEP_HDE_SERVICE: service::Endpoint<SweepHdeService> =
+    service::Endpoint::new(c"mhgu::MonsterWorldAttack::HdeSweep", *b"MWH2");
+#[repr(transparent)]
+struct SweepHdeService(unsafe extern "C" fn(u32, u32, &[f32; 3]) -> bool);
 
 impl MonsterContext<'_> {
     /// Spawn an owner-authoritative HDE attack at a fixed world coordinate.
@@ -113,6 +119,18 @@ impl MonsterContext<'_> {
             unsafe { (s.keep)(self.actor_address(), id, &position) }
         }
     }
+    /// Move and renew a spherical HDE world attack. The next collision pass
+    /// uses a capsule between every pair of successive centers, with the
+    /// original HTS radius. Following passes use the sphere
+    /// at the new center until the attack moves again.
+    ///
+    /// Returns false if the handle does not identify a live single-sphere
+    /// HDE contact owned by this monster, or the runtime lacks this extension.
+    pub fn sustain_world_attack_swept(&self, id: u32, position: [f32; 3]) -> bool {
+        position.iter().all(|v| v.is_finite())
+            && unsafe { SWEEP_HDE_SERVICE.find_on_game_thread() }
+                .is_some_and(|s| unsafe { (s.0)(self.actor_address(), id, &position) })
+    }
     pub fn cancel_world_attack(&mut self, id: u32) {
         if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
             unsafe { (s.cancel)(self.actor_address(), id) }
@@ -139,15 +157,22 @@ impl MonsterContext<'_> {
 
 enum Geometry {
     Attached(usize),
+    SweepSegment {
+        from: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+    },
     World {
         position: [f32; 3],
         shapes: Vec<(u32, [f32; 3], [f32; 3], f32)>,
+        sweep_from: Option<[f32; 3]>,
     },
 }
 impl Geometry {
     fn len(&self) -> usize {
         match self {
             Self::Attached(count) => *count,
+            Self::SweepSegment { .. } => 1,
             Self::World { shapes, .. } => shapes.len(),
         }
     }
@@ -158,6 +183,7 @@ struct Slot {
     spawn: MonsterSpawn,
     area: u8,
     geometry: Geometry,
+    earlier_segments: Vec<usize>,
 }
 static SLOTS: Shared<Vec<Slot>> = Shared::new(Vec::new());
 static SERVICE_API: Service = Service {
@@ -169,44 +195,144 @@ static SERVICE_API: Service = Service {
 pub unsafe fn publish() {
     static ATTACHED: AttachedService = AttachedService(create_attached);
     static PITCHED: PitchedService = PitchedService(create_pitched);
+    static SWEEP_HDE: SweepHdeService = SweepHdeService(keep_swept);
     unsafe {
         PITCHED_SERVICE.publish(&PITCHED);
         SERVICE.publish(&SERVICE_API);
         ATTACHED_SERVICE.publish(&ATTACHED);
+        SWEEP_HDE_SERVICE.publish(&SWEEP_HDE);
         sweep::publish();
     }
 }
 
 unsafe extern "C" fn keep(actor: u32, id: u32, pos: &[f32; 3]) {
+    move_world(actor, id, pos, false);
+}
+
+unsafe extern "C" fn keep_swept(actor: u32, id: u32, pos: &[f32; 3]) -> bool {
+    move_world(actor, id, pos, true)
+}
+
+fn move_world(actor: u32, id: u32, pos: &[f32; 3], swept: bool) -> bool {
     SLOTS.with(|slots| {
-        for s in slots {
-            let hit = s.storage.iter().next().unwrap();
-            if s.id == id
-                && hit.enabled()
-                && hit.owner_address() == actor
-                && let Geometry::World { position, shapes } = &mut s.geometry
-            {
-                for (_, start, end, _) in shapes {
-                    for k in 0..3 {
-                        let delta = pos[k] - position[k];
-                        start[k] += delta;
-                        end[k] += delta;
-                    }
-                }
-                *position = *pos;
+        let Some(index) = slots
+            .iter()
+            .position(|s| s.id == id && !matches!(s.geometry, Geometry::SweepSegment { .. }))
+        else {
+            return false;
+        };
+        let s = &mut slots[index];
+        let hit = s.storage.iter().next().unwrap();
+        if !hit.enabled() || hit.owner_address() != actor {
+            return false;
+        }
+        let Geometry::World {
+            position,
+            shapes,
+            sweep_from,
+        } = &mut s.geometry
+        else {
+            return false;
+        };
+        let previous = if swept {
+            let [(1, center, _, radius)] = shapes.as_slice() else {
+                return false;
+            };
+            if *position == *pos {
                 hit.set_window(hit.delay(), hit.duration().max(10.));
-                break;
+                return true;
+            }
+            sweep_from
+                .replace(*center)
+                .map(|from| Geometry::SweepSegment {
+                    from,
+                    to: *center,
+                    radius: *radius,
+                })
+        } else {
+            *sweep_from = None;
+            None
+        };
+        for (_, start, end, _) in shapes {
+            for k in 0..3 {
+                let delta = pos[k] - position[k];
+                start[k] += delta;
+                end[k] += delta;
             }
         }
-    });
+        *position = *pos;
+        hit.set_window(hit.delay(), hit.duration().max(10.));
+        let (source, spawn, area) = (hit.as_raw(), s.spawn, s.area);
+        if let Some(segment) = previous {
+            let leg = allocate_slot(slots, id, spawn, area, segment);
+            copy_segment(source, slots[leg].storage.iter().next().unwrap());
+            slots[index].earlier_segments.push(leg);
+        } else if !swept {
+            while let Some(leg) = slots[index].earlier_segments.pop() {
+                slots[leg].storage.iter().next().unwrap().disable();
+            }
+        }
+        true
+    })
 }
+
+// Each native HTS group has one descriptor. Give each additional capsule its
+// own scene entry while sharing GU's hit serial and the recorded direction.
+// 1688C8 releases only +132. The intrusive next link belongs to the destination.
+fn copy_segment(source: u32, dest: Contact<'_>) {
+    unsafe {
+        let dst = dest.as_raw() as *mut u8;
+        let next = dest.0.get::<u32>(Field::at(44));
+        let old = dest.0.get::<u32>(Field::at(132));
+        let resource = ((source + 132) as *const u32).read();
+        let retain: unsafe extern "C" fn(u32) = core::mem::transmute(entry(0x887648));
+        let release: unsafe extern "C" fn(u32) = core::mem::transmute(entry(0x887660));
+        retain(resource);
+        if old != 0 {
+            release(old);
+        }
+        core::ptr::copy_nonoverlapping(source as *const u8, dst, 184);
+        dest.0.set(Field::at(44), next);
+    }
+    super::direction::copy_for_segment(source, dest.as_raw());
+}
+
+fn allocate_slot(
+    slots: &mut Vec<Slot>,
+    id: u32,
+    spawn: MonsterSpawn,
+    area: u8,
+    geometry: Geometry,
+) -> usize {
+    if let Some(i) = slots
+        .iter()
+        .position(|s| !s.storage.iter().next().unwrap().enabled())
+    {
+        let s = &mut slots[i];
+        s.id = id;
+        s.spawn = spawn;
+        s.area = area;
+        s.geometry = geometry;
+        s.earlier_segments.clear();
+        return i;
+    }
+    slots.push(Slot {
+        id,
+        storage: unsafe { ContactPool::new(1) },
+        spawn,
+        area,
+        geometry,
+        earlier_segments: Vec::new(),
+    });
+    slots.len() - 1
+}
+
 unsafe extern "C" fn cancel(actor: u32, id: u32) {
     SLOTS.with(|slots| {
         for s in slots {
             let hit = s.storage.iter().next().unwrap();
             if s.id == id && hit.owner_address() == actor {
                 hit.disable();
-                break;
             }
         }
     });
@@ -236,11 +362,11 @@ fn next_id() -> u32 {
 }
 
 fn owner_is_live(owner: u32, spawn: MonsterSpawn, area: u8) -> bool {
-    unsafe { singleton(0x1851fe0) }.is_some_and(|roster| {
-        (0..10).any(|i| roster.get::<u32>(Field::at(28 + 4 * i)) == owner)
-    }) && unsafe { MonsterContext::from_raw(owner) }.is_some_and(|c| {
-        c.spawn() == spawn && c.area() == area && c.locally_owned() && c.health().0 > 0
-    })
+    unsafe { singleton(0x1851fe0) }
+        .is_some_and(|roster| (0..10).any(|i| roster.get::<u32>(Field::at(28 + 4 * i)) == owner))
+        && unsafe { MonsterContext::from_raw(owner) }.is_some_and(|c| {
+            c.spawn() == spawn && c.area() == area && c.locally_owned() && c.health().0 > 0
+        })
 }
 
 unsafe extern "C" fn create(actor: u32, attack: &WorldAttack) -> u32 {
@@ -287,25 +413,8 @@ fn spawn_contact(actor: u32, row: u16, elapsed: f32, world: Option<(&WorldAttack
         Geometry::Attached(count)
     };
     SLOTS.with(|slots| {
-        let i = slots
-            .iter()
-            .position(|s| !s.storage.iter().next().unwrap().enabled())
-            .unwrap_or(slots.len());
-        if i == slots.len() {
-            slots.push(Slot {
-                id: 0,
-                storage: unsafe { ContactPool::new(1) },
-                spawn: ctx.spawn(),
-                area: ctx.area(),
-                geometry,
-            });
-        } else {
-            slots[i].geometry = geometry;
-            slots[i].spawn = ctx.spawn();
-            slots[i].area = ctx.area();
-        }
-        let s = &mut slots[i];
-        s.id = next_id();
+        let index = allocate_slot(slots, next_id(), ctx.spawn(), ctx.area(), geometry);
+        let s = &mut slots[index];
         let hit = s.storage.iter().next().unwrap();
         let init: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32, u32) =
             unsafe { core::mem::transmute(entry(0x168be8)) };
@@ -404,6 +513,7 @@ fn world_geometry(
     Some(Geometry::World {
         position: center,
         shapes,
+        sweep_from: None,
     })
 }
 
@@ -417,7 +527,7 @@ pub unsafe fn enqueue(manager: u32) {
         }
         let head = (manager + 8224) as *mut u32;
         let original = unsafe { head.read() };
-        for s in slots {
+        for s in slots.iter() {
             let hit = s.storage.iter().next().unwrap();
             if !hit.enabled() {
                 let resource = (hit.as_raw() + 132) as *mut u32;
@@ -429,8 +539,19 @@ pub unsafe fn enqueue(manager: u32) {
                 }
                 continue;
             }
+            if matches!(s.geometry, Geometry::SweepSegment { .. }) {
+                continue;
+            }
             if owner_is_live(hit.owner_address(), s.spawn, s.area) {
-                unsafe { hit.enqueue(manager) }
+                // GU prepends to the list. Visit the retained legs backwards
+                // so the native history check sees the first intersection first.
+                unsafe { hit.enqueue(manager) };
+                for &index in s.earlier_segments.iter().rev() {
+                    let segment = slots[index].storage.iter().next().unwrap();
+                    if segment.enabled() {
+                        unsafe { segment.enqueue(manager) };
+                    }
+                }
             } else {
                 hit.disable()
             }
@@ -477,12 +598,23 @@ pub unsafe fn expand(raw: u32) -> Option<u32> {
             unsafe { ((raw + 28) as *mut u32).write(64) };
             return Some(0);
         }
-        let Geometry::World { shapes, .. } = &slot.geometry else {
+        if let Geometry::SweepSegment { from, to, radius } = slot.geometry {
+            unsafe { Contact::submit_world_shape(manager, 2, from, to, radius) };
+            return Some(1);
+        }
+        let Geometry::World {
+            shapes, sweep_from, ..
+        } = &slot.geometry
+        else {
             // The hook's original 1696FC transforms the current owner bones
             // and applies the native broken-part gates.
             return None;
         };
         for &(kind, start, end, radius) in shapes {
+            let (kind, start, end) = match sweep_from {
+                Some(from) if *from != start => (2, *from, start),
+                _ => (kind, start, end),
+            };
             unsafe {
                 crate::combat::collision::Contact::submit_world_shape(
                     manager, kind, start, end, radius,
@@ -491,6 +623,24 @@ pub unsafe fn expand(raw: u32) -> Option<u32> {
         }
         Some(slot.geometry.len() as u32)
     })
+}
+
+/// Drop swept geometry after all receivers have used it, including hunters
+/// that needed deferred expansion when GU's shape slots were full.
+/// # Safety
+/// Invoke on the game thread after GU finishes the collision pass.
+#[doc(hidden)]
+pub unsafe fn finish_hde_sweeps() {
+    SLOTS.with(|slots| {
+        for slot in slots {
+            slot.earlier_segments.clear();
+            if let Geometry::World { sweep_from, .. } = &mut slot.geometry {
+                *sweep_from = None;
+            } else if matches!(slot.geometry, Geometry::SweepSegment { .. }) {
+                slot.storage.iter().next().unwrap().disable();
+            }
+        }
+    });
 }
 
 /// Resolve a retained group that did not fit GU's 64 scene entries. Its

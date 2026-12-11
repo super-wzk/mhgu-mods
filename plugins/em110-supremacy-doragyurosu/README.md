@@ -27,6 +27,8 @@ python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHF
 
 打包按 MHF-Z 物品 ID 从 `mhfdat.bin` 取 16 项素材的日文描述，保留旧称和换行，去掉原作颜色标记。简中、繁中和英文描述均按原文翻译。
 
+片段 110 的六颗雷球移动时用半径 150 的 HDE 胶囊扫掠相邻逻辑刻的球心。来袭方向沿用出生时本体朝向，触地回收世界攻击。
+
 ## 验证
 
 ```sh

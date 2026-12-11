@@ -25,7 +25,7 @@ TIERS = (
 )
 
 
-def verify(native, romfs, number, template, star, difficulty, hp, defense):
+def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sdk=SDK_NRO):
     arc = native / f"arc/enemy/{TAG}.arc"
     quest = native / f"loc/arc/quest/q{number:07d}.arc"
     material_ids = {
@@ -57,7 +57,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense):
     }
     classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
     game.grid_hooks |= {0x3D7E90, 0x3C47A0}
-    game.inline_hooks |= game.grid_hooks | set(classify.values())
+    game.inline_hooks |= game.grid_hooks | set(classify.values()) | {0x16B15C}
     cpu = game.cpu
 
     def write(address, fmt, *values):
@@ -99,7 +99,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense):
 
     game.files[f"app:/nativeNX/{manifest_path}"] = manifest
     game.io_mount = True
-    boot(game, SDK_NRO, 0x9000000)
+    boot(game, sdk, 0x9000000)
     game.io_mount = False
     script, cache, answer = game.alloc(2304), game.alloc(4), game.alloc(4)
     game.put(script + 567 * 4, 1)
@@ -301,20 +301,23 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense):
     patch(0x27C8F8, lambda *_: 0)
     collect_world = 0x16abac
 
-    def positions(power, radius, kind=1):
+    def world_shapes(power, radius, kind):
         game.put(manager + 8224, 0)
         game.run(game.hooks[collect_world], manager)
         hit = game.get(manager + 8224)
-        points = []
+        shapes = {}
         while hit:
             if game.half(hit + 56) == power:
                 game.put(manager + 10288, 0)
                 assert game.run(game.hooks[0x1696FC], hit) == 1
                 s = struct.unpack("<B3x7f", cpu.mem_read(manager + 8240, 32))
                 assert s[0] == kind and math.isclose(s[1], radius, abs_tol=0.001), s
-                points.append(s[2:5])
+                shapes[hit] = (s[2:5], s[5:8])
             hit = game.get(hit + 44)
-        return points
+        return shapes
+
+    def positions(power, radius, kind=1):
+        return [start for start, _ in world_shapes(power, radius, kind).values()]
 
     def sample(frame):
         write(actor + 1280, "f", frame)
@@ -392,14 +395,39 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense):
     assert clips[-1] == 110, clips
     sample(69.)
     assert not positions(65, 150.)
+    spawn_yaw = game.half(status + 84)
     sample(70.)
-    launches = positions(65, 150.)
-    assert len(launches) == 6 and len(set(launches)) == 6, launches
+    launches = {hit: start for hit, (start, _) in world_shapes(65, 150., 1).items()}
+    assert len(launches) == 6 and len(set(launches.values())) == 6, launches
+    serials = {hit: game.half(hit + 52) for hit in launches}
+    write(status + 84, "I", (spawn_yaw + 0x4000) & 0xFFFF)
     assert sum(sel == 134 for sel, *_ in emitted) == 6
     sample(71.)
     sample(72.)
-    moved = positions(65, 150.)
-    assert len(moved) == 6 and all(175 < math.dist(a, b) < 180 for a, b in zip(launches, moved))
+    moved = world_shapes(65, 150., 2)
+    assert moved.keys() == launches.keys()
+    for hit, (start, end) in moved.items():
+        assert start == launches[hit] and 175 < math.dist(start, end) < 180
+        assert game.half(hit + 52) == serials[hit]
+        assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
+    write(status + 84, "I", spawn_yaw)
+    game.put(manager + 8224, 0)
+    patch(0x17260C, lambda *_: 0)
+    game.run(0x16B15C, manager)
+    assert positions(65, 150.) == [end for _, end in moved.values()]
+    write(clock + 104, "f", 8.)
+    sample(73.)
+    write(clock + 104, "f", 1.)
+    segments = world_shapes(65, 150., 2)
+    assert len(segments) == 6 * 4
+    for primary, (_, start) in moved.items():
+        path = [hit for hit in segments if game.half(hit + 52) == serials[primary]]
+        assert len(path) == 4 and path[-1] == primary
+        for hit in path:
+            a, b = segments[hit]
+            assert a == start and 150 < math.dist(a, b) < 200
+            assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
+            start = b
     floor_y = 1000.
     sample(73.)
     sample(74.)
@@ -442,7 +470,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense):
     end = positions(65, 330.)
     assert len(end) == 6
     assert all(math.isclose(math.dist(a, b), 125., abs_tol=0.001) for a, b in zip(start, end)), (start, end)
-    print("GU six independent lightning balls, terrain termination and moving floor bolt verified")
+    print("GU six radius-150 HDE sweeps, retained serials and spawn yaw, terrain termination and moving floor bolt verified")
 
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 194)
@@ -698,6 +726,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("romfs", type=Path)
     parser.add_argument("--native", type=Path, default=ROOT / "dist" / ROOT.name / "romfs/nativeNX")
+    parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     args = parser.parse_args()
     for tier in TIERS:
-        verify(args.native, args.romfs, *tier)
+        verify(args.native, args.romfs, *tier, sdk=args.sdk)
