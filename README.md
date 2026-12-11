@@ -4,7 +4,7 @@
 
 ## 砦蟹分支
 
-`monster-port/shen-gaoren` 收录砦蟹插件源码和资源装配脚本。砦蟹可作为独立内容目录加到配套边境与月迅龙上，三者共用一份上游 `mhgu-sdk.nro`。从集会所 G★4《迫近的仙高人》进入七区砦场地。[版本、构建与安装说明](tools/shen-gaoren/README.md)
+`monster-port/shen-gaoren` 收录砦蟹插件源码和资源装配脚本。砦蟹可作为独立内容目录加到配套边境与月迅龙上，三者共用一份上游 `mhgu-sdk.nro`。从集会所 G★4《迫近的仙高人》进入七区砦场地。[版本、构建与安装说明](tools/shen-gaoren/README.md) · [编号登记表](docs/shen-gaoren-ids.md)
 
 ## 月迅龙分支
 
