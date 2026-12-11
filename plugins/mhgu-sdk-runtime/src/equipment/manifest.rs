@@ -549,6 +549,9 @@ pub(crate) struct NativeWeaponLevelJson {
     pub slots: u8,
     #[serde(default)]
     pub sharpness_type: u8,
+    /// Seven cumulative GU colour boundaries, ending at 450.
+    #[serde(default)]
+    pub sharpness: Option<[u16; 7]>,
     #[serde(default)]
     pub sharpness_level: u8,
     #[serde(default)]
@@ -956,6 +959,7 @@ pub(crate) struct ParsedNativeWeapon {
     pub base: NativeWeaponBase,
     pub auto_model_id: bool,
     pub levels: Vec<NativeWeaponLevel>,
+    pub sharpness: Vec<Option<[u16; 7]>>,
     pub base_name: LocalizedText,
     pub base_desc: LocalizedText,
     pub final_name: LocalizedText,
@@ -1386,12 +1390,18 @@ fn parse_native_weapon_entry(
     for (i, lvl) in w.levels.iter().enumerate() {
         let level_no = lvl.level.unwrap_or((i + 1) as u8);
         if lvl.attack < 0
-            || lvl.sharpness_type >= 164
+            || (lvl.sharpness_type >= 164 && lvl.sharpness.is_none())
             || lvl.sharpness_level > 12
             || lvl.slots > 3
             || !(-100..=100).contains(&lvl.affinity)
         {
             return Err(format!("Invalid level {i} stats in native weapon"));
+        }
+        if let Some(bounds) = lvl.sharpness {
+            if matches!(kind_raw, 4 | 6 | 10)
+                || bounds[6] != 450 || bounds.windows(2).any(|pair| pair[0] > pair[1]) {
+                return Err(format!("Invalid exact sharpness at level {i}"));
+            }
         }
         let element_values = [lvl.element_value, lvl.element_value2];
         if let Some(ref rec) = lvl.upgrade_recipe {
@@ -1557,6 +1567,7 @@ fn parse_native_weapon_entry(
         },
         auto_model_id,
         levels,
+        sharpness: w.levels.iter().map(|level| level.sharpness).collect(),
         base_name: w.name.compile()?,
         base_desc: w.details.compile()?,
         final_name: w

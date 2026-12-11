@@ -112,6 +112,24 @@ mod runtime {
     });
 
     static NATIVE_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+    static SHARPNESS_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+    // Only live rows emitted by the registered table extension may override GU.
+    struct ExactSharpnessTable { object: u32, rows: u32, entries: Vec<(u32, [u16; 7])> }
+    static EXACT_SHARPNESS: Shared<[Option<ExactSharpnessTable>; NATIVE_WEAPON_COUNT]> =
+        Shared::new([const { None }; NATIVE_WEAPON_COUNT]);
+
+    #[forge::hook(offset = 0xF4724)]
+    unsafe fn exact_sharpness(row: u32, colour: u32) -> u32 {
+        if colour < 7 {
+            let value = EXACT_SHARPNESS.with(|tables| tables.iter().flatten().find_map(|table| {
+                if unsafe { read_u32(table.object + 108) } != table.rows { return None; }
+                table.entries.iter().find(|(ptr, _)| *ptr == row)
+                    .map(|(_, bounds)| u32::from(bounds[colour as usize]))
+            }));
+            if let Some(value) = value { return value; }
+        }
+        original!(row, colour)
+    }
     static ARMOR_TABLE_LOADED: AtomicBool = AtomicBool::new(false);
     static NATIVE_WEAPON_BASE_COUNTS: Shared<[Option<usize>; NATIVE_WEAPON_COUNT]> =
         Shared::new([None; NATIVE_WEAPON_COUNT]);
@@ -259,6 +277,7 @@ mod runtime {
         }
 
         let idx = parsed.base.index;
+        let has_exact_sharpness = parsed.sharpness.iter().any(Option::is_some);
         let auto_model_id = parsed.auto_model_id;
         let model_override = if parsed.archive.is_some()
             || parsed.primary_model.is_some()
@@ -305,6 +324,9 @@ mod runtime {
             mark_extensions_active();
         }
         ensure_native_hooks_installed();
+        if has_exact_sharpness && !SHARPNESS_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+            forge::install_hook!(forge::mem::text_addr(), exact_sharpness);
+        }
         Ok(idx)
     }
 
@@ -447,6 +469,13 @@ mod runtime {
                 continue;
             }
             let old_base_count = unsafe { read_u32(base_obj + 100) } as usize;
+            EXACT_SHARPNESS.with(|tables| {
+                let slot = &mut tables[desc.s_equip_slot];
+                if slot.as_ref().is_some_and(|t| t.object != level_obj
+                    || unsafe { read_u32(level_obj + 108) } != t.rows) {
+                    *slot = None;
+                }
+            });
             let native_limit = NATIVE_WEAPON_BASE_COUNTS
                 .with(|counts| *counts[desc.s_equip_slot].get_or_insert(old_base_count));
             NATIVE_WEAPON_BASE_OBJS.with(|objs| objs[desc.s_equip_slot] = base_obj);
@@ -576,11 +605,12 @@ mod runtime {
                             desc.level_fns,
                             old_lvl_count + total_levels,
                             |new_ptr, old_c, _| {
+                                let mut exact = Vec::new();
                                 STORE.with(|s| {
                                     let list = &s.native_weapons[desc.s_equip_slot];
                                     let mut cur = old_c;
                                     for &(pos, w_idx) in &valid_plan {
-                                        for lvl in &list[pos].parsed.levels {
+                                        for (level_pos, lvl) in list[pos].parsed.levels.iter().enumerate() {
                                             let row = new_ptr + (cur * desc.level_fns.stride) as u32;
                                             write_weapon_level(
                                                 row,
@@ -589,10 +619,15 @@ mod runtime {
                                                 w_idx as u8,
                                                 lvl,
                                             );
+                                            if let Some(Some(bounds)) = list[pos].parsed.sharpness.get(level_pos) {
+                                                exact.push((row, *bounds));
+                                            }
                                             cur += 1;
                                         }
                                     }
                                 });
+                                EXACT_SHARPNESS.with(|tables| tables[desc.s_equip_slot] =
+                                    Some(ExactSharpnessTable { object: level_obj, rows: new_ptr, entries: exact }));
                             },
                         );
                     }
@@ -1471,6 +1506,7 @@ mod runtime {
             base: r.base,
             auto_model_id: false,
             levels,
+            sharpness: Vec::new(),
             base_name,
             base_desc,
             final_name,

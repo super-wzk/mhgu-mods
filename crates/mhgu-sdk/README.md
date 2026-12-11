@@ -10,6 +10,12 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 `stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。宿主机离线场景资源编解码（`SBC\xff` 碰撞、`SIS\0`、`rAreaInfo`、`rSetItemData`、静态场景 `MOD`/`MRL`）位于 [mhgu-resource](../mhgu-resource/src/lib.rs)，边境古迹转换示例见 [mhfz-stage-port](../../tools/mhfz-stage-port/README.md)。未注册任何自定义地图或当前任务使用原版地图时，所有入口均走 GU 原生路径。
 
+## 自定义怪物报酬
+
+`monster::rewards`（MRW1）允许内容按已注册物种和任务难度提供捕获与部位破坏报酬组，运行时复制数据为 GU 原生报酬行。
+
+原生武器清单的等级可选 `sharpness`，填写七色累计边界，末值为450。省略时沿用已有 `sharpness_type`。
+
 ## 自定义素材与道具注册
 
 [item](src/item.rs) 模块通过版本化服务 `mhgu::ItemRegistry`（`ITM1`）与启动队列 `mhgu::ItemRegistry::Startup`（`IMS1`，经 `item::when_ready` 订阅初始化）为内容插件提供只追加的自定义素材与道具注册。GU 原版 `rItemData` 占用 `0..=2990`（`NATIVE_ITEM_COUNT = 2991`），扩展道具须显式指定稳定 ID **`2991..=65534`**（严格拒绝覆盖或修改原版道具行与文本），`max_carry` 为 `1..=99`。`ItemRowData::material(id, rarity, sell_price, icon_type, icon_color)` 提供素材快捷构造，搭配九语言 `ItemText` 通过 `ItemRegistry::register(&ItemDefinition)` 登记；也可直接放入 RomFS 约定目录 `nativeNX/table/item/**/*.json`（`[...]` 或 `{"items": [...]}`，`deny_unknown_fields`）由运行时自动扫描注册。注册后，工房配方和道具商店可直接引用该 ID。运行时按角色保存道具箱和随身袋内的扩展道具；内容插件无需另行读写存档。未注册任何自定义道具时走 GU 原生路径。
