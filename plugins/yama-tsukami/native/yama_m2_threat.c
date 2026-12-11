@@ -29,27 +29,32 @@ static void threat_created(Instance*i){
 static void threat_forget(Instance*i,unsigned slot){
  M2Threat*t=threat_for(i);t->ledger[slot]=t->mirror[slot]=0;
 }
-EXPORT void m2_threat_contact(const uint32_t frame[16],int effective){
- Instance*i=find(frame[0]);
+typedef struct {
+ uint32_t actor, part, amount, mode, attack, site;
+} YamaThreatHit;
+_Static_assert(sizeof(YamaThreatHit)==24,"ARM damage return payload");
+
+EXPORT void m2_threat_contact(const YamaThreatHit*hit,int effective){
+ Instance*i=find(hit->actor);
  if(!i||(i->status!=RUNNING&&i->status!=HANDOFF)||i->reason||!i->body||
     read32(i->actor+0x1428)!=i->body||(int32_t)read32(i->body+0x370)<=0||
     !owner_ok(&i->binding,i->actor,i->generation))return;
  M2Threat*t=threat_for(i);t->contacts++;
- t->last_site=frame[14]-MAIN-4;t->last_slot=255;t->last_effective=effective;
- if(frame[1]>=8||(frame[3]!=0&&frame[3]!=1)||effective<=0){t->rejected++;return;}
+ t->last_site=hit->site;t->last_slot=255;t->last_effective=effective;
+ if(hit->part>=8||(hit->mode!=0&&hit->mode!=1)||effective<=0){t->rejected++;return;}
  /* Unknown call sites must return before reading their R6 as an attack. */
  if(t->last_site!=0x174208&&t->last_site!=0x17777c&&t->last_site!=0x171b70){t->rejected++;return;}
- int amount=(int16_t)frame[2];
+ int amount=(int16_t)hit->amount;
  if(amount<=0){t->rejected++;return;}
  GuHitSource src;GuHitIdentity id;
- shen_gu_hit_source(MAIN,frame,&src);
+ shen_gu_hit_source(MAIN,hit->site,hit->attack,hit->amount,hit->mode,&src);
  shen_gu_hit_identity(MAIN,src.site,src.attack,src.object,src.resolution,&id);
  if(id.identity!=3||src.slot>=4){t->rejected++;return;}
  M2Sensing*s=sensing_for(i);
  if(s->object[src.slot]&&s->object[src.slot]!=src.object)sensing_forget_slot(s,src.slot);
  s->object[src.slot]=src.object;t->last_slot=src.slot;
- FuHunterContributionHit hit={src.slot,0,src.slot,amount};
- shen_hunter_contribution_hit(t->ledger,&hit);t->admitted++;
+ FuHunterContributionHit contribution={src.slot,0,src.slot,amount};
+ shen_hunter_contribution_hit(t->ledger,&contribution);t->admitted++;
 }
 static void threat_tick(Instance*i,M1Reaction*r){
  M2Sensing*s=sensing_for(i);M2Threat*t=threat_for(i);M2Target*target=target_for(i);

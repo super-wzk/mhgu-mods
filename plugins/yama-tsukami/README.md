@@ -18,6 +18,10 @@ C 源码与生成头文件取自 V4-SHEN-20261204 浮岳控制器，旧工程提
 
 SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。接地、报酬、BGM、伤害和吸入沿互不重叠的原生调用路径接回。吸入前置使用 GU 唯一的直接碰撞调用点 `0x16BE9C`，由该点调用 SDK 已占用的 `0x178B00`。粒子走 SDK 的实际发射、子对象匹配、绘制和释放。喷雾第一段是绑在骨骼上的 13 个原生形体。第二段在发出时保存坐标，经 SDK 的 HDE 世界攻击服务创建半径 2300 的定点球，沿用源动作第 11～20 刻的命中窗口。吸入的胶囊供 GU 接触的前置、pending 和防御链使用。暴风粒子为表现事件，伤害由独立的吸入与喷出判定产生。浮岳原生大雷光虫继续由 GU 小怪管理器生成，其爆炸由虫的独立攻击槽结算。
 
+## 与其他怪物共用伤害入口
+
+SDK 在 GU `0x9D6F8` 按物种分发有效伤害，霸种冥雷龙用它更新觉醒蓄积。浮岳在 GU 伤害返回处 `0x171B74`、`0x17420C`、`0x177780` 读返回值，从调用者保存的寄存器和栈槽取得攻击来源及伤害额。砦蟹 Test-012 从调用前进入，在相同的返回地址续行，因此它的五条 GU 调用指令仍满足原字节检查。浮岳只对登记过的本体实例累计仇恨。共存测试目录使用砦蟹 Test-012。需要同时加载霸种时，应使用已将 `0x9D6F8` 交给 SDK 的砦蟹版本。
+
 ## 构建和装配
 
 使用 Rust nightly、`rust-src`、Forge CLI、Zig 0.14.1 和 Python 3.12+。从 [build.ps1](../../tools/yama-tsukami/build.ps1) 执行构建、PNG 转换、装配和启动器检查。参数如下。
@@ -29,7 +33,7 @@ SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。接地、报酬、BGM
 | `-LegacyTools` | 旧源码 `port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools` |
 | `-FormatTool` | 砦蟹参考提交 `4fcf6ba5578b7f9fb44459ab677a5f40314f6f1b` 内的 `plugins/lucent-nargacuga/package.py` |
 | `-IconPng`、`-IconTool` | 原浮岳 `项目文档/浮岳龙/icon.png` 和已构建的 `lucent-icon-tool.exe` |
-| `-BaseProfile` | 砦蟹 Test-008 的已装配目录，含边境、月迅和共享 SDK |
+| `-BaseProfile` | 砦蟹 Test-012 的已装配目录，含极吼、月迅和共享 SDK |
 | `-Save` | 要复制到独立运行目录的存档根，含 `save_0/system` |
 | `-Assembly`、`-Runtime` | 全新的装配和运行目录。两者都可使用空间充足的磁盘 |
 

@@ -13,7 +13,7 @@ unsafe extern "C" {
     fn m91_bomb_bind(actor: u32, hunter: u32);
     fn m91_bomb_before(actor: u32) -> u32;
     fn m91_bomb_after(actor: u32);
-    fn m2_threat_contact(frame: *const u32, accepted: i32);
+    fn m2_threat_contact(hit: *const u32, accepted: i32);
     fn yama_map_layer(map: u32, view: u32) -> u32;
     fn m86_host_rage_visual(actor: u32) -> u32;
     fn m1_red_blood(actor: u32) -> u32;
@@ -344,46 +344,58 @@ macro_rules! return_zero_if_claimed {
 return_zero_if_claimed!(rage_visual, m86_host_rage_visual, RAGE_ORIGINAL);
 return_zero_if_claimed!(red_blood, m1_red_blood, BLOOD_ORIGINAL);
 
-macro_rules! threat_call {
-    ($name:ident, $return_to:literal) => {
+// Observe the real damage return. The three GU callers keep the actor,
+// attack, and requested damage in callee-saved registers or the caller stack.
+// Leave both the native BL and the instruction before it available to other
+// plugins. Shen's caller wrapper also resumes at this same return address.
+macro_rules! threat_return {
+    ($name:ident, $original:ident, $site:literal, $($setup:literal),* $(,)?) => {
+        static mut $original: *const c_void = ptr::null();
+
         #[unsafe(naked)]
         unsafe extern "C" fn $name() {
             naked_asm!(
-                "sub sp,sp,#64",
-                "stmia sp,{{r0-r12}}",
-                "add r12,sp,#64",
-                "str r12,[sp,#52]",
-                "ldr r12,1f",
-                "2: ldr r12,[pc,r12]",
-                "ldr lr,3f",
-                "add lr,r12,lr",
-                "str lr,[sp,#56]",
-                "ldr lr,4f",
-                "add r12,r12,lr",
-                "adr lr,5f",
-                "bx r12",
-                "5:",
                 "push {{r0-r3,r12,lr}}",
                 "vpush {{d0-d7}}",
-                "mov r1,r0",
-                "add r0,sp,#88",
+                "sub sp,sp,#24",
+                $($setup,)*
+                "str r6,[sp,#16]",
+                "movw r12, #:lower16:{site}",
+                "movt r12, #:upper16:{site}",
+                "str r12,[sp,#20]",
+                "ldr r1,[sp,#88]",
+                "mov r0,sp",
                 "bl {observe}",
+                "add sp,sp,#24",
                 "vpop {{d0-d7}}",
                 "pop {{r0-r3,r12,lr}}",
-                "ldr lr,[sp,#56]",
-                "add sp,sp,#64",
-                "bx lr",
-                "1: .word {base} - (2b + 8)",
-                "3: .word {resume}",
-                "4: .word 0x9d6f8",
-                base = sym yama_main, observe = sym m2_threat_contact, resume = const $return_to,
+                "ldr r12,1f",
+                "2: ldr r12,[pc,r12]",
+                "bx r12",
+                "1: .word {original} - (2b + 8)",
+                observe = sym m2_threat_contact,
+                original = sym $original,
+                site = const $site,
             );
         }
     };
 }
-threat_call!(threat_171b70, 0x171b74);
-threat_call!(threat_174208, 0x17420c);
-threat_call!(threat_17777c, 0x177780);
+
+threat_return!(
+    threat_171b74, THREAT_171B74_ORIGINAL, 0x171b70,
+    "str r4,[sp]", "ldrb r12,[r11,#8]", "str r12,[sp,#4]",
+    "str r5,[sp,#8]", "str r9,[sp,#12]",
+);
+threat_return!(
+    threat_17420c, THREAT_17420C_ORIGINAL, 0x174208,
+    "str r9,[sp]", "ldrb r12,[r11,#8]", "str r12,[sp,#4]",
+    "str r5,[sp,#8]", "str r7,[sp,#12]",
+);
+threat_return!(
+    threat_177780, THREAT_177780_ORIGINAL, 0x17777c,
+    "str r5,[sp]", "ldr r12,[sp,#320]", "ldrb r12,[r12,#8]", "str r12,[sp,#4]",
+    "str r11,[sp,#8]", "ldr r12,[sp,#176]", "str r12,[sp,#12]",
+);
 
 macro_rules! observe_native {
     ($name:ident, $callback:ident, $original:ident, $($setup:literal),* $(,)?) => {
@@ -497,9 +509,9 @@ pub fn install() -> bool {
         (0x61bacc, 0xe3500000, tower_map_layer, &raw mut MAP_ORIGINAL),
         (0xa3fac, 0xe92d4c70, rage_visual, &raw mut RAGE_ORIGINAL),
         (0xbd8b0, 0xe30b15f4, red_blood, &raw mut BLOOD_ORIGINAL),
-        (0x171b70, 0xebfcaee0, threat_171b70, ptr::null_mut()),
-        (0x174208, 0xebfca53a, threat_174208, ptr::null_mut()),
-        (0x17777c, 0xebfc97dd, threat_17777c, ptr::null_mut()),
+        (0x171b74, 0xe5d60042, threat_171b74, &raw mut THREAT_171B74_ORIGINAL),
+        (0x17420c, 0xe5960040, threat_17420c, &raw mut THREAT_17420C_ORIGINAL),
+        (0x177780, 0xe5960040, threat_177780, &raw mut THREAT_177780_ORIGINAL),
         (0x4de1bc, 0xeb001fc4, music_4de1bc, ptr::null_mut()),
         (0x4e4524, 0xeb0006ea, music_4e4524, ptr::null_mut()),
         (0x4e567c, 0xeb000294, music_4e567c, ptr::null_mut()),

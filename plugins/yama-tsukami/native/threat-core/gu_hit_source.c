@@ -13,9 +13,10 @@ typedef struct {HitU32 site,attack,object,slot,resolution;int amount,kind;
     HitU32 native_category;} GuHitSource;
 /* resolution0 unknown path,1 no source in native branch,2 non-registry
  * object,3 unique live slot,4 ambiguous registry. slot255 is not player0. */
-void shen_gu_hit_source(HitU32 base,const HitU32 frame[16],GuHitSource *out) {
-    HitU32 site=frame[14]-base-4,attack=frame[6],source=0;
-    *out=(GuHitSource){site,attack,0,255,0,(int)frame[2],(int)frame[3],255};
+static void shen_gu_hit_source(HitU32 base,HitU32 site,HitU32 attack,HitU32 amount,
+                               HitU32 mode,GuHitSource *out) {
+    HitU32 source=0;
+    *out=(GuHitSource){site,attack,0,255,0,(int)amount,(int)mode,255};
     if(!attack)return;
     unsigned type=HS(unsigned char,attack,0x10),parent_type=HS(unsigned char,attack,0x6e);
     switch(site) {
