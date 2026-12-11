@@ -16,11 +16,12 @@ typedef struct LcSpike {
     LucentBattleAttack hit;
     float velocity[3],life;
     uint32_t type,token,angles[3],live;
+    uint32_t attack_id;
     float delay_carry;
 } LcSpike;
 static struct {
     uint32_t owner,record,bones,tick,emitted_tick,serial,draining,fault,busy;
-    uint32_t generations[LC_CAP],scanned_tick,contact_owner,hts;
+    uint32_t generations[LC_CAP],hts;
     LcSpike spikes[LC_CAP];
     LrResources*resources;LucentHitResources*hitres;
     FxBridge*fx;uint8_t attack_row[56];
@@ -58,20 +59,23 @@ static int lc_native_call(void*ctx,uint32_t pc,const uint32_t*args,uint32_t n,ui
     if(slot>=0){lc_post=-1;if(ok&&*out){lc_life[slot].parent=*out;lc_life[slot].alive=1;lc_collect(slot);}}
     return ok;
 }
-/* MPJ1 uses the same native HDS row and per-projectile swept HTS resource. */
-typedef struct LcSweep {
-    uint32_t id,generation,area,hts,group;
-    uint8_t row[56];
-    float previous[3],current[3],scale;
-    uint16_t power,amount;
-    uint32_t flags;
-    float delay,duration;
-    uint32_t targets,monster_reaction;
-} LcSweep;
-_Static_assert(sizeof(LcSweep)==128, "MPJ1 Sweep ABI");
-extern int lc_projectile_submit(uint32_t,const LcSweep*,uint32_t);
-extern int lc_projectile_result(uint32_t,uint32_t,uint32_t);
-extern int lc_projectile_release(uint32_t);
+typedef struct LcCapsuleSweep {
+    float previous[3], current[3], radius, duration;
+    uint16_t power, amount;
+    uint32_t status_flags;
+} LcCapsuleSweep;
+_Static_assert(sizeof(LcCapsuleSweep) == 40, "WorldCapsuleSweep ABI");
+extern uint32_t lc_world_attack_spawn(uint32_t owner, uint32_t hts, const uint8_t row[56]);
+extern int lc_world_attack_sweep(uint32_t owner, uint32_t id, const LcCapsuleSweep *sweep);
+extern int lc_world_attack_contact(uint32_t owner, uint32_t id);
+extern void lc_world_attack_cancel(uint32_t owner, uint32_t id);
+
+static void lc_cancel_attack(LcSpike *spike) {
+    if (!spike->attack_id) return;
+    lc_world_attack_cancel(lc.owner, spike->attack_id);
+    spike->attack_id = 0;
+}
+
 static GuSegmentHost lc_host(uint32_t scratch){
     GuSegmentHost h={1,MAIN_BASE,scratch,0x100,0,0,fx_cpu_read,fx_cpu_write,lc_native_call};return h;
 }
@@ -89,7 +93,6 @@ static int lc_load(void){
     }}
     if(!lc.hts){int r=ls_hitres_poll(lc.hitres);if(r<0){lc.fault=6;return 0;}if(r==1){
         if(!ls_hitres_get(lc.hitres,&lc.hts,lc.attack_row)){lc.fault=7;return 0;}
-        lc.contact_owner=lc.owner;
     }}
     return lc.fx&&lc.hts&&!lc.fault;
 }
@@ -105,8 +108,16 @@ static int lc_present(LcSpike*p,uint32_t op){
 static void lc_cleanup(void){
     if(!lc.draining||lc.busy||lc_calling)return;
     lc.busy=1;
-    for(int i=0;i<LC_CAP;i++)if(lc.spikes[i].live){lc_present(lc.spikes+i,3);lc.spikes[i].live=0;}
-    if(lc.contact_owner){if(!lc_projectile_release(lc.contact_owner))goto done;lc.contact_owner=0;lc.hts=0;}
+    for (int i = 0; i < LC_CAP; i++) {
+        LcSpike *spike = &lc.spikes[i];
+        lc_cancel_attack(spike);
+        if (spike->live) {
+            lc_present(spike, 3);
+            spike->live = 0;
+        }
+    }
+    // The SDK owns its HTS reference until the cancelled attack is unlinked.
+    lc.hts = 0;
     if(lc.hitres){if(!ls_hitres_close(lc.hitres,0))goto done;if(!ls_hitres_destroy(lc.hitres))goto done;lc.hitres=0;}
     if(lc.fx){if(!fx_close(lc.fx))goto done;lc.fx=0;}
     lc_reap();if(lc_outstanding())goto done;
@@ -114,7 +125,13 @@ static void lc_cleanup(void){
     memset(&lc,0,sizeof lc);
 done:lc.busy=0;
 }
-static void lc_spike_forget(uint32_t self){if(self&&self==lc.owner){lc.draining=1;lc_cleanup();lc.owner=0;}}
+static void lc_spike_forget(uint32_t self) {
+    if (!self || self != lc.owner) return;
+    lc.draining = 1;
+    for (int i = 0; i < LC_CAP; i++) lc_cancel_attack(&lc.spikes[i]);
+    lc_cleanup();
+    lc.owner = 0;
+}
 static const uint8_t lc_joints[41]={0,1,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,2,3,4,9,5,6,7,8,27,28,29,30,31,32,33,34,35,36,37,38,39,40};
 /* Source 027AEBD4: whole-tick steps and a final fractional step, each at
  * 0.5 source time. Life uses the same half-clock; attack windows use full dt. */
@@ -193,6 +210,39 @@ static void lc_fly(LcSpike*p,float dt){
     }else {p->hit.window_end-=hit_dt;p->hit.active=1;}
     if(!lc_present(p,2))lc.fault=12;
 }
+static void lc_queue_attack(LcSpike *spike, uint8_t owner_area) {
+    LucentBattleAttack *hit = &spike->hit;
+    if (!spike->live || hit->mode >= 2 || !hit->active || hit->window_start > 0 ||
+        hit->window_end <= 0 || hit->area != owner_area) {
+        lc_cancel_attack(spike);
+        return;
+    }
+    if (!spike->attack_id) {
+        uint8_t row[56];
+        memcpy(row, lc.attack_row, sizeof row);
+        if (spike->type == 81) {
+            row[0] = 14;
+            row[1] = 0;
+            row[4] = 20;
+            row[5] = 0;
+            row[11] = 20;
+        }
+        spike->attack_id = lc_world_attack_spawn(lc.owner, lc.hts, row);
+        if (!spike->attack_id) return;
+    }
+
+    LcCapsuleSweep sweep = {
+        .radius = hit->radius,
+        .duration = hit->window_end,
+        .power = (uint16_t)hit->power,
+        .amount = (uint16_t)hit->amount,
+        .status_flags = hit->mask,
+    };
+    memcpy(sweep.previous, hit->previous, sizeof sweep.previous);
+    memcpy(sweep.current, hit->current, sizeof sweep.current);
+    if (!lc_world_attack_sweep(lc.owner, spike->attack_id, &sweep)) lc_cancel_attack(spike);
+}
+
 static void lc_spike_update(uint32_t self){
     lc_cleanup();
     if(!m_scope(self)){if(self==lc.owner)lc_spike_forget(self);return;}
@@ -204,47 +254,28 @@ static void lc_spike_update(uint32_t self){
     }
     if(lc.owner!=self)return;
     if(lc.fault){logf("[Lucent ARM] spike fault %u; native AI continues\n",lc.fault);lc.draining=1;lc_cleanup();return;}
-    float dt=m_float(self+0x1c);if(!isfinite(dt)||dt<=0)return;
-    if(!lc_load())return;
-    lc.tick++;lc.busy=1;
-    for(int i=0;i<LC_CAP;i++)lc_fly(lc.spikes+i,dt);
-    lc.busy=0;lc_ready();
-}
-/* The SDK owns native shell storage and returns the original contact byte.
- * The monster receiver's reaction override preserves MT023; flight, rows,
- * poison amount, scale, windows and target masks remain Lucent's data. */
-static uint32_t lc_submitted_tick;
-void lc_projectile_before(uint32_t manager){
-    lc_cleanup();
-    if(!lc.hts||!lc.owner||lc.draining||lc.fault||lc.busy||!lc.tick||
-       lc.scanned_tick==lc.tick||manager!=m_word(MAIN(0x1857830)))return;
-    LcSweep batch[LC_CAP];unsigned n=0;
-    for(unsigned i=0;i<LC_CAP;i++){
-        LcSpike*p=&lc.spikes[i];LucentBattleAttack*q=&p->hit;
-        if(!p->live||q->mode>=2||!q->active||q->window_start>0)continue;
-        LcSweep *s=&batch[n++];memset(s,0,sizeof *s);
-        s->id=q->object;s->generation=q->generation;s->area=q->area;
-        s->hts=lc.hts;s->group=0;
-        memcpy(s->row,lc.attack_row,56);
-        if(p->type==81){s->row[0]=14;s->row[1]=0;s->row[4]=20;s->row[5]=0;s->row[11]=20;}
-        memcpy(s->previous,q->previous,12);memcpy(s->current,q->current,12);
-        s->scale=q->radius/100.f;s->power=(uint16_t)q->power;s->amount=(uint16_t)q->amount;
-        s->flags=q->mask;s->delay=q->window_start;s->duration=q->window_end;
-        s->targets=31;s->monster_reaction=2;
-    }
-    if(lc_projectile_submit(lc.owner,batch,n))lc_submitted_tick=lc.tick;
-    else lc.fault=13;
-}
-void lc_projectile_after(uint32_t manager){
-    if(lc.owner&&lc_submitted_tick&&lc_submitted_tick==lc.tick&&manager==m_word(MAIN(0x1857830))){
-        for(unsigned i=0;i<LC_CAP;i++){
-            LcSpike*p=&lc.spikes[i];if(!p->live)continue;
-            int contact=lc_projectile_result(lc.owner,p->hit.object,p->hit.generation);
-            if(contact>=0&&contact!=255)p->hit.contact=(uint32_t)contact;
+    float dt = m_float(self + 0x1c);
+    int advance = isfinite(dt) && dt > 0;
+    if (advance && !lc_load()) return;
+    if (advance) lc.tick++;
+    uint8_t area = m_byte(self + 0x1054);
+    lc.busy = 1;
+    for (int i = 0; i < LC_CAP; i++) {
+        LcSpike *spike = &lc.spikes[i];
+        if (!spike->live) continue;
+        if (spike->attack_id) {
+            // Consume the preceding GU scan before queuing the next segment.
+            int contact = lc_world_attack_contact(self, spike->attack_id);
+            if (contact >= 0 && contact != 255) spike->hit.contact = (uint32_t)contact;
         }
-        lc.scanned_tick=lc.tick;
+        if (advance) {
+            lc_fly(spike, dt);
+            if (lc.draining) break;
+            lc_queue_attack(spike, area);
+        }
     }
-    lc_submitted_tick=0;
+    lc.busy = 0;
+    lc_ready();
     lc_cleanup();
 }
 void lc_child_ready_c(Cpu*c){

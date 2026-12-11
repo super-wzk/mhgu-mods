@@ -9,8 +9,7 @@ struct Next {
     context: *const c_void,
 }
 
-// Entry indices match the original C dispatcher. The damage scan now
-// goes through the SDK projectile provider.
+// Entry indices match the original C dispatcher. The SDK owns the damage scan.
 const HOOKS: [(usize, u32); 20] = [
     (0, 0xae3e8), (1, 0xe4a2e8), (2, 0xe4a354), (3, 0xe4a434),
     (4, 0xe4b86c), (5, 0xe4a8c0), (6, 0xc0960), (7, 0x43d68),
