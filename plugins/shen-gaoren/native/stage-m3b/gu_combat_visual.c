@@ -1,6 +1,4 @@
-/* Model-owned native material instances and source shell groups. No gameplay
- * writes. FU phase producer/VFPU accuracy is pending: sine is an explicit
- * debug input, default0 (steady source middle color), never a claimed pulse.
+/* Model-owned native material instances and source shell groups.
  * 88EDD0 clones each material with B0CC8C/CF3C. FU mesh0 is unlit;
  * its independent GU leg instances tint the albedo, not donor lighting.
  */
@@ -12,14 +10,14 @@ extern unsigned shen_game_base;
 #define VMAIN shen_game_base
 #define VF(t,p,o) (*(t volatile *)((unsigned char *)(p)+(o)))
 extern unsigned char *shen_module_runtime;
+extern unsigned shen_module_token;
 extern unsigned shen_combat_visual_input(unsigned,int *,unsigned *);
 typedef struct {
     unsigned version,owner,status,calls,applied,missing,last_count,last_mask;
     int stages[4];unsigned colors[4],materials[4],buffers[4];
-    float debug_sine;
+    float pulse_sine;
 } ShenCombatVisual;
 ShenCombatVisual shen_combat_visual={.version=2};
-volatile float shen_leg_debug_sine=0.f;
 
 void shen_combat_visual_reset(void) {
     for(unsigned i=0;i<sizeof(shen_combat_visual);i++)((volatile unsigned char *)&shen_combat_visual)[i]=0;
@@ -78,8 +76,10 @@ void shen_combat_visual_apply(void *obj) {
     unsigned table=VF(unsigned,obj,0xf8),materials[4],buffers[4];
     unsigned material_count=VF(unsigned,obj,0xfc);
     if(!VF(unsigned,obj,0xf0) || (material_count!=5 && material_count!=6) || !table)goto missing;
-    float sine=shen_leg_debug_sine;
-    if(!__builtin_isfinite(sine) || sine < -1.f || sine > 1.f)goto missing;
+    /* FU 09D20824 and 09D208BC advance by 90 degrees per game update.
+     * The existing action serial advances outside this material callback. */
+    static const float pulse[4] = {0.f, 1.f, 0.f, -1.f};
+    float sine = pulse[shen_module_token & 3u];
     unsigned body=VF(unsigned,table,0),body_buffer=body?albedo(body):0;
     for(unsigned i=0;i<4;i++) {
         materials[i]=VF(unsigned,table,4*(i+1));if(!materials[i])goto missing;
@@ -93,7 +93,7 @@ void shen_combat_visual_apply(void *obj) {
         VF(float,buffers[i],8)=55.f/255.f;
         s->stages[i]=stages[i];s->colors[i]=c;s->materials[i]=materials[i];s->buffers[i]=buffers[i];
     }
-    s->debug_sine=sine;s->status=1;s->applied++;return;
+    s->pulse_sine=sine;s->status=1;s->applied++;return;
 missing:
     s->status=2;s->missing++; /* Visual gap must not release action control. */
 }
