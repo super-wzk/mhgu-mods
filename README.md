@@ -2,6 +2,19 @@
 
 本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)、MHF-Z 资源转换工具与 8 种武器移植插件。
 
+## 浮岳龙分支
+
+`monster-port/yama-tsukami` 收录浮岳龙 C/ARM 战斗源码、SDK 插件和资源装配脚本。独立内容包含八区古塔、集会所 G★4 单怪任务、九种素材与五把武器，并与主线边境、月迅龙、砦蟹共用 SDK。
+
+| 编号域 | 已占用 |
+| --- | --- |
+| 怪物物种／图标 | `0x0313`（787）／6002 |
+| 地图／任务 | 90／10011581 |
+| 素材 | 6016–6024 |
+| 武器／模型 | `w04、w07、w09、w10、w12` 各占装备 224、模型 302 |
+
+[构建与安装说明](plugins/yama-tsukami/README.md) · [完整编号登记表及共存核对](docs/yama-tsukami-ids.md)
+
 ## 仓库组成
 
 | 模块 | 说明 |
