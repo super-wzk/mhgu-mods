@@ -1,5 +1,7 @@
 use core::{arch::naked_asm, ffi::c_void, ptr};
 
+use crate::hurt_probe;
+
 unsafe extern "C" {
     static yama_main: u32;
     fn m1_damage_begin(actor: u32);
@@ -77,25 +79,6 @@ static mut LIFETIME_ORIGINAL: *const c_void = ptr::null();
 static mut CORPSE_ORIGINAL: u32 = 0;
 
 #[unsafe(naked)]
-unsafe extern "C" fn dispatch() {
-    naked_asm!(
-        "push {{r0-r3,r12,lr}}",
-        "vpush {{d0-d7}}",
-        "bl {controller}",
-        "cmp r0,#0",
-        "strne r0,[sp,#64]",
-        "vpop {{d0-d7}}",
-        "pop {{r0-r3,r12,lr}}",
-        "bxne lr",
-        "ldr r12, 1f",
-        "3: ldr r12, [pc,r12]",
-        "bx r12",
-        "1: .word {original} - (3b + 8)",
-        controller = sym m1_dispatch, original = sym DISPATCH_ORIGINAL,
-    );
-}
-
-#[unsafe(naked)]
 unsafe extern "C" fn observe() {
     naked_asm!(
         "push {{r0-r3,r12,lr}}",
@@ -122,6 +105,7 @@ unsafe extern "C" fn observe() {
 
 unsafe extern "C" fn destroy<const OFFSET: u32>(actor: u32) {
     unsafe {
+        hurt_probe::destroyed(actor);
         m1_destroying(actor);
         let original: unsafe extern "C" fn(u32) = core::mem::transmute(yama_main + OFFSET);
         original(actor);
@@ -152,7 +136,9 @@ pub unsafe fn created(actor: u32) {
         forge::log::prelude::error!("yama-tsukami: unexpected destructor {original:x}");
         return;
     }
-    unsafe { m1_created(actor) };
+    if unsafe { m1_created(actor) } != 0 {
+        hurt_probe::created(actor);
+    }
 }
 
 unsafe extern "C" fn bug_fk(actor: u32, order: u32, count: u32, flags: u32) {
@@ -204,9 +190,24 @@ unsafe extern "C" fn after_bones(actor: u32) {
         let native: unsafe extern "C" fn(u32) = core::mem::transmute(yama_main + 0xa8138);
         native(actor);
         m90_back_after_bones(actor);
+        hurt_probe::after_bones(actor, yama_main);
     }
 }
 arm_call!(back_bones_call, after_bones, 0xae22c, "mov r0,r5");
+
+unsafe extern "C" fn weapon_contact(manager: u32, attack: u32, actor: u32) -> u32 {
+    unsafe {
+        let native: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            core::mem::transmute(yama_main + 0x16c0c0);
+        let before = hurt_probe::before_contact(manager, attack, actor, yama_main);
+        let result = native(manager, attack, actor);
+        if let Some(before) = before {
+            hurt_probe::after_contact(before, attack, actor);
+        }
+        result
+    }
+}
+arm_call!(weapon_contact_call, weapon_contact, 0x16b518, "mov r2,r7");
 
 unsafe extern "C" fn bomb_create(hunter: u32, mode: u32) -> u32 {
     unsafe {
@@ -497,6 +498,7 @@ observe_native!(suctions_consumer, gu_suction_live_consumer, CONSUMER_ORIGINAL,)
 observe_native!(suctions_guard, gu_suction_live_guard, GUARD_ORIGINAL, "mov r0,r4");
 observe_native!(suctions_finish, gu_suction_live_finish, FINISH_ORIGINAL, "mov r0,r9");
 
+// A claimed call returns its C result through the native caller's ABI.
 macro_rules! claim_native {
     ($name:ident, $callback:ident, $original:ident) => {
         #[unsafe(naked)]
@@ -520,6 +522,7 @@ macro_rules! claim_native {
     };
 }
 
+claim_native!(dispatch, m1_dispatch, DISPATCH_ORIGINAL);
 claim_native!(effect_matrix, yama_fx_matrix, MATRIX_ORIGINAL);
 claim_native!(recovery_floor, m1_preserve_recovery_height, FLOOR_ORIGINAL);
 claim_native!(suctions_flight, gu_suction_flight_tick, FLIGHT_ORIGINAL);
@@ -609,6 +612,7 @@ pub fn install() -> bool {
         (0xa5c40, 0xe92d4070, observe as unsafe extern "C" fn(), &raw mut OBSERVE_ORIGINAL),
         (0x94e2a4, 0xe92d47f0, unsafe { core::mem::transmute(bug_fk as *const ()) }, &raw mut FK_ORIGINAL),
         (0xbf340, 0xe92d4830, recovery_floor, &raw mut FLOOR_ORIGINAL),
+        (0x16b510, 0xe1a02007, weapon_contact_call, ptr::null_mut()),
         (0x16be98, 0xe1a00006, contact_call, ptr::null_mut()),
         (0x1796d0, 0xe5d60000, suctions_pending, &raw mut PENDING_ORIGINAL),
         (0x2ee508, 0xe92d4ff0, suctions_consumer, &raw mut CONSUMER_ORIGINAL),
@@ -625,6 +629,7 @@ pub fn install() -> bool {
         (0x61b60c, 0xe3a03000),
         (0x61c398, 0xe28d9020),
         (0x6a0d2c, 0xe6af0070),
+        (0x16b514, 0xeb0002e9),
         (0x16be9c, 0xeb003317),
         (0x2e85a0, 0xebfa64e1),
         (0xae228, 0xebffe7c2),
