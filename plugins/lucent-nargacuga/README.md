@@ -1,19 +1,43 @@
 # 月迅龙内容插件
 
-使用 mhgu-sdk 的既有物种、地图、任务、素材和装备接口，并依赖精确斩味、MRW1 报酬和 MPJ1 弹体三项公共扩展。注册机制见 [接入说明](../../docs/lucent-registration.md)。
+适用于 MHGU Switch 1.4 与 Forge。内容包有月迅龙战斗、古塔夜晚、普通与高难两项单怪任务、六种专属素材，以及 11 类共 18 把武器。
 
-## 本地输入
+## SDK 依赖
 
-- 原月迅项目源仓库（提交 e9b480b321928d18a80a2eca81f3fb261d0c3a64），用于复用 ARC 与武器数据转换工具。
-- GU 原版 nativeNX、正式 V4 nativeNX、正式 MT022 月迅载荷与图标 PNG。
-- Rust nightly、rust-src、cargo forge、Zig 0.14.1、Python（numpy、Pillow）和构建工具链。
+月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `lucent_nargacuga.nro` 和配套资源，依赖 SDK 的精确斩味、MRW1 捕获及部位破坏报酬、MPJ1 飞行弹体。本分支的构建脚本同时产出配套 SDK，供独立目录验收。公共接口由单独的 SDK PR 评审。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
 
-在仓库根目录运行 `tools/lucent/build.ps1`。参数 `-SourceRepo` 为原月迅源码根目录，`-Native` 为正式 V4 nativeNX，`-Romfs` 为原版 nativeNX，`-Mt022` 为发布载荷，`-Icon` 为 PNG，`-Output` 为新输出目录。按本地工具链设置 `-Python`、`-Zig`、`-ToolDirectories` 和 `-HostLinker`。
+## 目录
 
-脚本生成注册数据、转换图标、构建 SDK 与月迅 NRO 并装配资源。资源来源和 SHA256 保存在输出目录 assembly.json。
+| 路径 | 用途 |
+| --- | --- |
+| [src/](src/) | Forge 入口、SDK 注册、怪物资源槽及原生调用桥 |
+| [native/](native/) | 复用的 C/ARM 战斗实现，包括隐身、目标相机、发棘与资源清理 |
+| [icon-tool/](icon-tool/) | 将月迅图标 PNG 转成 GU TEX |
+| [package.py](package.py) | 生成编译期注册数据并装配 ARC、任务、道具和装备清单 |
+| [source-provenance.json](source-provenance.json) | 原移植源码对应关系 |
+| [tools/lucent/](../../tools/lucent/) | 构建、装配独立运行目录和玩家启动脚本 |
 
-`tools/lucent/prepare_runtime.py --help` 提供独立运行目录及测试存档装配参数。安装只需统一 SDK、月迅插件及其配套资源。
+## 构建
 
-## 验收
+从仓库根目录运行 `tools/lucent/build.ps1`。需要 Rust nightly、`rust-src`、`cargo forge`、Windows GNU 目标及链接器、Zig 0.14.1，以及安装了 NumPy 和 Pillow 的 Python。可用 `-Python`、`-ToolDirectories`、`-HostLinker` 指定本地工具。
 
-dev12 的 SDK 及月迅构建、配套资源与独立入口已经完成。玩家已反馈当前候选可用。完整战斗、捕获及部位报酬、工房、保存重载及与边境内容共存仍按对应实机路线记录。混合移植怪任务另行接入，MT023 保留。
+| 参数 | 本地输入 |
+| --- | --- |
+| `-SourceRepo` | 原月迅项目源码根目录，转换工具对应提交 `e9b480b321928d18a80a2eca81f3fb261d0c3a64` |
+| `-Native` | 正式 V4 的 `nativeNX` |
+| `-Romfs` | GU 原版的 `nativeNX` |
+| `-Mt022` | 正式 MT022 的 MH4P 载荷文件 |
+| `-Icon` | 月迅图标 PNG |
+| `-Zig` | Zig 0.14.1 可执行文件，默认读取 `LUCENT_ZIG` |
+| `-Output` | 尚未创建的独立装配目录 |
+
+## 安装与验收
+
+- `<Output>/romfs/nativeNX/` 是整份月迅内容。将 `romfs/` 放进独立模组目录，例如 `mods/3-lucent-nargacuga/`。月迅 NRO 与 ARC、任务、素材和装备清单一起安装。
+- `<Output>/sdk/romfs/nativeNX/plugins/mhgu-sdk.nro` 是单独输出的配套 SDK，用于验收目录的共享运行时。边境内容从配套边境包装入。
+- `<Output>/assembly.json` 记录资源来源与月迅内容的 SHA-256。游戏资源和测试存档从本地输入装配。
+- 用 `python tools/lucent/prepare_runtime.py --help` 查看独立验收目录的装配参数。以干净存档为输入，省略 `--seed` 得到干净副本，提供对应测试种子则给副本中的六种月迅素材各放 99 份。从输出目录的 `launch.cmd` 进入。
+
+dev12 已完成构建和资源装配，玩家反馈可进入月迅任务。完整战斗、捕获与部位报酬、工房、保存重载和边境共存按实机验收记录核对。旧 DE 存档导入单独处理。
+
+新建含月迅的任务请查物种、图标和出生文件的接法。[接入说明](../../docs/lucent-registration.md) · [编号登记表](../../docs/lucent-ids.md)
