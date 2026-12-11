@@ -29,6 +29,7 @@ def prepare(args):
             assert not (root / rel).exists(), (root, rel)
 
     lucent.prepare(args)
+    shutil.copy2(SCRIPT.with_name("launch.cmd"), args.output / "launch.cmd")
     out = args.output.resolve()
     mod = "4-shen-gaoren"
     target = out / "mods" / mod
