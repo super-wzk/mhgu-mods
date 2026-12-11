@@ -31,7 +31,7 @@ fn main() {
     let zig = env::var("LUCENT_ZIG").expect("set LUCENT_ZIG to the existing Zig 0.14.1 executable");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut objects = Vec::new();
-    let units = ["lucent_lucent_fade", "lucent_lucent_services", "lucent_svc_fx",
+    let units = ["lucent_lucent_fade", "lucent_lucent_services",
         "lucent_svc_hitres", "lucent_svc_resources", "lucent_svc_segment", "sdk_adapter"];
     // lucent_quest.c implements old decimal-ID classification: QST4 owns it now.
     for unit in units {

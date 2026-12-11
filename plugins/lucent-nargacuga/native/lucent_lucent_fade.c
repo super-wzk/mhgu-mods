@@ -1,7 +1,7 @@
 #include "lucent_config.h"
 #include "include/lucent_compat.h"
 /* ARM-native port of the accepted LB046 fade implementation. No host DLL.
- * The existing source_fade.h and native_fade.h are included byte-for-byte.
+ * Source transitions and native update order are retained per actor.
  * Calls use game memory directly and ordinary AAPCS, with native originals
  * reached through DE's relocated trampolines. No AI or motion replacement. */
 #include <stdint.h>
@@ -29,7 +29,7 @@ typedef struct LCContext {Cpu*cpu;} LCContext;
 static LCContext m_cpu;
 static uint8_t lc_scratch[0x320] __attribute__((aligned(16)));
 #define m_scratch ((uint32_t)lc_scratch)
-static int fx_cpu_call(LCContext*context,uint32_t pc,const uint32_t*args,uint32_t n,uint32_t*out){
+static int fx_cpu_call(void*context,uint32_t pc,const uint32_t*args,uint32_t n,uint32_t*out){
     (void)context;
     if(n>8||!pc||!out)return 0;
     uint32_t a[8]={0};for(unsigned i=0;i<n;i++)a[i]=args[i];
@@ -91,15 +91,24 @@ static const struct {unsigned failed;} m_checked={0};
 #define ll_printf(...) ((void)0)
 static uint64_t m_clock(void){return 0;}
 static const uint64_t m_frequency=1;
+/* GU's monster roster has ten simultaneous actor entries. */
+enum { LC_MONSTER_SLOTS = 10 };
 #include "include/legacy_native_fade.h"
 #include "include/legacy_native_spikes.h"
 
 void lc_outer_c(Cpu*c){uint32_t self=c->r[0];lc_challenge_wait(self);mf_before(self);m_original(c,4);mf_after(self);lc_spike_update(self);}
-void lc_destroy0_c(Cpu*c){mf_forget(c->r[0]);lc_spike_forget(c->r[0]);m_original(c,5);lc_cleanup();}
-void lc_destroy1_c(Cpu*c){mf_forget(c->r[0]);lc_spike_forget(c->r[0]);m_original(c,6);lc_cleanup();}
+void lc_destroy0_c(Cpu*c){mf_forget(c->r[0]);lc_spike_forget(c->r[0]);m_original(c,5);}
+void lc_destroy1_c(Cpu*c){mf_forget(c->r[0]);lc_spike_forget(c->r[0]);m_original(c,6);}
 void lc_fade_set_c(Cpu*c){m_fade_set(c);}
 void lc_fade_display_c(Cpu*c){m_fade_display(c);}
 void lc_fade_request_c(Cpu*c){m_fade_request(c);}
 void lc_fade_camera_c(Cpu*c){m_fade_camera(c);}
 /* Read-only offline ABI; not a runtime hook. */
-uint32_t lc_fade_snapshot(float*out){out[0]=mf.state.alpha;out[1]=mf.state.remaining;out[2]=mf.model_applied;return mf.state.active;}
+uint32_t lc_fade_snapshot(uint32_t owner, float *out) {
+    FadeState *mf = mf_find(owner);
+    if (!mf) return 0;
+    out[0] = mf->state.alpha;
+    out[1] = mf->state.remaining;
+    out[2] = mf->model_applied;
+    return mf->state.active;
+}

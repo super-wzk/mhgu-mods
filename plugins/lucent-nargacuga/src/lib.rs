@@ -1,6 +1,9 @@
 #![no_std]
+
+extern crate alloc;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}, world::{WorldCapsuleSweep, WorldShellAttack}}, stage};
+mod effects;
 mod native_hooks;
 mod resources;
 mod rewards;

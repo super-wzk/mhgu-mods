@@ -10,16 +10,15 @@ struct Next {
 }
 
 // Entry indices match the original C dispatcher. The SDK owns the damage scan.
-const HOOKS: [(usize, u32); 20] = [
+const HOOKS: [(usize, u32); 17] = [
     (0, 0xae3e8), (1, 0xe4a2e8), (2, 0xe4a354), (3, 0xe4a434),
-    (4, 0xe4b86c), (5, 0xe4a8c0), (6, 0xc0960), (7, 0x43d68),
-    (8, 0x4201c), (9, 0x43c7c), (11, 0xe53a34), (12, 0xe564d4),
+    (4, 0xe4b86c), (5, 0xe4a8c0), (6, 0xc0960), (11, 0xe53a34), (12, 0xe564d4),
     (13, 0xe568cc), (14, 0xe55690), (15, 0xe56d24), (16, 0xe576e4),
     (17, 0xe57f70), (18, 0xe57d2c), (19, 0xbd260), (20, 0xbaaac),
 ];
 static mut ORIGINALS: [u32; 21] = [0; 21];
 unsafe extern "C" {
-    static lucent_boundary_entries: [u32; 20];
+    static lucent_boundary_entries: [u32; 17];
     fn lucent_boundary_call(frame: *mut Frame, original: u32);
     fn lc_sdk_dispatch(frame: *mut Frame, next: *const Next, index: usize);
 }
@@ -33,11 +32,8 @@ unsafe extern "C" fn call_original(frame: *mut Frame, target: *const c_void) {
 unsafe extern "C" fn lucent_boundary_dispatch(frame: *mut Frame, index: usize) {
     let target = unsafe { core::ptr::addr_of!(ORIGINALS).cast::<u32>().add(index).read() };
     let actor = unsafe { (*frame).r[0] };
-    let applies = if matches!(index, 7..=9) {
-        true
-    } else {
-        actor != 0 && unsafe { ((actor + 0xb5f0) as *const u16).read() } == super::KIND.0
-    };
+    let applies = actor != 0
+        && unsafe { ((actor + 0xb5f0) as *const u16).read() } == super::KIND.0;
     if applies {
         let next = Next { invoke: call_original, context: target as *const c_void };
         unsafe { lc_sdk_dispatch(frame, &next, index) };

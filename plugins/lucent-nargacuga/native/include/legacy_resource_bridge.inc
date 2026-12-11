@@ -67,9 +67,9 @@ static int deps(LrResources*s){
     READ(entry,p);MATCH(41,entry,p&0x10,0);READ(entry+0x18,q);MATCH(42,entry+0x18,q,s->res[MOD]);
     if(!rd(s,s->res[EFL]+0x74,&id,2))return -1;MATCH(43,s->res[EFL]+0x74,id,1);
     READ(s->res[PEL]+0x68,n);MATCH(50,s->res[PEL]+0x68,n,0);
-    READ(s->res[PEL]+0x7c,n);MATCH(51,s->res[PEL]+0x7c,n,0);
-    READ(s->res[PEL]+0x90,n);MATCH(52,s->res[PEL]+0x90,n,1);
-    READ(s->res[PEL]+0x9c,p);NONZERO(53,s->res[PEL]+0x9c,p);
+    READ(s->res[PEL]+0x7c,n);MATCH(51,s->res[PEL]+0x7c,n,1);
+    READ(s->res[PEL]+0x90,n);MATCH(52,s->res[PEL]+0x90,n,0);
+    READ(s->res[PEL]+0x88,p);NONZERO(53,s->res[PEL]+0x88,p);
     READ(p,entry);NONZERO(54,p,entry);
     if(!rd(s,entry+0x50,&id,2))return -1;MATCH(55,entry+0x50,id,20);
     READ(entry+0x14,p);NONZERO(56,entry+0x14,p);

@@ -415,6 +415,12 @@ def main():
         if n==r'enemy\action_tune\em037_02_actiontune':
             assert b==native_tune
             n=r'enemy\action_tune\em037_00_actiontune'
+        if n == r'effect\pel\lucent\lb024_flight':
+            # Bank::emit_tracked calls GU 3267D0 with list 1. Move the one
+            # record from list 2 without changing its selector or payload.
+            assert t == 0x5A525C16 and b[:8] == b'PEL\0\x0f\0\0\0'
+            assert len(b) == 212 and struct.unpack_from('<3I', b, 8) == (0, 0, 1)
+            b = b[:12] + b[16:] + bytes(4)
         out.append((n,t,patch_hagi(b) if t==0x33a84e14 else b))
     a.emit('arc/enemy/em037_02.arc',arcpack.build(out),str(source))
     stage(a,arcpack);quests(a,arcpack)
