@@ -83,9 +83,19 @@ def check_target(g, native, actor, status, patch, tick, clips):
     tick()
     assert clips[-1] == 5
     position(0, 0., 0., 900.)
-    tick(True)
-    assert yaw() == 0xC000 and action() == (3, 129) and clips[-1] == 5
-    tick(True)
+    first_turn = len(clips)
+    for end in (0xC000, 0x8000):
+        for frame in range(70):
+            # Simulate a stale final sample, then a completion flag with a reset sample.
+            g.cpu.mem_write(actor + 1280, struct.pack("<f", 68. if frame == 0 else 0.))
+            previous = yaw()
+            tick(frame != 0)
+            assert 0 < ((previous - yaw()) & 0xffff) <= 300, (frame, previous, yaw())
+            if yaw() == end:
+                break
+        assert yaw() == end
+        if end == 0xC000:
+            assert action() == (3, 129) and clips[first_turn:] == [5]
     assert yaw() == 0x8000 and action() != (3, 129)
 
     g.cpu.mem_write(hunters[0] + 4180, other)
@@ -98,6 +108,20 @@ def check_target(g, native, actor, status, patch, tick, clips):
     assert action() == (3, 128) and primary() == 255 and clips[-1] == 1
 
     g.cpu.mem_write(hunters[1] + 4180, same)
+    idle()
+    assert primary() == 1
+    # This used to clear slot 1 after its initial sight bonus decayed.
+    position(1, 0., 0., 1500.)
+    g.cpu.mem_write(status + 716, struct.pack("<f", 1.))
+    for _ in range(900):
+        idle()
+        assert primary() == 1
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 360.
+    position(1, 0., 0., 5100.)
+    for _ in range(360):
+        idle()
+    assert primary() == 255
+    position(1, 0., 0., 1500.)
     idle()
     assert primary() == 1
     g.cpu.mem_write(actor + 29664, bytes((3, 196)))

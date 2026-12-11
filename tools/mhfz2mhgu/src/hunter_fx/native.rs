@@ -268,7 +268,7 @@ pub fn looping_child(data: &[u8], selector: u16) -> Result<(u16, u32, u32, u32)>
 // corresponding blend state instead of using the material's blend state.
 #[repr(u32)]
 #[derive(Clone, Copy)]
-enum Blend {
+pub enum Blend {
     Additive = 0,
     Alpha = 1,
     ReverseSubtract = 6, // BSBlendRevSubBlendAlpha
@@ -390,6 +390,19 @@ pub struct BankOptions {
     pub isolated_uv_tiles: bool,
     pub native_depth_test: bool,
     pub repeat_interval: Option<u32>,
+}
+
+pub struct ShellMesh<'a> {
+    pub bank: u16,
+    pub object: u16,
+    pub life: u16,
+    pub scale: &'a [(u32, [f32; 3])],
+    pub motion: &'a [(u32, [f32; 3])],
+    pub colors: &'a [(u32, u32)],
+    pub blend: Blend,
+    pub camera_facing: bool,
+    pub uv_start: [f32; 2],
+    pub uv_end: [f32; 2],
 }
 
 pub struct Compiler {
@@ -787,6 +800,16 @@ impl Compiler {
         self.object_bank = id;
     }
 
+    fn mesh_base(&self, bank: u16) -> Result<u16> {
+        if bank == self.object_bank {
+            Ok(0)
+        } else if Some(bank) == self.extra_bank {
+            Ok(0x8000)
+        } else {
+            anyhow::bail!("unmapped object bank {bank}")
+        }
+    }
+
     pub fn bank(&mut self, data: &[u8], bank: u16, selectors: &[u16]) -> Result<()> {
         self.moving_bank(data, bank, selectors, 0.)
     }
@@ -943,13 +966,7 @@ impl Compiler {
                         continue;
                     }
                     let source_bank = half(def, 6)?;
-                    let base: u16 = if source_bank == self.object_bank {
-                        0
-                    } else if Some(source_bank) == self.extra_bank {
-                        0x8000
-                    } else {
-                        anyhow::bail!("unmapped object bank {source_bank}");
-                    };
+                    let base = self.mesh_base(source_bank)?;
                     let mesh_id = |id: u16| -> Result<u16> {
                         ensure!(
                             self.extra_bank.is_none() || id < 0x8000,
@@ -2285,25 +2302,29 @@ impl Compiler {
         Ok(())
     }
 
-    pub fn common_shell_mesh(
-        &mut self,
-        mesh: u16,
-        life: u16,
-        scale: Vec<(u32, [f32; 3])>,
-        motion: Vec<(u32, [f32; 3])>,
-        colors: &[(u32, u32)],
-        alpha_blend: bool,
-    ) -> Result<()> {
+    pub fn common_shell_mesh(&mut self, mesh: ShellMesh<'_>) -> Result<()> {
         let first = self.count;
-        let mut layer = Layer::legacy(mesh | 0x8000, life);
-        layer.scale = scale;
-        if !motion.is_empty() {
-            layer.movement = motion;
+        ensure!(mesh.object < 0x8000, "shell mesh ID exceeds split namespace");
+        let mut layer = Layer::legacy(self.mesh_base(mesh.bank)? | mesh.object, mesh.life);
+        layer.scale = mesh.scale.to_vec();
+        if !mesh.motion.is_empty() {
+            layer.movement = mesh.motion.to_vec();
         }
-        layer.color = colors.iter().map(|&(frame, color)| (frame, argb_as_rgba(color))).collect();
-        if alpha_blend {
-            layer.blend = Blend::Alpha;
+        if mesh.camera_facing {
+            layer.facing = Facing::Camera;
         }
+        if mesh.uv_start == mesh.uv_end {
+            layer.uv_origin = mesh.uv_start;
+        } else {
+            layer.uv_keys = [(0, mesh.uv_start), (u32::from(mesh.life), mesh.uv_end)]
+                .map(|(t, [u, v])| (t, [u, v, 0.]))
+                .to_vec();
+        }
+        layer.color = mesh.colors
+            .iter()
+            .map(|&(frame, color)| (frame, argb_as_rgba(color)))
+            .collect();
+        layer.blend = mesh.blend;
         self.layer(layer, None)?;
         self.route(first);
         Ok(())

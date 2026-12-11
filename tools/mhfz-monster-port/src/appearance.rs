@@ -24,7 +24,7 @@ pub(super) struct Layout {
     pub bindings: String,
 }
 
-fn table(vita: &Vita<'_>, directory: u32, index: u8) -> Result<BTreeMap<(usize, usize), bool>> {
+pub(super) fn table(vita: &Vita<'_>, directory: u32, index: u8) -> Result<BTreeMap<(usize, usize), bool>> {
     let address = vita.ptr(directory + 4 * u32::from(index))?;
     let mut values = BTreeMap::new();
     for row in vita.at(address)?.chunks_exact(4) {

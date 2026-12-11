@@ -6,7 +6,7 @@ use mhfz_sdk::monster::{self, MonsterPort};
 use mhfz_sdk::sound::{MonsterAudio, play_monster_events};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
-    geometry::Angle,
+    geometry::{Angle, Bearing},
     monster::{
         ActionId, BehaviorEvent, MonsterSelector, TransitionMode,
         behavior::BehaviorHooks,
@@ -22,6 +22,7 @@ use mhgu_sdk::{
 };
 
 mod actions;
+mod appearance;
 mod aura;
 mod ball;
 mod combat;
@@ -102,7 +103,7 @@ struct State {
     targeting: target::Tracking,
     turn_target: Option<Angle>,
     turn_clip: u16,
-    turn_sample: f32,
+    turn_elapsed: f32,
     ground_bolts: Vec<combat::GroundBolt>,
     balls: Vec<ball::Ball>,
     storm_column: Option<u32>,
@@ -110,6 +111,16 @@ struct State {
     flight: flight::Flight,
     air_death: bool,
     air_flinch: bool,
+}
+
+impl State {
+    fn awaken(&mut self) {
+        if !self.awake {
+            self.awake = true;
+            self.charge = 120;
+            self.charge_frames = 0.;
+        }
+    }
 }
 
 static STATES: Shared<BTreeMap<u32, State>> = Shared::new(BTreeMap::new());
@@ -193,10 +204,10 @@ fn effect(ctx: &MonsterContext<'_>, route: usize) {
     }
 }
 
-fn motion_speed(ctx: &mut MonsterContext<'_>, action: ActionId, clip: u16) {
+fn motion_speed(ctx: &MonsterContext<'_>, action: ActionId, clip: u16) -> f32 {
     // 81D4DC3A. All species-95 EMD base speeds are 1.0 and the quest-rank row is 1.2.
     let reacting = action.group == 10 || [COLLAPSE, WAKE_WAIT, WAKE].contains(&action);
-    let speed = if reacting || matches!(clip, 143 | 166..=168) || ctx.health().0 == 0 {
+    if reacting || matches!(clip, 143 | 166..=168) || ctx.health().0 == 0 {
         1.
     } else {
         1.2 + if ctx.is_enraged() { 0.2 } else { 0. }
@@ -205,16 +216,27 @@ fn motion_speed(ctx: &mut MonsterContext<'_>, action: ActionId, clip: u16) {
             } else {
                 0.
             }
-    };
-    ctx.set_motion_speed(speed);
+    }
 }
 
 fn begin_clip(ctx: &MonsterContext<'_>, clip: u16, blend: f32) -> f32 {
-    with_state(ctx, |s| {
-        s.audio.begin(clip, port::motion_sounds(clip), 0, None)
+    let previous = with_state(ctx, |s| {
+        let previous = s.audio.clip;
+        s.audio.begin(clip, port::motion_sounds(clip), 0, None);
+        previous
     });
     play_clip_audio(ctx, 0.);
-    blend
+    if previous != clip && carries_attack_heading(previous) {
+        // The new clip starts with a neutral root. Blending the previous root
+        // rotation would briefly apply the turn again after the yaw handoff.
+        0.
+    } else {
+        blend
+    }
+}
+
+fn carries_attack_heading(clip: u16) -> bool {
+    matches!(clip, 121 | 124 | 145)
 }
 
 fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
@@ -228,9 +250,7 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
     let (first, previous, remaining) = with_state(ctx, |state| {
         let first = state.wake_frames.is_none();
         if first {
-            state.awake = true;
-            state.charge = 120;
-            state.charge_frames = 0.;
+            state.awaken();
         }
         let previous = state.wake_frames.unwrap_or(120.);
         let remaining = (previous - scene_frames()).max(0.);
@@ -251,7 +271,7 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-fn turn(ctx: &mut MonsterContext<'_>) {
+fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
     let heading = Angle::from_units(ctx.yaw());
     let entering = ctx.entering_action();
     let locked_yaw = entering
@@ -264,30 +284,32 @@ fn turn(ctx: &mut MonsterContext<'_>) {
     };
     // 816A35A6 snapshots the target once. 816A36CA can start another turn
     // clip at the boundary, including clip 4 for the last few degrees.
-    let (clip, target, step) = with_state(ctx, |s| {
+    let (clip, target, step, segment_complete) = with_state(ctx, |s| {
         if entering {
             s.turn_target = locked_yaw;
             s.turn_clip = s
                 .turn_target
                 .map_or(4, |target| clip_for(heading.delta_to(target)));
-            s.turn_sample = 0.;
+            s.turn_elapsed = 0.;
         }
-        let sample = if entering { 0. } else { ctx.motion_sample() };
         // The converted clips end at samples 58 / 68 (59 / 69 LMT frames).
         let end = if s.turn_clip == 4 { 58. } else { 68. };
-        let sample = if !entering && ctx.motion_ended() {
-            end
-        } else {
-            sample.clamp(0., end)
-        };
-        let units = |sample: f32| (sample * (16384. / end)) as u16;
-        let step = units(sample).saturating_sub(units(s.turn_sample));
-        s.turn_sample = sample;
-        (s.turn_clip, s.turn_target, step)
+        // Advance yaw using elapsed time. GU can expose the previous clip's
+        // final sample or report completion before this turn has finished.
+        let previous = s.turn_elapsed;
+        if !entering {
+            s.turn_elapsed = (previous + elapsed_samples).min(end);
+        }
+        let units = |sample: f32| (sample / end * 16384.) as u16;
+        let step = units(s.turn_elapsed) - units(previous);
+        (s.turn_clip, s.turn_target, step, s.turn_elapsed >= end)
     });
     let facing = target.map_or(heading, |target| heading.step_toward(target, step));
     if ctx.locally_owned() && facing != heading {
         ctx.set_yaw(facing);
+    }
+    if !entering && !segment_complete && target.is_some_and(|target| facing != target) {
+        return;
     }
     let sequence = [MotionSegment {
         clip,
@@ -305,7 +327,7 @@ fn turn(ctx: &mut MonsterContext<'_>) {
             {
                 let next = clip_for(facing.delta_to(target));
                 with_state(ctx, |s| {
-                    s.turn_sample = 0.;
+                    s.turn_elapsed = 0.;
                     s.turn_clip = next;
                 });
                 let blend = begin_clip(ctx, next, 4.);
@@ -318,9 +340,26 @@ fn turn(ctx: &mut MonsterContext<'_>) {
 }
 
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    let previous = with_state(ctx, |s| s.audio.clip);
+    // The legacy 8168D562 handoff reads the world pose of joint 1.
+    let attack_heading = if ctx.locally_owned() && carries_attack_heading(previous) {
+        ctx.joint_transform(1).and_then(|m| {
+            let (x, z) = (m[8], m[10]);
+            (x.is_finite() && z.is_finite() && (x * x + z * z) > f32::EPSILON)
+                .then(|| Bearing::between_xz((0., 0.), (x, z)).yaw)
+        })
+    } else {
+        None
+    };
     tick_action(ctx, action);
     let clip = with_state(ctx, |s| s.audio.clip);
-    motion_speed(ctx, action, clip);
+    if clip != previous
+        && let Some(heading) = attack_heading
+    {
+        ctx.set_yaw(heading);
+    }
+    appearance::update(ctx, action);
+    ctx.set_motion_speed(motion_speed(ctx, action, clip));
 }
 
 fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
@@ -389,7 +428,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
     let enraged = ctx.is_enraged();
     aura::tick(ctx, frames, enraged);
-    if action == ActionId::new(3, 131 + 40) {
+    if action == ActionId::new(3, 131 + 40) || action == ActionId::new(3, 131 + 26) {
         combat::attack_arc(ctx, clip, frames);
     }
     let (changed, phase) = with_state(ctx, |s| {
@@ -538,6 +577,8 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         return;
     }
     if action == WAKE {
+        // A peer can receive the rise without having simulated the preceding wait.
+        with_state(ctx, State::awaken);
         ctx.tick_motion_sequence_with(
             0,
             actions::REAR_UP,
@@ -570,7 +611,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         }
     }
     if action == TURN {
-        turn(ctx);
+        turn(ctx, frames * motion_speed(ctx, action, clip));
         return;
     }
     if action == FLIGHT {
@@ -669,7 +710,8 @@ extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
     with_state(ctx, |s| 2. * f32::from(s.charge) / 120.)
 }
 
-extern "C" fn created(_ctx: &mut MonsterContext<'_>) {
+extern "C" fn created(ctx: &mut MonsterContext<'_>) {
+    appearance::apply(ctx, 1, 0);
     unsafe { port::EFFECTS.preload() };
 }
 

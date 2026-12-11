@@ -1,6 +1,7 @@
 //! Build GU 0x22 materials from static diffuse templates in a native MRL.
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Context, Result, ensure};
+use std::collections::BTreeMap;
 
 const ALBEDO: u32 = 0xcd06f371;
 const SPECULAR: u32 = 0x0ed1b385;
@@ -116,7 +117,7 @@ struct Template<'a> {
     has_cb_material: bool,
 }
 
-fn templates(src: &[u8]) -> Result<[Option<Template<'_>>; 2]> {
+fn templates(src: &[u8], unlit: bool) -> Result<[Option<Template<'_>>; 2]> {
     ensure!(src.starts_with(b"MRL\0\x22\0\0\0"), "expected GU MRL v0x22");
     let mut variants = [None, None];
     let count = word(src, 8)? as usize;
@@ -137,10 +138,19 @@ fn templates(src: &[u8]) -> Result<[Option<Template<'_>>; 2]> {
             .context("invalid MRL parameter block")?;
         let n = (word(row, 24)? & 0xfff) as usize;
         let mut slots = vec![];
+        let mut vertex_color = false;
+        let mut vertex_alpha = false;
         for i in 0..n {
             if word(block, 12 * i)? & 15 == 3 {
                 slots.push((12 * i + 4, word(block, 12 * i + 8)?));
+            } else if unlit && word(block, 12 * i)? & 15 == 0 {
+                let feature = word(block, 12 * i + 4)?;
+                vertex_color |= feature == FEAT_CONSTANT_COLOR;
+                vertex_alpha |= feature == FEAT_TRANSPARENCY_ALPHA_CONST;
             }
+        }
+        if unlit && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha) {
+            continue;
         }
         if slots.iter().any(|&(_, h)| h == ALBEDO)
             && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR))
@@ -163,7 +173,27 @@ pub fn encode(
     materials: &[Material],
     specular: usize,
 ) -> Result<Vec<u8>> {
-    let choices = templates(template)?;
+    encode_skin(template, paths, materials, specular, &BTreeMap::new(), None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SkinBlend {
+    Alpha,
+    /// A complemented map with the vertex intensity in RGB and alpha yields
+    /// D * (1 - T * V) using GU's (DST_COLOR, INV_SRC_ALPHA) RGB blend.
+    InverseSourceColor,
+}
+
+pub fn encode_skin(
+    template: &[u8],
+    paths: &[String],
+    materials: &[Material],
+    specular: usize,
+    blends: &BTreeMap<u32, SkinBlend>,
+    unlit_template: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let choices = templates(template, false)?;
+    let unlit = unlit_template.map(|src| templates(src, true)).transpose()?;
     let mat_start = 28 + 76 * paths.len();
     ensure!(specular < paths.len(), "missing specular texture");
     let mut out = b"MRL\0".to_vec();
@@ -191,7 +221,13 @@ pub fn encode(
     out.resize(mat_start + 60 * materials.len(), 0);
     for (i, m) in materials.iter().enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
-        let t = choices[m.cutout as usize].as_ref().with_context(|| {
+        let blend = blends.get(&(i as u32));
+        let choice = match blend {
+            Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
+            Some(SkinBlend::Alpha) => choices[0].as_ref(),
+            None => choices[m.cutout as usize].as_ref(),
+        };
+        let t = choice.with_context(|| {
             format!(
                 "no static {} albedo template (use em030_00.arc)",
                 if m.cutout { "alpha-tested" } else { "opaque" }
@@ -200,6 +236,16 @@ pub fn encode(
         let row = mat_start + i * 60;
         out[row..row + 60].copy_from_slice(t.row);
         out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
+        if let Some(blend) = blend {
+            let state = match blend {
+                SkinBlend::Alpha => BS_BLEND_ALPHA,
+                SkinBlend::InverseSourceColor => 0xb2935210, // BSBlendBlendAddDestColorRGB
+            };
+            out.patch(row + 12, state);
+            out.patch(row + 16, DS_ZTEST);
+            out.patch(row + 20, RS_MESH);
+            out.patch(row + 28, 0x8f90_0000u32);
+        }
         out.resize(out.len().next_multiple_of(16), 0);
         let pos = out.len();
         out.patch(row + 52, pos.try_into()?);

@@ -2,6 +2,7 @@
 mod appearance;
 mod behavior;
 mod bindings;
+mod body_phases;
 mod combat;
 mod effects;
 mod gathering;
@@ -58,6 +59,7 @@ struct Profile {
     #[serde(default)]
     detached_objects: Vec<usize>,
     appearance: Option<appearance::Profile>,
+    body_phases: Option<body_phases::Profile>,
     tail: Option<tail::Profile>,
     gathering: Option<gathering::Profile>,
     textures_member: usize,
@@ -261,7 +263,12 @@ fn main() -> Result<()> {
         .filter(|(i, _)| !profile.detached_objects.contains(i))
         .map(|(i, o)| mesh(o, &rig).with_context(|| format!("model object {i}")))
         .collect::<Result<Vec<_>>>()?;
-    let tail_group = profile.tail.as_ref().map(|tail| {
+    ensure!(profile.appearance.is_none() || profile.body_phases.is_none(), "conflicting body visibility layouts");
+    if profile.body_phases.is_some() && let Some(tail) = &profile.tail {
+        ensure!(tail.attached_object.is_none() && tail.attached_materials.is_empty(),
+            "phased bodies select their attached tail through the visibility directory");
+    }
+    let tail_group = profile.tail.as_ref().filter(|_| profile.body_phases.is_none()).map(|tail| {
         tail::visibility_group(
             tail, &mut groups, object_count, &profile.detached_objects, profile.appearance.is_some(),
         )
@@ -289,7 +296,15 @@ fn main() -> Result<()> {
     let mut paths = Vec::new();
     let mut alpha = Vec::new();
     for i in 0..image_count {
-        let img = image::decode(&pac::member(&textures, i)?)?;
+        let mut img = image::decode(&pac::member(&textures, i)?)?;
+        if profile.body_phases.as_ref().is_some_and(|p| p.inverse_image == i) {
+            for pixel in img.rgba.chunks_exact_mut(4) {
+                for channel in &mut pixel[..3] {
+                    *channel = 255 - *channel;
+                }
+                pixel[3] = 255;
+            }
+        }
         let name = format!(r"{dir}\tex\{em_var}_{i:02}");
         alpha.push(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 128));
         paths.push(name.clone());
@@ -307,7 +322,6 @@ fn main() -> Result<()> {
         kind: arc::TEXTURE,
         data: tex::rgba8(4, 4, &[0, 0, 0, 255].repeat(16))?,
     });
-    let mut names = Vec::new();
     let mut materials = Vec::new();
     for (i, mat) in f.materials().enumerate() {
         let &[idx] = mat.texture_indices.as_slice() else {
@@ -318,7 +332,6 @@ fn main() -> Result<()> {
             .context("invalid texture reference")?
             .image_id as usize;
         let name = format!("{em_var}_{i:02}");
-        names.push(name.clone());
         materials.push(mrl::Material {
             name,
             albedo: image,
@@ -327,32 +340,38 @@ fn main() -> Result<()> {
     }
     // Extract the two GU static-albedo shader layouts. Paths, texture references
     // and material rows are rebuilt for each Frontier mesh.
-    let template = fs::read(args.romfs.join("nativeNX/arc/weapon/w00/005.arc"))?;
-    let template = arc::entries(&template)?
-        .into_iter()
-        .find(|e| e.kind == arc::MATERIAL && e.name == r"weapon\w00\two005\two005")
-        .context("missing GU material template")?
-        .unpack()?;
+    let template = |archive: &str, path: &str| -> Result<Vec<u8>> {
+        let data = fs::read(args.romfs.join("nativeNX/arc").join(archive))?;
+        arc::entries(&data)?.into_iter().find(|e| e.kind == arc::MATERIAL && e.name == path)
+            .with_context(|| format!("missing GU material template {path}"))?.unpack()
+    };
+    let diffuse = template("weapon/w00/005.arc", r"weapon\w00\two005\two005")?;
     let name = format!(r"{dir}\mod\{em_var}");
-    let material = mrl::encode(&template, &paths, &materials, specular)?;
+    let mut layout = body_phases::Layout::default();
+    let material = if let Some(spec) = &profile.body_phases {
+        let elf = fs::read(args.vita.as_ref().context("body_phases requires --vita")?)?;
+        layout = spec.build(&behavior::Vita::new(&elf)?, &f, &profile.detached_objects, &mut groups, &mut materials, &alpha)?;
+        let unlit = template("stage/m02d/a00.arc", r"stage\m02d\m02a00d\m02a00d")?;
+        mrl::encode_skin(&diffuse, &paths, &materials, specular, &layout.blends, Some(&unlit))?
+    } else {
+        mrl::encode(&diffuse, &paths, &materials, specular)?
+    };
+    let names = materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     assets.push(Asset {
         name: name.clone(),
         kind: arc::MATERIAL,
         data: material.clone(),
     });
-    let (body, appearance_bindings) = if let Some(spec) = &profile.appearance {
+    if let Some(spec) = &profile.appearance {
         let elf = fs::read(args.vita.as_ref().context("appearance requires --vita")?)?;
-        let layout = appearance::read(
+        let appearance = appearance::read(
             spec, &behavior::Vita::new(&elf)?, &f, &profile.detached_objects,
         )?;
-        let ids = (0..bones.len()).map(u8::try_from).collect::<Result<Vec<_>, _>>()?;
-        (
-            model::encode_draw_groups(&bones, &groups, &names, &ids, &layout.draws)?,
-            layout.bindings,
-        )
-    } else {
-        (model::encode(&bones, &groups, &names)?, String::new())
-    };
+        layout.draws = appearance.draws;
+        layout.bindings = appearance.bindings;
+    }
+    let ids = (0..bones.len()).map(u8::try_from).collect::<Result<Vec<_>, _>>()?;
+    let body = model::encode_layered_skin(&bones, &groups, &names, &ids, &layout.draws, &layout.layers)?;
     assets.push(Asset {
         name: name.clone(),
         kind: arc::MODEL,
@@ -376,15 +395,15 @@ fn main() -> Result<()> {
             "tail mesh is still on body"
         );
         let offset = tail_offset.context("tail requires a gathering profile and a matching source row")?;
-        let group = tail_group.context("missing tail visibility group")?;
         let joint = *rig.by_id.get(&tail.joint).context("missing tail joint")?;
-        ensure!(
-            group < 512 && joint < 255,
-            "unrepresentable tail group or joint"
-        );
-        tail_bindings = format!(
-            "pub const TAIL_GROUP: u16 = {group};\npub const TAIL_JOINT: u8 = {joint};\npub const TAIL_CARVE_OFFSET: [i16; 3] = {offset:?};\n"
-        );
+        ensure!(joint < 255, "unrepresentable tail joint");
+        if let Some(group) = tail_group {
+            ensure!(group < 512, "unrepresentable tail group");
+            tail_bindings.push_str(&format!("pub const TAIL_GROUP: u16 = {group};\n"));
+        }
+        tail_bindings.push_str(&format!(
+            "pub const TAIL_JOINT: u8 = {joint};\npub const TAIL_CARVE_OFFSET: [i16; 3] = {offset:?};\n"
+        ));
         let detached = f
             .objects()
             .nth(tail.object)
@@ -461,7 +480,7 @@ fn main() -> Result<()> {
         None => String::new(),
     };
     let particle_bindings = match &profile.effects {
-        Some(fx) => effects::convert(fx, &pac, &args.romfs, &args.dat, &em_var, &rig, &mut assets)?,
+        Some(fx) => effects::convert(fx, &pac, &args.romfs, &args.dat, args.vita.as_deref(), &em_var, &rig, &mut assets)?,
         None => String::new(),
     };
     let legacy_bindings = if let Some(ai) = &profile.legacy_ai {
@@ -486,7 +505,7 @@ fn main() -> Result<()> {
             ai.variant, ai.initial_actor_bytes
         ));
     }
-    bindings.push_str(&appearance_bindings);
+    bindings.push_str(&layout.bindings);
     bindings.push_str(&tail_bindings);
     bindings.push_str(&attack_bindings);
     bindings.push_str(&particle_bindings);

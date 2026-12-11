@@ -1,13 +1,14 @@
+use super::behavior::Vita;
 use anyhow::{Context, Result, ensure};
 use mhf_resource::pac;
 use mhfz2mhgu::effects::{
     half, mesh_bank_assets,
-    native::{BankOptions, Compiler, looping_child},
+    native::{BankOptions, Blend, Compiler, ShellMesh, looping_child},
     particle_proof,
 };
 use mhgu_resource::arc::{self, Asset};
 use serde::Deserialize;
-use std::{fmt::Write, fs, path::Path};
+use std::{fmt::Write, fs, num::NonZeroU16, path::Path};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,14 +21,56 @@ pub(super) struct Profile {
     routes: Vec<Route>,
     #[serde(default)]
     joints: Vec<u16>,
+    joint_groups: Option<JointGroups>,
     #[serde(default)]
     common_shell_meshes: Vec<CommonShellMesh>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct JointGroups {
+    directory: u32,
+    count: u16,
+}
+
+impl JointGroups {
+    fn bindings(
+        &self,
+        vita: &Vita<'_>,
+        rig: &mhf_resource::rig::Rig,
+        out: &mut String,
+    ) -> Result<()> {
+        writeln!(out, "pub const FX_JOINT_GROUPS: &[&[(i16, [f32; 3])]] = &[")?;
+        for index in 0..self.count {
+            let table = vita.ptr(self.directory + 4 * u32::from(index))?;
+            let rows = vita.at(table)?.as_chunks::<24>().0;
+            let count = rows
+                .iter()
+                .position(|r| i32::from_le_bytes(r[16..20].try_into().unwrap()) < 0)
+                .context("unterminated effect joint group")?;
+            out.push_str("&[");
+            for row in &rows[..count] {
+                let (fields, _) = row.as_chunks::<4>();
+                let source = u16::try_from(i32::from_le_bytes(fields[3]))?;
+                let joint = rig
+                    .by_id
+                    .get(&source)
+                    .with_context(|| format!("unknown effect group joint {source}"))?;
+                let offset = [fields[0], fields[1], fields[2]].map(f32::from_le_bytes);
+                writeln!(out, "({}, {offset:?}),", i16::try_from(*joint)?)?;
+            }
+            out.push_str("],\n");
+        }
+        out.push_str("];\n");
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CommonShellMesh {
     name: Option<String>,
+    bank: Option<u16>,
     object: u16,
     life: u16,
     scale: Vec<(u32, [f32; 3])>,
@@ -36,6 +79,13 @@ struct CommonShellMesh {
     colors: Vec<(u32, u32)>,
     #[serde(default)]
     alpha_blend: bool,
+    #[serde(default)]
+    reverse_subtract: bool,
+    #[serde(default)]
+    camera_facing: bool,
+    #[serde(default)]
+    uv_travel: [f32; 2],
+    uv_phases: Option<NonZeroU16>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +114,7 @@ pub(super) fn convert(
     pac_data: &[u8],
     romfs: &Path,
     dat: &Path,
+    vita: Option<&Path>,
     em: &str,
     rig: &mhf_resource::rig::Rig,
     assets: &mut Vec<Asset>,
@@ -86,6 +137,10 @@ pub(super) fn convert(
         .get(4..4 + 4 * count)
         .context("truncated FZ effect directory")?;
     let mut names = String::new();
+    if let Some(groups) = &profile.joint_groups {
+        let elf = fs::read(vita.context("effect joint_groups requires --vita")?)?;
+        groups.bindings(&Vita::new(&elf)?, rig, &mut names)?;
+    }
     for id in &profile.joints {
         let joint = rig
             .by_id
@@ -187,25 +242,71 @@ pub(super) fn convert(
         )?;
     }
     if !profile.common_shell_meshes.is_empty() {
-        ensure!(profile.shared_object_bank.is_some(), "common shell meshes require a shared object bank");
         let mut route_names = std::collections::BTreeSet::new();
-        for (index, layer) in profile.common_shell_meshes.iter().enumerate() {
-            let name = layer.name.as_deref().map_or_else(|| layer.object.to_string(), str::to_owned);
+        let mut route = profile.routes.len();
+        for layer in &profile.common_shell_meshes {
+            let bank = layer
+                .bank
+                .or(profile.shared_object_bank)
+                .context("shell mesh requires an object bank")?;
+            let name = layer
+                .name
+                .as_deref()
+                .map_or_else(|| layer.object.to_string(), str::to_owned);
             ensure!(
-                layer.object < 0x8000 && layer.life != 0
+                layer.object < 0x8000
+                    && layer.life != 0
                     && !name.is_empty()
-                    && name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
                     && route_names.insert(name.clone())
-                    && !layer.scale.is_empty() && !layer.colors.is_empty(),
+                    && !layer.scale.is_empty()
+                    && !layer.colors.is_empty(),
                 "invalid or duplicate common shell mesh {}",
                 layer.object
             );
-            compiler.common_shell_mesh(
-                layer.object, layer.life, layer.scale.clone(), layer.motion.clone(), &layer.colors,
-                layer.alpha_blend,
-            )?;
-            let route = profile.routes.len() + index;
-            writeln!(names, "pub const FX_COMMON_{name}:usize={route};")?;
+            let blend = match (layer.alpha_blend, layer.reverse_subtract) {
+                (false, false) => Blend::Additive,
+                (true, false) => Blend::Alpha,
+                (false, true) => Blend::ReverseSubtract,
+                (true, true) => {
+                    anyhow::bail!("common shell mesh {name} has conflicting blend modes")
+                }
+            };
+            let phases = layer.uv_phases.map_or(1, NonZeroU16::get);
+            for phase in 0..phases {
+                let uv_start = layer
+                    .uv_travel
+                    .map(|v| v * f32::from(phase) / f32::from(phases));
+                compiler.common_shell_mesh(ShellMesh {
+                    bank,
+                    object: layer.object,
+                    life: layer.life,
+                    scale: &layer.scale,
+                    motion: &layer.motion,
+                    colors: &layer.colors,
+                    blend,
+                    camera_facing: layer.camera_facing,
+                    uv_start,
+                    uv_end: if layer.uv_phases.is_some() {
+                        uv_start
+                    } else {
+                        layer.uv_travel
+                    },
+                })?;
+            }
+            let end = route + usize::from(phases);
+            if layer.uv_phases.is_some() {
+                let routes: Vec<_> = (route..end).collect();
+                writeln!(
+                    names,
+                    "pub const FX_COMMON_{name}:[usize;{phases}]={routes:?};"
+                )?;
+            } else {
+                writeln!(names, "pub const FX_COMMON_{name}:usize={route};")?;
+            }
+            route = end;
         }
     }
     let pair = pac::member(pac_data, profile.model_member)?;

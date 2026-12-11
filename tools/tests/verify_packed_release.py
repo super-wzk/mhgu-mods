@@ -122,7 +122,7 @@ def verify_payloads(
             "table/item/supremacy_doragyurosu.json",
         }
         effects = assets(destination / "arc/enemy/em110_09.arc")
-        verify_model_effects(effects, list(effects), "frontier_em110_09", 144)
+        verify_model_effects(effects, list(effects), "frontier_em110_09", 159)
         for quest in (11000008, 11000009, 11000007):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))

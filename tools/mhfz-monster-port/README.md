@@ -6,6 +6,8 @@
 
 可选的 `[appearance]` 从 Vita 的 `directory` 指针表读取对象、局部材质槽和显示值。`base` 给出变种的初始表顺序，`by_stagger` 的每一项将一张覆盖表绑定到首次耗尽耐久的部位。`preserve` 指定由其他回调管理的表，例如尾巴。工具在原本体组之后为每种可见条件分配独立 GU 组，按实际覆盖的顶点计算包围球。`break_rows`、`count` 和 `species` 指定物种的 28 字节破坏记录，生成部位、次数与登记位的绑定。转换需要 `--vita`。
 
+可选的 `[body_phases]` 为分阶段换肤的蒙皮模型生成按个体切换的绘制组。`enraged`、`awakened` 按原图索引给出两组目标图，`visibility_directory` 与 `break_bits` 指定成对的部位显隐表及选择位。`overlay_object` 和 `inverse_image` 指定觉醒专用的反源色混合层，使用该对象的灰度顶点强度和 GU 的无光照材质。阶段和破坏状态由物种插件提交。使用此布局时，尾尖与断面一同由显隐表管理。参见[霸种的源表与配置](../../plugins/em110-supremacy-doragyurosu/port.toml)。
+
 可选的 `[tail]` 指定离体对象 `object`、切断规则地址 `rule` 与起始关节 `joint`。本体可用 `attached_object` 指定整组，或用 `attached_materials` 取用共用对象内的尾部材质并生成独立显示组。`object` 同时列入 `detached_objects`。工具按同一骨架和材质目录生成独立尾模型，从源剥取点读取局部落点偏移，从 EMD 的独立耐久和 `mhfdat.bin` 的物种剥取表生成 DTT、DTP 与五个 GU 剥取库。目标物品逐项显式映射，权重和次数从原表读取，缺少物品对应关系时转换会报告源 ID。 可选的 `[gathering]` 用 `items` 声明已核实的两作物品 ID 对；仅移植本体剥取时可独立启用。身体剥取行（标志 1）和尾巴行（标志 3）分别产生 GU 类型 0、1，保留各行的次数、半径和独立权重。身体剥取关节使用本体骨架重映射。
 
 `item-descriptions --dat "$MHFZ_DAT" ID ...` 按原版物品 ID 从 PC `mhfdat.bin` 导出 CP932 描述，按传入顺序写出以 NUL 分隔并终止的原始字符串。霸种冥雷龙打包时将其转成日文 UTF-8 素材描述，旧称文字和分行随原版。
@@ -44,7 +46,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 `[legacy_ai]` 为支持的旧式物种读取 Vita 选招表、旧宏续行与距离表。生成的 EMC 在主表待机槽 0、3 进入插件的决策动作。插件负责原版索敌和空中动作入口，按所选目标查询原版距离带和动作宏，并在宏结束时交回 EMC。`[combat].legacy_strikes` 指定旧式攻击行地址、行数和形状指针目录，生成相同 GU HDE 与 HTS 输出。`legacy_family` 可在单个攻击项中指定独立的行和形状目录。锚点 126 是壳体世界坐标，`shell_joint` 可显式把特定局部关节形状转换为壳体坐标。`gu_stun` 对超过 GU 单字节有符号范围的源气绝量提供逐行覆盖。使用实例见[霸种配置](../../plugins/em110-supremacy-doragyurosu/port.toml)。
 
-原版用代码生成的共用模型壳体，在 `[effects].common_shell_meshes` 中指定 FMOD 对象、寿命、缩放和颜色曲线。运动曲线和透明混合可选。转换器从共用模型库读取网格和材质，生成可在 GU 世界位置播放的特效路由。
+原版用代码生成的共用模型壳体，在 `[effects].common_shell_meshes` 中指定 FMOD 对象、寿命、缩放和颜色曲线。运动曲线可选。混合默认使用加法。`alpha_blend = true` 选择 Alpha 混合，`reverse_subtract = true` 使用源 Alpha 与反源 Alpha 做反向减法。两项混合选项互斥。转换器从共用模型库读取网格和材质，生成可在 GU 世界位置播放的特效路由。
 
 ## 任务图标
 
@@ -131,7 +133,9 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | `[combat.action_parameters]` | `species` 选择 EMD 参数表，`fields` 按行和字节偏移导出有名的 `f32` 或 `i16` 常量。 |
 | `combat.placement_tables` | 从 Vita ELF 的 `address` 读取 `count` 对有符号 32 位整数。极吼用它转换落雷距离与延时。 |
 | `behavior.selector_action` | 可选的源动作组、槽对。转换器追踪其单片段结果，在加权选招前请求该动作。插件可调用 `resume_emc` 继续选择。 |
-| `[effects]` | 从怪物 PAC 的 `banks_member` 内按目录项类型 1 和 bank 编号取发射器，再按 selector 取各层。`object_bank` 对应所提供的模型、纹理成员。生成独立的 PEL、EFL、网格、材质、贴图以及插件使用的路由和可选骨骼常量。可选的 `shared_object_bank` 从 FZ 的 `dat/effect.bin` 取另一组模型和纹理，局部编号按对象库分别解析。`common_shell_meshes` 可用可选的 `name` 为同一个共用网格生成不同曲线路由。 |
+| `[effects]` | 从怪物 PAC 的 `banks_member` 内按目录项类型 1 和 bank 编号取发射器，再按 selector 取各层。`object_bank` 对应所提供的模型、纹理成员。生成独立的 PEL、EFL、网格、材质、贴图以及插件使用的路由和可选骨骼常量。可选的 `shared_object_bank` 从 FZ 的 `dat/effect.bin` 取另一组模型和纹理，局部编号按对象库分别解析。`common_shell_meshes` 可用可选的 `name` 为同一个网格生成多条曲线不同的路由。 |
+
+`effects.common_shell_meshes` 的每一项可用 `bank` 指定模型库。填 `effects.object_bank` 会从该怪物 PAC 取模型与贴图，省略时沿用 `shared_object_bank`。`camera_facing` 启用朝向镜头的模型层。`uv_travel = [u, v]` 给出寿命内的总纹理位移，另设 `uv_phases = N` 时生成 N 个固定偏移的路由，供壳体按当前刻选用。`effects.joint_groups = { directory, count }` 可读取 Vita 的挂点指针表，每行 24 字节，含本地偏移和 FSKL 关节，运行时按组选择已映射的 GU 挂点。
 
 发射器路由可按源定义启用 `native_delay`（保留 EFL 层延迟）、`absolute_ground`（短定义的首个绝对位移与地图尘色）和 `animated_mesh`（按 Vita 81F4ED5E 的模型键切换）。`looping_child = true` 会从短定义 +36 找到子发射轨，检查等间隔的循环键和已声明的目标选择器，生成含路由、起始延时、间隔、寿命的 `CHILD_*` 绑定。动作插件按实际壳体位置驱动该轨。当前支持单控制器、未变速、固定子选择器的循环轨。攻击路由的 `shell_turn = true` 从 SDT 壳体参数首个浮点数导出转角。行为绑定的 `SOURCE_MACROS` 按 GU EMC 表 1 槽位保存源选招脚本号，供共用片段区分原动作。
 
@@ -141,7 +145,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 攻击行转换读取 SDT +10 的方向与防御标志。Vita `816F3816` 在位 `0x4` 有效且位 `0x2` 清除时用相交形状计算来袭角。转换器写入 HDE +8 位 `0x10`，由 GU `16DA88` 计算。生成的 `ATTACK_DIRECTIONS` 按 HDE 行号排列。位 `0x2` 记录创建接触体时的物种朝向，按 SDT +12 的有符号角度偏移。位 `0x100` 优先，使用命中时的猎人防御面向减 90°。同一字段中的位 `0x80` 写入 HDE +8 位 `0x20`（强壁可防），`0x200` 或 `0x400` 写入 HDE +9 位 `0x01`（不可防御），SDT +14 写入 HDE +11 防御击退分级。物种通过 SDK 登记方向表。Vita 按特定场景、玩家状态或物种另行改写角度的分支由对应内容处理。
 
-转换只读取 GU 武器包中的材质和粒子格式模板。所有怪物材质名、纹理引用和 EMC 表在构建时生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。对于原回调会读取壳体准备时间的世界攻击，设置 `shell_windup = true` 后，转换器将 SDT 壳体参数第 16 字节处的逻辑刻数换算为 GU 判定延迟。极吼的攻击和充电回调见[插件源代码](../../plugins/em108-howling-zinogre/src/combat.rs)。
+转换读取 GU 武器包中的材质和粒子格式模板。配置阶段混合层时还读取原版场景包 `m02d/a00.arc` 中的无光照材质模板。所有怪物材质名、纹理引用和 EMC 表在构建时生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。对于原回调会读取壳体准备时间的世界攻击，设置 `shell_windup = true` 后，转换器将 SDT 壳体参数第 16 字节处的逻辑刻数换算为 GU 判定延迟。极吼的攻击和充电回调见[插件源代码](../../plugins/em108-howling-zinogre/src/combat.rs)。
 
 定向或世界轴壳体可用 `bake_shell_radius = true` 将 SDT 缩放仅写入 HTS 半径，保留源端点和单位提交倍率。原版回调直接覆盖壳体缩放时，`callback_sets_scale = true` 省略该行默认倍率绑定，由物种传入实际值。`combat.action_parameters.float_tables` 可按 `first`、`count` 选择连续的 40 字节 EMD 行，并按 `offsets` 提取浮点列，生成 `PARAM_<名称>` 二维数组。带行为配置的绑定还导出任务变种 `SOURCE_VARIANT` 与初始化字节 `INITIAL_ACTOR_BYTES`，供回调读取配置中的变种和初始状态。
 
