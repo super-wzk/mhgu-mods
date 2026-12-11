@@ -2,6 +2,7 @@
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -17,6 +18,9 @@ def prepare(args):
     args.sdk = args.shen / "sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
     assert lucent.digest(args.sdk) == assembly["sdk_sha256"], args.sdk
     args.seed = None
+    moon_nro = args.lucent_nro.read_bytes()
+    marker = re.search(rb"LUCENT_SRC_[0-9a-f]{16}_END", moon_nro)
+    assert marker and b"mhgu::MonsterWorldAttack::Sweep" in moon_nro, args.lucent_nro
     shen_nx = args.shen / "romfs/nativeNX"
     for rel, expected in assembly["files"].items():
         assert lucent.digest(shen_nx / rel) == expected, rel
@@ -31,6 +35,19 @@ def prepare(args):
     lucent.prepare(args)
     shutil.copy2(SCRIPT.with_name("launch.cmd"), args.output / "launch.cmd")
     out = args.output.resolve()
+    moon = out / "mods/3-lucent-nargacuga"
+    moon_path = "plugins/lucent_nargacuga.nro"
+    installed_moon = moon / "romfs/nativeNX" / moon_path
+    installed_moon.write_bytes(moon_nro)
+    moon_manifest = moon / "assembly.json"
+    moon_data = json.loads(moon_manifest.read_text(encoding="utf8"))
+    moon_data["files"][moon_path] = {
+        "bytes": len(moon_nro), "sha256": lucent.digest(installed_moon),
+        "source": str(args.lucent_nro.resolve()),
+    }
+    moon_data["sdk_baseline"] = args.sdk_baseline
+    moon_data["content_commit"] = args.lucent_commit
+    moon_manifest.write_text(json.dumps(moon_data, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     mod = "4-shen-gaoren"
     target = out / "mods" / mod
     shutil.copytree(args.shen / "romfs", target / "romfs")
@@ -38,8 +55,10 @@ def prepare(args):
     manifest_path = out / "test-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
     manifest["mods"].append(mod)
+    manifest["lucent_commit"] = args.lucent_commit
+    manifest["lucent_fingerprint"] = marker[0].decode("ascii")
     manifest["mod_files"] = lucent.hashes(out / "mods")
-    manifest["shen"] = {key: assembly[key] for key in ("species", "host", "map", "quest", "areas", "item_ids")}
+    manifest["shen"] = {key: assembly[key] for key in ("species", "host", "map", "quest", "areas", "icon", "item_ids")}
     (out / "mods/load_order.txt").write_text("\n".join(manifest["mods"]) + "\n", encoding="utf8")
     manifest["mod_files"]["load_order.txt"] = lucent.digest(out / "mods/load_order.txt")
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
@@ -50,7 +69,8 @@ def prepare(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("runtime", "save", "frontier", "overlay", "shen", "output"):
-        parser.add_argument("--" + key, type=Path, required=True)
+    for key in ("runtime", "save", "frontier", "overlay", "lucent_nro", "shen", "output"):
+        parser.add_argument("--" + key.replace("_", "-"), type=Path, required=True)
+    parser.add_argument("--lucent-commit", required=True)
     parser.add_argument("--frontier-label", required=True)
     prepare(parser.parse_args())

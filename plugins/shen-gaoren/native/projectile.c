@@ -1,4 +1,4 @@
-/* FU event motion and gate, with native swept contact submitted through MPJ1. */
+/* FU event motion and gate, with native swept contact submitted through MonsterWorldAttack. */
 #include "stage-m1/event3_runtime.h"
 #include "behavior-core/gu_shen_attachment.c"
 #include "stage-m4/projectile_ground.c"
@@ -10,31 +10,28 @@ extern void shen_fx_preload(void);
 #define MAX_SHOTS 16
 extern unsigned shen_game_base;
 extern int shen_sdk_floor(unsigned actor, const float *position, float *height);
-extern int shen_sdk_projectile_submit(unsigned owner, const void *sweeps, unsigned count);
-extern int shen_sdk_projectile_result(unsigned owner, unsigned id, unsigned generation);
-extern int shen_sdk_projectile_release(unsigned owner);
+extern unsigned shen_sdk_attack_spawn(unsigned owner, unsigned hts, const void *row);
+extern void shen_sdk_attack_sweep(unsigned owner, unsigned id, const void *sweep);
+extern int shen_sdk_attack_contact(unsigned owner, unsigned id);
+extern void shen_sdk_attack_cancel(unsigned owner, unsigned id);
 typedef float (__attribute__((pcs("aapcs-vfp"))) *NativeTrig)(float);
 
 typedef struct {
-    unsigned id, generation, area, hts, group;
-    unsigned char row[56];
-    float previous[3], current[3], scale;
+    float previous[3], current[3], radius, duration;
     unsigned short power, amount;
-    unsigned flags;
-    float delay, duration;
-    unsigned targets, monster_reaction;
+    unsigned status_flags;
 } Sweep;
-_Static_assert(sizeof(Sweep) == 128, "MPJ1 sweep ABI");
+_Static_assert(sizeof(Sweep) == 40, "MWS1 sweep ABI");
 
 typedef struct {
     ShenEvent3State flight;
     ShenProjectileVisual visual;
-    unsigned generation, area, live, accepted, submitted;
+    unsigned attack, area, live, accepted;
 } Shot;
 
 typedef struct {
     Shot shots[MAX_SHOTS];
-    unsigned owner, generation, hds, hts, retiring, update;
+    unsigned owner, hds, hts, view;
 } ProjectileState;
 static ProjectileState state;
 
@@ -90,7 +87,7 @@ static unsigned move(Shot *shot) {
     return live;
 }
 
-static int get_row(Sweep *sweep) {
+static const unsigned char *get_row(void) {
     if (!state.hds)
         state.hds = load(0x1892448u, "shell\\fu_fortress\\shen\\event3_hitdata");
     if (!state.hts)
@@ -100,20 +97,15 @@ static int get_row(Sweep *sweep) {
         (AT(unsigned, state.hts, 0x50) & 0x51u) != 1)
         return 0;
     unsigned entry = AT(unsigned, AT(unsigned, state.hds, 0), 0x44);
-    const unsigned char *row = ((const unsigned char *(*)(unsigned, unsigned))entry)(state.hds, 0);
-    if (!row) return 0;
-    for (unsigned i = 0; i < sizeof(sweep->row); ++i)
-        sweep->row[i] = row[i];
-    sweep->hts = state.hts;
-    return 1;
+    return ((const unsigned char *(*)(unsigned, unsigned))entry)(state.hds, 0);
 }
 
 int shen_shot_emit(unsigned actor, unsigned subtype, unsigned sequence, unsigned pitch, unsigned yaw) {
-    if (state.retiring || (state.owner && state.owner != actor)) return 0;
+    if (state.owner && state.owner != actor) return 0;
     state.owner = actor;
     Shot *shot = 0;
     for (unsigned i = 0; i < MAX_SHOTS; ++i)
-        if (!state.shots[i].live && !state.shots[i].submitted) {
+        if (!state.shots[i].live) {
             shot = &state.shots[i];
             break;
         }
@@ -136,85 +128,71 @@ int shen_shot_emit(unsigned actor, unsigned subtype, unsigned sequence, unsigned
         shot->flight.target[0], shot->flight.target[1] + 20.f, shot->flight.target[2],
     };
     shen_projectile_visual_begin(&shot->visual, subtype, landing, seed.pitch, seed.yaw);
-    shot->accepted = shot->submitted = 0;
-    if (++state.generation == 0) ++state.generation;
-    shot->generation = state.generation;
+    shot->accepted = 0;
     shot->live = move(shot);
     return shot->live;
 }
 
+static void cancel(Shot *shot) {
+    if (!shot->attack) return;
+    shen_sdk_attack_cancel(state.owner, shot->attack);
+    shot->attack = 0;
+}
+
 void shen_shot_retire(unsigned owner) {
-    if (!owner || state.owner != owner || state.retiring) return;
-    state.retiring = 1;
-    for (unsigned i = 0; i < MAX_SHOTS; ++i)
+    if (!owner || state.owner != owner) return;
+    for (unsigned i = 0; i < MAX_SHOTS; ++i) {
+        cancel(&state.shots[i]);
         shen_projectile_visual_stop(&state.shots[i].visual);
+    }
     shen_secondary_owner_stop(owner);
+    release_resource(state.hds);
+    release_resource(state.hts);
+    state = (ProjectileState){0};
 }
 
-void shen_shot_scan(unsigned active_owner, unsigned update) {
-    if (active_owner) shen_fx_preload();
-    if (!state.owner) return;
-    if (active_owner != state.owner) shen_shot_retire(state.owner);
-    if (state.retiring) {
-        if (shen_sdk_projectile_release(state.owner)) {
-            release_resource(state.hds);
-            release_resource(state.hts);
-            unsigned generation = state.generation;
-            state = (ProjectileState){.generation = generation};
-        }
-        return;
+void shen_shot_update(unsigned actor, unsigned update) {
+    shen_fx_preload();
+    if (state.owner != actor) return;
+
+    unsigned view = ((unsigned (*)(void))(shen_game_base + 0x4971cu))();
+    if (state.view != view) {
+        shen_secondary_owner_stop(actor);
+        state.view = view;
     }
-    if (state.update == update) return;
-    state.update = update;
-    shen_secondary_owner_step(state.owner, update);
-    Sweep batch[MAX_SHOTS];
-    Sweep native = {0};
-    unsigned count = 0;
-    int resources = get_row(&native);
+    shen_secondary_owner_step(actor, update);
+    unsigned area = AT(unsigned char, actor, 0x1054);
     for (unsigned i = 0; i < MAX_SHOTS; ++i) {
         Shot *shot = &state.shots[i];
         if (!shot->live) continue;
-        shot->live = move(shot);
-        if (!shot->live) continue;
-        shen_event3_descriptor(&shot->flight);
-        if (!resources || shot->accepted || shot->flight.phase != 2) continue;
-        Sweep *sweep = &batch[count++];
-        *sweep = native;
-        sweep->id = i + 1;
-        sweep->generation = shot->generation;
-        sweep->area = shot->area;
-        sweep->scale = 1.f;
-        unsigned power = 0;
-        if (!shen_event3_attack_power(6.2f, shot->flight.percent77, &power)) {
-            --count;
-            continue;
-        }
-        if (shot->flight.subtype != 3) power = (unsigned)(150.f * 6.2f);
-        sweep->power = power;
-        sweep->amount = power;
-        sweep->duration = 1.f;
-        sweep->targets = 31;
-        sweep->monster_reaction = 255;
-        for (unsigned axis = 0; axis < 3; ++axis) {
-            sweep->previous[axis] = shot->flight.previous[axis];
-            sweep->current[axis] = shot->flight.position[axis];
-        }
-    }
-    if (shen_sdk_projectile_submit(state.owner, batch, count))
-        for (unsigned i = 0; i < count; ++i)
-            state.shots[batch[i].id - 1].submitted = 1;
-}
-
-void shen_shot_result(void) {
-    if (!state.owner || state.retiring) return;
-    for (unsigned i = 0; i < MAX_SHOTS; ++i) {
-        Shot *shot = &state.shots[i];
-        if (!shot->submitted) continue;
-        shot->submitted = 0;
-        int hit = shen_sdk_projectile_result(state.owner, i + 1, shot->generation);
-        if (hit == 2) {
+        if (shot->attack && shen_sdk_attack_contact(actor, shot->attack) == 2) {
             shot->accepted = 1;
             shen_event3_hit_context(&shot->flight);
+            cancel(shot);
         }
+        shot->live = move(shot);
+        if (shot->live) shen_event3_descriptor(&shot->flight);
+        if (!shot->live || shot->flight.phase != 2 || shot->area != area) {
+            cancel(shot);
+            continue;
+        }
+        if (shot->accepted) continue;
+
+        unsigned power = 0;
+        if (!shen_event3_attack_power(6.2f, shot->flight.percent77, &power)) continue;
+        if (shot->flight.subtype != 3) power = (unsigned)(150.f * 6.2f);
+        if (!shot->attack) {
+            const unsigned char *row = get_row();
+            if (!row) continue;
+            shot->attack = shen_sdk_attack_spawn(actor, state.hts, row);
+            if (!shot->attack) continue;
+        }
+        // Group 0 of the final event3_hitsize HTS stores a 450-unit radius.
+        Sweep sweep = {.radius = 450.f, .duration = 1.f, .power = power, .amount = power};
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            sweep.previous[axis] = shot->flight.previous[axis];
+            sweep.current[axis] = shot->flight.position[axis];
+        }
+        shen_sdk_attack_sweep(actor, shot->attack, &sweep);
     }
 }

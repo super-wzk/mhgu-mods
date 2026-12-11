@@ -1,6 +1,8 @@
 # 砦蟹内容插件
 
-砦蟹作为独立内容增量安装在边境和月迅龙之上。三者共用月迅 PR #4 的 SDK，基线提交为 9cdbed333118acf389be9ba865c1c83287006435。砦蟹使用 SPC7、MHB1、STG2、QST4、MRW1、MPJ1、道具与装备清单以及粒子接口，本次新增公共接口 0 项。月迅 dev12 仍提供月迅内容包，其装配记录中的 SDK 是较早的开发提交。本候选统一用 PR #4 的构建。
+砦蟹作为独立内容增量安装在边境和月迅龙之上。三者共用上游主线 a728e39978f145809a3e0b619b2ea269cefd115b 的 SDK。月迅内容使用 b535f368fb94d99e7ca25ab2059417c176577ef6。砦蟹使用 SPC7、MHB1、STG2、QST4、MRW1、MonsterWorldAttack 的 MWS1、道具与装备清单以及粒子接口。本次新增公用接口 0 项。
+
+酸弹在砦蟹原生动作更新中推进。每发在攻击窗口内用一个世界攻击句柄提交扫掠，消费 GU 接触结果 2 后取消伤害接触，保留后续飞行及落地表现。PEL 装配将 002 的第 2 组选择器移到 Bank::emit_tracked 使用的第 1 组，沿用原 EFL、模型和材质。运行日志依次记录首个被接受粒子的 acid emit、acid draw、acid submit。
 
 开场沿用原砦蟹的六阶段入场逻辑、独立 LCM 轨道 70 和 GU 原生镜头请求。在真实换区完成后接管，按原生轨道的采样进度判断完成，并在结束、重置或退出时释放。登场用曲 0x9F2，行军和五区分别用 0x9F0、0x9F1。三条序列来自 002 砦蟹怪物 ARC 中的 STQR，装配时同时提取为独立资源供原生加载。
 
@@ -11,6 +13,7 @@
 | 物种、宿主 | 0x0213、0x0013 |
 | 地图、载体、分区 | 61、2、a00 至 a06 |
 | 集会任务 | G★4《迫近的仙高人》，10011580 |
+| 图标 | 6001，任务清单与物种登记共用 |
 | 素材 | 6006–6015，依次对应旧表 3900–3909 |
 | 大剑、重弩、狩猎笛 | 各类独立编号 215–217，模型键 301 |
 | 天上天下天地无双刀 | 太刀编号 215，模型键 301 |
@@ -28,19 +31,20 @@ $lucent = 'D:/MHGU/port-lab/lucent-sdk-20261211'
 $toolchain = "$lucent/toolchain"
 $rustBin = "$env:USERPROFILE/.rustup/toolchains/nightly-x86_64-pc-windows-gnu/lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained"
 $zig = 'D:/MHGU/port-lab/lucent/tools/zig-0.14.1/ziglang/zig.exe'
+$icon = 'D:/MHGU/项目文档/砦蟹/icon.png'
 $out = "$env:USERPROFILE/MHGU-Shen-SDK-20261211/assembly-rebuild"
-./tools/shen-gaoren/build.ps1 -SourceRepo $legacy -Native $native -Output $out -Zig $zig -ToolDirectories @("$toolchain/bin", $toolchain, $rustBin) -HostLinker "$rustBin/x86_64-w64-mingw32-gcc.exe"
+./tools/shen-gaoren/build.ps1 -SourceRepo $legacy -Native $native -Output $out -Icon $icon -Zig $zig -ToolDirectories @("$toolchain/bin", $toolchain, $rustBin) -HostLinker "$rustBin/x86_64-w64-mingw32-gcc.exe"
 
 $runner = "$lucent/runtime/Lucent-Frontier-Clean-005"
 $test = "$env:USERPROFILE/MHGU-Shen-SDK-20261211/Shen-Frontier-Rebuild"
-python tools/shen-gaoren/prepare_runtime.py --runtime $runner --save "$runner/save" --frontier "$lucent/frontier-202612110013" --overlay "$lucent/assembly-dev-12" --shen $out --output $test --frontier-label 'mhgu边境-202612110013.7z'
+python tools/shen-gaoren/prepare_runtime.py --runtime $runner --save "$runner/save" --frontier "$lucent/frontier-202612110013" --overlay "$lucent/assembly-pr-lucent" --lucent-nro "$lucent/lucent-mws/plugins/lucent-nargacuga/lucent_nargacuga.nro" --lucent-commit b535f368fb94d99e7ca25ab2059417c176577ef6 --shen $out --output $test --frontier-label 'mhgu边境-202612110013.7z'
 & "$test/launch.ps1" -CheckOnly
 ~~~
 
 ## 安装与恢复
 
 1. 在运行器关闭后备份现用模组配置和存档。使用本次 SDK 基线的配置只需要新增砦蟹内容目录，把装配输出的 romfs 放到独立模组目录 4-shen-gaoren。
-2. 边境自带 SDK 或仍用月迅 dev12 的旧 SDK 时，将装配输出 sdk 下的 SDK 放入共享 SDK 模组目录。启用顺序为 Forge Resources、共享 SDK、边境武器及怪物、月迅、砦蟹。
+2. 边境自带 SDK 或仍用月迅早期的 SDK 时，将装配输出 sdk 下的 SDK 放入共享 SDK 模组目录。启用顺序为 Forge Resources、共享 SDK、边境武器及怪物、月迅、砦蟹。
 3. 恢复时停用砦蟹目录。如已更换 SDK，恢复备份中的 SDK 和模组顺序。如曾在该配置下保存新装备或库存，同时恢复对应的原存档副本。
 
 旧号库存导入独立处理。装配器只转换内容 ID 和任务资源，测试存档使用独立副本，旧库存和装备槽未导入。

@@ -8,7 +8,7 @@ use mhgu_sdk::{
         MonsterKind, MonsterSelector,
         behavior::{BehaviorHooks, BehaviorRegistry},
         context::MonsterContext,
-        species::{self, ResourceSource, SpeciesDefinition, SpeciesManager, SpeciesName},
+        species::{self, ResourceSource, SpeciesDefinition, SpeciesManager, SpeciesName, SpeciesIcon},
     },
     stage::{self, MapId, StageManager},
 };
@@ -21,6 +21,7 @@ mod rewards;
 
 const SHEN: MonsterKind = MonsterKind(0x0213);
 const DAIMYO: MonsterKind = MonsterKind(0x0013);
+const ICON: u32 = 6001;
 const FORTRESS: MapId = MapId(61);
 static SELECTOR: MonsterSelector = MonsterSelector::for_species(SHEN);
 static HOOKS: BehaviorHooks = BehaviorHooks { on_spawn: Some(spawned), ..BehaviorHooks::EMPTY };
@@ -55,6 +56,7 @@ extern "C" fn register_species() {
             Some(c"砦蟹"), Some(c"砦蟹"),
         ]),
         resources: ResourceSource::Native { base: DAIMYO, overrides: resources::RESOURCES },
+        icon: SpeciesIcon::Texture { code: ICON, path: c"GUI\\shen\\species\\em019_02" },
         on_create: Some(created),
         ..SpeciesDefinition::variant_of(SHEN, DAIMYO)
     };
@@ -68,10 +70,6 @@ extern "C" fn register_species() {
     }
     if !rewards::register() {
         forge::log::prelude::error!("shen-gaoren: MRW1 registration failed");
-        return;
-    }
-    if !projectile::install() {
-        forge::log::prelude::error!("shen-gaoren: MPJ1 registration failed");
         return;
     }
     if native::install() {

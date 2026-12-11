@@ -1,5 +1,5 @@
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
     sync::Shared,
     weapon::style::particle::{self, Anchor, Bank, DrawModel, ModelRenderer},
@@ -20,6 +20,10 @@ struct Packet {
 static LIVE: Shared<Vec<(u32, Option<Packet>)>> = Shared::new(Vec::new());
 static OBSERVING: AtomicBool = AtomicBool::new(false);
 static RENDERING: AtomicBool = AtomicBool::new(false);
+// Retain a single real primary unit for the first emission-to-draw trace.
+static TRACED_UNIT: AtomicU32 = AtomicU32::new(0);
+static TRACED_DRAW: AtomicBool = AtomicBool::new(false);
+static TRACED_SUBMIT: AtomicBool = AtomicBool::new(false);
 static RENDERER: ModelRenderer = ModelRenderer { matches, draw };
 
 fn forget(unit: u32) -> bool {
@@ -47,7 +51,7 @@ unsafe extern "C" fn matches(params: u32) -> bool {
         .is_some_and(|name| name.starts_with(b"projectile_") || name.starts_with(b"secondary_"))
 }
 
-unsafe fn packet_for(generator: u32) -> Option<Packet> {
+unsafe fn packet_for(generator: u32) -> Option<(u32, Packet)> {
     let child: u32 = unsafe { read(generator, 8) };
     if child == 0 {
         return None;
@@ -57,12 +61,16 @@ unsafe fn packet_for(generator: u32) -> Option<Packet> {
     } else {
         child
     };
-    LIVE.with(|live| live.iter().find(|&&(unit, _)| unit == parent).and_then(|&(_, packet)| packet))
+    LIVE.with(|live| {
+        live.iter()
+            .find(|&&(unit, _)| unit == parent)
+            .and_then(|&(unit, packet)| packet.map(|packet| (unit, packet)))
+    })
 }
 
 unsafe extern "C" fn draw(native: DrawModel, generator: u32, _: u32, context: u32, gain: u32) -> u32 {
     unsafe {
-        let Some(packet) = packet_for(generator) else { return 0 };
+        let Some((unit, packet)) = packet_for(generator) else { return 0 };
         let particle: u32 = read(generator, 0xb0);
         if particle == 0 || read::<u32>(particle, 4) != 0 || read::<u16>(generator, 0xd0) != 1 {
             return 0;
@@ -71,6 +79,14 @@ unsafe extern "C" fn draw(native: DrawModel, generator: u32, _: u32, context: u3
         for (pose, color) in [(0x20, 0xf0), (0x30, 0xf4)] {
             ((particle + pose) as *mut [f32; 4]).write_unaligned(position);
             ((particle + color) as *mut u32).write_unaligned(packet.color);
+        }
+        if unit == TRACED_UNIT.load(Ordering::Relaxed)
+            && !TRACED_DRAW.swap(true, Ordering::Relaxed)
+        {
+            forge::log::prelude::info!(
+                "shen-gaoren: acid draw unit={unit:#x} generator={generator:#x} pos={position:?} rgba={:08x}",
+                packet.color
+            );
         }
         native(generator, context, gain)
     }
@@ -90,7 +106,7 @@ unsafe extern "C" fn shen_fx_draw_packet(
         if params == 0 || !matches(params) {
             return;
         }
-        let Some(packet) = packet_for(generator) else { return };
+        let Some((unit, packet)) = packet_for(generator) else { return };
         let mut matrix = packet.matrix;
         if packet.billboard {
             if read::<u32>(context, 0xd7c) & !15 == 0 {
@@ -107,6 +123,14 @@ unsafe extern "C" fn shen_fx_draw_packet(
                         + basis[8 + row] * packet.matrix[4 * column + 2];
                 }
             }
+        }
+        if unit == TRACED_UNIT.load(Ordering::Relaxed)
+            && !TRACED_SUBMIT.swap(true, Ordering::Relaxed)
+        {
+            forge::log::prelude::info!(
+                "shen-gaoren: acid submit unit={unit:#x} uv={:?} billboard={}",
+                packet.uv, packet.billboard
+            );
         }
         transform.write_unaligned(matrix);
         uv.write_unaligned([packet.uv[0].to_bits(), packet.uv[1].to_bits(), 0, 0, 0, 0, 0, 0, 4]);
@@ -132,12 +156,19 @@ unsafe extern "C" fn shen_fx_emit(bank: u32, route: u32, position: *const [f32; 
     if !OBSERVING.load(Ordering::Acquire) || !RENDERING.load(Ordering::Acquire) {
         return 0;
     }
-    let bank = if bank == 0 { &PRIMARY } else { &SECONDARY };
+    let primary = bank == 0;
+    let bank = if primary { &PRIMARY } else { &SECONDARY };
     let mut unit = 0;
     unsafe {
-        bank.emit_tracked(route as usize, Anchor::World(position.read(), 0), |accepted| {
+        let position = position.read();
+        bank.emit_tracked(route as usize, Anchor::World(position, 0), |accepted| {
             LIVE.with(|live| live.push((accepted, None)));
             unit = accepted;
+            if primary && TRACED_UNIT.compare_exchange(0, unit, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                forge::log::prelude::info!(
+                    "shen-gaoren: acid emit unit={unit:#x} selector={route} pos={position:?}"
+                );
+            }
         });
     }
     unit

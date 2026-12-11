@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins/shen-gaoren"
-SDK = "9cdbed333118acf389be9ba865c1c83287006435"
+SDK = "a728e39978f145809a3e0b619b2ea269cefd115b"
+ICON = 6001
 SOURCE = "e9b480b321928d18a80a2eca81f3fb261d0c3a64"
 SPECIES = 0x0213
 MAP = 61
@@ -289,7 +290,7 @@ def quests(overlay):
     overlay.arc(f"loc/arc/quest/q{QUEST}.arc", result)
     overlay.json("table/quest/shen-gaoren.json", [{
         "quest_id": QUEST, "category": "hub", "star": 14, "group": [0, 0, 1],
-        "unlock": {"kind": "always"}, "required_species": SPECIES,
+        "unlock": {"kind": "always"}, "required_species": SPECIES, "icons": [ICON],
     }])
 
 
@@ -355,9 +356,23 @@ def monster(overlay):
     overlay.arc(MONSTER_ARC, updated)
 
 
+def particle_bank(data, count):
+    # The 002 actor emitter used PEL group 2. Bank::emit_tracked uses group 1.
+    assert struct.unpack_from("<4s4I", data) == (b"PEL\0", 15, 0, 0, count)
+    offset = 20
+    for selector in range(count):
+        name_end = offset + 1 + data[offset]
+        assert data[offset + 1:name_end].startswith(b"effect\\efl\\shen\\")
+        record = name_end + 2
+        assert u16(data, record + 0x30) == selector
+        offset = record + 160
+    assert offset == len(data)
+    return data[:12] + struct.pack("<I", count) + data[20:] + bytes(4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("source-repo", "native", "output"):
+    for name in ("source-repo", "native", "output", "icon", "icon-tex"):
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
     tools = args.source_repo / "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools"
@@ -368,6 +383,10 @@ def main():
     assert nro.is_file() and sdk.is_file(), "Build both plugins before assembly"
     args.output.mkdir(parents=True, exist_ok=False)
     overlay = Overlay(args.native, args.output, arcpack)
+    overlay.read(args.icon)
+    tex = overlay.read(args.icon_tex)
+    assert tex.startswith(b"TEX\0")
+    overlay.emit("GUI/shen/species/em019_02.tex", tex)
     items(overlay)
     weapons = equipment(overlay, tools)
     quests(overlay)
@@ -376,7 +395,10 @@ def main():
     for group in ("mod", "efl", "pel"):
         for asset in sorted((overlay.source / f"effect/{group}/shen").iterdir()):
             if asset.is_file():
-                overlay.emit(asset.relative_to(overlay.source).as_posix(), overlay.read(asset))
+                data = overlay.read(asset)
+                if group == "pel":
+                    data = particle_bank(data, {"projectile.pel": 3, "secondary.pel": 6}[asset.name])
+                overlay.emit(asset.relative_to(overlay.source).as_posix(), data)
     for track in ("intro", "march", "final"):
         path = f"sound/bgm/battle/wav/bgm_fu_shen_{track}.opus"
         overlay.emit(path, overlay.read(overlay.source / path))
@@ -387,7 +409,7 @@ def main():
     sdk_out.write_bytes(sdk_data)
     manifest = {
         "status": "ASSEMBLED", "sdk_commit": SDK, "sdk_sha256": digest(sdk_data),
-        "legacy_source_commit": SOURCE, "species": SPECIES, "host": 0x13,
+        "legacy_source_commit": SOURCE, "icon": ICON, "species": SPECIES, "host": 0x13,
         "map": MAP, "stage_carrier": 2, "areas": AREAS, "quest": QUEST, "item_ids": ITEMS,
         "sources": overlay.inputs, "files": overlay.files, "weapons": weapons,
     }

@@ -19,18 +19,11 @@ static int (*original_think)(void *, unsigned);
 
 extern int shen_shot_emit(u32 actor, u32 kind, u32 sequence, u32 pitch, u32 yaw);
 extern void shen_shot_retire(u32 owner);
-extern void shen_shot_scan(u32 owner, u32 update);
+extern void shen_shot_update(u32 owner, u32 update);
 
 static int emit_event(void *user, void *actor, const struct Event *event) {
     (void)user;
     return shen_shot_emit((u32)actor, event->kind, event->variant, event->angle90, event->yaw_offset);
-}
-
-void shen_sdk_shot_scan(u32 manager) {
-    (void)manager;
-    u32 owner = runtime.life == RT_RUNNING && runtime.owner == (u32)quest_actor
-        ? runtime.owner : 0;
-    shen_shot_scan(owner, update_serial);
 }
 
 void shen_sdk_init(u32 base) {
@@ -60,6 +53,7 @@ void shen_sdk_action(void *actor) {
         return;
     }
     if (shen_m1_runtime_quest_end(&runtime, actor)) {
+        shen_shot_retire((u32)actor);
         original_action(actor);
         return;
     }
@@ -75,6 +69,9 @@ void shen_sdk_action(void *actor) {
             shen_body_resource_apply(main_base, actor);
     }
     shen_module_token = ++update_serial;
+    if (runtime.life == RT_RUNNING && runtime.owner == (u32)actor &&
+        FIELD(float, actor, 0x1c) > 0)
+        shen_shot_update((u32)actor, update_serial);
     RuntimeInput input = {update_serial, 0, 0, ready};
     shen_m1_runtime_action(&runtime, actor, &input, original_action);
     if (shen_body_resource.owner == (u32)actor && runtime.life != RT_RELEASED &&
