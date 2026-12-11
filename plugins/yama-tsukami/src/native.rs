@@ -5,6 +5,8 @@ unsafe extern "C" {
     fn m1_damage_begin(actor: u32);
     fn m1_damage_end(actor: u32);
     fn gu_suction_live_action(hunter: u32, major: u32, minor: u32, flags: u32);
+    fn m90_back_bones_owned(actor: u32) -> u32;
+    fn m90_ground_owned(hunter: u32) -> u32;
     fn m90_back_after_bones(actor: u32);
     fn m90_ride_before(hunter: u32);
     fn m90_ride_after(hunter: u32);
@@ -178,7 +180,55 @@ macro_rules! arm_call {
     };
 }
 arm_call!(contact_call, before_contact, 0x16bea0, "mov r0,r6");
-arm_call!(back_ray_call, m90_ground_collect, 0x2e85a4, "ldr r0,[r0]");
+// Shared callbacks can inspect LR to identify the original GU call site.
+// Scope the post-call work before entering the shared native callee. Preserve
+// the replayed arguments, VFP registers, flags and original return address.
+macro_rules! scoped_arm_call {
+    ($name:ident, $owns:ident, $callback:path, $native:literal, $return_to:literal,
+     $setup:literal $(, $owner_argument:literal)?) => {
+        #[unsafe(naked)]
+        unsafe extern "C" fn $name() {
+            naked_asm!(
+                $setup,
+                "ldr r12, 1f",
+                "2: ldr r12,[pc,r12]",
+                "ldr lr, 3f",
+                "add lr,r12,lr",
+                "push {{r0-r3,r12,lr}}",
+                "vpush {{d0-d7}}",
+                "mrs r12,apsr",
+                "push {{r11,r12}}",
+                $($owner_argument,)?
+                "bl {owns}",
+                "cmp r0,#0",
+                "beq 4f",
+                "pop {{r11,r12}}",
+                "msr apsr_nzcvq,r12",
+                "vpop {{d0-d7}}",
+                "pop {{r0-r3,r12,lr}}",
+                "b {callback}",
+                "4:",
+                "pop {{r11,r12}}",
+                "msr apsr_nzcvq,r12",
+                "vpop {{d0-d7}}",
+                "pop {{r0-r3,r12,lr}}",
+                "ldr r12, 5f",
+                "add r12,lr,r12",
+                "bx r12",
+                "1: .word {base} - (2b + 8)",
+                "3: .word {resume}",
+                "5: .word {native} - {resume}",
+                base = sym yama_main, owns = sym $owns, callback = sym $callback,
+                native = const $native, resume = const $return_to,
+            );
+        }
+    };
+}
+
+scoped_arm_call!(
+    back_ray_call, m90_ground_owned, m90_ground_collect, 0x18192c, 0x2e85a4,
+    "ldr r0,[r0]", "mov r0,r1"
+);
 
 unsafe extern "C" fn after_bones(actor: u32) {
     unsafe {
@@ -187,7 +237,10 @@ unsafe extern "C" fn after_bones(actor: u32) {
         m90_back_after_bones(actor);
     }
 }
-arm_call!(back_bones_call, after_bones, 0xae22c, "mov r0,r5");
+scoped_arm_call!(
+    back_bones_call, m90_back_bones_owned, after_bones, 0xa8138, 0xae22c,
+    "mov r0,r5"
+);
 
 unsafe extern "C" fn bomb_create(hunter: u32, mode: u32) -> u32 {
     unsafe {

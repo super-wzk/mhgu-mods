@@ -116,6 +116,10 @@ static void back90_point_update(YamaBack90*b,const float*matrix){
  for(unsigned k=0;k<3;k++)B90_AT(float,p,4+4*k)=matrix[12+k]+400.f*matrix[4+k]-(k==1?50.f:0.f);
  if(created)B90_FN(void(*)(uint32_t,uint32_t,unsigned),0x31abac)(pm,p,0);
 }
+/* Registered instances also need the post-bones detach path after losing ownership. */
+EXPORT unsigned m90_back_bones_owned(uint32_t actor){
+ return find(actor)!=0;
+}
 EXPORT void m90_back_after_bones(uint32_t actor){
  Instance*i=find(actor);if(!i)return;YamaBack90*b=back90_for(i);
  if(!back90_scope(i)){back90_detach(i);return;}
@@ -207,9 +211,18 @@ EXPORT void m90_ride_before(unsigned pl){
  for(unsigned j=0;j<16;j++)r->matrix[j]=m[j];
  B90_AT(uint8_t,pl,0x2ed0)=0;r->transported++;
 }
+static YamaBack90*back90_ground_owner(unsigned pl){
+ YamaBack90Rider*r=&back90_rider;
+ if(!pl||!r->bound||r->player!=pl)return 0;
+ YamaBack90*b=back90_riding(pl);
+ return b&&B90_AT(float,pl,0x1c)>0?b:0;
+}
+EXPORT unsigned m90_ground_owned(unsigned pl){
+ return back90_ground_owner(pl)!=0;
+}
 EXPORT int m90_source_ground(unsigned pl,float*y,void*hit,void*attr,int native_hit){
- YamaBack90Rider*r=&back90_rider;if(!r->bound||r->player!=pl)return native_hit;
- YamaBack90*b=back90_riding(pl);if(!b||!(B90_AT(float,pl,0x1c)>0))return native_hit;
+ YamaBack90*b=back90_ground_owner(pl);if(!b)return native_hit;
+ YamaBack90Rider*r=&back90_rider;
  float sy,normal[3];int k=back90_source_support(b,pl,&sy,normal);
  if(k<0||(native_hit&&*y>sy+.02f))return native_hit;
  if(attr&&(!native_hit||__builtin_fabsf(*y-sy)>.02f)){
