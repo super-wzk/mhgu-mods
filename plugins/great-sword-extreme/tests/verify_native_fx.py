@@ -434,6 +434,11 @@ def soft_particles(g):
     g.cpu.mem_write(params + 80, path_start)
     expected_rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
     assert expected_rgb != original.rgb
+    original_path = g.string(params + 80).encode()
+    g.cpu.mem_write(params + 80, b"effect\\frontier_em057_11\\m0\0")
+    variant, = draw(gen)
+    assert variant.rgb == expected_rgb and variant.alpha == original.alpha
+    g.cpu.mem_write(params + 80, original_path + b"\0")
     # GU A956D8 passes particle + 24 to the draw. B007FC reads bits 5-15.
     node = g.get(gen + 176)
     particle_flags = g.get(node + 24)

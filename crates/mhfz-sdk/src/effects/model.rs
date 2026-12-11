@@ -18,20 +18,8 @@ unsafe fn read<T: Copy>(address: u32, offset: u32) -> T {
 }
 
 unsafe extern "C" fn matches(params: u32) -> bool {
-    if params == 0 {
-        return false;
-    }
-    let path = unsafe { read::<[u8; 48]>(params, MODEL_PATH) };
-    let Some(relative) = path.strip_prefix(b"effect\\frontier_") else {
-        return false;
-    };
-    let tag = relative
-        .iter()
-        .take_while(|&&byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        .count();
-    tag != 0
-        && relative.get(tag) == Some(&b'\\')
-        && relative.get(tag + 1).is_some_and(|&byte| byte != 0)
+    const PREFIX: &[u8; 16] = b"effect\\frontier_";
+    params != 0 && unsafe { read::<[u8; PREFIX.len()]>(params, MODEL_PATH) == *PREFIX }
 }
 
 // C90380 takes the first four words in r0-r3, six more on the stack,

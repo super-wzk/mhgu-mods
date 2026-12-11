@@ -245,6 +245,8 @@ python3 plugins/em108-howling-zinogre/tests/verify_hunter_ailments.py \
 
 ## 离线验证
 
+电罩和其他模型粒子使用 `frontier_em057_11` 命名空间。主绘制通道的加算和 Alpha 混合层由 Frontier 渲染器按原版 HD 着色器对 RGB 乘以 0.7。
+
 技能雷光虫的独立回放使用成品 NRO 或 ARM release 的 `.so`、匹配的 ARC 和绑定。它通过公开行为注册表驱动动作，在 GU 猎人碰撞入口检查移动球、雷抗和扣血，并回放地面虫列的间距与延后子粒子。雷球子层另走 GU 的 EFL 加载、UV 更新与绘制参数提交路径，检查四格透边、mip 层数、逐帧采样及每层的绘制提交次数。若绑定就在 ARC 旁，可省略 `--bindings`；`package.py` 会将本次生成的绑定保留在 `plugins/em108-howling-zinogre/target/assets/bindings.rs`。
 
 ```sh
