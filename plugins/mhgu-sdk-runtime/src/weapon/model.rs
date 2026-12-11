@@ -8,9 +8,7 @@ use mhgu_sdk::weapon::style::hunter;
 mod part_motion;
 mod parts;
 
-pub(super) fn forget_actor(actor: u32) {
-    parts::forget_actor(actor);
-}
+pub(super) use parts::{forget_actor, refresh_weapon};
 
 static PREVIEW: AtomicU16 = AtomicU16::new(0);
 
@@ -54,6 +52,12 @@ unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEqu
             inventory::definition(PREVIEW.load(Ordering::Relaxed))
                 .map(|(_, e)| e)
                 .or_else(|| records::display(equipment).map(|w| w.definition))
+        } else if (manager + 7004..manager + 12508).contains(&equipment)
+            && read(actor + 5064) == 1 && read(equipment + 1292) != actor
+        {
+            // A departed peer can finish its part update after the room has
+            // accepted its replacement's profile, before the new hunter binds.
+            None
         } else {
             records::display(equipment)
                 .or_else(|| profile::peer_model(actor, equipment))
@@ -179,9 +183,14 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
         if manager == 0 || actor == 0 || args.is_null() {
             return original!(part, args);
         }
-        // The task hunter's parts are bound by its native update pass.
-        // Other viewers may bind while their main-thread selection changes.
-        if read(actor + 5064) != 0 && !mhgu_sdk::service::on_game_thread() {
+        // Quest and room hunters bind in GU's part update, which can run on a
+        // worker. Preview selection and its late-bind callbacks belong to the UI.
+        let role = read(actor + 5064);
+        let prepared = role <= 1 && read(part + 4984) == 5;
+        if read(actor + 5068) & 8 != 0
+            || (role != 0 && !prepared && !mhgu_sdk::service::on_game_thread())
+            || (role <= 1 && read(actor + 9344) & 1 != 0)
+        {
             return original!(part, args);
         }
         let Some(definition) = equipment(manager, actor) else {
@@ -193,14 +202,25 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
         // 289670 builds ten words for this call. 939DA4 (virtual +88)
         // retains the mesh and rebinds the skeleton. Each registered part
         // selects its tracks during its own update.
+        // At stage 5 consume the retained result, including a retail fallback.
+        let resolve = |model: EquipmentModel| {
+            if prepared {
+                resource::cached_ready(0x21251c8, model.model)
+            } else {
+                mesh(model)
+            }
+        };
         let mut binding = *args;
         binding[4] = if let Some(model) = definition.part_model(binding[0] as usize) {
-            let Some(ready) = mesh(model) else {
+            let Some(ready) = resolve(model) else {
                 return original!(part, args);
             };
+            if prepared && ready != binding[4] {
+                return original!(part, args);
+            }
             ready
         } else {
-            if mesh(primary).is_none() {
+            if resolve(primary).is_none() {
                 return original!(part, args);
             }
             0
@@ -216,7 +236,7 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
         crate::equipment::effects::on_part_rebound(actor, part, primary_slot);
         if primary_slot == 0
             && let Some(model) = definition.part_model(1)
-            && let Some(ready) = mesh(model)
+            && let Some(ready) = resolve(model)
         {
             let other = offhand(actor);
             if other != 0 && read(other + 240) != ready {

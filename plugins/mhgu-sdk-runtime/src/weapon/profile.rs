@@ -1,6 +1,6 @@
 //! Style identity carried alongside GU's room equipment records.
 use super::{
-    gu, inventory, local_hunter,
+    gu, inventory, local_hunter, model,
     records::{self, DisplayEquipment},
     style::{Entry, active_equipment, registered_entry},
 };
@@ -26,10 +26,37 @@ struct PeerStyle {
 }
 
 static PEERS: Shared<[Option<PeerStyle>; PLAYERS]> = Shared::new([None; PLAYERS]);
+// Room records are reused in place. Track GU's actual bind/retire events
+// separately from packets, which may arrive before the replacement hunter.
+static ROOM_HUNTERS: Shared<[u32; PLAYERS]> = Shared::new([0; PLAYERS]);
 static RECEIVING: Shared<Option<(u32, u32, PeerStyle)>> = Shared::new(None);
 
 unsafe fn read<T: Copy>(address: u32) -> T {
     unsafe { (address as *const T).read_unaligned() }
+}
+
+pub(super) unsafe fn bind_room(equipment: u32, actor: u32) {
+    unsafe {
+        if actor == 0 || read::<u32>(actor + 5064) != 1 {
+            return;
+        }
+        let manager: u32 = read(forge::mem::text_addr() + MANAGER);
+        let slot = u32::from(read::<u8>(actor + 4177));
+        if manager != 0 && slot < PLAYERS as u32
+            && equipment == manager + 7004 + 1376 * slot
+            && read::<u32>(manager + 28 + 4 * slot) == actor
+        {
+            ROOM_HUNTERS.with(|hunters| hunters[slot as usize] = actor);
+        }
+    }
+}
+
+pub(super) fn forget_hunter(actor: u32) {
+    ROOM_HUNTERS.with(|hunters| {
+        if let Some(owner) = hunters.iter_mut().find(|owner| **owner == actor) {
+            *owner = 0;
+        }
+    });
 }
 
 pub(super) unsafe fn equipment_weapon(equipment: u32) -> u32 {
@@ -241,15 +268,23 @@ unsafe fn receive(process: u32, packet: u32, sender: u32) {
             let equipment = inventory::actor_equipment(actor);
             if equipment != 0
                 && actor != local_hunter()
+                && (read::<u32>(actor + 5064) != 1
+                    || (equipment == manager + 7004 + 1376 * sender
+                        && read::<u32>(equipment + 1292) == actor))
                 && (7..=21).contains(&(read::<u16>(equipment + 28) & 31))
             {
-                gu!(0x2861c4, actor, equipment + 24);
+                model::refresh_weapon(actor, equipment + 24);
             }
         }
     }
 }
 
 fn retire(slot: u32) {
+    ROOM_HUNTERS.with(|hunters| {
+        if let Some(owner) = hunters.get_mut(slot as usize) {
+            *owner = 0;
+        }
+    });
     PEERS.with(|peers| {
         if let Some(peer) = peers.get_mut(slot as usize) {
             *peer = None;
@@ -260,18 +295,33 @@ fn retire(slot: u32) {
 // Both the hunter and Prowler packets pass through the native record writer.
 #[forge::hook(offset = 0x274400)]
 unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
-    retire(slot);
-    let out = original!(manager, slot, equipment);
-    if slot < 4 {
-        records::remember(manager + 7004 + 1376 * slot, None);
+    if slot >= 4 {
+        return original!(manager, slot, equipment);
     }
-    let received = RECEIVING.with(|pending| {
+    let next = RECEIVING.with(|pending| {
         pending.filter(|&(sender, address, style)| {
             sender == slot && address == equipment && style.manager == manager
-        })
+        }).map(|(_, _, style)| style)
     });
-    if let Some((_, _, style)) = received {
-        PEERS.with(|peers| peers[slot as usize] = Some(style));
+    let previous = PEERS.with(|peers| peers[slot as usize].take());
+    let room = manager + 7004 + 1376 * slot;
+    let extended = next.and_then(peer_display).is_some()
+        || previous.filter(|peer| peer.manager == manager).and_then(peer_display).is_some();
+    let out = original!(manager, slot, equipment);
+    records::remember(room, None);
+    PEERS.with(|peers| peers[slot as usize] = next);
+    // 274400 copies the decoded cEquip, including its empty +1292.
+    // Restore the owner before 202894 recalculates stats and 26E964 needs
+    // this link to schedule the hunter's initial armor requests.
+    if extended && unsafe { equipment_weapon(room) } != 15 {
+        let actor = ROOM_HUNTERS.with(|hunters| hunters[slot as usize]);
+        unsafe {
+            if actor != 0 && read::<u32>(manager + 28 + 4 * slot) == actor
+                && inventory::actor_equipment(actor) == room && read::<u8>(actor + 5068) & 8 == 0
+            {
+                gu!(0x26fd90, room, actor);
+            }
+        }
     }
     out
 }
@@ -284,6 +334,7 @@ unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x273be0)]
 unsafe fn reset_manager(manager: u32) -> u32 {
+    ROOM_HUNTERS.with(|hunters| *hunters = [0; PLAYERS]);
     PEERS.with(|peers| *peers = [None; PLAYERS]);
     original!(manager)
 }

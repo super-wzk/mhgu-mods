@@ -27,6 +27,14 @@ pub(crate) fn request(kind: u32, path: &'static CStr) -> Load {
     request_with_mode(kind, path, 1)
 }
 
+pub(super) fn cached_ready(kind: u32, path: &'static CStr) -> Option<u32> {
+    let ptr = RESOURCES.with(|r| r.get(&(kind, path)).copied())?;
+    match status(ptr) {
+        Load::Ready(ptr) => Some(ptr),
+        _ => None,
+    }
+}
+
 pub(crate) fn request_async(kind: u32, path: &'static CStr) -> Load {
     request_with_mode(kind, path, 2)
 }
@@ -58,6 +66,10 @@ fn request_with_mode(kind: u32, path: &'static CStr, mode: u32) -> Load {
             kept
         },
     };
+    status(ptr)
+}
+
+fn status(ptr: u32) -> Load {
     let flags = unsafe { core::sync::atomic::AtomicU32::from_ptr((ptr + 80) as *mut u32) }
         .load(Ordering::Acquire);
     match flags & 0x51 {

@@ -363,9 +363,7 @@ pub(super) fn notify_equipped_upgrade(id: u32, derived: bool) {
                 let actor = local_hunter();
                 let eq = actor_equipment(actor);
                 if eq != 0 && (7..=21).contains(&(read::<u16>(eq + 28) & 31)) {
-                    let dirty: unsafe extern "C" fn(u32, u32) =
-                        core::mem::transmute(forge::mem::text_addr() + 0x2861c4);
-                    dirty(actor, eq + 24);
+                    super::model::refresh_weapon(actor, eq + 24);
                 }
                 super::decorations::refresh();
             }
@@ -443,9 +441,7 @@ pub(super) fn select(id: Option<u32>) -> bool {
             let actor = local_hunter();
             let eq = actor_equipment(actor);
             if eq != 0 && (7..=21).contains(&(read::<u16>(eq + 28) & 31)) {
-                let dirty: unsafe extern "C" fn(u32, u32) =
-                    core::mem::transmute(forge::mem::text_addr() + 0x2861c4);
-                dirty(actor, eq + 24);
+                super::model::refresh_weapon(actor, eq + 24);
             }
             super::style::validate_arts(actor, eq);
             super::decorations::refresh();

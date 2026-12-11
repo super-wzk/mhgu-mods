@@ -647,7 +647,7 @@ def verify_set_styles(g):
     # from the reused slot when GU saves the new, still unmodified hunter.
     g.files[SAVE] = character_save({0: 10})
     select_character(g, 0)
-    g.fs_failures["create"] = 0xE02
+    g.fs_failures["set_size"] = 0xE02  # The reused slot already has a sidecar.
     g.put(MANAGER + 56, 0)
     g.put(MANAGER + 60, 6)
     g.run(g.hooks[0x3E6434], MANAGER)

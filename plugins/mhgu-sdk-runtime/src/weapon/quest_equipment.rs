@@ -121,7 +121,9 @@ unsafe fn bind_equipment(source: u32, actor: u32) -> u32 {
         }
     });
     let Some(Creation { equipment, .. }) = creation else {
-        return original!(source, actor);
+        let result = original!(source, actor);
+        unsafe { profile::bind_room(source, actor) };
+        return result;
     };
     let dest = equipment.address();
     OWNED.with(|owned| owned.insert(dest, (source, equipment)));
@@ -131,6 +133,7 @@ unsafe fn bind_equipment(source: u32, actor: u32) -> u32 {
 
 #[forge::hook(offset = 0x27a858)]
 unsafe fn destroy_hunter(actor: u32) -> u32 {
+    profile::forget_hunter(actor);
     crate::weapon::model::forget_actor(actor);
     let equipment = unsafe { read::<u32>(actor, 5060) };
     let result = original!(actor);

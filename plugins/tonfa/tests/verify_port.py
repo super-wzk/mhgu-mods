@@ -173,20 +173,26 @@ def verify_mesh_binding(g, actor):
     assert detached == hands and [g.get(p + 240) for p in hands] == [0, 0]
     assert g.get(actor + 9124) == hands[1]
 
-    # A lobby hunter can finish binding its main mesh while the offhand is
-    # still loading. Reuse the registered slot when the second mesh arrives.
+    # A lobby hunter receives both meshes in its first native bind even when
+    # the offhand is late and the native part update runs on a worker.
     g.put(actor + 5064, 1)
     for part in hands:
         g.put(part + 4984, 1)
-    g.put(hands[0] + 4992, 1)
-    g.put(hands[0] + 240, expected[0])
     g.put(expected[1] + 80, 0)
     before = len(meshes)
-    g.run(0x288954, actor)
-    assert len(meshes) == before
+    queued_before = len(queued_native)
+    assert g.run(0x2899FC, actor, 7, 1) == 1
+    g.thread += 4
+    for _ in range(5):
+        g.run(0x288954, actor)
+    assert g.get(hands[0] + 4984) == 3 and len(meshes) == before
     g.put(expected[1] + 80, 1)
-    g.run(0x288954, actor)
-    assert [g.get(part + 240) for part in hands] == expected
+    for stage in (4, 5, 7):
+        g.run(0x288954, actor)
+        assert g.get(hands[0] + 4984) == stage
+    g.thread -= 4
+    assert meshes[before:] == list(zip(hands, expected))
+    assert queued_native[queued_before:] == [(actor, 7, 1)]
     assert queued == attached == hands[1:]
     g.put(actor + 5064, 0)
     g.put(hands[1] + 4984, 1)
