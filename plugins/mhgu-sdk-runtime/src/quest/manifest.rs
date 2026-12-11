@@ -2,11 +2,14 @@
 //! (`app:/nativeNX/table/quest/**/*.json`).
 //!
 //! Custom quests (`quest_id >= 10_000_000`) declare their board category, star rank,
-//! prowler flag, `rQuestGroup` bytes, unlock rule, and optional required species
-//! explicitly in the manifest instead of encoding metadata in decimal quest ID digits.
+//! prowler flag, `rQuestGroup` bytes, unlock rule, and optional species and map
+//! dependencies explicitly in the manifest instead of encoding metadata in decimal quest ID digits.
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
-use mhgu_sdk::quest::{FIRST_CUSTOM_QUEST_ID, is_valid_custom_quest_id};
+use mhgu_sdk::{
+    quest::{FIRST_CUSTOM_QUEST_ID, is_valid_custom_quest_id},
+    stage::MapId,
+};
 use serde::Deserialize;
 
 /// Board category for a manifest-registered custom quest.
@@ -42,6 +45,7 @@ pub struct ParsedQuest {
     pub group: [u8; 3],
     pub unlock: QuestUnlock,
     pub required_species: Vec<u16>,
+    pub required_map: Option<MapId>,
     pub icons: [Option<u32>; 5],
 }
 
@@ -107,6 +111,8 @@ struct JsonQuest {
     #[serde(default)]
     required_species: Option<JsonRequiredSpecies>,
     #[serde(default)]
+    required_map: Option<u8>,
+    #[serde(default)]
     icons: Option<Vec<Option<u32>>>,
 }
 
@@ -124,7 +130,7 @@ fn valid_star(category: QuestCategory, star: u8) -> bool {
 ///
 /// Rejects any quest ID strictly below [`FIRST_CUSTOM_QUEST_ID`] (`10_000_000`),
 /// duplicate quest IDs within the same file, unknown fields, invalid `(category, star)`
-/// pairs, and invalid mirror targets.
+/// pairs, invalid mirror targets, and required maps outside the custom daytime ID range.
 pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
     let root: ManifestRoot =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid quest JSON: {e}"))?;
@@ -183,6 +189,15 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
                 deduped
             }
         };
+        let required_map = q.required_map.map(MapId);
+        if let Some(id) = required_map
+            && !id.is_custom()
+        {
+            return Err(format!(
+                "quests[{idx}]: required_map {} must be a custom base map ID (28..=99)",
+                id.get()
+            ));
+        }
         let mut icons = [None; 5];
         if let Some(raw_icons) = q.icons {
             if raw_icons.len() > 5 {
@@ -203,6 +218,7 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
             group: q.group,
             unlock,
             required_species,
+            required_map,
             icons,
         });
     }
@@ -223,6 +239,7 @@ mod tests {
                 "group": [0, 0, 0],
                 "unlock": { "kind": "mirror", "quest_id": 10334 },
                 "required_species": 2873,
+                "required_map": 70,
                 "icons": [10146, null, 0]
             },
             {
@@ -241,8 +258,10 @@ mod tests {
         assert_eq!(parsed[0].synthetic_class_id(), 10301);
         assert_eq!(parsed[0].unlock, QuestUnlock::Mirror { quest_id: 10334 });
         assert_eq!(parsed[0].required_species, vec![2873]);
+        assert_eq!(parsed[0].required_map, Some(MapId(70)));
         assert_eq!(parsed[0].icons, [Some(10146), None, Some(0), None, None]);
         assert_eq!(parsed[1].required_species, Vec::<u16>::new());
+        assert_eq!(parsed[1].required_map, None);
         assert_eq!(parsed[1].icons, [None; 5]);
         assert_eq!(parsed[1].synthetic_class_id(), 11401);
         assert_eq!(parsed[1].unlock, QuestUnlock::Always);
@@ -303,6 +322,21 @@ mod tests {
         let self_mirror =
             br#"[{"quest_id":11000001,"category":"hub","star":3,"group":[0,0,0],"unlock":{"kind":"mirror","quest_id":11000001}}]"#;
         assert!(parse_manifest_bytes(self_mirror).unwrap_err().contains("mirror"));
+    }
+
+    #[test]
+    fn required_map_uses_unencoded_custom_base_id() {
+        for (id, valid) in [
+            (16, false),
+            (27, false),
+            (28, true),
+            (99, true),
+            (100, false),
+            (170, false),
+        ] {
+            let json = format!(r#"[{{"quest_id":11000001,"category":"hub","star":3,"group":[0,0,0],"required_map":{id}}}]"#);
+            assert_eq!(parse_manifest_bytes(json.as_bytes()).is_ok(), valid, "{id}");
+        }
     }
 
     #[test]

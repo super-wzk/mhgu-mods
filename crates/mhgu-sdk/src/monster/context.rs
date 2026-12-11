@@ -36,6 +36,7 @@ const TARGET_SLOTS_BASE: usize = 564;
 const HEALTH: Field<i32> = Field::at(880);
 const MAX_HEALTH: Field<i32> = Field::at(884);
 const ENRAGED_STATE: Field<u8> = Field::at(1285);
+const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
@@ -365,6 +366,21 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Clear primary target slot zero on the simulation owner.
+    pub fn clear_primary_target(&mut self) {
+        if self.locally_owned() {
+            self.status.set(TARGET_KIND, 0);
+            self.status.set(Field::at(562), 0u8);
+            self.status.set(Field::at(TARGET_SLOTS_BASE), 255u8);
+        }
+    }
+
+    /// Direction stored by GU hit settlement for the current damage reaction.
+    /// GU reverses the incoming direction before storing it at status +1158.
+    pub fn damage_reaction_yaw(&self) -> crate::geometry::Angle {
+        crate::geometry::Angle::from_units(self.status.get(Field::at(1158)))
+    }
+
     /// Recognize an active same-area hunter and enter GU's battle phase.
     /// Call with a validated roster slot. The base parameters supply the recognition duration.
     pub fn engage_hunter(&mut self, slot: u8) {
@@ -690,10 +706,16 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
-    fn motion_ended(&self) -> bool {
+    /// Whether GU has reported the terminal sample of the active motion.
+    pub fn motion_ended(&self) -> bool {
         let finished: unsafe extern "C" fn(u32) -> u32 =
             unsafe { core::mem::transmute(entry(0xb0a84)) };
         unsafe { finished(self.actor.addr()) == 1 }
+    }
+
+    /// Restart the motion sequence owned by this action's behavior callback.
+    pub fn restart_motion_sequence(&mut self) {
+        self.status.set(Field::at(417), 0u8);
     }
 
     /// Finish a plugin-driven slain pose on this console. A134C stage zero asks
@@ -805,6 +827,18 @@ impl<'a> MonsterContext<'a> {
     /// Whether the monster is currently enraged (`sub_816F0` for EMC 0x24).
     pub fn is_enraged(&self) -> bool {
         self.status.get(FATIGUED_STATE) != 1 && matches!(self.status.get(ENRAGED_STATE), 1..=3)
+    }
+
+    /// Extend the active native rage timer initialized by BD184. Pending and
+    /// ending transitions are left to GU's state machine.
+    pub fn extend_enrage(&mut self, remaining_frames: f32) {
+        if self.locally_owned()
+            && self.status.get(ENRAGED_STATE) == 2
+            && remaining_frames.is_finite()
+            && remaining_frames > self.status.get(ENRAGED_FRAMES)
+        {
+            self.status.set(ENRAGED_FRAMES, remaining_frames);
+        }
     }
 
     /// Whether the monster is currently fatigued (`sub_81744` for EMC 0x1C).

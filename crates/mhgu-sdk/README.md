@@ -10,11 +10,9 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 `stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。宿主机离线场景资源编解码（`SBC\xff` 碰撞、`SIS\0`、`rAreaInfo`、`rSetItemData`、静态场景 `MOD`/`MRL`）位于 [mhgu-resource](../mhgu-resource/src/lib.rs)，边境古迹转换示例见 [mhfz-stage-port](../../tools/mhfz-stage-port/README.md)。未注册任何自定义地图或当前任务使用原版地图时，所有入口均走 GU 原生路径。
 
-## 自定义怪物报酬与飞行弹体
+## 自定义怪物报酬
 
 `monster::rewards`（MRW1）允许内容按已注册物种和任务难度提供捕获与部位破坏报酬组，运行时复制数据为 GU 原生报酬行。
-
-`monster::projectile`（MPJ1）用于原生 shell 扫掠攻击。内容在 SDK 扫描前回调中提交每个怪物的完整活动弹体批次，填写 HDS 行、已加载 HTS、上一帧与当前帧位置及攻击参数。扫描后按 owner、ID 和 generation 读取原生命中结果。释放接口返回成功后方可释放内容持有的资源。飞行和表现由内容插件维护。
 
 原生武器清单的等级可选 `sharpness`，填写七色累计边界，末值为450。省略时沿用已有 `sharpness_type`。
 
@@ -296,5 +294,7 @@ if let Some(species) = SpeciesManager::current() {
 独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。`spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](src/monster/world.rs)
+
+世界攻击的扫掠扩展 `MWS1` 从 HDS 行与已加载的单形状 HTS 组创建 shell 接触体。调用 `spawn_world_shell_attack` 后，用现有世界攻击句柄逐次提交 `sweep_world_attack`，由上次与当前位置和半径形成世界空间胶囊。一次提交只参与下一轮 GU 扫描，原生命中序号随句柄保留。`world_attack_contact` 读取最近一轮的接触字节，`255` 表示提交后未命中，`None` 表示该轮未提交或未获得形状槽。按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[胶囊接口](src/monster/world/sweep.rs)
 
 物种可通过 `direction::register(kind, rows)` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](src/monster/direction.rs)

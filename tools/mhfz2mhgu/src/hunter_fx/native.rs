@@ -2285,6 +2285,30 @@ impl Compiler {
         Ok(())
     }
 
+    pub fn common_shell_mesh(
+        &mut self,
+        mesh: u16,
+        life: u16,
+        scale: Vec<(u32, [f32; 3])>,
+        motion: Vec<(u32, [f32; 3])>,
+        colors: &[(u32, u32)],
+        alpha_blend: bool,
+    ) -> Result<()> {
+        let first = self.count;
+        let mut layer = Layer::legacy(mesh | 0x8000, life);
+        layer.scale = scale;
+        if !motion.is_empty() {
+            layer.movement = motion;
+        }
+        layer.color = colors.iter().map(|&(frame, color)| (frame, argb_as_rgba(color))).collect();
+        if alpha_blend {
+            layer.blend = Blend::Alpha;
+        }
+        self.layer(layer, None)?;
+        self.route(first);
+        Ok(())
+    }
+
     pub fn ground_impacts(&mut self) -> Result<()> {
         let white = [255; 4];
         let first = self.count;

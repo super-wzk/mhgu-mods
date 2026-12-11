@@ -4,7 +4,7 @@
 
 ## 月迅龙分支
 
-`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。公共 SDK 扩展在独立 PR 中评审。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。公共 SDK 扩展已合入上游，月迅使用上游的 MonsterWorldAttack 扫掠。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
 
 ## 仓库组成
 
@@ -23,6 +23,8 @@
 - [开发指引](docs/development.md)：本地输入、构建打包、安装与验证范围
 - [武器风格移植流程](docs/weapon-style-porting.md)：从源招式调查到 GU 动作、输入与表现接入的步骤
 - [极吼雷狼龙独立物种](plugins/em108-howling-zinogre/README.md)：构建、测试任务与离线验证
+- [边境地图插件](plugins/frontier-maps/README.md) · [场地转换工具](tools/mhfz-stage-port/README.md)
+- [霸种冥雷龙独立物种](plugins/em110-supremacy-doragyurosu/README.md) · [原版逆向与移植调查](docs/doragyurosu-supremacy.md)
 - [MHF-Z 怪物行为指令与 GU 对照](docs/mhfz-monster-opcode-catalog.md) · [MHGU EMC 指令目录](docs/emc-opcode-catalog.md)
 - [极之型武器实现与回归](docs/weapon-style-implementation.md)：各武器的派生、槽、狩技、特效与联机实现说明
 - [常见故障与排查](docs/weapon-style-troubleshooting.md)：按模块整理的常见问题、关键入口与排查方法

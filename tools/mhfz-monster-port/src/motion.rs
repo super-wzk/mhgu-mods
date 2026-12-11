@@ -21,6 +21,13 @@ fn curve(channel: &Channel<'_>, axis: usize) -> Result<Vec<Key>> {
                 value,
                 frame,
                 parameters: [a, b],
+            }
+            | Keyframe::Mixed12 {
+                // Vita 810027EE selects Hermite interpolation only for 0x20000.
+                unknown_00: 0x0002_0000,
+                value,
+                frame,
+                parameters: [a, b],
             } => {
                 // Vita 81007858 applies these units after sampling an integer channel.
                 let unit = if (3..6).contains(&axis) {
@@ -82,35 +89,36 @@ fn sample(keys: &[Key], t: f32) -> f32 {
 fn pose(
     writer: &mut Writer,
     slot: usize,
-    m: &Motion<'_>,
+    layers: &[(u16, Motion<'_>)],
     rig: &Rig,
     root: usize,
-    tag: u16,
     travel: Option<usize>,
 ) -> Result<()> {
-    let order = rig.bind(m.tracks.len(), Some(tag), Some(root))?;
     let mut tracks = Vec::new();
     // Some channels stop early. Hold their last value through the longest channel.
     let mut end = None::<u32>;
     let mut decoded = Vec::new();
-    for (tr, joint) in m.tracks.iter().zip(order) {
-        let mut curves: [Option<Vec<Key>>; 9] = Default::default();
-        for c in &tr.channels {
-            let axis = c.target_slot().context("invalid channel mask")? as usize;
-            ensure!(
-                (0..9).contains(&axis) && curves[axis].is_none(),
-                "unexpected or repeated channel"
-            );
-            let keys = curve(c, axis)?;
-            let last = keys.last().unwrap().frame;
-            ensure!(
-                (0.0..=65535.0).contains(&last) && last.fract() == 0.,
-                "invalid end frame"
-            );
-            end = Some(end.unwrap_or(0).max(last as u32));
-            curves[axis] = Some(keys);
+    for (tag, motion) in layers {
+        let order = rig.bind(motion.tracks.len(), Some(*tag), Some(root))?;
+        for (tr, joint) in motion.tracks.iter().zip(order) {
+            let mut curves: [Option<Vec<Key>>; 9] = Default::default();
+            for c in &tr.channels {
+                let axis = c.target_slot().context("invalid channel mask")? as usize;
+                ensure!(
+                    (0..9).contains(&axis) && curves[axis].is_none(),
+                    "unexpected or repeated channel"
+                );
+                let keys = curve(c, axis)?;
+                let last = keys.last().unwrap().frame;
+                ensure!(
+                    (0.0..=65535.0).contains(&last) && last.fract() == 0.,
+                    "invalid end frame"
+                );
+                end = Some(end.unwrap_or(0).max(last as u32));
+                curves[axis] = Some(keys);
+            }
+            decoded.push((joint, curves));
         }
-        decoded.push((joint, curves));
     }
     let end = end.context("missing animation keys")?;
     for (joint, curves) in decoded {
@@ -173,12 +181,12 @@ fn pose(
 pub(super) fn convert(
     bytes: &[u8],
     rig: &Rig,
-    root: usize,
-    tag: u16,
-    selected: Option<&[usize]>,
-    extract_travel: bool,
+    profile: &super::Profile,
 ) -> Result<(Vec<u8>, usize)> {
-    let travel = if extract_travel {
+    let root = profile.root;
+    let tag = profile.tag;
+    let selected = profile.motion_groups.as_deref();
+    let travel = if profile.root_motion {
         let root_index = *rig.roots.get(root).context("missing movement root")?;
         Some(
             rig.joints[root_index]
@@ -193,6 +201,25 @@ pub(super) fn convert(
         bank.groups.iter().all(|g| g.motion_offsets.len() <= 100),
         "overlapping source clip groups"
     );
+    let mut omissions = std::collections::BTreeSet::new();
+    for &slot in &profile.omitted_motion_slots {
+        ensure!(
+            omissions.insert(slot) && bank.motion_by_native_id(slot)?.is_some(),
+            "invalid or duplicate omitted MOT slot {slot}"
+        );
+    }
+    if !profile.synchronized_motion_tags.is_empty() {
+        ensure!(
+            selected.is_none(),
+            "synchronized motions select their own groups"
+        );
+        let mut tags = vec![tag];
+        for &tag in &profile.synchronized_motion_tags {
+            ensure!(!tags.contains(&tag), "duplicate synchronized MOT tag {tag}");
+            tags.push(tag);
+        }
+        return synchronized(&bank, rig, root, &tags, travel, &omissions);
+    }
     if let Some(groups) = selected {
         ensure!(!groups.is_empty(), "motion_groups is empty");
         for (i, &group) in groups.iter().enumerate() {
@@ -214,12 +241,83 @@ pub(super) fn convert(
             continue;
         }
         for index in 0..dir.motion_offsets.len() {
+            if omissions.contains(&(group * 100 + index)) {
+                continue;
+            }
             if let Some(m) = bank.motion(group, index)? {
-                pose(&mut writer, group * 100 + index, &m, rig, root, tag, travel)
-                    .with_context(|| format!("MOT {group}/{index}"))?;
+                pose(
+                    &mut writer,
+                    group * 100 + index,
+                    &[(tag, m)],
+                    rig,
+                    root,
+                    travel,
+                )
+                .with_context(|| format!("MOT {group}/{index}"))?;
                 count += 1;
             }
         }
+    }
+    ensure!(count > 0, "selected groups contain no motion clips");
+    Ok((writer.finish(), count))
+}
+
+fn synchronized(
+    bank: &MotionArchive<'_>,
+    rig: &Rig,
+    root: usize,
+    tags: &[u16],
+    travel: Option<usize>,
+    omissions: &std::collections::BTreeSet<usize>,
+) -> Result<(Vec<u8>, usize)> {
+    let limit = 2 * tags.len();
+    ensure!(
+        bank.groups.len() >= limit
+            && bank.groups[limit..]
+                .iter()
+                .all(|g| g.motion_offsets.iter().all(Option::is_none)),
+        "MOT groups do not match the configured channels"
+    );
+    ensure!(
+        omissions.iter().all(|slot| *slot < 200),
+        "omit the base slot of a synchronized motion"
+    );
+    let motion = |layer, clip| {
+        let id: usize = 200 * layer + clip;
+        if id % 100 < bank.groups[id / 100].motion_offsets.len() {
+            bank.motion_by_native_id(id)
+        } else {
+            Ok(None)
+        }
+    };
+    let mut writer = Writer::new(200)?;
+    let mut count = 0;
+    for clip in 0..200 {
+        if omissions.contains(&clip) {
+            continue;
+        }
+        let sources = (0..tags.len())
+            .map(|layer| motion(layer, clip))
+            .collect::<Result<Vec<_>, _>>()?;
+        if sources.iter().all(Option::is_none) {
+            continue;
+        }
+        let layers = sources
+            .into_iter()
+            .zip(tags.iter().copied())
+            .enumerate()
+            .map(|(layer, (source, tag))| {
+                // 817315F8 resolves a missing channel-local slot to slot 1.
+                let source = match source {
+                    Some(motion) => motion,
+                    None => motion(layer, 1)?.context("missing MOT fallback slot")?,
+                };
+                Ok((tag, source))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        pose(&mut writer, clip, &layers, rig, root, travel)
+            .with_context(|| format!("synchronized MOT {clip}"))?;
+        count += 1;
     }
     ensure!(count > 0, "selected groups contain no motion clips");
     Ok((writer.finish(), count))

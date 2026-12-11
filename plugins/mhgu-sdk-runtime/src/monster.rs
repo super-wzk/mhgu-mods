@@ -13,7 +13,7 @@ use mhgu_sdk::{
         behavior::{BehaviorHooks, EffectFn, EngineMiddleware, PredicateFn, ServiceV1, publish},
         context::MonsterContext,
         emc::{EXT_EFFECT_OP, EXT_PRED_OP, EmcOverlay, skip_ext_pred_branch},
-        hit::{self, HunterHit, HunterHitFn},
+        hit::{self, AttackRateBonusFn, DamageCreditFn, DamageQueuedFn, HunterHit, HunterHitFn},
         policy::{
             BehaviorProfile, EffectId, PredicateId, RuleOutcome, evaluate_indexed_outcome,
             validate_rules,
@@ -1117,9 +1117,131 @@ static HIT_SERVICE: hit::Service = hit::Service {
     register: register_hunter_hit,
 };
 
+static DAMAGE_HANDLERS: Shared<BTreeMap<MonsterKind, DamageQueuedFn>> = Shared::new(BTreeMap::new());
+static DAMAGE_INSTALLED: AtomicBool = AtomicBool::new(false);
+static ATTACK_BONUSES: Shared<BTreeMap<MonsterKind, AttackRateBonusFn>> =
+    Shared::new(BTreeMap::new());
+static ATTACK_BONUS_INSTALLED: AtomicBool = AtomicBool::new(false);
+static DAMAGE_CREDITS: Shared<BTreeMap<MonsterKind, DamageCreditFn>> = Shared::new(BTreeMap::new());
+static DAMAGE_CREDIT_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+// GU queues aggro with the hit's attacker kind and roster slot, before merging damage.
+#[forge::hook(offset = 0x9dd40)]
+unsafe fn credit_damage(actor: u32, kind: u32, slot: u32, amount: i32, mode: i32) -> u32 {
+    let result = original!(actor, kind, slot, amount, mode);
+    if amount > 0
+        && on_game_thread()
+        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
+        && ctx.locally_owned()
+        && let Some(callback) = DAMAGE_CREDITS.with(|handlers| handlers.get(&ctx.kind()).copied())
+    {
+        callback(&ctx, if kind == 0 && slot < 4 { slot as u8 } else { u8::MAX });
+    }
+    result
+}
+
+unsafe extern "C" fn register_damage_credit(kind: MonsterKind, callback: DamageCreditFn) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    let registered = DAMAGE_CREDITS.with(|handlers| match handlers.entry(kind) {
+        alloc::collections::btree_map::Entry::Occupied(entry) => {
+            *entry.get() as usize == callback as usize
+        }
+        alloc::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(callback);
+            true
+        }
+    });
+    if registered && !DAMAGE_CREDIT_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), credit_damage);
+    }
+    registered
+}
+
+// GU queues each contact independently here, before actor update combines part damage.
+#[forge::hook(offset = 0x9d6f8)]
+unsafe fn queue_damage(actor: u32, part: u32, amount: i32, mode: i32) -> i32 {
+    let accepted = original!(actor, part, amount, mode);
+    if accepted > 0
+        && part < 8
+        && on_game_thread()
+        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
+        && ctx.locally_owned()
+        && let Some(callback) = DAMAGE_HANDLERS.with(|handlers| handlers.get(&ctx.kind()).copied())
+    {
+        callback(&ctx, part as u8, accepted);
+    }
+    accepted
+}
+
+unsafe extern "C" fn register_damage(kind: MonsterKind, callback: DamageQueuedFn) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    let registered = DAMAGE_HANDLERS.with(|handlers| match handlers.get(&kind) {
+        Some(existing) => *existing as usize == callback as usize,
+        None => {
+            handlers.insert(kind, callback);
+            true
+        }
+    });
+    if registered && !DAMAGE_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), queue_damage);
+    }
+    registered
+}
+
+// 169548 reads status +900 for monster-owned contacts. C0528 rewrites it
+// before this hook applies the registered bonus, so the bonus cannot stack.
+#[forge::hook(offset = 0xc0528)]
+unsafe fn refresh_attack_rate(actor: u32) -> u32 {
+    let result = original!(actor);
+    if on_game_thread()
+        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
+        && let Some(callback) = ATTACK_BONUSES.with(|handlers| handlers.get(&ctx.kind()).copied())
+    {
+        let bonus = callback(&ctx);
+        if bonus.is_finite() && bonus != 0. {
+            unsafe {
+                let status = (actor.wrapping_add(5160) as *const u32).read();
+                let rate = status.wrapping_add(900) as *mut f32;
+                rate.write((rate.read() + bonus).max(0.));
+            }
+        }
+    }
+    result
+}
+
+unsafe extern "C" fn register_attack_bonus(kind: MonsterKind, callback: AttackRateBonusFn) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    let registered = ATTACK_BONUSES.with(|handlers| match handlers.get(&kind) {
+        Some(existing) => *existing as usize == callback as usize,
+        None => {
+            handlers.insert(kind, callback);
+            true
+        }
+    });
+    if registered && !ATTACK_BONUS_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), refresh_attack_rate);
+    }
+    registered
+}
+
+static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
+    register: register_damage,
+    register_attack_bonus,
+};
+
 pub(super) fn install(base: u32) {
     let _ = unsafe { publish(&SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
+    let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };
+    let _ = unsafe {
+        hit::publish_damage_credit(&hit::DamageCreditService { register: register_damage_credit })
+    };
     forge::install_hook!(base, action_dispatch);
     forge::install_hook!(base, enemy_update);
     forge::install_hook!(base, enemy_cmd_tables);

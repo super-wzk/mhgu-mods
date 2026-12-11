@@ -10,12 +10,20 @@ use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
     sdt_family: Option<u16>,
+    legacy_strikes: Option<LegacyStrikes>,
     #[serde(default)]
     attacks: Vec<Attack>,
     defense: Option<Defense>,
     action_parameters: Option<ActionParameters>,
     #[serde(default)]
     placement_tables: Vec<PlacementTable>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyStrikes {
+    rows: u32,
+    row_count: u16,
+    geometry: u32,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +39,12 @@ struct Attack {
     source_row: u16,
     duration: Option<u16>,
     gu_reaction: Option<u8>,
+    gu_damage_flags: Option<u32>,
+    gu_stun: Option<u8>,
+    legacy_family: Option<LegacyStrikes>,
+    #[serde(default)]
+    shell_origin: bool,
+    shell_joint: Option<u16>,
     #[serde(default)]
     shell_windup: bool,
     #[serde(default)]
@@ -192,7 +206,7 @@ fn shapes<'a>(bytes: &'a [u8], rig: &Rig, body: bool) -> Result<Vec<Shape<'a>>> 
         ensure!(
             flags & !0x0800 == 0
                 && half(s, 2) <= 1
-                && (id < 118 || !body && matches!(id, 121 | 127) && flags == 0 && mask == 0),
+                && (id < 118 || !body && matches!(id, 121 | 126 | 127) && flags == 0 && mask == 0),
             "unsupported FZ volume joint {id} type {} flags {flags:#06x}",
             half(s, 2)
         );
@@ -205,7 +219,7 @@ fn shapes<'a>(bytes: &'a [u8], rig: &Rig, body: bool) -> Result<Vec<Shape<'a>>> 
         );
         let joint = match id {
             121 => u16::MAX - 1,
-            127 => u16::MAX,
+            126 | 127 => u16::MAX,
             _ => u16::try_from(*rig.by_id.get(&id).context("unknown FSKL joint")?)?,
         };
         out.push(Shape {
@@ -412,7 +426,7 @@ pub(super) fn convert(
         "empty combat profile"
     );
     let mut bindings = String::new();
-    let image = if p.defense.is_some() || !p.placement_tables.is_empty() {
+    let image = if p.defense.is_some() || !p.placement_tables.is_empty() || p.legacy_strikes.is_some() {
         Some(fs::read(
             elf.context("--vita is required for executable tables")?,
         )?)
@@ -582,18 +596,24 @@ pub(super) fn convert(
         });
     }
     if p.attacks.is_empty() {
-        ensure!(p.sdt_family.is_none(), "SDT family has no selected attacks");
+        ensure!(p.sdt_family.is_none() && p.legacy_strikes.is_none(), "attack table has no selected rows");
         return Ok(bindings);
     }
-    let family_id = p.sdt_family.context("attacks require an SDT family")?;
-    let sdt = pac::decode(fs::read(dat.join("mhfsdt.bin"))?)?;
-    let family = sdt
-        .as_chunks::<28>()
-        .0
-        .iter()
-        .take_while(|h| half(&h[..], 2) < 0x8000)
-        .find(|h| half(&h[..], 2) == family_id)
-        .context("missing SDT family")?;
+    let sdt = p.sdt_family
+        .map(|_| pac::decode(fs::read(dat.join("mhfsdt.bin"))?))
+        .transpose()?
+        .unwrap_or_default();
+    let family = match (p.sdt_family, &p.legacy_strikes) {
+        (Some(family_id), None) => Some(sdt
+            .as_chunks::<28>()
+            .0
+            .iter()
+            .take_while(|h| half(&h[..], 2) < 0x8000)
+            .find(|h| half(&h[..], 2) == family_id)
+            .context("missing SDT family")?),
+        (None, Some(_)) => None,
+        _ => bail!("select exactly one attack table"),
+    };
     let mut groups = Vec::new();
     let mut geo_ids = Vec::new();
     ensure!(
@@ -617,9 +637,41 @@ pub(super) fn convert(
             "invalid or duplicate attack name {}",
             atk.name
         );
-        ensure!(atk.source_row < half(family, 4), "invalid SDT attack");
-        let at = word(family, 8)? + 40 * usize::from(atk.source_row);
-        let s = sdt.get(at..at + 40).context("short SDT attack")?;
+        let (s, bytes, shell) = if let Some(family) = family {
+            ensure!(atk.legacy_family.is_none(), "legacy family on an SDT strike");
+            ensure!(atk.source_row < half(family, 4), "invalid SDT attack");
+            let at = word(family, 8)? + 40 * usize::from(atk.source_row);
+            let s = sdt.get(at..at + 40).context("short SDT attack")?;
+            let id = half(s, 16);
+            ensure!(id < half(family, 6), "SDT shape index out of range");
+            // 81E1B136 uses the first shape list in the 32-byte descriptor.
+            let ptr = word(&sdt, word(family, 16)? + 32 * usize::from(id))?;
+            let bytes = sdt.get(ptr..).context("missing attack shapes")?;
+            let shell = if matches!(half(bytes, 0), 121 | 127) {
+                let stats = word(family, 20)?;
+                ensure!(
+                    stats != 0 && usize::from(atk.source_row) < word(family, 24)?,
+                    "missing SDT shell parameters"
+                );
+                let params = stats + 32 * usize::from(atk.source_row);
+                let scale = f32::from_bits(word(&sdt, params + 12)? as u32);
+                ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
+                Some((params, scale))
+            } else {
+                None
+            };
+            (s, bytes, shell)
+        } else {
+            let table = atk.legacy_family.as_ref().or(p.legacy_strikes.as_ref())
+                .context("missing legacy attack table")?;
+            let vita = vita.as_ref().context("missing legacy attack image")?;
+            ensure!(atk.source_row < table.row_count, "invalid legacy attack");
+            let s = vita.at(table.rows + 40 * u32::from(atk.source_row))?
+                .get(..40).context("short legacy attack")?;
+            let id = half(s, 16);
+            let bytes = vita.at(vita.ptr(table.geometry + 4 * u32::from(id))?)?;
+            (s, bytes, None)
+        };
         directions.push(attack_direction(s));
         let raw_duration = atk.duration.unwrap_or(half(s, 2) / 2);
         let duration = active_duration(raw_duration, atk.spawn_tick_consumed)?;
@@ -629,22 +681,6 @@ pub(super) fn convert(
             atk.name
         )?;
         let id = half(s, 16);
-        ensure!(id < half(family, 6), "SDT shape index out of range");
-        // 81E1B136 uses the first shape list in the 32-byte descriptor.
-        let ptr = word(&sdt, word(family, 16)? + 32 * usize::from(id))?;
-        let shell = if matches!(half(&sdt, ptr), 121 | 127) {
-            let stats = word(family, 20)?;
-            ensure!(
-                stats != 0 && usize::from(atk.source_row) < word(family, 24)?,
-                "missing SDT shell parameters"
-            );
-            let params = stats + 32 * usize::from(atk.source_row);
-            let scale = f32::from_bits(word(&sdt, params + 12)? as u32);
-            ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
-            Some((params, scale))
-        } else {
-            None
-        };
         // 8183AD9E and 8183AFA2 scale only the radius. Baking it keeps GU
         // from multiplying a nonzero capsule endpoint again at submission.
         let radius_scale = if atk.bake_shell_radius {
@@ -652,12 +688,13 @@ pub(super) fn convert(
         } else {
             1.
         };
-        let geometry = (id, radius_scale.to_bits());
+        ensure!(!atk.shell_origin || atk.shell_joint.is_none(), "conflicting shell anchors");
+        let shell_joint = atk.shell_joint.or(atk.shell_origin.then_some(0));
+        let geometry = (id, bytes.as_ptr(), radius_scale.to_bits(), shell_joint);
         let group = if let Some(i) = geo_ids.iter().position(|v| *v == geometry) {
             i
         } else {
             let mut group = Vec::new();
-            let bytes = sdt.get(ptr..).context("missing attack shapes")?;
             let rows = shapes(bytes, rig, false)?;
             ensure!(
                 rows.iter().all(|r| r.joint >= 0xfffe) || rows.iter().all(|r| r.joint < 0xfffe),
@@ -665,9 +702,20 @@ pub(super) fn convert(
             );
             for r in rows {
                 let mut g = [0; 48];
-                g[..2].copy_from_slice(&r.joint.to_le_bytes());
+                let joint = if let Some(local) = shell_joint {
+                    ensure!(half(r.source, 0) == local && r.gate == 0, "expected shell-local volume");
+                    u16::MAX
+                } else {
+                    r.joint
+                };
+                g[..2].copy_from_slice(&joint.to_le_bytes());
                 g[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-                g[4..6].copy_from_slice(&r.source[2..4]);
+                let kind = if half(r.source, 0) == 126 && r.source[16..28] == r.source[28..40] {
+                    0
+                } else {
+                    half(r.source, 2)
+                };
+                g[4..6].copy_from_slice(&kind.to_le_bytes());
                 g[8..10].copy_from_slice(&r.gate.to_le_bytes());
                 g[12..28].copy_from_slice(&r.source[12..28]);
                 if atk.bake_shell_radius {
@@ -717,19 +765,18 @@ pub(super) fn convert(
         row[11] = hde11;
         // FZ 8183F4DE copies SDT +15 to the live strike at +119. GU
         // 178B00 reads the HDE damage flags and selects hunter resistance 24.
-        let damage_flags = match s[15] {
-            0 | 1 => 0u32,
-            0x40 => 0x40,
-            attribute => bail!("unsupported SDT attack attribute {attribute:#04x}"),
+        let damage_flags = match (atk.gu_damage_flags, s[15]) {
+            (Some(flags), _) => flags,
+            (None, 0 | 1) => 0u32,
+            (None, 0x40) => 0x40,
+            (None, attribute) => bail!("unsupported SDT attack attribute {attribute:#04x}"),
         };
         row[12..16].copy_from_slice(&damage_flags.to_le_bytes());
         // 816F6514 takes stun from SDT +33; GU 168BE8 reads HDE +29
         // as a nonnegative signed byte. Both hunters test the gauge at 50.
-        ensure!(
-            s[33] <= i8::MAX as u8,
-            "SDT stun amount exceeds signed HDE field"
-        );
-        row[29] = s[33];
+        let stun = atk.gu_stun.unwrap_or(s[33]);
+        ensure!(stun <= i8::MAX as u8, "stun amount exceeds signed HDE field");
+        row[29] = stun;
         // 816F42C6 submits SDT mask 4 and its independent +24 amount
         // to the hunter paralysis accumulator. GU 178B00 uses mask 4 too.
         if word(s, 20)? & 4 != 0 {

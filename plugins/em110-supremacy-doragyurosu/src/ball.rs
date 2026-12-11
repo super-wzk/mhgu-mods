@@ -1,0 +1,187 @@
+//! Independent clip-110 projectile, from Vita 81E59578 / 81E596E0.
+
+use crate::{BASE, port::*};
+use alloc::collections::BTreeMap;
+use core::sync::atomic::{AtomicU32, Ordering};
+use mhgu_sdk::{
+    geometry::Angle,
+    monster::{context::MonsterContext, world::WorldAttack},
+    sync::Shared,
+    weapon::style::{
+        particle::{self, Anchor},
+        sound::random_u32,
+    },
+};
+
+static LIVE: Shared<BTreeMap<u32, u32>> = Shared::new(BTreeMap::new());
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+extern "C" fn release(unit: u32) {
+    LIVE.with(|live| live.remove(&unit));
+}
+
+struct Effect {
+    unit: u32,
+    id: u32,
+}
+
+impl Effect {
+    fn new(position: [f32; 3], angles: [u16; 3]) -> Option<Self> {
+        if !particle::observe_release(release) {
+            return None;
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut unit = None;
+        unsafe {
+            EFFECTS.emit_tracked(
+                FX_COMMON_41,
+                Anchor::RotatedWorld(position, angles),
+                |address| {
+                    LIVE.with(|live| live.insert(address, id));
+                    unit = Some(address);
+                },
+            );
+        }
+        Some(Self { unit: unit?, id })
+    }
+
+    fn move_to(&self, position: [f32; 3], angles: [u16; 3]) {
+        if LIVE.with(|live| live.get(&self.unit).copied()) == Some(self.id) {
+            unsafe { particle::pose_world_unit(self.unit, position, angles) };
+        }
+    }
+}
+
+impl Drop for Effect {
+    fn drop(&mut self) {
+        let owned = LIVE.with(|live| {
+            if live.get(&self.unit) != Some(&self.id) {
+                return false;
+            }
+            live.remove(&self.unit);
+            true
+        });
+        if owned {
+            unsafe { particle::stop_unit(self.unit) };
+        }
+    }
+}
+
+pub struct Ball {
+    contact: Option<u32>,
+    launch: [f32; 3],
+    angles: [u16; 3],
+    velocity: [f32; 2],
+    age: f32,
+    ticks: u16,
+    offset: [f32; 2],
+    effect: Option<Effect>,
+}
+
+impl Ball {
+    pub fn launch(ctx: &mut MonsterContext<'_>, elapsed: f32) {
+        if !ctx.in_active_area() {
+            return;
+        }
+        let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
+        for (joint, turn) in [
+            (JOINT_12, -727),
+            (JOINT_22, 728),
+            (JOINT_12, 182),
+            (JOINT_22, -181),
+            (JOINT_12, -2730),
+            (JOINT_22, 2731),
+        ] {
+            let Some(mut launch) = ctx.joint_position(joint as u16) else {
+                continue;
+            };
+            launch[0] += 40. * cos;
+            launch[2] -= 40. * sin;
+            let angles = [
+                ctx.pitch().wrapping_add(546),
+                ctx.yaw().wrapping_add(turn as u16),
+                0,
+            ];
+            let contact = ctx.spawn_world_attack(&WorldAttack {
+                row: ATTACK_LIGHTNING_BALL.0,
+                yaw: angles[1],
+                position: launch,
+                scale: 1.,
+                delay: 0.,
+                elapsed: 0.,
+                damage_flags: 0,
+            });
+            let velocity = [
+                13. + 0.1 * (unsafe { random_u32() } % 40) as f32,
+                177.6 + (unsafe { random_u32() } % 10) as f32,
+            ];
+            let effect = Effect::new(launch, angles);
+            let mut ball = Self {
+                contact,
+                launch,
+                angles,
+                velocity,
+                age: 0.,
+                ticks: 0,
+                offset: [0.; 2],
+                effect,
+            };
+            if ball.update(ctx, elapsed) {
+                crate::with_state(ctx, |s| s.balls.push(ball));
+            }
+        }
+    }
+
+    pub fn update(&mut self, ctx: &mut MonsterContext<'_>, frames: f32) -> bool {
+        if !ctx.locally_owned() {
+            self.contact = None;
+        }
+        self.age += frames;
+        let due = (self.age * 0.5) as u32 + 1;
+        let (p_sin, p_cos) = Angle::from_units(self.angles[0]).sin_cos();
+        let (y_sin, y_cos) = Angle::from_units(self.angles[1]).sin_cos();
+        while u32::from(self.ticks) < due {
+            if self.ticks == 120 {
+                if let Some(id) = self.contact {
+                    ctx.cancel_world_attack(id);
+                }
+                return false;
+            }
+            self.ticks += 1;
+            // 81E597AC adds each adjusted velocity to the local displacement at +280.
+            let t = 0.2 * f32::from(self.ticks);
+            self.offset[0] += self.velocity[0] - t * t;
+            self.offset[1] += (self.velocity[1] - t * t).max(0.);
+            let [vertical, depth] = self.offset;
+            let forward = depth * p_cos + vertical * p_sin;
+            let mut position = [
+                self.launch[0] + forward * y_sin,
+                self.launch[1] + vertical * p_cos - depth * p_sin,
+                self.launch[2] + forward * y_cos,
+            ];
+            if let Some(floor) = ctx.floor_at(position)
+                && position[1] < floor
+            {
+                position[1] = floor;
+                let yaw = unsafe { random_u32() } as u16;
+                unsafe {
+                    EFFECTS.emit(FX_COMMON_74, Anchor::World(position, yaw));
+                    EFFECTS.emit(FX_COMMON_139, Anchor::World(position, yaw));
+                }
+                BASE.play_monster_at(ctx, 54, position);
+                if let Some(id) = self.contact {
+                    ctx.cancel_world_attack(id);
+                }
+                return false;
+            }
+            if let Some(id) = self.contact {
+                ctx.sustain_world_attack(id, position);
+            }
+            if let Some(effect) = &self.effect {
+                let spin = self.ticks.wrapping_mul(1820);
+                effect.move_to(position, [self.angles[0], self.angles[1], spin]);
+            }
+        }
+        true
+    }
+}

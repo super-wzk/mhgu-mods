@@ -20,6 +20,22 @@ pub(super) struct Profile {
     routes: Vec<Route>,
     #[serde(default)]
     joints: Vec<u16>,
+    #[serde(default)]
+    common_shell_meshes: Vec<CommonShellMesh>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommonShellMesh {
+    name: Option<String>,
+    object: u16,
+    life: u16,
+    scale: Vec<(u32, [f32; 3])>,
+    #[serde(default)]
+    motion: Vec<(u32, [f32; 3])>,
+    colors: Vec<(u32, u32)>,
+    #[serde(default)]
+    alpha_blend: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +185,28 @@ pub(super) fn convert(
             "pub const FX_{}_{}:usize={route};",
             r.bank, r.selector
         )?;
+    }
+    if !profile.common_shell_meshes.is_empty() {
+        ensure!(profile.shared_object_bank.is_some(), "common shell meshes require a shared object bank");
+        let mut route_names = std::collections::BTreeSet::new();
+        for (index, layer) in profile.common_shell_meshes.iter().enumerate() {
+            let name = layer.name.as_deref().map_or_else(|| layer.object.to_string(), str::to_owned);
+            ensure!(
+                layer.object < 0x8000 && layer.life != 0
+                    && !name.is_empty()
+                    && name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+                    && route_names.insert(name.clone())
+                    && !layer.scale.is_empty() && !layer.colors.is_empty(),
+                "invalid or duplicate common shell mesh {}",
+                layer.object
+            );
+            compiler.common_shell_mesh(
+                layer.object, layer.life, layer.scale.clone(), layer.motion.clone(), &layer.colors,
+                layer.alpha_blend,
+            )?;
+            let route = profile.routes.len() + index;
+            writeln!(names, "pub const FX_COMMON_{name}:usize={route};")?;
+        }
     }
     let pair = pac::member(pac_data, profile.model_member)?;
     let geometry = pac::member(&pair, 0)?;

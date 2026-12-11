@@ -1,6 +1,6 @@
 #![no_std]
 use core::sync::atomic::{AtomicBool, Ordering};
-use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}, projectile}, stage};
+use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}, world::{WorldCapsuleSweep, WorldShellAttack}}, stage};
 mod native_hooks;
 mod resources;
 mod rewards;
@@ -8,8 +8,6 @@ mod names;
 const KIND: MonsterKind = MonsterKind(0x225);
 unsafe extern "C" {
     static mut g_main_base: u32;
-    fn lc_projectile_before(manager: u32);
-    fn lc_projectile_after(manager: u32);
 }
 /// GU 6FB14 initializes +B5F0 packed and +B5F5 sub-kind. Read them; do not
 /// fabricate the native constructor's variant state or compare wrapped vtables.
@@ -40,14 +38,6 @@ extern "C" fn bind() {
     if rewards::register() != 0 {
         forge::log::prelude::error!("lucent capture/part rewards unavailable"); return;
     }
-    if !projectile::register(&projectile::Provider {
-        species: KIND,
-        before: projectile_before,
-        after: projectile_after,
-    }) {
-        forge::log::prelude::error!("lucent projectile service unavailable");
-        return;
-    }
     if !native_hooks::install() { return; }
     REGISTERED.store(true,Ordering::Release);
 }
@@ -60,28 +50,38 @@ extern "C" fn bind_stage() {
         }
     }
 }
-extern "C" fn projectile_before(manager: u32) {
-    unsafe { lc_projectile_before(manager) }
-}
-
-extern "C" fn projectile_after(manager: u32) {
-    unsafe { lc_projectile_after(manager) }
+// Each native spike retains one SDK attack ID across collision passes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lc_world_attack_spawn(owner: u32, hts: u32, row: &[u8; 56]) -> u32 {
+    let Some(ctx) = (unsafe { MonsterContext::from_raw(owner) }) else { return 0; };
+    let attack = WorldShellAttack {
+        row: *row,
+        hts,
+        group: 0,
+        targets: 31,
+        monster_reaction: 2, // MT023 applies only to the monster receiver.
+    };
+    unsafe { ctx.spawn_world_shell_attack(&attack) }.unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lc_projectile_submit(owner: u32, sweeps: *const projectile::Sweep, count: usize) -> i32 {
-    let sweeps = unsafe { core::slice::from_raw_parts(sweeps, count) };
-    i32::from(unsafe { projectile::submit(owner, sweeps) })
+unsafe extern "C" fn lc_world_attack_sweep(owner: u32, id: u32, sweep: &WorldCapsuleSweep) -> i32 {
+    let Some(ctx) = (unsafe { MonsterContext::from_raw(owner) }) else { return 0; };
+    i32::from(ctx.sweep_world_attack(id, sweep))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn lc_projectile_result(owner: u32, id: u32, generation: u32) -> i32 {
-    projectile::result(owner, id, generation).map_or(-1, i32::from)
+unsafe extern "C" fn lc_world_attack_contact(owner: u32, id: u32) -> i32 {
+    unsafe { MonsterContext::from_raw(owner) }
+        .and_then(|ctx| ctx.world_attack_contact(id))
+        .map_or(-1, i32::from)
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn lc_projectile_release(owner: u32) -> i32 {
-    i32::from(projectile::release(owner))
+unsafe extern "C" fn lc_world_attack_cancel(owner: u32, id: u32) {
+    if let Some(mut ctx) = unsafe { MonsterContext::from_raw(owner) } {
+        ctx.cancel_world_attack(id);
+    }
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]

@@ -6,7 +6,9 @@
 
 可选的 `[appearance]` 从 Vita 的 `directory` 指针表读取对象、局部材质槽和显示值。`base` 给出变种的初始表顺序，`by_stagger` 的每一项将一张覆盖表绑定到首次耗尽耐久的部位。`preserve` 指定由其他回调管理的表，例如尾巴。工具在原本体组之后为每种可见条件分配独立 GU 组，按实际覆盖的顶点计算包围球。`break_rows`、`count` 和 `species` 指定物种的 28 字节破坏记录，生成部位、次数与登记位的绑定。转换需要 `--vita`。
 
-可选的 `[tail]` 指定离体对象 `object`、本体对象 `attached_object`、切断规则地址 `rule`与起始关节 `joint`。`object` 同时列入 `detached_objects`。工具按同一骨架和材质目录生成独立尾模型，从源剥取点读取局部落点偏移，从 EMD 的独立耐久和 `mhfdat.bin` 的物种剥取表生成 DTT、DTP 与五个 GU 剥取库。目标物品逐项显式映射，权重和次数从原表读取，缺少物品对应关系时转换会报告源 ID。 可选的 `[gathering]` 用 `items` 声明已核实的两作物品 ID 对；仅移植本体剥取时可独立启用。身体剥取行（标志 1）和尾巴行（标志 3）分别产生 GU 类型 0、1，保留各行的次数、半径和独立权重。身体剥取关节使用本体骨架重映射。
+可选的 `[tail]` 指定离体对象 `object`、切断规则地址 `rule` 与起始关节 `joint`。本体可用 `attached_object` 指定整组，或用 `attached_materials` 取用共用对象内的尾部材质并生成独立显示组。`object` 同时列入 `detached_objects`。工具按同一骨架和材质目录生成独立尾模型，从源剥取点读取局部落点偏移，从 EMD 的独立耐久和 `mhfdat.bin` 的物种剥取表生成 DTT、DTP 与五个 GU 剥取库。目标物品逐项显式映射，权重和次数从原表读取，缺少物品对应关系时转换会报告源 ID。 可选的 `[gathering]` 用 `items` 声明已核实的两作物品 ID 对；仅移植本体剥取时可独立启用。身体剥取行（标志 1）和尾巴行（标志 3）分别产生 GU 类型 0、1，保留各行的次数、半径和独立权重。身体剥取关节使用本体骨架重映射。
+
+`item-descriptions --dat "$MHFZ_DAT" ID ...` 按原版物品 ID 从 PC `mhfdat.bin` 导出 CP932 描述，按传入顺序写出以 NUL 分隔并终止的原始字符串。霸种冥雷龙打包时将其转成日文 UTF-8 素材描述，旧称文字和分行随原版。
 
 ## 转换另一个怪物
 
@@ -30,11 +32,19 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | `model_member`、`textures_member`、`motion_member` | PAC 中模型与骨架子包、纹理包、动作目录的索引。目前从模型子包的成员 0 和 1 读取 FMOD、FSKL。 |
 | `root`、`tag` | 指定所选骨架根的序号及动作节点标签。工具按节点顺序与轨道数核对每个片段。 |
 | `motion_groups`（可选） | 默认读取所有动作组。一个动作目录含多套骨架时，显式指定与当前模型对应的组号，如 `[0, 1]`。其余组的槽保留为空；行为引用空槽会报错。 |
+| `synchronized_motion_tags`（可选） | 同一帧同时驱动多套骨骼标签时，按源通道顺序给出额外标签。转换器在同一 LMT 槽内合成各标签的轨道，每个通道的空槽用该通道待机 1 补齐。 |
+| `omitted_motion_slots`（可选） | 显式保留为空的源片段号。用于已调查、与当前骨架不匹配的特殊片段。 |
 | `root_motion`（可选） | 导出骨架根的第一个子节点相对起始姿势的平移到 GU 根轨。局部位移骨使用绑定平移，续段携带的绝对位移只参与根轨差分。 |
 
 `--output` 指定 ARC 文件，旁边的 `*.bindings.rs` 声明 `SPECIES` 和 `RESOURCES`。插件将它们传给 `SpeciesManager::register`。动作库保留源片段的空槽；一个源 MOT 帧写为一个 GU LMT 采样间隔，按局部平移、旋转和缩放通道生成 LMT。短曲线在同一片段内保持末值。转换后工具逐项解包核对 ARC，并检查行为引用的片段和起始帧。
 
 已用原始 `em143.pac` 验证全目录转换，得到 38 个骨骼和 23 个有效片段。对含多套轨道的 `em144.pac`，显式选择 `motion_groups = [0]` 后得到 48 个骨骼和 27 个有效片段。这两项验证覆盖资源输出。
+
+`Mixed12` 曲线在每个键的模式字段为 `0x0002_0000` 时按 Hermite 插值。霸种冥雷龙的源动画通道及特殊轨道布局见[移植调查](../../docs/doragyurosu-supremacy.md#动作包与转换状态)。
+
+`[legacy_ai]` 为支持的旧式物种读取 Vita 选招表、旧宏续行与距离表。生成的 EMC 在主表待机槽 0、3 进入插件的决策动作。插件负责原版索敌和空中动作入口，按所选目标查询原版距离带和动作宏，并在宏结束时交回 EMC。`[combat].legacy_strikes` 指定旧式攻击行地址、行数和形状指针目录，生成相同 GU HDE 与 HTS 输出。`legacy_family` 可在单个攻击项中指定独立的行和形状目录。锚点 126 是壳体世界坐标，`shell_joint` 可显式把特定局部关节形状转换为壳体坐标。`gu_stun` 对超过 GU 单字节有符号范围的源气绝量提供逐行覆盖。使用实例见[霸种配置](../../plugins/em110-supremacy-doragyurosu/port.toml)。
+
+原版用代码生成的共用模型壳体，在 `[effects].common_shell_meshes` 中指定 FMOD 对象、寿命、缩放和颜色曲线。运动曲线和透明混合可选。转换器从共用模型库读取网格和材质，生成可在 GU 世界位置播放的特效路由。
 
 ## 任务图标
 
@@ -57,6 +67,8 @@ Vita `818DF67A` 加载 `sound/em999.snd` 及怪物音库。`em999.snd` 成员 2 
 | `sound/em146_plus.snp` | 243 | 34 | `SOUND_PLUS` · `sound\se\em\em057_11\plus` |
 
 此配置各导出请求 0–99，覆盖两个程序的全部音区。每个绑定为 `&'static core::ffi::CStr`，可直接传给 `Bank::new`。运行时传原请求号 `u8`，SRQR 按 `4096 + id` 查找。SBKR 记录对应音区的音量、音高和波形路径，同库内引用同一波形的请求共用一份 ADPCM。两组资源都随敌人 ARC 打包。
+
+只使用部分请求的音库可用 `cues` 明确列出原请求号。未填写时转换整个 `0..=last_request` 范围。霸种的补充库 program 254 使用请求 0–20。
 
 ### 通用动作音轨
 
@@ -119,7 +131,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | `[combat.action_parameters]` | `species` 选择 EMD 参数表，`fields` 按行和字节偏移导出有名的 `f32` 或 `i16` 常量。 |
 | `combat.placement_tables` | 从 Vita ELF 的 `address` 读取 `count` 对有符号 32 位整数。极吼用它转换落雷距离与延时。 |
 | `behavior.selector_action` | 可选的源动作组、槽对。转换器追踪其单片段结果，在加权选招前请求该动作。插件可调用 `resume_emc` 继续选择。 |
-| `[effects]` | 从怪物 PAC 的 `banks_member` 内按目录项类型 1 和 bank 编号取发射器，再按 selector 取各层。`object_bank` 对应所提供的模型、纹理成员。生成独立的 PEL、EFL、网格、材质、贴图以及插件使用的路由和可选骨骼常量。可选的 `shared_object_bank` 从 FZ 的 `dat/effect.bin` 取另一组模型和纹理，局部编号按对象库分别解析。 |
+| `[effects]` | 从怪物 PAC 的 `banks_member` 内按目录项类型 1 和 bank 编号取发射器，再按 selector 取各层。`object_bank` 对应所提供的模型、纹理成员。生成独立的 PEL、EFL、网格、材质、贴图以及插件使用的路由和可选骨骼常量。可选的 `shared_object_bank` 从 FZ 的 `dat/effect.bin` 取另一组模型和纹理，局部编号按对象库分别解析。`common_shell_meshes` 可用可选的 `name` 为同一个共用网格生成不同曲线路由。 |
 
 发射器路由可按源定义启用 `native_delay`（保留 EFL 层延迟）、`absolute_ground`（短定义的首个绝对位移与地图尘色）和 `animated_mesh`（按 Vita 81F4ED5E 的模型键切换）。`looping_child = true` 会从短定义 +36 找到子发射轨，检查等间隔的循环键和已声明的目标选择器，生成含路由、起始延时、间隔、寿命的 `CHILD_*` 绑定。动作插件按实际壳体位置驱动该轨。当前支持单控制器、未变速、固定子选择器的循环轨。攻击路由的 `shell_turn = true` 从 SDT 壳体参数首个浮点数导出转角。行为绑定的 `SOURCE_MACROS` 按 GU EMC 表 1 槽位保存源选招脚本号，供共用片段区分原动作。
 

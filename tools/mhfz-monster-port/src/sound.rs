@@ -27,6 +27,7 @@ struct Bank {
     name: String,
     snp: String,
     program: u8,
+    cues: Option<Vec<u8>>,
 }
 
 pub(super) fn convert(
@@ -57,8 +58,16 @@ pub(super) fn convert(
         );
         let path = format!(r"sound\se\em\{em}\{}", bank.name);
         let snp = fs::read(dat.join(&bank.snp)).with_context(|| bank.snp.clone())?;
+        let all = (0..=profile.last_request).collect::<Vec<_>>();
+        let cues = bank.cues.as_deref().unwrap_or(&all);
+        ensure!(
+            cues.iter().copied().collect::<BTreeSet<_>>().len() == cues.len()
+                && cues.iter().all(|cue| *cue <= profile.last_request),
+            "invalid cue list in sound bank {}",
+            bank.name
+        );
         assets.extend(
-            mhfz2mhgu::sound::monster(&snp, &requests, bank.program, profile.last_request, &path)
+            mhfz2mhgu::sound::monster(&snp, &requests, bank.program, cues, &path)
                 .with_context(|| format!("{} program {}", bank.snp, bank.program))?,
         );
         writeln!(
@@ -87,7 +96,7 @@ pub(super) fn convert(
 }
 
 /// 81D93642 selects the clip directory; 81D93B1C walks 16-byte source rows.
-/// This layout supports the unconditional primary-layer events of species 146.
+/// These species use unconditional events with an optional alternate program.
 impl Timeline {
     fn bind(
         &self,
@@ -106,7 +115,7 @@ impl Timeline {
         }
         // Other species dispatch the same final halfword to different programs or callbacks.
         ensure!(
-            self.species == 146,
+            matches!(self.species, 95 | 146),
             "unsupported motion sound routing for species {}",
             self.species
         );
@@ -138,8 +147,10 @@ impl Timeline {
                 let cue = u16::from_le_bytes([row[2], row[3]]);
                 // Layer, probability, alternate requests and species-specific conditions.
                 // 81D94382 selects the extra program when the final halfword is one.
+                let layer = row[5] == 0
+                    || self.species == 95 && matches!(clip, 20 | 26) && row[5] == 1;
                 ensure!(
-                    row[5..14] == [0; 9] && row[14] <= 1 && row[15] == 0,
+                    layer && row[6..14] == [0; 8] && row[14] <= 1 && row[15] == 0,
                     "unsupported motion sound fields in clip {clip} at frame {frame}: {row:02x?}"
                 );
                 ensure!(

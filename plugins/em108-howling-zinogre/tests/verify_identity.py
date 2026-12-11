@@ -15,6 +15,8 @@ from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 
 HOWLING = (11 << 8) | 57
 MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
+MAP = ROOT / "plugins/frontier-maps/dist/frontier-maps/romfs/nativeNX"
+MAP_PLUGIN = MAP / "plugins/frontier_maps.nro"
 ENEMY = MOD / "arc/enemy/em057_11.arc"
 PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
 QUEST_MANIFEST = MOD / "table/quest/howling_zinogre.json"
@@ -457,11 +459,13 @@ def verify_stage_assets(mod):
 
 def packaged(native):
     assert not (MOD / "loc/arc/village/common.arc").exists()
-    verify_stage_assets(MOD)
+    assert not (MOD / "loc/arc/stage/map_com/m70.arc").exists()
+    verify_stage_assets(MAP)
     quest_manifest = json.loads(QUEST_MANIFEST.read_text())
     groups_by_quest = {q["quest_id"]: q["group"] for q in quest_manifest}
     assert all(group[0] == 0 for group in groups_by_quest.values()), groups_by_quest
     assert groups_by_quest == {11000001: [0, 0, 0], 11000002: [0, 0, 0], 11000003: [0, 0, 1]}, groups_by_quest
+    assert all(q["required_map"] == 70 for q in quest_manifest)
     assert {q["quest_id"]: (q["category"], q["star"]) for q in quest_manifest} == {
         11000001: ("hub", 3),
         11000002: ("hub", 7),
@@ -570,7 +574,8 @@ def bind_atan2(g):
     g.stub(0x13EFD70, atan2)
 
 
-def decode(game, payload, number=11000001):
+def decode(game, payload, number=11000001, *, map_id=70, species=HOWLING, native=MOD,
+           position=(0., 0., -800.)):
     g = game
 
     def buffered(stream, source, *_):
@@ -596,28 +601,25 @@ def decode(game, payload, number=11000001):
     assert g.run(0x39B658, res, data) == 1
     desc = g.run(0x39B848, res, 0)
     assert g.get(desc + 8) == number
-    assert g.cpu.mem_read(desc + 16, 1)[0] == 70
+    assert g.cpu.mem_read(desc + 16, 1)[0] == map_id
     g.put(QUEST + 164, desc)
     spawn = g.alloc(128)
-    placement = member(
-        MOD / f"loc/arc/quest/q{number:07d}.arc", r"quest\boss\setEmMain\b_m70em057_11"
-    )
+    tag = f"em{species & 255:03}_{species >> 8:02}"
+    placement = member(native / f"loc/arc/quest/q{number:07d}.arc",
+                       rf"quest\boss\setEmMain\b_m{map_id:02}{tag}")
     assert struct.unpack_from("<fI", placement) == (1.0, 1)
     g.cpu.mem_write(spawn + 4, placement[8:])
     g.put(QUEST + 5084, spawn)
     g.run(0x3AADCC, QUEST)
-    assert g.half(QUEST + 4900) == HOWLING
+    assert g.half(QUEST + 4900) == species
     assert g.cpu.mem_read(QUEST + 4905, 1)[0] == 1
-    assert struct.unpack("<3f", g.cpu.mem_read(QUEST + 4912, 12)) == (
-        0.0,
-        0.0,
-        -800.0,
-    )
+    if position is not None:
+        assert struct.unpack("<3f", g.cpu.mem_read(QUEST + 4912, 12)) == position
     assert g.half(QUEST + 4928) == 0
     return g.half(QUEST + 4900)
 
 
-def create(g, species):
+def create(g, species, *, common_large=False):
     # Resolve the original DTI and execute its actual allocator, derived
     # constructor, factory, and initializer. Stub MT allocation and scene linkage.
     g.put(g.get(0x1731E2C + 44 * 4), 0x17324E8)
@@ -636,13 +638,13 @@ def create(g, species):
     g.stub(0xC067EC, lambda *_: 0)
     actor = g.run(0x4EBCC, species, 0, 0, 0, 0, 0)
     actor_table = g.get(actor)
-    if species in (HOWLING, 109, 110):
+    if common_large or species in (HOWLING, 109, 110):
         assert actor_table != 0x17D19BC
         descriptor = g.run(g.get(actor_table + 5 * 4), actor)
         assert g.string(g.get(descriptor + 4)) == f"uEm{species & 0xFF:03}_{(species >> 8) & 0xF:02}"
         parent, size, template = (
             (0x18533F8, 51904, 0x1734D44)
-            if species == HOWLING
+            if common_large or species == HOWLING
             else (0x1851318, 52000, 0x17D19BC)
         )
         assert g.get(descriptor + 16) == parent
@@ -694,11 +696,9 @@ def behavior(g, ordinary, howling, *, selection_only=False):
     g.io_mount = False
 
 
-def verify_defense(g, actor, arc=ENEMY):
-    from unicorn import arm_const as arm
-
+def load_defense(g, actor, arc, tag, species):
     # Decode and bind both parameter resources before GU reads scale or HP.
-    data = member(arc, r"enemy\data\em057_11_dttune")
+    data = member(arc, rf"enemy\data\{tag}_dttune")
     heap, methods, allocate = g.alloc(4), g.alloc(64), g.alloc(4)
     g.put(heap, methods)
     g.put(methods + 28, allocate)
@@ -738,8 +738,8 @@ def verify_defense(g, actor, arc=ENEMY):
     tune, blob = g.alloc(296), g.alloc(len(data))
     g.cpu.mem_write(blob, data)
     assert g.run(0x57740, tune, blob) == 1 and sum(reads) == len(data)
-    base_path = r"enemy\dt_base\em057_11_dtbase"
-    tune_path = r"enemy\data\em057_11_dttune"
+    base_path = rf"enemy\dt_base\{tag}_dtbase"
+    tune_path = rf"enemy\data\{tag}_dttune"
     data = member(arc, base_path)
     base, blob = g.alloc(208), g.alloc(len(data))
     g.put(base, 0x1732FEC)
@@ -764,13 +764,20 @@ def verify_defense(g, actor, arc=ENEMY):
     replace(0x887648, lambda *_: 0)
     replace(0x887660, lambda *_: 0)
     loader = actor + 30284
-    g.cpu.mem_write(loader + 4, struct.pack("<H", HOWLING))
+    g.cpu.mem_write(loader + 4, struct.pack("<H", species))
     g.put(loader + 8, actor)
     g.put(loader + 148, 0x70A1C)
     assert g.run(0x4BD24, loader) == 1
     for pc in (0x887648, 0x887660):
         g.cpu.hook_del(g.traps.pop(pc))
     assert (g.get(actor + 30184), g.get(actor + 30188)) == (base, tune)
+    return base, tune
+
+
+def verify_defense(g, actor, arc=ENEMY):
+    from unicorn import arm_const as arm
+
+    base, tune = load_defense(g, actor, arc, "em057_11", HOWLING)
     status = g.get(actor + 5160)
     # Check packaged DTB wall-collision & actor-push spheres before scale test.
     wall_row_ptr = g.run(0x712A4, actor)
@@ -2803,7 +2810,7 @@ def check(reverse, quest, *, selection_only=False):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     if not reverse:
         verify_templates(g)
-        verify_stage_native(g, MOD)
+        verify_stage_native(g, MAP)
     # Initialize the parent DTI as GU does during static class registration.
     parent = g.get(0x1731E2C + 44 * 4)
     parent_name = g.alloc(32)
@@ -2847,10 +2854,14 @@ def check(reverse, quest, *, selection_only=False):
         0x55BAC0,
         0x551E1C,
         0x39BB30,
+        0x3C47A0,
+        0x3BE7E4,
+        0x3BF558,
     }
     g.inline_hooks |= g.grid_hooks
     native_flags = g.run(0x6B3FC, 0, 57)
     if reverse:
+        boot(g, MAP_PLUGIN, 0x5100000)
         boot(g, PLUGIN, 0x5000000)
         availability(g, False)
     g.io_mount = True
@@ -2873,11 +2884,34 @@ def check(reverse, quest, *, selection_only=False):
         # Manifest is already scanned by SDK, but required_species=2873 is not yet registered.
         availability(g, False)
         boot(g, PLUGIN, 0x5000000)
+        # A registered monster cannot unlock these quests without the map.
+        assert g.run(0x50B64, HOWLING) == 137
+        assert 0x3A30F4 not in g.hooks
+        availability(g, False)
+        post = g.alloc(16)
+        lobby, room, slot = g.alloc(56500), g.alloc(4), g.alloc(32)
+        g.put(lobby + 3460, room)
+        g.cpu.mem_write(lobby + 44825, b"\1")
+        g.put(slot, 77)
+        joined = []
+        g.stub(0x1E22FC, lambda r, *_: slot if r == room else 0)
+        g.stub(0x1E3A4C, lambda _, entry, *_rest: joined.append(entry))
+        for number in (11000001, 11000002, 11000003):
+            g.put(post, number)
+            g.put(slot + 20, number)
+            assert g.run(0x3C47A0, 0, number) == 0
+            assert g.run(0x3BE7E4, 0, post, 0, 0) == 0
+            assert g.run(0x3BF558, lobby, 0, 0) == 0
+        assert not joined
+        boot(g, MAP_PLUGIN, 0x5100000)
+        assert g.run(0x3BF558, lobby, 0, 0) == 1 and joined == [77]
     assert g.run(0x50B64, HOWLING) == 137 and g.run(0x50B64, 57) == 44
     assert g.run(0x50B64, 109) == 0xFFFFFFFF
     assert g.run(0x6B3FC, 0, 57) == native_flags
     assert g.run(0x6B3FC, 0, HOWLING) == 1
     availability(g, True)
+    for number in (11000001, 11000002, 11000003):
+        assert g.run(0x3C47A0, 0, number) == 1
     select_save(g, 0)
     species = decode(g, quest)
     normal = create(g, 57)

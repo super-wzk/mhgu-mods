@@ -422,7 +422,7 @@ def main():
     icon=ROOT/'generated/lucent.tex';assert icon.exists(),'run icon-tool first with the accepted PNG'
     a.source(args.icon);a.emit('GUI/lucent/species/em037_02.tex',icon.read_bytes(),str(args.icon))
     for src,name in [(ROOT/'lucent_nargacuga.nro','lucent_nargacuga.nro')]:a.emit('plugins/'+name,a.source(src),str(src))
-    a.audit.update(status='ASSEMBLED_NOT_VALIDATED',sdk_baseline='9d6f1e9edb589c5e4ff2d936cae68a3b01d65353',sources=a.sources,files=a.files)
+    a.audit.update(status='ASSEMBLED_NOT_VALIDATED',sdk_baseline='5f95a8c775df6654cc1f8e21b5c77efe188d6668',sources=a.sources,files=a.files)
     (args.output/'assembly.json').write_text(json.dumps(a.audit,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     print(json.dumps(dict(status=a.audit['status'],files=len(a.files),weapons=len(a.audit['weapons']),materials=6)))
 if __name__=='__main__':main()

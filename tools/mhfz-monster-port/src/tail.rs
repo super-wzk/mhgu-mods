@@ -1,5 +1,5 @@
 //! A severed FMOD object becomes a GU static model and an independently loaded tail.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use glam::{Vec2, Vec3, Vec4};
 use mhgu_resource::{
     arc::{self, Asset},
@@ -7,14 +7,101 @@ use mhgu_resource::{
     model::{self, MeshGroup},
 };
 use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
     pub object: usize,
-    pub attached_object: usize,
+    pub attached_object: Option<usize>,
+    #[serde(default)]
+    pub attached_materials: Vec<u32>,
     pub rule: u32,
     pub joint: u16,
+}
+
+pub(super) fn visibility_group(
+    profile: &Profile,
+    groups: &mut Vec<MeshGroup>,
+    object_count: usize,
+    detached: &[usize],
+    has_appearance_rules: bool,
+) -> Result<usize> {
+    match (
+        profile.attached_object,
+        profile.attached_materials.is_empty(),
+    ) {
+        (Some(object), true) => {
+            ensure!(
+                object < object_count && !detached.contains(&object),
+                "missing attached tail mesh"
+            );
+            Ok((0..object).filter(|i| !detached.contains(i)).count())
+        }
+        (None, false) => {
+            ensure!(
+                !has_appearance_rules,
+                "tail material split requires the default draw layout"
+            );
+            let mut remaining: BTreeSet<_> = profile.attached_materials.iter().copied().collect();
+            ensure!(
+                remaining.len() == profile.attached_materials.len(),
+                "duplicate tail materials"
+            );
+            let index = groups.len();
+            let mut tail = MeshGroup {
+                vertices: Vec::new(),
+                strips: BTreeMap::new(),
+            };
+            for group in &mut *groups {
+                let mut remap = BTreeMap::new();
+                for &material in &profile.attached_materials {
+                    let Some(strip) = group.strips.remove(&material) else {
+                        continue;
+                    };
+                    ensure!(
+                        remaining.remove(&material),
+                        "tail material {material} spans multiple source objects"
+                    );
+                    let mut indices = Vec::with_capacity(strip.len());
+                    for i in strip {
+                        if i == u16::MAX {
+                            indices.push(i);
+                            continue;
+                        }
+                        let new = if let Some(&index) = remap.get(&i) {
+                            index
+                        } else {
+                            let v = &group.vertices[usize::from(i)];
+                            let index = u16::try_from(tail.vertices.len())?;
+                            ensure!(index != u16::MAX, "too many tail vertices");
+                            tail.vertices.push(mhgu_resource::model::Vertex {
+                                position: v.position,
+                                normal: v.normal,
+                                uv: v.uv,
+                                tangent: v.tangent,
+                                bitangent: v.bitangent,
+                                bones: v.bones,
+                                weights: v.weights,
+                            });
+                            remap.insert(i, index);
+                            index
+                        };
+                        indices.push(new);
+                    }
+                    tail.strips.insert(material, indices);
+                }
+                ensure!(
+                    !group.strips.is_empty(),
+                    "tail split removed all materials from an object"
+                );
+            }
+            ensure!(remaining.is_empty(), "missing tail materials {remaining:?}");
+            groups.push(tail);
+            Ok(index)
+        }
+        _ => bail!("select one attached tail object or a set of attached materials"),
+    }
 }
 
 pub(super) fn model_assets(
