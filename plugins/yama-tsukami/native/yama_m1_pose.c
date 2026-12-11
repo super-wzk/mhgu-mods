@@ -4,7 +4,7 @@
  */
 #include <stdint.h>
 typedef struct {float q[9],p[3],scale[3];} Bone;
-typedef struct {Bone banks[2][48];Bone world[48];uint32_t samples,mixes,freezes,fault;} Pose;
+typedef struct {Bone banks[2][48];Bone world[48];uint32_t samples,mixes,freezes,fault,world_valid;} Pose;
 #include "yama_m1_pose_data.h"
 #ifndef M1_POSE_SLOT_COUNT
 #define M1_POSE_SLOT_COUNT 4
@@ -85,6 +85,7 @@ static void pose_sample(Pose*p,int ch,int slot,float frame,int bank){
  if(!pose_external_frames){p->fault=1;return;}
 #endif
  p->samples++;
+ if(bank==0)p->world_valid=0;
  for(int j=0;j<48;j++)if(streams[j]==ch){
 #ifdef M1_PACKED_POSE
   entry_pose_decode(&p->banks[bank][j],slot,f,j);
@@ -106,7 +107,7 @@ static void cross(const float*a,const float*b,float*out){
  out[0]=a[1]*b[2]-a[2]*b[1];out[1]=a[2]*b[0]-a[0]*b[2];out[2]=a[0]*b[1]-a[1]*b[0];
 }
 static void pose_mix(Pose*p,int ch,float w){
- if(!p)return;p->mixes++;
+ if(!p)return;p->mixes++;p->world_valid=0;
  for(int j=0;j<48;j++)if(streams[j]==ch){
   Bone*a=&p->banks[0][j],*b=&p->banks[1][j];float x[3],y[3],z[3],v=1-w;
   for(int k=0;k<3;k++){x[k]=a->q[k*3]*w+b->q[k*3]*v;y[k]=a->q[k*3+1]*w+b->q[k*3+1]*v;}
@@ -121,10 +122,14 @@ static void pose_freeze(Pose*p,int ch){
  if(!p)return;p->freezes++;
  for(int j=0;j<48;j++)if(streams[j]==ch)copy_bone(&p->banks[1][j],&p->banks[0][j]);
 }
-static void pose_clear(Pose*p){if(p)for(int k=0;k<3;k++)p->banks[0][1].p[k]=0;}
+static void pose_clear(Pose*p){
+ if(!p)return;
+ for(int k=0;k<3;k++)p->banks[0][1].p[k]=0;
+ p->world_valid=0;
+}
 __attribute__((visibility("default"))) unsigned entry_pose_size(void){return sizeof(Pose);}
 __attribute__((visibility("default"))) void entry_pose_init(Entry*s,Pose*p){
- s->pose=p;p->samples=p->mixes=p->freezes=p->fault=0;
+ s->pose=p;p->samples=p->mixes=p->freezes=p->fault=p->world_valid=0;
  for(int b=0;b<2;b++)for(int j=0;j<48;j++)copy_bone(&p->banks[b][j],&pose_defaults[j]);
 }
 static void pose_compose_bones(const Bone*local,Bone*world){
@@ -140,7 +145,10 @@ static void pose_compose_bones(const Bone*local,Bone*world){
  }
 }
 __attribute__((visibility("default"))) void entry_pose_compose(Entry*s){
- Pose*p=s->pose;if(p)pose_compose_bones(p->banks[0],p->world);
+ Pose*p=s->pose;
+ if(!p||p->world_valid)return;
+ pose_compose_bones(p->banks[0],p->world);
+ p->world_valid=1;
 }
 static void quaternion(const float*m,float*q){
  float t=m[0]+m[4]+m[8],v;

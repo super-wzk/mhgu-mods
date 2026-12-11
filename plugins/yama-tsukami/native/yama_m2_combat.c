@@ -330,8 +330,8 @@ EXPORT int m2_source_lifetime(uint32_t slot){
 #endif
   for(unsigned k=0;k<2;k++){
    YamaGuBodyAttack*b=&c->slots[k];
-   if(!b->owned||!c->pending[k]||b->source_id!=c->pending[k]||c->age[k]<=combat_lead(c->pending[k])||
-      c->age[k]>combat_window(c->pending[k])||slot!=b->body+0x998+0xb8*k)continue;
+   if(!b->owned||slot!=b->body+0x998+0xb8*k||!c->pending[k]||b->source_id!=c->pending[k]||
+      c->age[k]<=combat_lead(c->pending[k])||c->age[k]>combat_window(c->pending[k]))continue;
    uint32_t a=i->actor;
    if(!gba_owner(b,a,i->generation)||!owner_ok(&i->binding,a,i->generation)||
       gba16(slot+0x34)!=b->hit_id||!byte(slot+5)||read32(slot+0xc)!=a||

@@ -143,7 +143,7 @@ def quests(overlay):
     overlay.arc(f"loc/arc/quest/q{QUEST}.arc", output)
     overlay.json("table/quest/yama-tsukami.json", [{
         "quest_id": QUEST, "category": "hub", "star": 14, "group": [0, 0, 1],
-        "unlock": {"kind": "always"}, "required_species": SPECIES, "icons": [ICON],
+        "unlock": {"kind": "always"}, "required_species": SPECIES, "required_map": STAGE, "icons": [ICON],
     }])
 
 

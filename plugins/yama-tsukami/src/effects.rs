@@ -63,11 +63,11 @@ unsafe extern "C" fn draw(native: DrawModel, generator: u32, _: u32, camera: u32
         return 0;
     }
     let packet = UNITS.with(|units| {
-        units.iter().flatten().find_map(|&Emitter { unit, packet, .. }| {
+        units.iter().flatten().find_map(|entry| {
             if unsafe {
-                read::<u32>(unit, 0x150) == child || read::<u32>(unit, 0x154) == child
+                read::<u32>(entry.unit, 0x150) == child || read::<u32>(entry.unit, 0x154) == child
             } {
-                packet
+                entry.packet
             } else {
                 None
             }
@@ -122,12 +122,13 @@ extern "C" fn yama_fx_ready(bank: u32) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn yama_fx_emit(bank: u32, route: u32, token: u32, xyz: *const [f32; 3]) -> u32 {
+unsafe extern "C" fn yama_fx_emit(bank: u32, route: u32, token: u32, index: usize, xyz: *const [f32; 3]) -> u32 {
     let mut unit = 0;
     unsafe {
         BANKS[bank as usize - 1].emit_tracked(route as usize, Anchor::World(xyz.read_unaligned(), 0), |accepted| {
             UNITS.with(|units| {
-                if let Some(slot) = units.iter_mut().find(|slot| slot.is_none()) {
+                let slot = &mut units[index];
+                if slot.is_none() {
                     *slot = Some(Emitter { unit: accepted, token, packet: None });
                     unit = accepted;
                 }
@@ -141,15 +142,18 @@ unsafe extern "C" fn yama_fx_emit(bank: u32, route: u32, token: u32, xyz: *const
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn yama_fx_live(unit: u32, token: u32) -> u32 {
-    u32::from(UNITS.with(|units| units.iter().flatten().any(|entry| entry.unit == unit && entry.token == token)))
+extern "C" fn yama_fx_live(index: usize, unit: u32, token: u32) -> u32 {
+    u32::from(UNITS.with(|units| units[index].is_some_and(|entry| entry.unit == unit && entry.token == token)))
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn yama_fx_publish(unit: u32, matrix: *const [f32; 16], color: u32, billboard: u32) -> u32 {
+unsafe extern "C" fn yama_fx_publish(index: usize, unit: u32, token: u32, matrix: *const [f32; 16], color: u32, billboard: u32) -> u32 {
     let matrix = unsafe { matrix.read_unaligned() };
     if !UNITS.with(|units| {
-        let Some(entry) = units.iter_mut().flatten().find(|entry| entry.unit == unit) else { return false };
+        let Some(entry) = units[index].as_mut() else { return false };
+        if entry.unit != unit || entry.token != token {
+            return false;
+        }
         entry.packet = Some(Packet { matrix, color, billboard: billboard != 0 });
         true
     }) {

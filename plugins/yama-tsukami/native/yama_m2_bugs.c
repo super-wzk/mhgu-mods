@@ -185,15 +185,19 @@ static int bugs_tick(Instance*i,M1Reaction*r,M2Combat*b,const float*h){
  }
  int32_t species[20];unsigned count=yama_gu_bugs_census(&c->native);
  for(unsigned k=0;k<20;k++)species[k]=k<count?56:-1;
- for(unsigned k=0;k<3;k++)wf(f,0x200+4*k,s->xyz[k]);w32(f,0x1f4,s->yaw);
+ /* Capture the pre-step sweep origin in the shared reaction record.
+  * Apply world correction directly to the release player's active record. */
+ for(unsigned k=0;k<3;k++)wf(f,0x200+4*k,s->xyz[k]);
+ w32(f,0x1f4,s->yaw);
  if(!yama_sweep_previous(f)){c->fault=2;return -1;}
+ uint32_t previous[4];
+ for(unsigned k=0;k<4;k++)previous[k]=fu32(f,0x210+4*k);
+ uint8_t*release=(uint8_t*)c->player.base.scratch;
  YamaReleaseIO io={i,bugs_spawn};
  if(!release_player_tick_io(s,&c->player,species,&io)){c->fault=3;return -1;}
- uint32_t previous[4];for(unsigned k=0;k<4;k++)previous[k]=fu32(f,0x210+4*k);
- for(unsigned k=0;k<512;k++)((uint32_t*)f)[k]=c->player.base.scratch[k];
- for(unsigned k=0;k<4;k++)w32(f,0x210+4*k,previous[k]);
- if(!battle_world(s,f,h?197:127)){c->fault=4;return -1;}
- for(unsigned k=0;k<512;k++)c->player.base.scratch[k]=((uint32_t*)f)[k];
+ for(unsigned k=0;k<4;k++)w32(release,0x210+4*k,previous[k]);
+ if(!battle_world(s,release,h?197:127)){c->fault=4;return -1;}
+ __builtin_memcpy(f,release,sizeof(c->player.base.scratch));
  if(c->player.unhandled){c->fault=7;return -1;}
  r->major=f[0x298];r->mode=f[0x280];r->recoil=f[0x7ce];r->variant=f[0x7d4];
  c->ticks++;b->ticks++;

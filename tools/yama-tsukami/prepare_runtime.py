@@ -32,7 +32,10 @@ def prepare(base, save, overlay, output):
     sdk = list((base / "mods").glob("*/romfs/nativeNX/plugins/mhgu-sdk.nro"))
     assert len(sdk) == 1 and digest(sdk[0]) == yama["sdk_sha256"]
     assert hashes(overlay / "romfs/nativeNX") == yama["files"]
-    base_mods = [mod for mod in manifest["mods"] if mod != MOD]
+    previous = [mod for mod in manifest["mods"] if mod.endswith("-yama-tsukami")]
+    assert len(previous) <= 1, previous
+    mod_name = previous[0] if previous else MOD
+    base_mods = [mod for mod in manifest["mods"] if mod != mod_name]
     for mod in base_mods:
         nx = base / "mods" / mod / "romfs/nativeNX"
         collisions = [rel for rel in yama["files"] if (nx / rel).exists()]
@@ -78,11 +81,11 @@ def prepare(base, save, overlay, output):
                         f"New-Item -ItemType Junction -Path {quote(target)} -Target {quote(source)} | Out-Null"], check=True)
     for mod in base_mods:
         shutil.copytree(base / "mods" / mod, output / "mods" / mod)
-    content = output / "mods" / MOD
+    content = output / "mods" / mod_name
     shutil.copytree(overlay / "romfs", content / "romfs")
     shutil.copy2(overlay / "assembly.json", content / "assembly.json")
 
-    order = manifest["mods"] if MOD in manifest["mods"] else [*base_mods, MOD]
+    order = manifest["mods"] if previous else [*base_mods, mod_name]
     (output / "mods/load_order.txt").write_text("\n".join(order) + "\n", encoding="utf8")
     new_manifest = dict(
         sdk_baseline=manifest["sdk_baseline"], mods=order, mod_files=hashes(output / "mods"),

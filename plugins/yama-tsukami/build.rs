@@ -9,6 +9,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let zig = env::var_os("YAMA_ZIG").expect("set YAMA_ZIG to Zig 0.14.1");
     println!("cargo:rerun-if-env-changed=YAMA_ZIG");
+    println!("cargo:rerun-if-env-changed=YAMA_DAMAGE_DIAGNOSTICS");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=link/switch32.ld");
     println!("cargo:rustc-link-arg=-T{}/link/switch32.ld", root.display());
@@ -17,8 +18,13 @@ fn main() {
     // Legacy code and native GU calls exchange floating-point values in VFP registers.
     // The Forge entry and continuation wrappers exchange only integer arguments.
     let object = out.join("controller.o");
-    run(Command::new(&zig).args([
-        "cc", "-target", "arm-freestanding-eabihf", "-mcpu=cortex_a9",
+    let mut cc = Command::new(&zig);
+    cc.arg("cc");
+    if env::var("YAMA_DAMAGE_DIAGNOSTICS").as_deref() == Ok("1") {
+        cc.arg("-DYAMA_DAMAGE_DIAGNOSTICS");
+    }
+    run(cc.args([
+        "-target", "arm-freestanding-eabihf", "-mcpu=cortex_a9",
         "-marm", "-mfpu=vfpv3", "-mfloat-abi=hard", "-Os", "-fPIC",
         "-ffp-contract=off", "-fno-vectorize", "-fno-slp-vectorize",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",

@@ -250,7 +250,10 @@ EXPORT int m1_seed(uint32_t actor,const Entry*s,const Pose*p){
  }
  /* Both source banks and both blend clocks are required, including a freeze
   * caused by switching from the cinematic animation before its blend ends. */
- i->entry=*s;i->pose=*p;i->entry.pose=&i->pose;i->status=SEEDED;record(i,2);return 1;
+ i->entry=*s;
+ /* The generated bootstrap contains the original Pose layout. */
+ __builtin_memcpy(&i->pose,p,__builtin_offsetof(Pose,world_valid));
+ i->pose.world_valid=0;i->entry.pose=&i->pose;i->status=SEEDED;record(i,2);return 1;
 }
 EXPORT void m1_observe(uint32_t actor){
  Instance*i=find(actor);if(!i||(i->status!=RUNNING&&i->status!=HANDOFF))return;
