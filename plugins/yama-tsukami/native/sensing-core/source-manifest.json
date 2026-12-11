@@ -1,0 +1,192 @@
+{
+  "species": 58,
+  "profiles": [
+    {
+      "range": [
+        8000.0,
+        0.0,
+        3000.0,
+        3000.0
+      ],
+      "angle": 30948,
+      "sense_range": 5000.0,
+      "bands": [
+        450.0,
+        1000.0,
+        2700.0,
+        5000.0,
+        450.0,
+        1000.0,
+        2700.0,
+        5000.0
+      ]
+    },
+    {
+      "range": [
+        1000.0,
+        0.0,
+        3000.0,
+        3000.0
+      ],
+      "angle": 1820,
+      "sense_range": 5000.0,
+      "bands": [
+        450.0,
+        1000.0,
+        2700.0,
+        5000.0,
+        450.0,
+        1000.0,
+        2700.0,
+        -1.0
+      ]
+    }
+  ],
+  "notice": [
+    300.0,
+    300.0,
+    300.0,
+    300.0,
+    200.0
+  ],
+  "sectors": [
+    10012,
+    24576,
+    30948,
+    32768
+  ],
+  "timer": 1800,
+  "parameters": [
+    [
+      10000,
+      30000
+    ],
+    [
+      3000,
+      30000
+    ],
+    [
+      4000,
+      35000
+    ],
+    [
+      10,
+      30000
+    ],
+    [
+      10,
+      30000
+    ],
+    [
+      5,
+      30000
+    ],
+    [
+      5,
+      30000
+    ],
+    [
+      10000,
+      30000
+    ],
+    [
+      215,
+      40000
+    ],
+    [
+      4500,
+      30000
+    ],
+    [
+      15,
+      30000
+    ],
+    [
+      15,
+      30000
+    ],
+    [
+      7,
+      30000
+    ],
+    [
+      7,
+      30000
+    ],
+    [
+      8,
+      30000
+    ],
+    [
+      8,
+      30000
+    ],
+    [
+      4,
+      30000
+    ],
+    [
+      4,
+      30000
+    ],
+    [
+      1500,
+      30000
+    ]
+  ],
+  "decay": [
+    70,
+    5,
+    70,
+    5
+  ],
+  "shared_sources": {
+    "fu_hunter_priority.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_priority.c",
+      "sha256": "b2d1ab3dc53747ed3cfd56eaa4e64461016aa48d3ec880bdbe91b016914da148"
+    },
+    "fu_hunter_production.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_production.c",
+      "sha256": "e969ba8dcc4f5acd28fceeb7b33875d07cc0df4a4b8e093946bcf2405d0043a2"
+    },
+    "fu_hunter_maintenance.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_maintenance.c",
+      "sha256": "95633ac0344c7227cc741c86fe688fe59954ac964367527ef24039df8b8f6769"
+    },
+    "fu_hunter_sensor.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_sensor.c",
+      "sha256": "1b6ad8975e1afaa25ea3f0e1c4e040ea0adf798e4adc53e87674af3da2563ece"
+    },
+    "fu_hunter_keep.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_keep.c",
+      "sha256": "850a437d08cec18b7a85493d6d668a96f8f13c5819e7a4f864199ff15f542cbb"
+    },
+    "fu_hunter_refresh.c": {
+      "source": "port-lab\\fortress\\behavior-core\\fu_hunter_refresh.c",
+      "sha256": "2907e67ff173d57d534bea94a863a4d2dc3a762714c3200867e20d9e35a62bad"
+    }
+  },
+  "original_sources": {
+    "boot": {
+      "path": "D:\\MHGU\\port-lab\\fortress\\fu-shen-survey\\disc\\PSP_GAME\\SYSDIR\\BOOT.BIN",
+      "sha256": "3070954e2dc88fd0b0836c0c1dc526531aca4a213b0f18806e324963efb514f4",
+      "size": 1910332,
+      "mapped_base": "0x8804000",
+      "mapped_size": 1866672
+    },
+    "task": {
+      "path": "D:\\MHGU\\port-lab\\fortress\\fu-shen-survey\\raw\\00071.bin",
+      "sha256": "28a7468d42eabfcfde9cbae8c1ddd16cbd6177ab6a7d0786868e640226c6d8dc",
+      "size": 1777664,
+      "mapped_base": "0x9a5f300",
+      "mapped_size": 1777664
+    },
+    "em58": {
+      "path": "D:\\MHGU\\port-lab\\tower\\yama-research\\em58.ovl",
+      "sha256": "5c58a73c1cab6a26cee38c4fcb72219dd24ee20f7a223cdc76675b1568ed8c5f",
+      "size": 69632,
+      "mapped_base": "0x9d1a280",
+      "mapped_size": 69632
+    }
+  }
+}

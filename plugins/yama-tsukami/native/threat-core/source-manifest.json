@@ -1,0 +1,14 @@
+{
+  "fu_hunter_alert.c": {
+    "source": "port-lab\\fortress\\behavior-core\\fu_hunter_alert.c",
+    "sha256": "6bc0907cf4caf69289f8a8d4532f279dabf11cd5f890d9e66f189fb3086224c3"
+  },
+  "gu_hit_source.c": {
+    "source": "port-lab\\fortress\\stage-m4\\gu_hit_source.c",
+    "sha256": "16a8167fe84b896276839a27f8ec85f15c2e86d39b3df3b36125b4f5dc8d275f"
+  },
+  "gu_hit_identity.c": {
+    "source": "port-lab\\fortress\\stage-m4\\gu_hit_identity.c",
+    "sha256": "b0b6265d54321420892b8a36412917a222c791e3ad67c7caa0581e357eb754bd"
+  }
+}
