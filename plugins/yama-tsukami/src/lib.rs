@@ -10,7 +10,6 @@ use mhgu_sdk::{
 };
 
 mod effects;
-mod hurt_probe;
 mod native;
 mod resources;
 mod world_attack;

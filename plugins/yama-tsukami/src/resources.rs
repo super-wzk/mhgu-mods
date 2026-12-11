@@ -24,6 +24,7 @@ pub static RESOURCES: &[Resource] = &[
     Resource { slot: ResourceSlot::BaseParameters, path: c"enemy\\dt_base\\em019_03_dtbase" },
     Resource { slot: ResourceSlot::Tuning, path: c"enemy\\dt_tune\\em019_03_dttune" },
     Resource { slot: ResourceSlot::Parts, path: c"enemy\\dt_base\\em019_03_dtbparts" },
+    Resource { slot: ResourceSlot::ActionTuning, path: c"enemy\\action_tune\\em019_03_actiontune" },
     Resource { slot: ResourceSlot::Commands, path: c"enemy\\cmd_tbl\\em019_03_cmdtbl" },
     Resource { slot: ResourceSlot::Hyper, path: c"enemy\\dou_mou_ka\\em019_03_doumouka" },
     Resource { slot: ResourceSlot::HyperG, path: c"enemy\\dou_mou_ka\\em019_03_doumouka_G" },

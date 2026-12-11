@@ -1,7 +1,5 @@
 use core::{arch::naked_asm, ffi::c_void, ptr};
 
-use crate::hurt_probe;
-
 unsafe extern "C" {
     static yama_main: u32;
     fn m1_damage_begin(actor: u32);
@@ -105,7 +103,6 @@ unsafe extern "C" fn observe() {
 
 unsafe extern "C" fn destroy<const OFFSET: u32>(actor: u32) {
     unsafe {
-        hurt_probe::destroyed(actor);
         m1_destroying(actor);
         let original: unsafe extern "C" fn(u32) = core::mem::transmute(yama_main + OFFSET);
         original(actor);
@@ -136,9 +133,7 @@ pub unsafe fn created(actor: u32) {
         forge::log::prelude::error!("yama-tsukami: unexpected destructor {original:x}");
         return;
     }
-    if unsafe { m1_created(actor) } != 0 {
-        hurt_probe::created(actor);
-    }
+    unsafe { m1_created(actor) };
 }
 
 unsafe extern "C" fn bug_fk(actor: u32, order: u32, count: u32, flags: u32) {
@@ -190,24 +185,9 @@ unsafe extern "C" fn after_bones(actor: u32) {
         let native: unsafe extern "C" fn(u32) = core::mem::transmute(yama_main + 0xa8138);
         native(actor);
         m90_back_after_bones(actor);
-        hurt_probe::after_bones(actor, yama_main);
     }
 }
 arm_call!(back_bones_call, after_bones, 0xae22c, "mov r0,r5");
-
-unsafe extern "C" fn weapon_contact(manager: u32, attack: u32, actor: u32) -> u32 {
-    unsafe {
-        let native: unsafe extern "C" fn(u32, u32, u32) -> u32 =
-            core::mem::transmute(yama_main + 0x16c0c0);
-        let before = hurt_probe::before_contact(manager, attack, actor, yama_main);
-        let result = native(manager, attack, actor);
-        if let Some(before) = before {
-            hurt_probe::after_contact(before, attack, actor);
-        }
-        result
-    }
-}
-arm_call!(weapon_contact_call, weapon_contact, 0x16b518, "mov r2,r7");
 
 unsafe extern "C" fn bomb_create(hunter: u32, mode: u32) -> u32 {
     unsafe {
@@ -612,7 +592,6 @@ pub fn install() -> bool {
         (0xa5c40, 0xe92d4070, observe as unsafe extern "C" fn(), &raw mut OBSERVE_ORIGINAL),
         (0x94e2a4, 0xe92d47f0, unsafe { core::mem::transmute(bug_fk as *const ()) }, &raw mut FK_ORIGINAL),
         (0xbf340, 0xe92d4830, recovery_floor, &raw mut FLOOR_ORIGINAL),
-        (0x16b510, 0xe1a02007, weapon_contact_call, ptr::null_mut()),
         (0x16be98, 0xe1a00006, contact_call, ptr::null_mut()),
         (0x1796d0, 0xe5d60000, suctions_pending, &raw mut PENDING_ORIGINAL),
         (0x2ee508, 0xe92d4ff0, suctions_consumer, &raw mut CONSUMER_ORIGINAL),
@@ -629,7 +608,6 @@ pub fn install() -> bool {
         (0x61b60c, 0xe3a03000),
         (0x61c398, 0xe28d9020),
         (0x6a0d2c, 0xe6af0070),
-        (0x16b514, 0xeb0002e9),
         (0x16be9c, 0xeb003317),
         (0x2e85a0, 0xebfa64e1),
         (0xae228, 0xebffe7c2),

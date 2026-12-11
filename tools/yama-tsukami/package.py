@@ -237,6 +237,13 @@ def monster(overlay):
     source = (PLUGIN / "src/resources.rs").read_text(encoding="utf8")
     declared = {name.replace(r"\\", "\\") for name in re.findall(r'path: c"([^"]+)"', source)}
     assert not declared - keys, declared - keys
+    # GU 4B554 includes FILES slot 35 in its resource-ready result.
+    # An inherited em019_00 key stays unresolved when only em019_03.arc is loaded.
+    action_tune = re.search(r'ResourceSlot::ActionTuning, path: c"([^"]+)"', source)
+    assert action_tune, "GU FILES slot 35 requires a private action tuning resource"
+    action_key = action_tune[1].replace(r"\\", "\\")
+    assert any(name == action_key and kind == 0x496F8F22 and data.startswith(b"FUP\0")
+               for name, kind, data in rows), action_key
     overlay.arc(rel, rows)
 
 
