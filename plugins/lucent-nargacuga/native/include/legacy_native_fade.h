@@ -9,7 +9,7 @@ typedef struct MFMaterial {
 typedef struct {
  uint32_t owner,record,updates,events,phase,failed,camera_denied,camera_samples,camera_last;
  SourceFade state;
- float model_alpha,model_applied;unsigned model_dirty;
+ float model_alpha,model_applied;unsigned model_dirty,materials_dirty;
  MFMaterial materials[MF_MAX_MATERIALS];
  unsigned first_started,first_samples;
  uint64_t cost,peak,restore_cost;unsigned samples;
@@ -68,15 +68,20 @@ static void mf_restore(FadeState *mf, uint32_t self){
    fx_cpu_write(NULL,self+0x158,&mf->model_alpha,4);
   mf->model_dirty=0;
  }
+ if(!mf->materials_dirty)return;
+ mf->materials_dirty=0;
  uint32_t count=m_word(self+0xfc),array=m_word(self+0xf8);
  for(unsigned i=0;i<MF_MAX_MATERIALS;i++){
   MFMaterial*p=mf->materials+i;if(!p->dirty)continue;
   /* Material replacement is native-owned. Never follow a retired pointer. */
   if(i>=count||!array||m_word(array+4*i)!=p->object){memset(p,0,sizeof *p);continue;}
   float color[4];
-  if(!mf_color(p->object,color,0))continue;
+  if(!mf_color(p->object,color,0)){mf->materials_dirty=1;continue;}
   /* Preserve a newer host alpha if a native operation replaced ours. */
-  if(color[3]==p->applied){color[3]=p->alpha;if(!mf_color(p->object,color,1))continue;}
+  if(color[3]==p->applied){
+   color[3]=p->alpha;
+   if(!mf_color(p->object,color,1)){mf->materials_dirty=1;continue;}
+  }
   uint32_t flags=m_word(p->object+0x14);
   m_put(p->object+0x14,(flags&~SF_MATERIAL_MASK)|(p->flags&SF_MATERIAL_MASK));
   p->dirty=0;
@@ -100,6 +105,7 @@ static void mf_apply(FadeState *mf, uint32_t self){
   if(p->object!=mat)memset(p,0,sizeof *p);
   p->object=mat;p->alpha=color[3];p->flags=m_word(mat+0x14);
   color[3]=fminf(color[3],mf->state.alpha);p->applied=color[3];p->dirty=1;
+  mf->materials_dirty=1;
   if(!mf_color(mat,color,1)||!m_put(mat+0x14,sf_material_flags(p->flags,mf->state.alpha)))goto fail;
  }
  /* Three first-fade snapshots reuse values already read above. No new guest

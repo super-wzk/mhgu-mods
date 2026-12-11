@@ -36,7 +36,8 @@ static SpikeState *lc_find(uint32_t owner) {
     return NULL;
 }
 
-extern void lc_effect_update(const LcSpike *spike, const float position[3], const uint32_t angles[3], uint32_t area);
+extern int lc_effect_active_area(void);
+extern void lc_effect_update(const LcSpike *spike, const float position[3], const uint32_t angles[3], int visible);
 extern void lc_effect_stop(const LcSpike *spike);
 
 typedef struct LcCapsuleSweep {
@@ -121,7 +122,12 @@ static void lc_integrate(LcSpike*p,float dt){
     for(int k=0;k<whole;k++)for(int j=0;j<3;j++)p->hit.current[j]=fmaf(p->velocity[j],.5f,p->hit.current[j]);
     if(fraction>0.0001f)for(int j=0;j<3;j++)p->hit.current[j]=fmaf(p->velocity[j],fraction*.5f,p->hit.current[j]);
 }
-static void lc_birth(SpikeState *lc, const LcEmission*e){
+/* Lazily sample the scene once per emission batch or flight update. */
+static void lc_present(LcSpike *spike, int *active_area) {
+    if (*active_area == -2) *active_area = lc_effect_active_area();
+    lc_effect_update(spike, spike->hit.current, spike->angles, *active_area == (int)spike->hit.area);
+}
+static void lc_birth(SpikeState *lc, const LcEmission*e, int *active_area){
     int slot=-1;for(int i=0;i<LC_CAP;i++)if(!lc->spikes[i].live){slot=i;break;}if(slot<0)return;
     LcSpike*p=lc->spikes+slot;memset(p,0,sizeof *p);
     uint32_t yaw=(m_word(lc->record+0x54)+e->yaw)&65535;
@@ -146,7 +152,7 @@ static void lc_birth(SpikeState *lc, const LcEmission*e){
     float sy=sinf_gu(yaw*radians),cy=cosf_gu(yaw*radians),sx=sinf_gu(e->pitch*radians),cx=cosf_gu(e->pitch*radians);
     float speed=e->type==81?91.f:130.f;
     p->velocity[0]=(speed*cx)*sy;p->velocity[1]=-speed*sx;p->velocity[2]=(speed*cx)*cy;
-    lc_effect_update(p, p->hit.current, p->angles, p->hit.area);
+    lc_present(p, active_area);
 }
 static void lc_emit(Cpu*c,unsigned kind,unsigned arg,unsigned stage){
     SpikeState *lc = lc_find(c->r[0]);
@@ -155,18 +161,18 @@ static void lc_emit(Cpu*c,unsigned kind,unsigned arg,unsigned stage){
     unsigned opened=m_byte(lc->record+0x5df3)!=0;if(!opened&&kind<4)return;
     lc->emitted_tick=lc->tick;lc->busy=1;
     float fired=-1;int any=0;
+    int active_area = -2;
     for(unsigned i=0;i<sizeof lc_emissions/sizeof *lc_emissions;i++){
         const LcEmission*e=lc_emissions+i;if(e->kind!=kind||e->arg!=arg||e->opened!=opened)continue;
         /* Preserve source slam-chain OR: at most one twelve-shot ring. */
         if (lc->draining) break;
         if(kind==3&&any&&fired!=e->threshold)continue;
-        if(motionCheck((void*)lc->owner,0,0,e->threshold,0)){lc_birth(lc, e);fired=e->threshold;any=1;}
+        if(motionCheck((void*)lc->owner,0,0,e->threshold,0)){lc_birth(lc, e, &active_area);fired=e->threshold;any=1;}
     }
     lc->busy=0;
     lc_cleanup(lc);
 }
-static void lc_fly(SpikeState *lc, LcSpike*p,float dt){
-    if(!p->live)return;
+static void lc_fly(SpikeState *lc, LcSpike*p,float dt,int *active_area){
     p->hit.tick=lc->tick;
     if(p->hit.mode==3){lc_effect_stop(p);p->live=0;return;}
     if(p->hit.mode==2){p->hit.active=0;p->hit.mode=3;lc_effect_stop(p);return;}
@@ -193,7 +199,7 @@ static void lc_fly(SpikeState *lc, LcSpike*p,float dt){
         if(remaining<=0)p->delay_carry=-remaining;
         if(remaining<=-2){hit_dt=p->delay_carry;p->delay_carry=0;p->hit.window_end-=hit_dt;p->hit.active=1;}
     }else {p->hit.window_end-=hit_dt;p->hit.active=1;}
-    lc_effect_update(p, p->hit.current, p->angles, p->hit.area);
+    lc_present(p, active_area);
 }
 static void lc_queue_attack(SpikeState *lc, LcSpike *spike, uint8_t owner_area) {
     LucentBattleAttack *hit = &spike->hit;
@@ -260,6 +266,7 @@ static void lc_spike_update(uint32_t self){
     }
     if (advance) lc->tick++;
     uint8_t area = m_byte(self + 0x1054);
+    int active_area = -2;
     for (int i = 0; i < LC_CAP; i++) {
         LcSpike *spike = &lc->spikes[i];
         if (!spike->live) continue;
@@ -269,7 +276,7 @@ static void lc_spike_update(uint32_t self){
             if (contact >= 0 && contact != 255) spike->hit.contact = (uint32_t)contact;
         }
         if (advance) {
-            lc_fly(lc, spike, dt);
+            lc_fly(lc, spike, dt, &active_area);
             if (lc->draining) break;
             lc_queue_attack(lc, spike, area);
         }

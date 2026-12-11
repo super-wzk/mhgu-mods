@@ -5,10 +5,24 @@ use mhgu_sdk::{stage, sync::Shared, weapon::style::particle::{self, Anchor, Bank
 // The sole LB024 flight record keeps its selector in the bank's world list.
 static FLIGHT: Bank = Bank::new(c"effect\\pel\\lucent\\lb024_flight", &[20, 0, 1, 0]);
 static LIVE: Shared<Vec<(u32, u32)>> = Shared::new(Vec::new());
+static HAS_LIVE: AtomicBool = AtomicBool::new(false);
 static OBSERVING: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn released(unit: u32) {
-    LIVE.with(|live| live.retain(|&(_, tracked)| tracked != unit));
+    if !HAS_LIVE.load(Ordering::Acquire) {
+        return;
+    }
+    LIVE.with(|live| {
+        if let Some(index) = live.iter().position(|&(_, tracked)| tracked == unit) {
+            live.swap_remove(index);
+            HAS_LIVE.store(!live.is_empty(), Ordering::Release);
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lc_effect_active_area() -> i32 {
+    stage::active_area().map_or(-1, i32::from)
 }
 
 #[unsafe(no_mangle)]
@@ -16,9 +30,9 @@ unsafe extern "C" fn lc_effect_update(
     spike: *const c_void,
     position: &[f32; 3],
     angles: &[u32; 3],
-    area: u32,
+    visible: i32,
 ) {
-    if stage::active_area().map(u32::from) != Some(area) {
+    if visible == 0 {
         lc_effect_stop(spike);
         return;
     }
@@ -31,14 +45,18 @@ unsafe extern "C" fn lc_effect_update(
 
     let key = spike as u32;
     let unit = LIVE.with(|live| live.iter().find(|&&(spike, _)| spike == key).map(|&(_, unit)| unit));
-    let angles = angles.map(|angle| angle as u16);
     unsafe {
         if let Some(unit) = unit {
-            // Also refreshes the pending anchor, which GU reads at first emission.
-            particle::pose_world_unit(unit, *position, angles);
+            // The flight direction is constant. The spawn anchor already
+            // carries its rotation, including while the emitter is pending.
+            particle::move_world_unit(unit, *position);
         } else {
+            let angles = angles.map(|angle| angle as u16);
             FLIGHT.emit_tracked(0, Anchor::RotatedWorld(*position, angles), |unit| {
-                LIVE.with(|live| live.push((key, unit)));
+                LIVE.with(|live| {
+                    live.push((key, unit));
+                    HAS_LIVE.store(true, Ordering::Release);
+                });
             });
         }
     }
@@ -46,9 +64,14 @@ unsafe extern "C" fn lc_effect_update(
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_effect_stop(spike: *const c_void) {
+    if !HAS_LIVE.load(Ordering::Acquire) {
+        return;
+    }
     let unit = LIVE.with(|live| {
         let index = live.iter().position(|&(key, _)| key == spike as u32)?;
-        Some(live.swap_remove(index).1)
+        let unit = live.swap_remove(index).1;
+        HAS_LIVE.store(!live.is_empty(), Ordering::Release);
+        Some(unit)
     });
     if let Some(unit) = unit {
         unsafe { particle::stop_unit(unit) };
