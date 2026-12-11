@@ -2,6 +2,10 @@
 
 本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)、MHF-Z 资源转换工具与 8 种武器移植插件。
 
+## 月迅龙分支
+
+`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。公共 SDK 扩展在独立 PR 中评审。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+
 ## 仓库组成
 
 | 模块 | 说明 |
