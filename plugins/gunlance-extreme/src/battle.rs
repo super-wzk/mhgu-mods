@@ -101,6 +101,8 @@ struct Battle {
     burst_groups: u8,
     overchambered: bool,
     heat_blade: f32,
+    breath_lock: f32,
+    afterblasts: shell::Afterblasts,
     ignition_cooldown: f32,
     ignition_cooldown_total: f32,
     quick_reload: f32,
@@ -431,7 +433,7 @@ impl Battle {
                     rounds: 1,
                     primed: false,
                     heat_blade: self.heat_blade > 0.,
-                }, self.local, (Element::NONE, 0));
+                }, self.local, (Element::NONE, 0), &mut self.afterblasts);
                 let duration = program::fire_cooldown(shell::shell_type(self.actor), self.chambered, over);
                 shell::set_wyvern_cooldown(self.actor, duration);
             }
@@ -591,7 +593,7 @@ impl Battle {
                     rounds,
                     primed: false,
                     heat_blade: self.heat_blade > 0.,
-                }, self.local, element);
+                }, self.local, element, &mut self.afterblasts);
                 fx::shell_flash(actor, ignited.then_some(element.0));
                 if !simultaneous || !self.fired {
                     if self.local {
@@ -721,16 +723,7 @@ impl Battle {
                     15 if replay_shells => {
                         self.quick_reload = program::timer(program::QUICK_RELOAD)
                     }
-                    16 => {
-                        self.heat_blade = program::timer(program::IGNITION);
-                        self.ignition_cooldown = 0.;
-                        fx::ignition(actor);
-                        sound::ignition(actor);
-                        if self.local {
-                            heat::lock(actor);
-                            sound::PAD.play(actor, 0);
-                        }
-                    }
+                    16 => self.ignite(),
                     17 | 18 => {
                         let charged = kind == 18;
                         if replay_shells && self.rounds == 0 {
@@ -745,7 +738,7 @@ impl Battle {
                                 rounds: 1,
                                 primed: self.quick_reload > 0.,
                                 heat_blade: self.heat_blade > 0.,
-                            }, self.local, element);
+                            }, self.local, element, &mut self.afterblasts);
                             self.rounds = 0;
                             self.quick_reload = 0.;
                         }
@@ -1343,7 +1336,37 @@ impl Battle {
         }
     }
 
+    fn ignite(&mut self) {
+        self.heat_blade = program::timer(program::IGNITION);
+        self.ignition_cooldown = 0.;
+        unsafe {
+            fx::ignition(self.actor);
+            sound::ignition(self.actor);
+            if self.local {
+                heat::lock(self.actor);
+                sound::PAD.play(self.actor, 0);
+            }
+        }
+    }
+
+    fn publish_hud(&self) {
+        let hud = IgnitionHud {
+            owner: (self.actor, self.equipment),
+            active: self.heat_blade,
+            cooldown: self.ignition_cooldown,
+            cooldown_total: self.ignition_cooldown_total,
+            quick_reload: self.quick_reload,
+        };
+        IGNITION_HUD.with(|current| *current = Some(hud));
+    }
+
     fn tick_ignition(&mut self, dt: f32) {
+        let held = dt.min(self.breath_lock);
+        if held > 0. {
+            self.breath_lock -= held;
+            unsafe { heat::set_breath(self.actor, self.breath_lock) };
+        }
+        let dt = dt - held;
         let cooling_time = (dt - self.heat_blade).max(0.);
         if self.heat_blade > 0. && dt >= self.heat_blade {
             self.ignition_cooldown = program::timer(program::IGNITION_COOLDOWN);
@@ -1367,6 +1390,7 @@ impl Battle {
         unsafe {
             let dt = read::<f32>(actor, 28).max(0.);
             let yaw = movement::command_stick_yaw(actor);
+            self.afterblasts.advance(actor, dt);
             self.tick_ignition(dt);
             self.quick_reload = (self.quick_reload - dt).max(0.);
             self.poise = (self.poise - dt).max(0.);
@@ -1775,38 +1799,43 @@ pub(super) unsafe extern "C" fn guard_policy(
     Decision::InPlace
 }
 
-pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    let handled = LOCAL
-        .try_with(|saved| unsafe {
-            let equipment = read(actor, 5060);
-            if saved
-                .as_ref()
-                .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
-            {
-                if let Some(old) = saved.as_ref() {
-                    heat::unlock(if old.actor == actor { actor } else { 0 }, false);
-                }
-                *saved = Some(Battle {
-                    actor,
-                    equipment,
-                    local: true,
-                    ..Battle::default()
-                });
+unsafe fn with_local<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Option<T> {
+    LOCAL.try_with(|saved| unsafe {
+        let equipment = read(actor, 5060);
+        if saved.as_ref().is_none_or(|b| (b.actor, b.equipment) != (actor, equipment)) {
+            if let Some(old) = saved.as_ref() {
+                heat::unlock(if old.actor == actor { actor } else { 0 }, false);
             }
-            let battle = saved.as_mut().unwrap();
+            *saved = Some(Battle { actor, equipment, local: true, ..Battle::default() });
+        }
+        let battle = saved.as_mut().unwrap();
+        let result = visit(battle);
+        battle.publish_hud();
+        result
+    })
+}
+
+pub(super) unsafe fn dragon_breath(actor: u32, duration: f32) {
+    unsafe {
+        with_local(actor, |battle| {
+            battle.breath_lock = duration;
+            heat::set_breath(actor, duration);
+            battle.ignite();
+            // Refresh a peer's flame even when we were already ignited.
+            battle.timer_sync_wait = 0.;
+            battle.sync_timers(0.);
+        });
+    }
+}
+
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
+    let handled = unsafe {
+        with_local(actor, |battle| {
             let handled = battle.tick(input);
             battle.sync_timers(read::<f32>(actor, 28));
-            let hud = Some(IgnitionHud {
-                owner: (battle.actor, battle.equipment),
-                active: battle.heat_blade,
-                cooldown: battle.ignition_cooldown,
-                cooldown_total: battle.ignition_cooldown_total,
-                quick_reload: battle.quick_reload,
-            });
-            IGNITION_HUD.with(|current| *current = hud);
             handled
         })
-        .unwrap_or(false);
+    }.unwrap_or(false);
     if handled { 0 } else { PASS }
 }
 
@@ -1821,6 +1850,7 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
                 local: true,
                 area: b.area,
                 heat_blade: b.heat_blade,
+                breath_lock: b.breath_lock,
                 ignition_cooldown: b.ignition_cooldown,
                 ignition_cooldown_total: b.ignition_cooldown_total,
                 quick_reload: b.quick_reload,
@@ -1841,29 +1871,23 @@ pub(super) unsafe extern "C" fn resume(actor: u32, _peer: bool, _value: u16) -> 
     // A suspended ignition leaves sharpness available to the next owner.
     // Reacquire it only for the same weapon, using its current edge as the baseline.
     let equipment = unsafe { read(actor, 5060) };
-    let ignited = LOCAL.try_with(|saved| {
-        saved.as_ref().is_some_and(|b| {
-            b.actor == actor && b.equipment == equipment && b.heat_blade > 0.
-        })
+    LOCAL.try_with(|saved| {
+        if let Some(b) = saved.as_ref().filter(|b| b.actor == actor && b.equipment == equipment) {
+            if b.heat_blade > 0. {
+                unsafe { heat::lock(actor) };
+            }
+            if b.breath_lock > 0. {
+                unsafe { heat::set_breath(actor, b.breath_lock) };
+            }
+        }
     });
-    if ignited == Some(true) {
-        unsafe { heat::lock(actor) };
-    }
     true
 }
 
 pub(super) unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
     LOCAL.try_with(|saved| *saved = None);
-    unsafe {
-        heat::unlock(
-            if reason == ExitReason::Retired {
-                0
-            } else {
-                actor
-            },
-            false,
-        )
-    };
+    let owner = if reason == ExitReason::Retired { 0 } else { actor };
+    unsafe { heat::unlock(owner, false) };
     IGNITION_HUD.with(|hud| *hud = None);
     DISCHARGE.with(|active| *active = None);
 }
@@ -2006,6 +2030,14 @@ pub(super) static PLAYBACK: remote::Playback = remote::Playback {
     }),
 };
 
+pub(super) fn reset_peers() {
+    // A new quest can reuse both the roster slot and actor address while
+    // the previous hunter still had a delayed blast pending.
+    for index in 0..remote::PLAYER_COUNT {
+        PEERS.update(index, 0, |_, _| {});
+    }
+}
+
 unsafe extern "C" fn peer(actor: u32, state: u8) {
     unsafe {
         let Some(index) = Roster::current().and_then(|r| r.peer_index(actor)) else {
@@ -2060,6 +2092,11 @@ unsafe extern "C" fn observe(local: u32) {
             if (group, slot) == (32, 0) { motion::finish_guard_raise(actor); }
             let state = action::custom_id(group, slot);
             let same_area = hunter::visible_to(actor, local);
+            if same_area {
+                battle.afterblasts.advance(actor, elapsed);
+            } else {
+                battle.afterblasts = shell::Afterblasts::default();
+            }
             battle.update_muzzle(
                 state,
                 elapsed,

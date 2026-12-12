@@ -1,10 +1,13 @@
-//! Disable stock heat mechanics and reuse GU's gunlance presentation for ignition.
+//! Replace stock heat buildup with ignition, retaining Dragon Breath's red tier.
 use crate::{battle, native, program, read, write};
 use mhgu_sdk::{weapon::style::hunter, sync::Shared};
 
 const HEAT: u32 = 13152;
+const HEAT_MAX: u32 = 13156;
 const HEAT_LEVEL: u32 = 13164;
 const HEAT_OVERRIDE: u32 = 13168;
+const CONDITIONS: u32 = 10336;
+const DRAGON_BREATH: u32 = 0x1000;
 const COLOR_BLUE: u32 = 0x00f3_a84c;
 const COLOR_ORANGE: u32 = 0x000a_6ef5;
 static HUD: Shared<Option<Overlay>> = Shared::new(None);
@@ -35,6 +38,9 @@ pub(super) unsafe fn unlock(actor: u32, expired: bool) {
     {
         let target = if expired { (sharpness - program::IGNITION_SHARPNESS_COST).max(0) } else { sharpness };
         unsafe {
+            if read::<f32>(actor, HEAT_OVERRIDE) > 0. {
+                set_breath(actor, 0.);
+            }
             let current = read::<i32>(actor, 10100);
             if target != current {
                 hunter::set_sharpness_points(actor, target);
@@ -51,6 +57,47 @@ unsafe extern "C" fn sharpness_locked(actor: u32) -> bool {
     })
 }
 
+// GU 11A9C98 publishes this bit locally. 1FED90 / 1FF308 carry it to peers.
+pub(super) unsafe fn breath_active(actor: u32) -> bool {
+    unsafe { read::<u32>(actor, CONDITIONS) & DRAGON_BREATH != 0 }
+}
+
+pub(super) unsafe fn set_breath(actor: u32, remaining: f32) {
+    unsafe {
+        let flags = read::<u32>(actor, CONDITIONS) & !DRAGON_BREATH;
+        let active = remaining > 0.;
+        write(actor, HEAT_OVERRIDE, remaining);
+        write(actor, HEAT, if active { read::<u32>(actor, HEAT_MAX) } else { 0 });
+        write(actor, HEAT_LEVEL, if active { 2u32 } else { 0 });
+        write(actor, CONDITIONS, if active { flags | DRAGON_BREATH } else { flags });
+    }
+}
+
+#[forge::hook(offset = 0x11af240)]
+unsafe fn dragon_breath(actor: u32, tier: u32) -> u32 {
+    unsafe {
+        if tier > 2 || !crate::active(actor) || read::<u8>(actor, 5) != 1 {
+            return original!(actor, tier);
+        }
+        // 11AF420 commits pl_w09 float 5..7 at frame 205 and copies it
+        // into the Wyvern Fire timer. Only the heat lock belongs to the art.
+        let cooldown = crate::shell::cooldown(actor);
+        let before = read::<f32>(actor, HEAT_OVERRIDE);
+        let result = original!(actor, tier);
+        let duration = read::<f32>(actor, HEAT_OVERRIDE);
+        if duration > 0. && duration != before {
+            write(actor, crate::shell::COOLDOWN, cooldown);
+            if before > 0. {
+                // Re-sampling the effect frame cannot refresh an existing lock.
+                set_breath(actor, before);
+            } else {
+                battle::dragon_breath(actor, duration * 0.5);
+            }
+        }
+        result
+    }
+}
+
 #[forge::hook(offset = 0x11aa480)]
 unsafe fn add_heat(actor: u32, amount: i32, shell: u32) -> u32 {
     if unsafe { crate::active(actor) } {
@@ -61,13 +108,19 @@ unsafe fn add_heat(actor: u32, amount: i32, shell: u32) -> u32 {
 
 #[forge::hook(offset = 0x11aa34c)]
 unsafe fn update_heat(actor: u32) -> u32 {
-    if unsafe { crate::active(actor) } {
-        // Keep GU's Wyvern Fire timer at +13096.
-        for offset in [HEAT, HEAT_LEVEL, HEAT_OVERRIDE] {
-            unsafe { write(actor, offset, 0u32) };
+    unsafe {
+        if !crate::active(actor) {
+            return original!(actor);
         }
+        // The controller owns the lock clock. Let GU tick Wyvern Fire
+        // without ticking the lock twice or restoring orange heat on expiry.
+        let remaining = read::<f32>(actor, HEAT_OVERRIDE);
+        let locked = remaining > 0. && sharpness_locked(actor);
+        write(actor, HEAT_OVERRIDE, 0f32);
+        let result = original!(actor);
+        set_breath(actor, if locked { remaining } else { 0. });
+        result
     }
-    original!(actor)
 }
 
 #[derive(Clone, Copy)]
@@ -229,6 +282,7 @@ unsafe fn heat_hud(widget: u32) -> u32 {
 pub(super) fn install() {
     let base = forge::mem::text_addr();
     forge::install_hook!(base, add_heat);
+    forge::install_hook!(base, dragon_breath);
     forge::install_hook!(base, update_heat);
     forge::install_hook!(base, heat_hud);
     if !mhgu_sdk::weapon::style::guard::bind_sharpness(crate::STYLE_ID, sharpness_locked) {

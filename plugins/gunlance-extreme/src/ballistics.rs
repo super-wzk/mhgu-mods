@@ -315,7 +315,18 @@ fn cost(shot: Shot, family: usize) -> u32 {
     ))
 }
 
-pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool, element: (Element, u16)) {
+fn endpoint(pose: &[f32; 16], shape: usize, end: usize) -> [f32; 3] {
+    let at = 8 * 40 + shape * 28 + 4 + end * 12;
+    particle::transform_offset(pose, core::array::from_fn(|axis| number(GEOMETRY, at + axis * 4)))
+}
+
+pub(super) unsafe fn fire(
+    actor: u32,
+    shot: Shot,
+    local: bool,
+    element: (Element, u16),
+    afterblasts: &mut shell::Afterblasts,
+) {
     unsafe {
         let family = shell::shell_type(actor) as usize;
         if local {
@@ -375,6 +386,13 @@ pub(super) unsafe fn fire(actor: u32, shot: Shot, local: bool, element: (Element
                     element,
                     element_skill,
                 );
+                // One follow-up per spent shell, even for a grouped burst.
+                // GU excludes Wyvern Fire. Direction 3 is the same shell's second wave.
+                if direction != 3 && !matches!(shot.kind, Kind::Wyvern | Kind::Overload)
+                    && crate::heat::breath_active(actor)
+                {
+                    afterblasts.queue(area, endpoint(&pose, p.shape, 0), &pose, shot.rounds);
+                }
                 let index = contacts
                     .iter()
                     .position(|hit| hit.owner == 0)
@@ -496,11 +514,7 @@ unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
         };
         let start = 8 * 40 + hit.shape * 28;
         let radius = number(GEOMETRY, start);
-        let ends = core::array::from_fn(|end| {
-            let point =
-                core::array::from_fn(|axis| number(GEOMETRY, start + 4 + end * 12 + axis * 4));
-            particle::transform_offset(&hit.pose, point)
-        });
+        let ends = core::array::from_fn(|end| endpoint(&hit.pose, hit.shape, end));
         let contact = hit.contact.iter().next().unwrap();
         u32::from(unsafe {
             if ends[0] == ends[1] {
@@ -517,6 +531,7 @@ pub(super) unsafe fn preload() {
 }
 
 extern "C" fn begin_hunt() {
+    crate::battle::reset_peers();
     crate::sound::clear_blasts();
     CONTACTS.with(|contacts| {
         for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {

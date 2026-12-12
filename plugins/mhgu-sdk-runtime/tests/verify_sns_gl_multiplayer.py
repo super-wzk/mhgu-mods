@@ -6,7 +6,7 @@ from pathlib import Path
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from verify_gs_db_multiplayer import network_scene
-from verify_style import WEAPON_DISPATCH, quest_entries
+from verify_style import INIT_HUNTER, WEAPON_DISPATCH, quest_entries
 
 
 def half(g, address, value):
@@ -557,6 +557,110 @@ def gunlance():
         g.cpu.mem_write(peer + 1206, bytes(1))
     print("GL: weapon base attack, three shell types, and 5/2/2 Wyvern Fire HP hits with hunter credit passed")
     verify_windup_sync(g, manager, packet, local, sender, peer, heard)
+    verify_dragon_breath(g, local, sender, peer, send, target)
+
+
+def verify_dragon_breath(g, local, sender, peer, send, target):
+    # The sender's native condition and heat tier must survive netPlAction
+    # alongside the style's ammo nibble. The extra hit belongs to the peer.
+    shell_manager, shots = g.alloc(30000), []
+    g.put(0x1892550, shell_manager)
+    allocator = g.run(0x7AA47C, 0x1891778)
+    allocate = g.alloc(4)
+    g.put(g.get(allocator) + 32, allocate)
+    g.stub(allocate, lambda _, size, *__: g.alloc(size))
+
+    def capture(manager, params, *_):
+        assert manager == shell_manager
+        assert struct.unpack("<4I", g.cpu.mem_read(params, 16)) == (0x1761588, 49, 0, peer)
+        shots.append(params)
+        return 0
+
+    g.stub(0x48C4F0, capture)
+
+    def advance(frames):
+        number(g, peer + 28, frames)
+        g.stub(g.originals[0x282DA8], lambda *_: 0)
+        g.run(0x282DA8, local)
+        g.cpu.hook_del(g.traps.pop(g.originals[0x282DA8]))
+        number(g, peer + 28, 2)
+
+    def breath(active):
+        g.put(sender + 10336, 0)
+        number(g, sender + 13168, 60 if active else 0)
+        g.put(sender + 13164, 2 if active else 0)
+        g.run(0x11A9C98, sender)
+
+    breath(True)
+    send(peer, 33, 1)
+    assert g.get(peer + 10336) & 0x1000 and g.get(peer + 13164) == 2
+    replay_frame(g, peer, 68)
+    replay_frame(g, peer, 68)
+    advance(15)
+    assert not shots
+    breath(False)
+    send(peer, 1, 1)  # The earlier charged shell still owns one delayed blast.
+    assert not g.get(peer + 10336) & 0x1000 and g.get(peer + 13164) == 0
+    advance(1)
+    advance(16)
+    shot, = shots
+    point = struct.unpack("<3f", g.cpu.mem_read(shot + 16, 12))
+    assert math.dist(point, [v * 180 for v in (.50583149, .11088559, .85547592)]) < .002
+    breath(True)
+    for slot, rounds, frame, expected in ((1, 1, 2, 1), (31, 5, 50, 5), (59, 3, 2, 0)):
+        shots.clear()
+        send(peer, slot, rounds)
+        replay_frame(g, peer, frame)
+        advance(16)
+        assert len(shots) == expected, (slot, len(shots))
+    send(peer, 1, 1)
+    g.cpu.mem_write(peer + 4180, b"\2")
+    advance(16)
+    assert not shots
+    g.cpu.mem_write(peer + 4180, b"\0")
+    send(peer, 1, 1)
+    g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
+    assert g.run(g.hooks[INIT_HUNTER], local) == 7
+    advance(16)
+    assert not shots  # New quest, same peer slot and address.
+
+    # Supply the shell resource handles and skip presentation. Run the real
+    # w09_001 initializer, HDS/HTS contact construction and HP dispatcher.
+    files = {name.split(b"\\")[-1].lower(): zlib.decompress(raw)
+             for name, kind, raw in quest_entries("../../shell/pl/w09.arc")
+             if kind in (0x496F8F22, 0x4EB68CEE, 0x5653C1B0)}
+    assert struct.unpack_from("<f", files[b"pl_w09_000"], 20 + 12*4) == (15.,)
+    shell, source, table, root = (g.alloc(n) for n in (5552, 204, 72, 24))
+    g.put(shell, 0x1761410)
+    g.put(shell + 4996, source)
+    g.put(source, table)
+    lookup = g.alloc(4)
+    g.put(table + 64, lookup)
+    g.stub(lookup, lambda *_: root)
+    g.put(root + 16, g.alloc(4))
+    for offset, suffix in ((188, b"hitdata"), (192, b"hitsize")):
+        data = files[b"pl_w09_001_" + suffix]
+        obj, raw, vt, getter = (g.alloc(n) for n in (112, len(data), 72, 4))
+        g.cpu.mem_write(raw, data)
+        g.put(source + offset, obj)
+        g.put(obj, vt)
+        g.put(obj + 80, 1)
+        g.put(obj + 100, raw)
+        g.put(vt + 68, getter)
+        if offset == 192:
+            assert g.run(0x16A1D8, obj) == 1
+            g.stub(getter, lambda obj, i, *_: g.get(g.get(obj + 104) + 4*i))
+        else:
+            g.stub(getter, lambda obj, i, *_: g.get(obj + 100) + 16 + i*56)
+    for pc in (0x48A8E0, 0x4A2F5C, 0x4A1D34, 0x4A3060, 0x40B10, 0x40B50,
+               g.get(0x1761410 + 164), g.get(0x1761410 + 304)):
+        g.stub(pc, lambda *_: 0)
+    assert g.run(0x4771B8, shell, shot) == 1
+    hit = shell + 5032
+    assert g.get(hit + 112) == peer and g.half(hit + 56) == g.half(hit + 80) == 10
+    g.cpu.mem_write(g.run(0xBAB60, target[0]) + 3, bytes([20]))
+    assert settle(g, target, hit, 1) == 12
+    print("GL: Dragon Breath condition, delayed shell counts, native shell 49 HP and credit passed")
 
 
 def verify_windup_sync(g, manager, packet, local, sender, peer, heard):

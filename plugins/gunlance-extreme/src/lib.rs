@@ -27,10 +27,10 @@ const STYLE_ID: u32 = 15;
 
 #[cfg(target_arch = "arm")]
 macro_rules! native {
-    ($offset:expr, $($arg:expr),+ $(,)?) => {{
-        let f: unsafe extern "C" fn($(native!(@type $arg)),+) -> u32 =
+    ($offset:expr $(, $arg:expr)* $(,)?) => {{
+        let f: unsafe extern "C" fn($(native!(@type $arg)),*) -> u32 =
             core::mem::transmute((forge::mem::text_addr() + $offset) as usize);
-        f($($arg),+)
+        f($($arg),*)
     }};
     (@type $arg:expr) => {u32};
 }

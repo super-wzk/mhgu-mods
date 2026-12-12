@@ -244,7 +244,22 @@ def gunlance_blade_element():
     assert [(g.half(hit + 56), g.get(hit + 72), g.half(hit + 80)) for hit in s.hits] == [
         (33, 0x40, 24), (5, 0x40, 14),
     ]
-    print("Gunlance: native thrust carries its weapon element and a separate ignition hit")
+    # Dragon Breath adds GU's red heat modifier to both contacts only for
+    # the lock. The elemental blade remains active after the tier expires.
+    s.action(16, 77)
+    g.cpu.mem_write(actor + 5, b"\1")
+    g.put(actor + 13156, 300)
+    g.put(actor + 5328, float_bits(204))
+    g.put(actor + 5332, float_bits(1))
+    g.run(g.hooks[0x11AF240], actor, 0)
+    for elapsed, powers in ((1, (39, 6)), (1799, (33, 5))):
+        g.put(actor + 28, float_bits(elapsed))
+        s.action(16, 0x8000)
+        s.frame(0)
+        assert s.hits == [actor + 12320, actor + 12504]
+        assert tuple(g.half(hit + 56) for hit in s.hits) == powers
+        assert [g.half(hit + 80) for hit in s.hits] == [24, 14]
+    print("Gunlance: thrust, ignition hit, Dragon Breath red heat and expiry passed")
 
 
 def gunlance_deflection():

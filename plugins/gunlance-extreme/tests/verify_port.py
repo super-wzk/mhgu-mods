@@ -18,6 +18,7 @@ from verify_style import (
 
 ADD_HEAT = 0x11AA480
 UPDATE_HEAT = 0x11AA34C
+DRAGON_BREATH = 0x11AF240
 HEAT_HUD = 0x6487CC
 NATIVE_HEAT_FLAGS = 0x11A9C98
 OVERHEAT_MATERIAL = 0x312728
@@ -76,8 +77,9 @@ def blade_point(tip, multiplier, accessory=False):
 def scene(selected=True):
     config = character_save({9: 15}) if selected else None
     g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
-    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, GUARD_ENTRY, AA_WYVERN,
+    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, GUARD_ENTRY, AA_WYVERN, DRAGON_BREATH,
                        0x2A063C, 0x312AB4, 0x3082A8}
+    g.grid_hooks = g.grid_hooks | {DRAGON_BREATH, 0x312AB4, 0x3082A8}
     desc = load_registered_style(g, NX / "plugins/gunlance_extreme.nro")
     a, eq, remote = hunters(g)
     g.cpu.mem_write(eq + 1236, b"\x09")
@@ -86,10 +88,10 @@ def scene(selected=True):
     return g, a, eq, remote, desc
 
 
-def equip_blade(g, actor):
-    path = quest_arc("w09.arc").parents[2] / "weapon/w09/001.arc"
+def equip_gun(g, actor, number):
+    path = quest_arc("w09.arc").parents[2] / f"weapon/w09/{number:03}.arc"
     mod = next(zlib.decompress(raw) for name, kind, raw in quest_entries(path)
-               if kind == 0x58A15856 and name.endswith(b"gun001\\gun001"))
+               if kind == 0x58A15856 and name.endswith(f"gun{number:03}".encode()))
     count, = struct.unpack_from("<H", mod, 6)
     bones, = struct.unpack_from("<I", mod, 0x24)
     inverse_binds = bones + count * (24 + 64)
@@ -106,12 +108,20 @@ def equip_blade(g, actor):
     g.put(weapon + 1172, joints)
     g.put(weapon + 1176, remap)
     g.put(model + 104, count)
+    g.put(model + 108, g.alloc(24 * count))
+    g.cpu.mem_write(g.get(model + 108), mod[bones:bones + 24 * count])
     g.put(model + 112, matrices)
     g.put(model + 168, real(max(b - a for a, b in zip(lo, hi))))
     floats(g, model + 192, lo)
     floats(g, model + 208, hi)
     g.cpu.mem_write(matrices, mod[inverse_binds:remap_at])
     g.cpu.mem_write(remap, mod[remap_at:remap_at + 256])
+    return weapon, joints, mod[remap_at:remap_at + 256]
+
+
+def equip_blade(g, actor):
+    weapon, joints, remap = equip_gun(g, actor, 1)
+    model = g.get(weapon + 240)
     # Point the native variant lookup at a configuration for barrel joint 1.
     data, table, rows = (g.alloc(size) for size in (432, 112, 40))
     g.put(0x1856B18, data)
@@ -123,9 +133,9 @@ def equip_blade(g, actor):
     g.cpu.mem_write(rows + 20 + 18, b"\x03")
     floats(g, 0x1890250 + 16 * 3, (7., -5., 72.))
     g.put(0x188FF10 + 32 * 2, 1)
-    bone = mod[remap_at + 1]
-    pivot = struct.unpack_from("<3f", mod, bones + 24 * bone + 12)
-    return weapon, joints + 160 * bone + 16, pivot, hi[2]
+    bone = remap[1]
+    pivot = struct.unpack("<3f", g.cpu.mem_read(g.get(model + 108) + 24 * bone + 12, 12))
+    return weapon, joints + 160 * bone + 16, pivot, memory_float(g, model + 216)
 
 
 def verify_recoil_display():
@@ -157,6 +167,32 @@ def verify_recoil_display():
             for skill in (102, 103, 104, 105, 175):
                 expected = skill == 175 or mode == "extreme" and equipment != other and skill in (102, 103, 104)
                 assert g.run(0x4D0788, manager, 0, equipment, skill) == expected, (mode, equipment, skill)
+
+
+def dragon_breath_motion(g):
+    # Exercise GU's real tier dispatch and frame crossing using pl_w09's FUP.
+    raw = next(zlib.decompress(data) for _, kind, data in quest_entries("w09.arc")
+               if kind == 0x496F8F22)
+    ints, = struct.unpack_from("<I", raw, 8)
+    params = struct.unpack_from("<8I", raw, 20 + ints * 4)
+    assert params[5:] == tuple(real(n) for n in (3600, 7200, 10800))
+    g.stub(0x282870, lambda _, index, *__: g.cpu.reg_write(UC_ARM_REG_S0, params[index]))
+    g.stub(0x27BCD0, lambda *_: 1)
+    g.stub(0x950BCC, lambda *_: 0)
+
+    def breathe(actor, tier, previous):
+        g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 77 + tier))
+        g.cpu.mem_write(actor + 5, b"\1")
+        g.put(actor + 13156, 300)
+        g.put(actor + 1268, 0)
+        g.put(actor + 1284, real(260))
+        floats(g, actor + 5328, (previous, 2))
+        weapon = g.get(actor + 9120)
+        g.put(actor + 9120, 0)  # Skip GU's optional muzzle particle.
+        g.run(0x11AA8D0, actor)
+        g.put(actor + 9120, weapon)
+
+    return breathe
 
 
 def verify_heat():
@@ -201,7 +237,48 @@ def verify_heat():
     stock, actor, _, _, _ = scene(False)
     stock.stub(stock.originals[ADD_HEAT], lambda *_: 77)
     assert stock.run(ADD_HEAT, actor, 40, 1) == 77
+    breathe = dragon_breath_motion(stock)
+    breathe(actor, 2, 204)
+    assert memory_float(stock, actor + 13168) == memory_float(stock, actor + 13096) == 10800
     print("Extreme heat isolation, native cooldown and draw route passed")
+
+
+def reload_banks(g):
+    w09 = quest_arc("w09.arc").parents[2] / "weapon/w09"
+    # Load each LMT with GU's rMotionList loader, including compressed key data.
+    heap = g.run(0x7AA47C, 0x2125210)
+    alloc = g.alloc(4)
+    g.put(g.get(heap) + 28, alloc)
+    g.stub(alloc, lambda _, size, *_args: g.alloc(size))
+
+    def load_bank(data):
+        bank, stream, vt = (g.alloc(n) for n in (176, 100, 92))
+        g.put(bank, vt)
+        g.put(stream, vt)
+        for offset, callback in (
+            (60, lambda *_: 0),
+            (52, lambda _, dest, count, __: g.cpu.mem_write(dest, data[:count])),
+            (76, lambda *_: len(data)),
+        ):
+            fn = g.alloc(4)
+            g.put(vt + offset, fn)
+            g.stub(fn, callback)
+        assert g.run(0xB49E78, bank, stream) == 1
+        g.put(bank + 80, 1)
+        return bank
+
+    def stock(group):
+        return load_bank(next(zlib.decompress(raw) for name, kind, raw in quest_entries(w09 / f"g{group:02}.arc")
+                              if kind == 0x76820D81 and b"_sa_" not in name))
+
+    resources = {rf"player\mot\frontier_gl\{name}": load_bank((NX / f"player/mot/frontier_gl/{name}.lmt").read_bytes())
+                 for name in ("4", "reload")}
+    manager, vt, load = (g.alloc(n) for n in (32, 60, 4))
+    g.put(0x2126A64, manager)
+    g.put(manager, vt)
+    g.put(vt + 48, load)
+    g.stub(load, lambda _, kind, path, __: resources.get(g.string(path), 0) if kind == 0x2125210 else 0)
+    return stock
 
 
 def verify_ignition_hud():
@@ -277,15 +354,22 @@ def verify_ignition_hud():
     model = g.alloc(5200)
     g.put(a + 9120, model)
     g.put(peer + 9120, model)
+    g.put(model + 1188, 4)
     materials, parts, gun_layers = [], [], []
 
     def apply_material(model_arg, actor, channel, bank):
         assert model_arg == model
         if channel in (2, 3):
-            assert bank == 1 or (channel == 3 and bank >= 8)
+            assert bank == 1
             sp = g.cpu.reg_read(UC_ARM_REG_SP)
             (materials if channel == 2 else gun_layers).append(g.get(sp))
 
+    def apply_fold(owner, layer, packed, _):
+        assert owner == model and packed >> 8 >= 8
+        if layer == 3:
+            gun_layers.append(packed & 255)
+
+    g.stub(0x954640, apply_fold)
     g.stub(0x308210, apply_material)
     g.stub(g.originals[0x3082A8], lambda *_: 0)
     g.stub(0x3090CC, lambda model_arg, part, *_: parts.append(part))
@@ -293,28 +377,10 @@ def verify_ignition_hud():
 
     # Bind the packaged w09 attack bank for each actor so a stale or foreign
     # clip with the same slot cannot open the gun after an interruption.
-    lmt = (NX / "player/mot/frontier_gl/4.lmt").read_bytes()
-    slots, = struct.unpack_from("<H", lmt, 6)
-    manager, vt, load, resource, header = (g.alloc(n) for n in (16, 52, 4, 176, 8 + 4 * slots))
-    g.put(0x2126A64, manager)
-    g.put(manager, vt)
-    g.put(vt + 48, load)
-    g.put(resource + 80, 1)
-    g.put(resource + 100, header)
-    g.cpu.mem_write(header, lmt[:8 + 4 * slots])
-    def model_bank(raw):
-        bank, base = g.alloc(176), g.alloc(len(raw))
-        g.cpu.mem_write(base, raw)
-        g.put(bank + 80, 1)
-        g.put(bank + 100, base)
-        for i in range(struct.unpack_from("<H", raw, 6)[0]):
-            offset = struct.unpack_from("<I", raw, 8 + 4*i)[0]
-            if offset:
-                g.put(base + 8 + 4*i, base + offset)
-                g.put(base + offset, base + struct.unpack_from("<I", raw, offset)[0])
-        return bank
-
-    reload_bank = model_bank((NX / "player/mot/frontier_gl/reload.lmt").read_bytes())
+    stock = reload_banks(g)
+    g.put(model + 3844, stock(0))
+    g.put(model + 3848, g.get(model + 3844))
+    g.stub(0x957400, lambda owner, bank, index, _: g.put(owner + 3844 + 4 * index, bank))
     reload_data = (NX / "player/mot/frontier_gl/reload.lmt").read_bytes()
     for slot, channel in enumerate(((0, 1), (1, 3), (2, 4))):
         clip_at, = struct.unpack_from("<I", reload_data, 8 + 4*slot)
@@ -334,15 +400,7 @@ def verify_ignition_hud():
                 z = base + scale * key / 65535.
                 expected = (70. * (1. - degree/180.) if slot == 1 else 1. - .55 * degree/180.)
                 assert math.isclose(z, expected, abs_tol=.001)
-    def stock_model(group):
-        archive = quest_arc("w09.arc").parents[2] / f"weapon/w09/g{group:02}.arc"
-        return model_bank(next(zlib.decompress(raw) for name, kind, raw in quest_entries(archive)
-                               if kind == 0x76820D81 and b"_sa_" not in name))
 
-    g.put(model + 3844, stock_model(0))
-    resources = {r"player\mot\frontier_gl\4": resource, r"player\mot\frontier_gl\reload": reload_bank}
-    g.stub(load, lambda _, kind, path, __: resources.get(g.string(path), 0))
-    g.stub(0x957400, lambda owner, bank, index, _: g.put(owner + 3844 + 4 * index, bank))
     from verify_assets import Machine, MEM
     vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
     owner = MEM + 0x4000
@@ -387,14 +445,6 @@ def verify_ignition_hud():
                     if gun_layers:
                         assert math.isclose(memory_float(g, model + 3*320 + 1276),
                                             abs(source_angle(clip, frame, blend)), abs_tol=.001)
-        for group, slot in ((14, 1), (18, 2)):
-            g.put(model + 3844, stock_model(group))
-            g.cpu.mem_write(actor + 1204, struct.pack("<H", packed))
-            g.put(actor + 1280, real(74.))
-            gun_layers.clear()
-            g.run(OVERHEAT_MATERIAL, model, actor)
-            assert gun_layers == [slot] and memory_float(g, model + 2236) == 170.
-        g.put(model + 3844, stock_model(0))
         # GU gun type 11 has its own grip-driven layer 230. Its model part
         # mask still follows the same open interval and clears on interruption.
         g.put(model + 5104, 11)
@@ -573,6 +623,177 @@ def verify_ignition_hud():
     draw(False, progress=0.5)
     assert g.get(a + 10100) == 40
     print("Gunlance HUD and model: native ammo, ignition rates and progress, red barrel, and native restore passed")
+
+    skills.clear()
+    breathe = dragon_breath_motion(g)
+
+    def lock(frames):
+        assert memory_float(g, a + 13168) == frames
+        assert (g.get(a + 13152), g.get(a + 13164)) == ((300, 2) if frames else (0, 0))
+        assert g.get(a + 10336) == (0x1080 if frames else 0x80)
+
+    # Ordinary GU still writes the full duration to both timers on other hunters.
+    breathe(peer, 2, 204)
+    assert memory_float(g, peer + 13168) == memory_float(g, peer + 13096) == 10800
+    g.put(a + 10336, 0x80)
+    for tier, duration in enumerate((1800, 3600, 5400)):
+        # Tier I bypasses a running ignition cooldown. Tier II refreshes an
+        # already burning blade without replacing its saved sharpness.
+        g.put(a + 10100, 240)
+        g.put(a + 28, real(2))
+        if tier == 1:
+            ignite()
+            set_action(1, 0)
+            g.put(a + 28, real(3600))
+            tick()
+            draw(True, progress=.5)
+        g.put(a + 13096, real(80))
+        breathe(a, tier, 202)
+        lock(0)
+        assert g.get(a + 10100) == (350 if tier == 1 else 240)
+        breathe(a, tier, 204)
+        lock(duration)
+        assert memory_float(g, a + 13096) == 80
+        assert g.get(a + 10100) == 350
+        draw(True, native_heat=True)
+        set_action(1, 0)
+        g.put(a + 28, real(2))
+        g.run(UPDATE_HEAT, a)
+        tick()
+        breathe(a, tier, 204)  # A repeated sample must not refill the lock.
+        set_action(1, 0)
+        lock(duration - 2)
+        assert memory_float(g, a + 13096) == 78
+        g.put(a + 13096, 0)
+        g.run(g.get(controls + 24), a)
+        lock(0)
+        assert g.get(a + 10100) == 240
+        assert g.run(g.get(controls + 28), a, 0, 0)
+        lock(duration - 2)
+        g.put(a + 28, real(duration - 3))
+        tick()
+        lock(1)
+        draw(True)
+        g.put(a + 28, real(3601))  # Only the excess drains the orange bar.
+        tick()
+        lock(0)
+        draw(True, progress=.5)
+        assert g.get(a + 10100) == 350
+        g.put(a + 28, real(3600))
+        tick()
+        assert g.get(a + 10100) == 140
+        draw(False, progress=0.)
+    breathe(a, 0, 204)
+    g.exit_controller(tick_style, a)
+    lock(0)
+    assert g.get(a + 10100) == 140
+    print("Dragon Breath I–III: activation, full gauge lock, independent cooldown, refresh and cleanup passed")
+
+
+def verify_reload_tracks():
+    """Run GU's weapon update and sample the actual joint tracks from both banks."""
+    from unittest.mock import patch
+    from gu_replay import Game
+
+    with patch.object(Game, "inline_hooks", Game.inline_hooks | {0x3078B8, 0x307B70}):
+        g, a, _, _, _ = scene()
+    resident = quest_arc("w09.arc").parents[3] / "loc/arc/resident.arc"
+    pwl = next(zlib.decompress(raw) for name, kind, raw in quest_entries(resident)
+               if kind == 0x540D49C1 and name.endswith(b"pl_w09"))
+
+    stock = reload_banks(g)
+    # Skip attachment, reference counting and drawing. Keep GU motion selection,
+    # the model callbacks, layer advancement and the skeletal sampler intact.
+    weapon_vt = 0x1752088
+    for pc in (0x887648, 0x887660, 0x13F614, 0x88F62C, 0x88F524, 0x93AFA4,
+               g.originals[0x3078B8], g.get(weapon_vt + 76), g.get(weapon_vt + 80)):
+        g.stub(pc, lambda *_: 0)
+    for offset in (136, 376):
+        g.stub(g.get(VTABLE + offset), lambda *_: 1)
+    parts = []
+    g.stub(0x3090CC, lambda _, part, *_args: parts.append(part))
+    g.stub(0x13F0ED4, lambda lo, hi, *_: real(lo + (hi << 32)))
+    for pc, func in ((0x13EFDDC, math.sqrt), (0x13EFDE8, math.sin), (0x13EFDF4, math.cos)):
+        def evaluate(*_, func=func):
+            x, = struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(UC_ARM_REG_S0)))
+            g.cpu.reg_write(UC_ARM_REG_S0, real(func(x)))
+        g.stub(pc, evaluate)
+    floats(g, 0x191EA70, (0., 0., 0., 1.))
+    floats(g, 0x191E860, (1., 1., 1., 0.))
+    g.put(a + 240, g.alloc(256))
+    g.put(a + 28, real(2))
+    g.put(a + 1188, 1)
+    g.put(a + 5078, 100)
+    g.cpu.mem_write(a + 10057, b"\1")
+    common = stock(0)
+    # GU 307F18 binds wg09_00 at bank 0 and the PWL gimmick at bank 1.
+    models = (1, 2, 3, 132, 18, 48, 28, 43, 37, 22, 42, 157, 145)
+    for number in models:
+        group, display, carry = struct.unpack_from("<3I", pwl, 8 + number * 16)
+        model, joints, remap = equip_gun(g, a, number)
+        count = g.get(g.get(model + 240) + 104)
+        g.put(model + 48, a)
+        g.put(model + 5072, 12)
+        g.cpu.mem_write(model + 5080, b"\1\1")
+        g.put(model + 28, real(2))
+        g.put(model + 1188, 4)
+        g.put(model + 3844, common)
+        g.put(model + 3848, stock(group) if group else common)
+        g.put(model + 4992, number)
+        g.put(model + 5104, group)
+        g.put(model + 5108, display)
+        g.put(model + 5112, carry)
+        g.put(model + 1168, count)
+        g.put(model + 3840, g.alloc(count * 64))
+        for i in range(count):
+            floats(g, joints + i*160 + 96, (0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0))
+            g.put(g.get(model + 3840) + 64*i, 0xFFFFFFFF)
+        for i in range(4):
+            layer = model + i*320
+            g.cpu.mem_write(layer + 1204, b"\xff\xff")
+            g.put(layer + 1504, g.alloc(count * 52))
+            g.put(layer + 1272, real(1.))
+
+        def sample(frame, angle, *, blend=0, elapsed=0):
+            g.put(a + 1280, real(frame))
+            g.put(a + 1268, real(blend))
+            parts.clear()
+            g.run(0x3077F0, model)
+            assert (30 if angle else 31) in parts
+            joint, offset, expected = {
+                14: (3, 136, 70 * (1 - angle/180)),
+                18: (4, 120, 1 - .55 * angle/180),
+            }.get(group, (1, 96, math.sin(math.radians(angle/2))))
+            assert remap[joint] < count
+            actual = memory_float(g, joints + 160 * remap[joint] + offset)
+            # GU quantizes the translation over a 70-unit range.
+            assert math.isclose(actual, expected, abs_tol=.01 if group == 14 else .001), (
+                number, state, frame, actual, expected)
+            layer = model + 3 * 320
+            if group == 11:
+                assert g.half(layer + 1204) == 256 + 230
+            elif not angle:
+                assert g.half(layer + 1204) == 0xFFFF
+            elif group in (2, 8, 10):
+                assert g.half(layer + 1204) == 256 + 240
+                assert memory_float(g, layer + 1280) == elapsed, (number, state, frame)
+
+        for state, start, end in ((5, 24, 92), (27, 24, 92), (67, 38, 88)):
+            g.cpu.mem_write(a + 9478, struct.pack("<H2xH", 16, 0x8000 + state))
+            g.cpu.mem_write(a + 5, b"\0")
+            g.run(g.hooks[WEAPON_DISPATCH], a)
+            assert g.run(0x53A058, a) == (37482 if state == 67 else 37404)
+            sample(start, 0.)
+            sample(start + 2, 40.)
+            sample(start + 4, 80., elapsed=2)
+            sample(start + 8, 160., elapsed=4)
+            sample(end, 0.)
+            sample(start + 4, 80.)
+            sample(start + 4, 0., blend=1)
+            sample(start + 4, 80.)
+            g.cpu.mem_write(a + 9478, struct.pack("<H2xH", 1, 0))
+            sample(start + 4, 0.)
+    print(f"GU weapon layers and sampled standing, hop and sprint reload joints passed on {len(models)} native gunlances")
 
 
 def verify_thrust_recovery():
@@ -3396,6 +3617,7 @@ if __name__ == "__main__":
     verify_recoil_display()
     verify_heat()
     verify_ignition_hud()
+    verify_reload_tracks()
     verify_thrust_recovery()
     verify_wyvern_guard_point()
     verify_sprint_and_strong_guard()

@@ -1,5 +1,6 @@
 use crate::native;
 use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
+use mhgu_sdk::equipment_effect::part_fx;
 use mhgu_sdk::weapon::style::{
     PASS, action, hunter,
     input::{Pad, PadButton, attack_chord_held, attack_chord_with_shoulder},
@@ -125,25 +126,25 @@ unsafe fn reload_fold(actor: u32) -> Option<f32> {
     }
 }
 
-unsafe fn fold_model(model: u32, actor: u32, layer: u32, degrees: f32) -> Option<u32> {
+unsafe fn fold_model(model: u32, bank: u32, layer: u32, degrees: f32) -> Option<()> {
     unsafe {
-        let drawn = native!(0x953b10, model, 1);
-        if drawn == 0 { return None; }
+        let drawn = native!(0x953b10, model, (bank << 8) | 1);
+        if drawn == 0 || layer >= crate::read::<u32>(model, 1188) { return None; }
         let tracks: u32 = crate::read(drawn, 0);
-        // Identify the mechanism from the equipped primary bank's drawn
-        // track. The overlay bank can independently supply clips 230/240.
+        // GU 308B3C samples both drawn poses. The common bank rotates the
+        // hinge, while wg09_14 and wg09_18 animate a separate joint in bank 1.
         let slot = (0..crate::read::<u32>(drawn, 4)).find_map(|i| {
             let t = tracks + 36 * i;
             match (crate::read::<u8>(t, 1), crate::read::<u8>(t, 3)) {
                 (0, 1) => Some(0), (1, 3) => Some(1), (2, 4) => Some(2), _ => None,
             }
         })?;
-        let packed = u32::from(RELOAD.encode_model(model, 0, slot)?);
-        let result = native!(0x308210, model, actor, layer, packed >> 8, packed & 255, 0);
+        let packed = RELOAD.encode_model(model, 0, slot)?;
+        part_fx::play_motion_layer(model, layer, u32::from(packed >> 8), packed & 255, 0., degrees, false);
         let offset = 320 * layer;
         crate::write(model, 1276 + offset, degrees);
         crate::write(model, 1212 + offset, crate::read::<u32>(model, 1212 + offset) | 0x10);
-        Some(result)
+        Some(())
     }
 }
 
@@ -197,8 +198,11 @@ unsafe fn weapon_parts(
         if model == crate::read::<u32>(actor, 9120) && let Some(angle) = reload_fold(actor) {
             open.write(1);
             closed.write(0);
+            if crate::read::<u32>(model, 3848) != crate::read::<u32>(model, 3844) {
+                fold_model(model, 1, 1, angle);
+            }
             if crate::read::<u32>(model, 5104) == 11 || native!(0x953b10, model, 256 + 240) != 0 {
-                fold_model(model, actor, 0, angle);
+                fold_model(model, 0, 0, angle);
             }
         }
     }
@@ -215,9 +219,12 @@ unsafe fn clear_part_layer(model: u32, actor: u32, layer: u32) -> u32 {
             // GU 312728 pairs the open mesh with weapon-layer clip 240.
             // It normally clears the layer when the hunter plays a private clip.
             if native!(0x953b10, model, 256 + 240) != 0 {
-                return native!(0x308210, model, actor, layer, 1, 240, 0);
+                // 308210 takes its start frame in s0. Clip 240 advances on
+                // its own clock, starting at zero regardless of hinge angle.
+                part_fx::play_motion_layer(model, layer, 1, 240, 0., 0., false);
+                return model;
             }
-            if let Some(result) = fold_model(model, actor, layer, angle) { return result; }
+            if fold_model(model, 0, layer, angle).is_some() { return model; }
         }
     }
     original!(model, actor, layer)
