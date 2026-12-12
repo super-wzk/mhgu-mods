@@ -1,5 +1,15 @@
 # MHGU 边境移植
 
+## 海底遗迹与三海龙
+
+三个编号分支共享一个水战插件和同一套 HCM1 实现。任选一个分支构建即可。见[单机验收与构建说明](plugins/em046-02-abyssal-lagiacrus/README.md)和[怪物动作全流程检查](docs/monster-action-progress.md)。
+
+| 任务 | 分支 |
+| --- | --- |
+| 冥海龙 10011582 | `monster-port/em046-02-abyssal-lagiacrus` |
+| 大海龙 10011586 | `monster-port/em058-04-ceadeus` |
+| 皇海龙 10011583 | `monster-port/em058-05-goldbeard-ceadeus` |
+
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。另提供《怪物猎人 探险》的[爆速斧](plugins/accel-axe/README.md)。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**

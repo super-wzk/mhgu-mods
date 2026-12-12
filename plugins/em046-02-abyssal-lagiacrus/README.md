@@ -1,0 +1,52 @@
+# 海底遗迹与三海龙 · 官方 HCM1 单机验收
+
+| 集会所任务 | 物种 | 资源 | 图标 | 起点 |
+| --- | --- | --- | --- | --- |
+| G4 冥海龙 10011582 | 558 | em046_02 | 6003 | 三区 |
+| G4 皇海龙 10011583 | 1338 | em058_05 | 6005 | 三区 |
+| ★7 大海龙 10011586 | 1082 | em058_04 | 6004 | 营地 |
+
+三场都用地图 62。大海龙按单场讨伐处理，保留行军、破墙、击龙枪、同场破角和过场。沿用原任务的讨伐一头目标、时限、HP 和奖励。超时未击杀按 GU 失败，中止后从头开始。皇海龙独立决战。原测试档中其他插件的素材保留在副本，只有水战内容随包加载。
+
+## 启动与操作
+
+从新目录运行 `launch.cmd`。启动器将工作目录和 MHGU_HOME 设为本包根目录。`mhgurecomp.ini` 的 SaveLocation 指向本包 `save`。复制后移动整个验收目录前须同步此绝对路径。初次构建缓存需预留空间。保留原窗口模式、60 FPS、中文界面、按键和 `cheats/infinite-hp.txt`。测受击和力尽时确认关闭猎人补血作弊。入口限制为猎人和原生武器 0–4、6–12，无战斗随从。水下用方向键上、下升降，摇杆移动，B 回避，武器沿用现有水战输入。菜单打开时升降受原输入门控。
+
+三组素材共 18 种，编号 6025–6042。冥海龙十二把武器为装备 225、模型 303。皇海龙 w01、03、04、10、11 为装备 226、模型 304。保留原有地图与战斗曲，装配直接取已增益的资源。
+
+## 装载和挂钩
+
+使用官方 main `0f44c0a79360ea3d912150a7b3a06829c887182c`，SDK 源码无改动。加载顺序为 Forge Resources、0-mhgu-sdk、7-em046-02-abyssal-lagiacrus。只加载以下两份 NRO，禁止并装旧水战或冰麒麟直挂版。
+
+| 成品 | SHA-256 |
+| --- | --- |
+| mhgu-sdk.nro | 17dffdb78fd6dcee1827e5d11d485dd9a504c8b8bad676c36f20ed7715856acc |
+| em046_02_abyssal_lagiacrus.nro | 5174d70462d0675bdda56964de4af46a82e5a8acc0b5df5cfeda9a2502b8521d |
+
+- 编号插件在 controller 就绪后安装任务准入、水战和怪物入口，再登记地图和物种。各任务要求对应物种与部位报酬就绪。怪物更新独立于猎人。冥海龙的[招式表](action-audit.md)包含疲劳空吐、二连吐雷与放电派发。
+- 0x29B8E8 由过场包裹猎人帧更新。官方 SDK 仲裁 0x282DA8，在 0x2B8178 推进组 16 槽 0x81E0。五个头文件的八条恢复路径保留原动作参数，由 RETURN_TO_SLOT 和 resume 完成。受制、换区和力尽先交还 GU。行进与镜头跟随使用原控制，精确瞄准接入镜头回调，碰撞、特殊镜头输入、部分铳枪附加特效与停顿沿用 GU。攻击行、斩斧接触倍率和怪物弹体扫掠分别走公开回调与 MWS1。
+- 0x3FBCB4 由本插件单独安装。ce_bind 第 22 项通过 water_outer 包住 mixed_area208_tick_hook。shell16_tick_hook 先判定水束，未接管的对象经冥海内层继续到 GU。0x48C4F0 仍供原生发射调用。0x3FBB30 和 0x3A070C 无本包挂钩。验收目录 hooks.csv 记录静态写入区间，私有虚表按实例绑定。
+- 仅单机验收。packet_group 为 0，receive 为空，旧的多字段远端包保留作对照。未发送自定义动作，也未做联机验收。
+
+## 构建与装配
+
+在官方提交的独立工作目录加入本插件与同名工具目录。需要 cargo-forge、Zig 0.14.1、Python 和 pyelftools。下例从仓库根执行。LAB 指向 port-lab，BASE 为 Dev05 验收目录，LEDGER 为含 check_hooks.py 和 Dev05 两张 CSV 的挂钩表目录，GU_MAIN 为 GU 1.4 展开镜像，NATIVE_OUT 和 OUT 需使用新目录。
+
+~~~powershell
+$repo = (Get-Location).Path
+$name = 'em046-02-abyssal-lagiacrus'
+$lab = $env:LAB
+$legacy = "$lab/mg006-independent-002"
+$env:PYTHONPATH = "$repo/tools"
+$env:ABYSSAL_NATIVE_DIR = $env:NATIVE_OUT
+python "tools/$name/prepare_native.py" --legacy $legacy --output $env:NATIVE_OUT --zig (Get-Command zig).Source --include "$lab/lucent/integration/MG005-MORU-20261207/compatibility" --include "$lab/mixed-abyssal/five-rare/water/src" --include "$lab/water-combat/src" --include "$lab/water-combat/build/hm-timing-source/src"
+foreach ($module in @('mhgu-sdk-runtime',$name)) {
+    Push-Location "plugins/$module"
+    cargo forge build --release
+    Pop-Location
+}
+python "tools/$name/hcm_profile.py" --base $env:BASE --gu $env:GU_MAIN --source "$legacy/package/10-MHGU-SevenMonsters/romfs/nativeNX" --ledger $env:LEDGER --output $env:OUT
+& "$env:OUT/launch.cmd" -CheckOnly
+~~~
+
+原生编译重建九个对象。装配器比对当前提交、SDK 指纹、ELF 与 NRO 代码、服务、资源表和独立存档。使用同一提交的不同工具链重建时须先核对 SDK 指纹。原始资源生成由 ceadeus.py 负责，既有 Dev05 资源装配只改两份 ARC 的槽 35 目录键，FUP 类型 0x496F8F22、272 字节和摘要必须一致。逐槽展开结果见编号模组 assembly.json。test-manifest.json 记录加载文件、依赖和测试档初始哈希。实机按冥海龙、皇海龙、大海龙顺序检查，特别关注恢复后继续选招、破角表现、过场交还和中止重进。
