@@ -82,7 +82,33 @@ def quest_messages(data):
     return start, fields
 
 
-def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles, *, main_rewards=()):
+def reward_table(rows, material_ids):
+    """Encode a GU REM lane, reserving the last of the 40 rows for its terminator."""
+    data = bytearray(struct.pack("<fI", 1., 1) + bytes(176))
+    if not isinstance(rows, list) or len(rows) > 39:
+        raise ValueError("a reward lane must be a list of at most 39 rows")
+    if not rows:
+        return data
+    data[8:10] = bytes((1, len(rows)))
+    total = 0
+    for index, row in enumerate(rows):
+        if (not isinstance(row, dict) or set(row) != {"item", "quantity", "weight"}
+                or any(type(v) is not int for v in row.values())):
+            raise ValueError(f"invalid reward row {row}")
+        item, quantity, weight = row["item"], row["quantity"], row["weight"]
+        if not (1 <= item <= 2990 or item in material_ids):
+            raise ValueError(f"unregistered reward item {item}")
+        if not (1 <= quantity <= 99 and 1 <= weight <= 100):
+            raise ValueError(f"invalid quantity or weight for reward item {item}")
+        total += weight
+        struct.pack_into("<HBB", data, 24 + 4 * index, item, quantity, weight)
+    if total != 100:
+        raise ValueError(f"reward weights sum to {total}, expected 100")
+    struct.pack_into("<I", data, 24 + 4 * len(rows), 0xFF000000)
+    return data
+
+
+def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles):
     quest_dir = Path("loc/arc/quest")
     if (native / f"arc/enemy/{tag}.arc").exists():
         raise ValueError(f"species {tag} is already present")
@@ -95,7 +121,8 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles,
     no_sub = {name.split("\\")[0]: quest_messages(unpack())[1][6]
               for name, kind, _, _, unpack in reference if kind == MESSAGE}
     extensions = {EXT: ".ext", LINK: ".qdl", MESSAGE: ".gmd"}
-    for source, target, increase, hp_rank in quests:
+    empty = reward_table([], set())
+    for source, target, increase, hp_rank, main_rewards in quests:
         old, new = f"{source:07d}", f"{target:07d}"
         if (native / quest_file(target)).exists():
             raise ValueError(f"quest ID {target} already occupied")
@@ -118,14 +145,7 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles,
             if leaf in overrides:
                 seen.add(leaf)
                 if leaf in rewards:
-                    data = bytearray(struct.pack("<fI", 1., 1) + bytes(176))
-                    if leaf == reward_names[0] and main_rewards:
-                        if len(main_rewards) > 39 or sum(row[2] for row in main_rewards) != 100:
-                            raise ValueError("invalid main reward table")
-                        data[8:10] = bytes((1, len(main_rewards)))
-                        for index, row in enumerate(main_rewards):
-                            struct.pack_into("<HBB", data, 24 + 4 * index, *row)
-                        struct.pack_into("<I", data, 24 + 4 * len(main_rewards), 0xFF000000)
+                    data = main_rewards if leaf == reward_names[0] else empty
                 else:
                     data = bytearray(unpack())
                     if spawn is not None:

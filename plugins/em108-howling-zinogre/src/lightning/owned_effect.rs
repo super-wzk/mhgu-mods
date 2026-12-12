@@ -132,6 +132,11 @@ pub(crate) struct OwnedEffect(u16);
 
 impl OwnedEffect {
     pub(crate) fn emit(route: usize, anchor: Anchor) -> (Self, usize) {
+        Self::emit_routes(&[route], anchor)
+    }
+
+    // A moving shell owns the parent and its repeating child together.
+    pub(super) fn emit_routes(routes: &[usize], anchor: Anchor) -> (Self, usize) {
         use core::sync::atomic::{AtomicBool, Ordering};
         static READY: AtomicBool = AtomicBool::new(false);
         if !READY.load(Ordering::Acquire) {
@@ -141,10 +146,10 @@ impl OwnedEffect {
             READY.store(true, Ordering::Release);
         }
         let mut units = UnitScratch::new();
-        unsafe {
-            port::EFFECTS.emit_tracked(route, anchor, |unit| {
-                units.push(unit);
-            });
+        for &route in routes {
+            unsafe {
+                port::EFFECTS.emit_tracked(route, anchor, |unit| units.push(unit));
+            }
         }
         let slice = units.as_slice();
         let id = POOL.with(|pool| pool.insert(slice));

@@ -1,24 +1,15 @@
 //! Private SRQR banks loaded by the species plugin from its enemy ARC.
+use crate::motion::Clips;
 use anyhow::{Context, Result, ensure};
-use mhf_resource::{pac, rig::Rig};
-use mhgu_resource::arc::{self, Asset};
+use mhgu_resource::arc::Asset;
 use serde::Deserialize;
 use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Profile {
-    requests: String,
     last_request: u8,
     banks: Vec<Bank>,
-    motion_timeline: Option<Timeline>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Timeline {
-    directory: usize,
-    species: u8,
 }
 
 #[derive(Deserialize)]
@@ -27,19 +18,23 @@ struct Bank {
     name: String,
     snp: String,
     program: u8,
-    cues: Option<Vec<u8>>,
 }
 
 pub(super) fn convert(
-    profile: &Profile,
+    monster: &super::Monster<'_>,
     dat: &Path,
-    em: &str,
-    rig: &Rig,
+    data: &[u8],
+    clips: &Clips,
+    alternate_table: Option<u16>,
     assets: &mut Vec<Asset>,
     bindings: &mut String,
 ) -> Result<()> {
+    let Some(profile) = &monster.profile.sound else {
+        return Ok(());
+    };
+    let em = monster.tag;
     let requests =
-        fs::read(dat.join(&profile.requests)).with_context(|| profile.requests.clone())?;
+        fs::read(dat.join("sound/em999.snd")).context("read common monster sound requests")?;
     let mut names = BTreeSet::new();
     for bank in &profile.banks {
         ensure!(
@@ -58,16 +53,8 @@ pub(super) fn convert(
         );
         let path = format!(r"sound\se\em\{em}\{}", bank.name);
         let snp = fs::read(dat.join(&bank.snp)).with_context(|| bank.snp.clone())?;
-        let all = (0..=profile.last_request).collect::<Vec<_>>();
-        let cues = bank.cues.as_deref().unwrap_or(&all);
-        ensure!(
-            cues.iter().copied().collect::<BTreeSet<_>>().len() == cues.len()
-                && cues.iter().all(|cue| *cue <= profile.last_request),
-            "invalid cue list in sound bank {}",
-            bank.name
-        );
         assets.extend(
-            mhfz2mhgu::sound::monster(&snp, &requests, bank.program, cues, &path)
+            mhfz2mhgu::sound::monster(&snp, &requests, bank.program, profile.last_request, &path)
                 .with_context(|| format!("{} program {}", bank.snp, bank.program))?,
         );
         writeln!(
@@ -77,102 +64,121 @@ pub(super) fn convert(
             path
         )?;
     }
-    if let Some(timeline) = &profile.motion_timeline {
-        ensure!(
-            names.contains("base") && names.contains("plus"),
-            "motion timeline requires base and plus sound banks"
-        );
-        let data = pac::decode(
-            fs::read(dat.join("mhfdat.bin")).context("read motion sound table in mhfdat.bin")?,
-        )?;
-        let lmt = &assets
-            .iter()
-            .find(|a| a.kind == arc::MOTION)
-            .context("missing motion bank for sound timeline")?
-            .data;
-        timeline.bind(&data, rig, lmt, profile.last_request, bindings)?;
-    }
-    Ok(())
+    bind_timeline(
+        monster,
+        data,
+        clips,
+        alternate_table,
+        profile.last_request,
+        bindings,
+    )
 }
 
-/// 81D93642 selects the clip directory; 81D93B1C walks 16-byte source rows.
-/// These species use unconditional events with an optional alternate program.
-impl Timeline {
-    fn bind(
-        &self,
-        data: &[u8],
-        rig: &Rig,
-        lmt: &[u8],
-        last_request: u8,
-        bindings: &mut String,
-    ) -> Result<()> {
-        fn word(b: &[u8], pos: usize) -> Result<usize> {
-            Ok(u32::from_le_bytes(
-                *b.get(pos..)
-                    .and_then(|s| s.first_chunk())
-                    .context("short motion sound field")?,
-            ) as usize)
-        }
-        // Other species dispatch the same final halfword to different programs or callbacks.
-        ensure!(
-            matches!(self.species, 95 | 146),
-            "unsupported motion sound routing for species {}",
-            self.species
-        );
-        let species = word(data, self.directory)?;
-        ensure!(species != 0, "empty motion sound directory");
-        let table = word(data, species + 4 * usize::from(self.species))?;
-        ensure!(table != 0, "no motion sounds for species {}", self.species);
-        let slots = u16::from_le_bytes(lmt[6..8].try_into()?);
-        bindings.push_str("pub fn motion_sounds(clip: u16) -> &'static [(u16, bool, u8, u16)] {\n    match clip {\n");
-        for clip in 0..usize::from(slots) {
-            let slot = word(lmt, 8 + 4 * clip)?;
-            if slot == 0 {
-                continue;
-            }
-            let frames = word(lmt, slot + 8)?;
-            let start = word(data, table + 8 * clip)?;
-            let count = word(data, table + 8 * clip + 4)?;
-            if count == 0 {
-                continue;
-            }
-            ensure!(start != 0, "missing sound events for clip {clip}");
-            let rows = data
-                .get(start..)
-                .and_then(|b| b.get(..count.checked_mul(16)?))
-                .with_context(|| format!("truncated sound events for clip {clip}"))?;
-            let mut events = Vec::with_capacity(count);
-            for row in rows.as_chunks::<16>().0 {
-                let frame = u16::from_le_bytes([row[0], row[1]]);
-                let cue = u16::from_le_bytes([row[2], row[3]]);
-                // Layer, probability, alternate requests and species-specific conditions.
-                // 81D94382 selects the extra program when the final halfword is one.
-                let layer = row[5] == 0
-                    || self.species == 95 && matches!(clip, 20 | 26) && row[5] == 1;
-                ensure!(
-                    layer && row[6..14] == [0; 8] && row[14] <= 1 && row[15] == 0,
-                    "unsupported motion sound fields in clip {clip} at frame {frame}: {row:02x?}"
-                );
-                ensure!(
-                    usize::from(frame) < frames && cue <= u16::from(last_request),
-                    "out-of-range sound request {cue} at clip {clip} frame {frame}"
-                );
-                let bone = u16::from(row[4]);
-                let joint = rig
-                    .by_id
-                    .get(&bone)
-                    .with_context(|| format!("unknown sound joint {bone} in clip {clip}"))?;
-                events.push((
-                    frame,
-                    row[14] == 1,
-                    u8::try_from(cue)?,
-                    u16::try_from(*joint)?,
-                ));
-            }
-            events.sort_by_key(|event| event.0);
-            writeln!(bindings, "        {clip} => &{events:?},")?;
-        }
-        bindings.push_str("        _ => &[],\n    }\n}\n");
-        Ok(())
+/// 81D93642 selects the clip directory, then 81D93B1C dispatches 16-byte rows
+/// on the motion channel that crossed the event frame.
+fn bind_timeline(
+    monster: &super::Monster<'_>,
+    data: &[u8],
+    clips: &Clips,
+    alternate_table: Option<u16>,
+    last_request: u8,
+    bindings: &mut String,
+) -> Result<()> {
+    let id = monster.profile.source_species()?;
+    let rig = monster.rig;
+    fn word(b: &[u8], pos: usize) -> Result<usize> {
+        Ok(u32::from_le_bytes(
+            *b.get(pos..)
+                .and_then(|s| s.first_chunk())
+                .context("short motion sound field")?,
+        ) as usize)
     }
+    let table = match alternate_table {
+        Some(index) => {
+            let directory = word(data, 0x5c0)?;
+            ensure!(directory != 0, "missing alternate motion sound directory");
+            let row = directory + 8 * usize::from(index);
+            ensure!(
+                word(data, row)? as u16 == u16::from(id),
+                "alternate sound table {index} does not belong to species {id}"
+            );
+            let table = word(data, row + 4)?;
+            ensure!(table != 0, "empty alternate sound table {index}");
+            table
+        }
+        None => {
+            let directory = word(data, 0x8fc)?;
+            if directory == 0 {
+                0
+            } else {
+                word(data, directory + 4 * usize::from(id))?
+            }
+        }
+    };
+    bindings.push_str(
+        "pub fn motion_sounds(clip: u16) -> &'static [(u16, bool, u8, u16)] {\n    match clip {\n",
+    );
+    let mut parameters = String::new();
+    for (&clip, motion) in clips {
+        if table == 0 {
+            break;
+        }
+        let start = word(data, table + 8 * clip)?;
+        let count = word(data, table + 8 * clip + 4)?;
+        if count == 0 {
+            continue;
+        }
+        ensure!(start != 0, "missing sound events for clip {clip}");
+        let rows = data
+            .get(start..)
+            .and_then(|b| b.get(..count.checked_mul(16)?))
+            .with_context(|| format!("truncated sound events for clip {clip}"))?;
+        let mut events = Vec::with_capacity(count);
+        for row in rows.as_chunks::<16>().0 {
+            let frame = u16::from_le_bytes([row[0], row[1]]);
+            let cue = u16::from_le_bytes([row[2], row[3]]);
+            if !motion.active.contains(&usize::from(row[5])) {
+                continue;
+            }
+            let parameter = i16::from_le_bytes([row[12], row[13]]);
+            ensure!(
+                row[6..12] == [0; 6] && row[14] <= 1 && row[15] == 0,
+                "unsupported motion sound fields in clip {clip} at frame {frame}: {row:02x?}"
+            );
+            ensure!(
+                u32::from(frame) < motion.frames && cue <= u16::from(last_request),
+                "out-of-range sound request {cue} at clip {clip} frame {frame}"
+            );
+            let bone = u16::from(row[4]);
+            let joint = rig
+                .by_id
+                .get(&bone)
+                .with_context(|| format!("unknown sound joint {bone} in clip {clip}"))?;
+            let extra = row[14] == 1;
+            let cue = u8::try_from(cue)?;
+            events.push((frame, extra, cue, u16::try_from(*joint)?, parameter));
+        }
+        if events.is_empty() {
+            continue;
+        }
+        events.sort_by_key(|event| event.0);
+        let normal: Vec<_> = events.iter().map(|&(f, b, c, j, _)| (f, b, c, j)).collect();
+        writeln!(bindings, "        {clip} => &{normal:?},")?;
+        for (index, &(_, _, _, _, parameter)) in events.iter().enumerate() {
+            if parameter != 0 {
+                writeln!(parameters, "        ({clip}, {index}) => {parameter},")?;
+            }
+        }
+    }
+    bindings.push_str("        _ => &[],\n    }\n}\n");
+    // +12 is an opaque signed field for the species' native audio dispatcher.
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    bindings.push_str(
+        "pub fn motion_sound_parameter(clip: u16, row: usize) -> i16 {\n    match (clip, row) {\n",
+    );
+    bindings.push_str(&parameters);
+    bindings.push_str("        _ => 0,\n    }\n}\n");
+    Ok(())
 }

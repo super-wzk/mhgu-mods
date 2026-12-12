@@ -67,13 +67,24 @@ def check_target(g, native, actor, status, patch, tick, clips):
     assert action() == (3, 128) and primary() == 255
     assert g.cpu.mem_read(status + 589, 1) == b'\0'
 
+    # A missing recognition section must not supply a plugin default.
+    base = g.get(actor + 30184)
+    timer = g.run(0x71304, actor)
+    duration = g.half(timer)
+    assert duration == 3600
+    g.cpu.mem_write(base + 199, b'\0')
+    position(0, 0., 0., -900.)
+    idle()
+    assert primary() == 255 and g.cpu.mem_read(status + 589, 1) == b'\0'
+    g.cpu.mem_write(base + 199, b'\1')
+
     # The second roster slot acquires through sight and stays ahead of the
     # closer hunter until repeated positive hits overtake its threat.
     position(0, 0., 0., -900.)
     position(1, 0., 0., 1500.)
     idle()
     assert primary() == 1, (action(), primary())
-    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 360.
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == duration
     position(0, 0., 0., -1500.)
     for _ in range(4):
         credit(0)
@@ -116,10 +127,31 @@ def check_target(g, native, actor, status, patch, tick, clips):
     for _ in range(900):
         idle()
         assert primary() == 1
-    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 360.
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == duration
+    # The close-range branch must renew the timer even directly behind the
+    # monster. A short DTB value also catches a separate baked plugin timer.
+    g.cpu.mem_write(timer, struct.pack("<h", 4))
+    for distance in (300., 900.):
+        position(1, 0., 0., -distance)
+        for _ in range(400):
+            idle()
+            assert primary() == 1
+        assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 4.
     position(1, 0., 0., 5100.)
-    for _ in range(360):
+    for _ in range(3):
         idle()
+        assert primary() == 1
+    idle()
+    assert primary() == 255
+    g.cpu.mem_write(timer, struct.pack("<h", duration))
+    position(1, 0., 0., 1500.)
+    idle()
+    assert primary() == 1
+    position(1, 0., 0., 5100.)
+    for _ in range(duration - 1):
+        idle()
+        assert primary() == 1
+    idle()
     assert primary() == 255
     position(1, 0., 0., 1500.)
     idle()
@@ -161,7 +193,7 @@ def check_target(g, native, actor, status, patch, tick, clips):
     clips.clear()
 
 
-def particle_fixture(g, actor, patch, pel_data):
+def particle_fixture(g, actor, patch, pel_data, resources):
     # GU's PEL directory supplies the selector bounds. Substitute only the
     # resource manager, renderer and pool around the plugin's submission path.
     assert pel_data[:4] == b'PEL\0'
@@ -171,8 +203,8 @@ def particle_fixture(g, actor, patch, pel_data):
     g.put(cache, table)
     g.put(table + 48, load)
     g.put(pel + 80, 1)
-    patch(load, lambda _, kind, path, mode: pel if kind == 0x1889FDC and
-          g.string(path) == r"effect\frontier_em110_09\particles" else 0)
+    resources[0x1889FDC, r"effect\frontier_em110_09\particles"] = pel
+    patch(load, lambda _, kind, path, mode: resources.get((kind, g.string(path)), 0))
     g.put(0x188A0D4, g.alloc(128))
     g.put(0x2126F48, g.alloc(128))
     patch(0x3268D8, lambda _, p, *args: handle if p == pel else 0)

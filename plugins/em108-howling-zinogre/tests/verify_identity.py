@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
+sys.path.insert(0, str(ROOT / "tools/tests"))
+from monster_effect_routes import effect_routes
 from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 
 HOWLING = (11 << 8) | 57
@@ -457,10 +459,57 @@ def verify_stage_assets(mod):
             assert b"m16" not in ar_gui and b"HD_gmk_m16" not in ar_gui and yellow_oval_rgba not in ar_gui
 
 
+def verify_rewards(quest, number, links, expected):
+    for lane in range(3):
+        key = f"rem_{7 + lane}{number % 100000:05d}"
+        slot = 12 + 20 * (8 + lane)
+        assert links[slot:slot + 16].split(b"\0")[0] == key.encode()
+        rem = member(quest, rf"quest\rem\{key}")
+        if lane == 0:
+            main = rem
+        else:
+            assert rem == struct.pack("<fI", 1, 1) + bytes(176)
+    assert len(main) == 184 and main[8:10] == bytes((1, len(expected)))
+    assert list(struct.iter_unpack("<HBB", main[24:28 + len(expected) * 4])) == expected + [(0, 0, 255)]
+
+    # Load the actual REM, fix the number of slots to two, then roll the
+    # second slot 100 ways. GU type 1 always starts with the first entry.
+    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+
+    def buffered(stream, src, *_):
+        g.cpu.mem_write(stream, struct.pack("<5I", 0x1787AD8, 0, src, 0, len(main)))
+        return stream
+
+    g.stub(0x8260D4, buffered)
+    g.stub(0x826130, lambda *_: 0)
+    g.stub(0x37C384, g.alloc)
+    g.stub(0x13EFD7C, lambda p, n, *_: g.cpu.mem_write(p, bytes(n)))
+    src, res, table = g.alloc(len(main)), g.alloc(112), g.alloc(64)
+    g.cpu.mem_write(src, main)
+    assert g.run(0x39C8F4, res, src) == 1
+    g.put(QUEST + 172, table)
+    g.put(table + 36, res)
+    g.stub(0x381FEC, lambda *_: 2)
+    g.stub(0x3F8344, lambda *_: roll)
+    owner, output, entries = g.alloc(32), g.alloc(4), g.alloc(8)
+    g.put(output, entries)
+    rolls = [(item, qty) for item, qty, weight in expected for _ in range(weight)]
+    assert len(rolls) == 100
+    for roll, row in enumerate(rolls):
+        g.run(0x381D30, owner, 0, output, 2)
+        assert struct.unpack("<4H", g.cpu.mem_read(entries, 8)) == (*rolls[0], *row)
+
+
 def packaged(native):
     assert not (MOD / "loc/arc/village/common.arc").exists()
     assert not (MOD / "loc/arc/stage/map_com/m70.arc").exists()
     verify_stage_assets(MAP)
+    assert not (MOD / "table/item").exists()
+    gmd = (native / "chS/table/itemData_chS.gmd").read_bytes()
+    names = gmd.split(b"itemData\0", 1)[1].split(b"\0")[::2]
+    for item, part in {1240: "重壳", 1243: "雷电毛", 1249: "刚爪", 1254: "雷电壳",
+                       1257: "天玉", 1256: "碧玉", 1251: "韧尾"}.items():
+        assert names[item].decode() == f"雷狼龙的{part}"
     quest_manifest = json.loads(QUEST_MANIFEST.read_text())
     groups_by_quest = {q["quest_id"]: q["group"] for q in quest_manifest}
     assert all(group[0] == 0 for group in groups_by_quest.values()), groups_by_quest
@@ -491,12 +540,17 @@ def packaged(native):
             assert name in materials, f"model precedes material: {name.rstrip(bytes(1))!r}"
     model = member(ENEMY, r"enemy\em057\em057_11\mod\em057_11", 0x58A15856)
     assert model[:4] == b"MOD\0" and struct.unpack_from("<H", model, 6)[0] == 51
-    assert struct.unpack_from("<I", model, 32)[0] == 23
+    assert struct.unpack_from("<I", model, 32)[0] == 24
     mesh_count = struct.unpack_from("<H", model, 8)[0]
     mesh_table = struct.unpack_from("<I", model, 48)[0]
     bindings = [struct.unpack_from("<I", model, mesh_table + i * 48 + 4)[0] for i in range(mesh_count)]
     assert 8 not in {(b >> 12) & 0xfff for b in bindings}
     assert {37, 38, 39} <= {(b >> 12) & 0xfff for b in bindings if b & 0xfff == 15}
+    mrl = member(ENEMY, r"enemy\em057\em057_11\mod\em057_11", 0x2749C8A8)
+    directory = struct.unpack_from("<I", mrl, 24)[0]
+    states = [struct.unpack_from("<2I", mrl, directory + i * 60 + 12) for i in range(40)]
+    # FMOD objects 9..11 and 13..15 use SRC_ALPHA / ONE.
+    assert {i for i, state in enumerate(states) if state == (0xd3b1d18e, 0x7d2f61bb)} == {30, 31, 32, 34, 35, 36}
     lmt = member(ENEMY, r"enemy\em057\em057_11\mot\fz_pose")
     count = struct.unpack_from("<H", lmt, 6)[0]
     assert sum(bool(off) for off in struct.unpack_from(f"<{count}I", lmt, 8)) == 114
@@ -516,9 +570,10 @@ def packaged(native):
         placement_old = member(retail, r"quest\boss\setEmMain\b_m16em072_00")
         assert placement_new[:20] == placement_old[:20]
         assert struct.unpack_from("<3f", placement_new, 20) == (0.0, 0.0, -800.0)
-        for lane in range(3):
-            key = f"rem_{7 + lane}{target % 100000:05d}"
-            assert key.encode() in links and member(trial, "quest\\rem\\" + key) == struct.pack("<fI",1,1) + bytes(176)
+        verify_rewards(trial, target, links, [
+            (1240, 1, 30), (1243, 1, 24), (1249, 1, 20),
+            (1254, 1, 20), (1257, 1, 2), (1256, 1, 4),
+        ])
         for lang in ("eng","fre","ger","ita","spa","chS","chT"):
             text = member(trial, rf"{lang}\quest\questData\questData_{new}_{lang}")
             assert text == (MOD / lang / f"quest/questData/questData_{new}_{lang}.gmd").read_bytes()
@@ -603,6 +658,7 @@ def decode(game, payload, number=11000001, *, map_id=70, species=HOWLING, native
     assert g.get(desc + 8) == number
     assert g.cpu.mem_read(desc + 16, 1)[0] == map_id
     g.put(QUEST + 164, desc)
+    assert g.run(0x499A0, 1) == payload[48] == {3: 1, 7: 2, 14: 4}[payload[18]]
     spawn = g.alloc(128)
     tag = f"em{species & 255:03}_{species >> 8:02}"
     placement = member(native / f"loc/arc/quest/q{number:07d}.arc",
@@ -774,10 +830,53 @@ def load_defense(g, actor, arc, tag, species):
     return base, tune
 
 
+def verify_native_recognition(g):
+    # SDK alone leaves GU's optional DTB section and timer values untouched.
+    actor, status, base, row = g.alloc(30200), g.alloc(760), g.alloc(208), g.alloc(4)
+    g.put(actor + 5160, status)
+    g.put(actor + 30184, base)
+    g.put(base + 140, row)
+    g.put(row, 125)
+    assert not {0x71304, 0xC4194, 0xC9604} & g.hooks.keys()
+    assert g.run(0x71304, actor) == 0
+    g.cpu.mem_write(base + 199, b"\1")
+    g.run(0xC4194, actor, 1)
+    assert g.cpu.mem_read(status + 589, 1) == b"\2"
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4)) == (125.,)
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 125.))
+    g.run(0xC9604, actor)
+    assert g.cpu.mem_read(status + 589, 1) == b"\0"
+
+
+def verify_contact_and_recognition(g, actor):
+    base = g.get(actor + 30184)
+    assert (g.run(0x71254, actor), g.run(0x71264, actor)) == (8, 3)
+    assert g.run(0x71304, actor) == g.get(base + 140) != 0
+    assert g.half(g.get(base + 140)) == 3600
+    # Both species outrank the hunter. Run GU's actual contact split with the
+    # loaded DTB, including AA278's state-dependent priority lookup.
+    hunter, push, recoil = g.alloc(4200), g.alloc(16), g.alloc(16)
+    g.cpu.mem_write(push, struct.pack("<3f", 10., 0., -6.))
+    g.cpu.mem_write(recoil, struct.pack("<3f", -10., 0., 6.))
+    status = g.get(actor + 5160)
+    before = bytes(g.cpu.mem_read(status + 1328, 20))
+    assert g.run(0xAA278, actor) == 8
+    g.run(0x17F188, 0, hunter, push, actor, recoil)
+    assert struct.unpack("<3f", g.cpu.mem_read(hunter + 4160, 12)) == (10., 0., -6.)
+    assert g.cpu.mem_read(status + 1328, 20) == before
+
+
+def initialize_ailments(g, actor):
+    # Native spawn initializes each reservoir after binding the DTT and NAN.
+    for initializer in (0xA231C, 0xA2754, 0xA2AA8, 0xA2D6C, 0xAAB20, 0xA380C):
+        g.run(initializer, actor)
+
+
 def verify_defense(g, actor, arc=ENEMY):
     from unicorn import arm_const as arm
 
-    base, tune = load_defense(g, actor, arc, "em057_11", HOWLING)
+    _, tune = load_defense(g, actor, arc, "em057_11", HOWLING)
+    verify_contact_and_recognition(g, actor)
     status = g.get(actor + 5160)
     # Check packaged DTB wall-collision & actor-push spheres before scale test.
     wall_row_ptr = g.run(0x712A4, actor)
@@ -816,8 +915,6 @@ def verify_defense(g, actor, arc=ENEMY):
     assert emc[begin] == 1
     sight = bytes(g.cpu.mem_read(g.run(0x71144, actor), 32))
     assert sight == struct.pack("<iI4fHHI", -1, 0, 0, 10000, 4000, 1200, 0x2AAB, 0, 0)
-    assert g.run(0x71304, actor) == g.get(base + 140) != 0
-    assert g.half(g.get(base + 140)) == 60
     check_perception((ROOT / "mhgu/main.elf").read_bytes(), sight, emc[begin + 1 : begin + 5])
     g.run(0xC04D8, actor, 0)
     assert g.get(status + 884) == 7200
@@ -981,7 +1078,6 @@ def verify_overlaps(g, actor, contact):
     g.put(status + 880, g.get(status + 884))
     g.put(status + 904, 0x3F800000)
     g.cpu.mem_write(status + 23856, struct.pack("<h", -1))
-    g.cpu.mem_write(status + 23976, struct.pack("<H", 100))
     context = g.alloc(32)
     for pc in (
         0x1798CC,
@@ -995,8 +1091,10 @@ def verify_overlaps(g, actor, contact):
         0x8172C,
     ):
         g.stub(pc, lambda *_: 0)
-    g.put(context + 12, 0x3F800000)
+    for offset in (12, 20, 28):
+        g.put(context + offset, 0x3F800000)
     g.stub(0xBAAAC, lambda *_: context)
+    initialize_ailments(g, actor)
     for part, threshold in enumerate((1300, 1400, 600, 850, 850, 1150, 1150, 600)):
         g.run(0x99DB8, actor, part, 0)
         assert g.half(status + 958 + 12 * part) == threshold
@@ -1531,6 +1629,7 @@ def verify_lightning(
     g, actor, begin, sample, observed, effects, parent, tables, hunter, units, stopped, plus, base,
     *, selection_only=False
 ):
+    routes = effect_routes((Path(__file__).resolve().parents[1] / "target/assets/bindings.rs").read_text())
     from unicorn import arm_const as arm
 
     status, manager = g.get(actor + 5160), g.get(0x1857830)
@@ -1710,7 +1809,7 @@ def verify_lightning(
         shape, = geometry(hit)
         assert abs(shape[1] - radius) < 0.01 and shape[2:5] == (1000., 456., 2400.), shape
         assert g.half(hit + 54) & 0x10
-    assert {row[3] for row in effects[before:] if 242 <= row[0] < 248} == {(1000., 456., 2400.)}
+    assert {row[3] for row in effects[before:] if row[0] in routes["1230_30"]} == {(1000., 456., 2400.)}
     center, hunter_center = g.alloc(12), g.alloc(12)
     g.cpu.mem_write(center, struct.pack("<3f", 1000., 456., 2400.))
     g.cpu.hook_del(g.traps.pop(0x16DA88))
@@ -1730,7 +1829,7 @@ def verify_lightning(
     # first burst in place; repeating the same pose must not reopen either hit.
     g.cpu.mem_write(clock + 104, struct.pack("<f", 30.0))
     begin(147)
-    assert (0, parent, 4, (0.0, 100.0, 50.0)) in effects
+    assert (routes["1230_16"][0], parent, 4, (0.0, 100.0, 50.0)) in effects
     g.put(clock + 104, 0)
     begin(147)
     sample(36)
@@ -1840,7 +1939,7 @@ def verify_lightning(
     before_dome = set(units)
     sample(70)
     dome = set(units) - before_dome
-    assert {units[u] for u in dome} == set(range(101, 126)), sorted(units[u] for u in dome)
+    assert {units[u] for u in dome} == set(routes["1233_0"]), sorted(units[u] for u in dome)
     released = min(dome)
     g.run(g.hooks[0x32A104], released)
     wall = contacts()
@@ -1856,23 +1955,38 @@ def verify_lightning(
     ring_29 = [h for h in contacts() if g.half(h + 56) == 80 and geometry(h)[0][:2] == (1, 2070.0)]
     assert len(ring_29) == 1 and len(contacts()) == 1
     contacts(True)
+    before_fall = set(units)
     sample(80)
     assert len(contacts()) == 20
+    falling_units = sorted(set(units) - before_fall)
+    heads, tails = ([u for u in falling_units if units[u] in routes[key]]
+                    for key in ("1233_11", "1233_12"))
+    assert len(heads) == len(tails) == 20
+
+    def particle_position(unit):
+        return struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+
+    assert all(particle_position(a) == particle_position(b) for a, b in zip(heads, tails))
     # With a ten-tick delay the first bolt is 15 units above the floor
     # after 45 ticks. One more tick replaces it with a new ground impact.
     g.cpu.mem_write(clock + 104, struct.pack("<f", 90.0))
     sample(0)
     (falling,) = [h for h in contacts() if geometry(h)[0][3] == 15.0]
+    pair = [(a, b) for a, b in zip(heads, tails) if particle_position(a)[1] == 15.]
+    assert len(pair) == 1
+    assert all(particle_position(u) == tuple(geometry(falling)[0][2:5]) for u in pair[0])
     serial = g.half(falling + 52)
     g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))
     sample(0)
     (landed,) = [h for h in contacts() if geometry(h)[0][3] == 0.0]
+    assert set(pair[0]).issubset(stopped)
     assert g.half(landed + 52) != serial and g.half(landed + 56) == 80
     g.cpu.mem_write(clock + 104, struct.pack("<f", 200.0))
     sample(0)
     g.run(0x16919C, landed)
     g.run(0x16919C, landed)
     assert not contacts()  # all landings and their impact windows have elapsed
+    assert set(heads + tails).issubset(stopped)
     g.put(clock + 104, 0)
 
     # Strict HP boundaries, interruption before the latch, then conversion to
@@ -1991,6 +2105,11 @@ def verify_lightning(
     check_side_hit(new)
     assert not choose()
     # Run the one-shot opening chosen by the packaged state zero.
+    body = member(ENEMY, r"enemy\em057\em057_11\mod\em057_11", 0x58A15856)
+    body_mask = (1 << struct.unpack_from("<I", body, 32)[0]) - 1
+    def visible_body():
+        return int.from_bytes(g.cpu.mem_read(actor + 272, 64), "little") & body_mask
+
     g.stub(0x49240, lambda *_: 0)
 
     def alert(hunter=target):
@@ -2009,6 +2128,7 @@ def verify_lightning(
     g.put(actor + 29432, 0)
     begin(intro)
     assert observed[-1] == (182, 0.) and bytes(g.cpu.mem_read(status+64,12)) == coords(-2000)
+    assert visible_body() == 0
     assert alert() == 0
     size = len(observed)
     sample(1)
@@ -2022,7 +2142,7 @@ def verify_lightning(
     sample(1)
     assert bytes(g.cpu.mem_read(status+64,12)) == coords(-1000)
     assert all(val == 30.0 for val in seen_s0), seen_s0
-    assert alert() == 1 and struct.unpack("<f", g.cpu.mem_read(status + 712, 4)) == (60.,)
+    assert alert() == 1 and struct.unpack("<f", g.cpu.mem_read(status + 712, 4)) == (3600.,)
     g.run(0xC9604, actor)  # GU's normal recognition countdown
     assert alert() == 1
     g.put(target + 4076, 0)  # run away from the monster along +Z
@@ -2033,10 +2153,12 @@ def verify_lightning(
     before_fx = len(effects)
     sample(1)
     assert len(observed) == size and len(effects) > before_fx
+    assert visible_body() == 0
     g.cpu.mem_write(target + 64, coords(1200))
     g.cpu.mem_write(clock + 104, struct.pack("<f",1.))
     sample(1)
     assert observed[-1] == (195, 20.)
+    assert visible_body() & 1 and visible_body() & (1 << 4)
     # Landing stays fixed. The hunter moved during the delay, so the captured
     # travel distance is 3200. The first contact is emitted before stepping.
     # At the next marker the model matrix still holds its previous origin.
@@ -2091,7 +2213,7 @@ def verify_lightning(
     assert g.cpu.mem_read(shock + 60, 1)[0] == 30
     assert geometry(shock)[0][:5] == (1, 2000., *center)
     assert struct.unpack("<2f", g.cpu.mem_read(shock + 92, 8)) == (8., 38.)
-    assert {row[3] for row in effects[before:] if 43 <= row[0] < 79} == {center}
+    assert {row[3] for row in effects[before:] if row[0] in routes["1231_26"]} == {center}
     contacts(True)
     g.cpu.mem_write(actor + 64, previous_model)
     g.cpu.mem_write(actor + 1206, bytes([4]))
@@ -2206,7 +2328,7 @@ def verify_lightning(
     saved_ground = g.get(status + 1460)
     g.cpu.mem_write(status + 1460, struct.pack("<f", 20.))
     begin(162)
-    insects = {u for u in set(units) - before_bug if 281 <= units[u] < 290}
+    insects = {u for u in set(units) - before_bug if units[u] in routes["1231_13"]}
     assert len(insects) == 9
     bug, = contacts()
     assert g.half(bug + 56) == 65 and g.get(bug + 64) & 0x40
@@ -2880,6 +3002,7 @@ def check(reverse, quest, *, selection_only=False):
         )
         from verify_body_callbacks import check_sdk_default
         check_sdk_default(g)
+        verify_native_recognition(g)
         assert g.run(0x6B3FC, 0, 57) == native_flags
         # Manifest is already scanned by SDK, but required_species=2873 is not yet registered.
         availability(g, False)

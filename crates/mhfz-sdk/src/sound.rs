@@ -146,6 +146,11 @@ impl MonsterAudio {
         };
     }
 
+    /// Row index within the current clip, including distinct events at the same frame.
+    pub fn next_index(&self) -> usize {
+        self.next
+    }
+
     /// Advance the cursor to `frame` and return the newly crossed events.
     pub fn sample<'a>(
         &mut self,
@@ -166,10 +171,20 @@ pub fn play_monster_events(
     base: &Bank,
     plus: &Bank,
 ) {
-    for &(_, extra, cue, joint) in due {
-        let position = ctx.joint_position(joint).unwrap_or_else(|| ctx.position());
-        (if extra { plus } else { base }).play_monster_at(ctx, cue, position);
+    for &event in due {
+        play_monster_event(ctx, event, base, plus);
     }
+}
+
+/// Play a single event after the species callback has resolved the request.
+pub fn play_monster_event(
+    ctx: &MonsterContext<'_>,
+    (_, extra, cue, joint): MonsterSoundEvent,
+    base: &Bank,
+    plus: &Bank,
+) {
+    let position = ctx.joint_position(joint).unwrap_or_else(|| ctx.position());
+    (if extra { plus } else { base }).play_monster_at(ctx, cue, position);
 }
 
 /// Play one of two equally weighted monster cues at `position`.

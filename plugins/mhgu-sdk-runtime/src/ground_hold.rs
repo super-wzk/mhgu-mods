@@ -20,7 +20,7 @@ const HOLD_SHIFT: u32 = 20;
 const MAX_HOLD_FRAMES: u32 = u32::MAX >> HOLD_SHIFT;
 
 fn begin_entry(actor: u32, frames: f32) -> bool {
-    if ENTERING
+    if !crate::monster_ailments::accepts_ground_hold(actor) || ENTERING
         .compare_exchange(0, actor, Relaxed, Relaxed)
         .is_err()
     {
@@ -61,7 +61,7 @@ unsafe fn defer_control(actor: u32, triggered: u32, threshold: u32, buildup: u32
 }
 
 #[forge::hook(offset = 0xa27c8)]
-unsafe fn stun_buildup(actor: u32, amount: i32) -> u32 {
+unsafe fn sleep_buildup(actor: u32, amount: i32) -> u32 {
     let triggered = original!(actor, amount);
     unsafe { defer_control(actor, triggered, 23702, 23704) }
 }
@@ -73,7 +73,7 @@ unsafe fn paralysis_buildup(actor: u32, amount: i32) -> u32 {
 }
 
 #[forge::hook(offset = 0xa2e18)]
-unsafe fn sleep_buildup(actor: u32, amount: i32) -> u32 {
+unsafe fn stun_buildup(actor: u32, amount: i32) -> u32 {
     let triggered = original!(actor, amount);
     unsafe { defer_control(actor, triggered, 23928, 23926) }
 }

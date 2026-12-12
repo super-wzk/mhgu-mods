@@ -27,6 +27,18 @@
 3. **资源随内容发行**：资源命名空间、ARC 依赖和特效渲染器由内容插件在 Forge 初始化时登记，SDK 不附带内容资源。
 4. **双路径验证**：修改共享接口后，同时核对原生默认路径与内容注册路径，确保单独加载 SDK 或调整插件加载顺序时行为稳定。
 
+怪物移植的通用资源和原表由 `mhfz-monster-port` 解析。任务的源等级和 GU 基础体力放在 `port.toml` 的 `[quest]`。转换器从 EMD、SDT 和 Vita 描述符生成战斗资源及动作参数，按 EMD 物种行转换推挤档位与猎人识别时长。需要独立追踪目标的插件从加载后的 DTB 读取时长，自行判断刷新和离区条件。物种构建入口用 `Extensions::combat` 选择原生回调实际使用的攻击行、壳体寿命、肉质组及 GU 同区优先级。旧式壳体由插件提供描述符和形状目录，通用转换器解析表行。详见[战斗资源](../tools/mhfz-monster-port/README.md#战斗资源)。
+
+[剥取与主报酬](../tools/mhfz-monster-port/README.md#断尾与剥取)由怪物插件配置。`gathering.json` 控制本体与尾部的次数、数量和权重。转换器只从源剥取点提取骨骼、半径和偏移。`quest.json` 的 `main_rewards` 可由单个任务覆盖。两个插件通过 [frontier_monster.py](../tools/frontier_monster.py) 统一打包，使用 Python 3.11 以上版本。仅当引用自定义素材时，才需要在 `materials.json` 定义对应物品及多语言文本。构建后核对任务 ARC 的主报酬、怪物 ARC 内的 DTP 和五个 PSB，检查打包后的物品清单能否由 SDK 注册。
+
+怪物身体的 FMOD 材质、纹理、混合状态和 Vita 显隐表由转换器读取，物种构建入口通过 `Extensions::appearance` 提供原生回调的选表顺序、条件和换肤逻辑。部位外观按实际触发字段更新，破坏登记、硬直次数和断尾位分别核对。参考[身体材质与显隐](../tools/mhfz-monster-port/README.md#身体材质与显隐)。修改绘制分组后须同时重建怪物 ARC 和 NRO。
+
+[怪物动作转换](../tools/mhfz-monster-port/README.md#动作通道与空槽)按 MOT 目录和 FSKL 标签自动合并通道。尾部未绑定的轨道只参与时长计算。原始目录全空时可单独导出模型。遇到缺少骨架标签或轨道不足的片段，先核对构建诊断中的源槽号和骨架，再检查行为脚本及插件原生回调是否会请求该片段。脚本引用空槽时构建失败。待机补齐的通道不额外触发音效。
+
+行为脚本由物种构建入口通过 `Extensions::behavior` 选表和组装主状态。通用转换器读取 EMD 与 Vita 目录，解析距离、权重、条件及动作请求，提供原生动作跟踪并编码 EMC。物种原生回调的语义、开场及运行时续接归插件。跟踪未完成时，须逐请求核对已捕获的片段与停止原因。独立 CLI 可在不执行物种回调的情况下导出资源。见[转换选招和动作请求](../tools/mhfz-monster-port/README.md#转换选招和动作请求)。
+
+PAC 发射器的延迟、位移、UV 和固定循环子轨随资源自动转换。物种原生回调的分支、挂点选择和直接绘制由对应插件实现。需要随动时，插件在 `Extensions::prepare_particles` 中用原版壳体表绑定已识别的子轨，运行时负责创建、移动和回收。插件需要烘焙模型粒子时，构建程序可调用转换库读取原表并向该怪物的 PEL 追加绘制层。原版回调选择变种音轨时，插件指定替代目录项。通用工具读取事件行和源通道，依赖战斗状态的请求替换由插件在事件到帧时执行。
+
 ## 文档同步
 
 1. **修改前**：阅读本页与受影响的插件 README；涉及玩家操作时同步查看对应的 `src/manual.txt`。
@@ -103,7 +115,7 @@ python3 tools/package_release.py
 - **边境任务 ID**：统一使用 **`11xxxxxx`**（`11_000_000..=11_999_999`；如极吼集会所下位 ★3 `11000001`、上位 ★7 `11000002`、G★4 `11000003`）。
   - 千万以上自定义任务 ID（`>= 10_000_000`）**不再依赖十进制位号段区分**，而是通过约定目录 `nativeNX/table/quest/**/*.json` 清单显式声明 `category`（`village`/`hub`/`arena`/`training`/`special_permit`）、`star`、`prowler`、`group`、`unlock`（`always`/`mirror`/`locked`）与 `required_species`（单个物种 ID 或物种 ID 数组），由 `mhgu-sdk-runtime` 统一路由分类、柜台星级与本地 RomFS 加载。
   - 千万以下任务 ID（`< 10_000_000`）纳入原版保护：`mhgu-sdk-runtime` 拒绝在清单或 C ABI 中注册 `< 10_000_000` 的任务分组，且 `quest_open` 解锁钩子对 `< 10_000_000` 始终原版透传。
-- **边境素材 / 道具 ID**：统一使用 **`20000..=39999`**，按 **`20000 + fz_item_id`** 一对一映射 MHF-Z 原版物品 ID（通过 `nativeNX/table/item/**/*.json` 注册，避开 GU 原版 `0..=2990` 与第三方常规 `3000..=9999` 区间，并由 SDK 侧车持久化）。
+- **边境素材 / 道具 ID** 使用 `20000..=39999`。已有边境素材保留按 `20000 + fz_item_id` 分配的编号，显式写入 `materials.json`，通过 `nativeNX/table/item/**/*.json` 注册并由 SDK 侧车持久化。剥取和报酬直接引用最终 ID。普通雷狼龙等 GU 既有素材直接使用原生编号 `1..=2990`。
 - **边境武器 ID**：
   - **原生 14 种武器（`w00`–`w14`，不含 `w05`）**：统一使用 **`200..=255`**（受 `rWeaponXXLevelData.mNo` 的 `u8` 上限限制，避开原版 `0..=136` 与常规第三方 `140..=199`）。
   - **扩展武器（`w16` 磁斩锤、`w17` 穿龙棍）**：沿用 **`(weapon << 8) | seq`**（`w16`: `4097..=4351`、`w17`: `4353..=4607`）。
@@ -131,7 +143,8 @@ python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-to
 | 自定义物种图鉴 | [极吼图鉴回放](../plugins/em108-howling-zinogre/tests/verify_notes.py)检查零登记、解锁与角色切换、原版和扩展条目混排、三页详情与多语言回退。 |
 | 自定义任务清单与千万以下保护 | [任务注册回放](../plugins/mhgu-sdk-runtime/tests/verify_quest_registry.py)核对零注册原版直通（零钩子）、`< 10_000_000` 原版任务 ID 保护（清单与 `QST4` C ABI 拒绝注册、`0x3D7E90` 透传原生）、`nativeNX/table/quest/**/*.json` 扫描追加 `rQuestGroup`、重复 ID 拒绝覆写、`11xxxxxx` 等任意千万以上 ID 的清单元数据分类路由（集会所/村/星级/非 DLC/本地 RomFS 加载）以及 `always`/`mirror`/`locked` 与 `required_species`（单物种/多物种数组）解锁门控。 |
 | 自定义素材与道具注册 | [素材与道具注册回放](../plugins/mhgu-sdk-runtime/tests/verify_item_registry.py)核对零注册原版直通、原版 `0..=2990` 保护、`nativeNX/table/item/**/*.json` 自动扫描与 `ITM1` C ABI 注册（含超 12 位 `id = 5000`）、`rItemData` 只追加扩展与 `0x19222C` 析构恢复、九语言 `0xB84114`（`0x18583AC`）GMD 查询、`0x1943D4`/`408`/`43C`/`460` 位图防越界以及 道具箱（`0x19A55C`/`0x19A4EC`）和随身袋（`0x19E180`/`0x19E0AC`）的侧存档剥离与恢复、跨角色加载、箱内合堆排序，以及工房素材栏和道具商店的价格与扣款。 |
-| 极吼讨伐与地面反应 | [古迹狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
+| 怪物剥取与任务报酬 | [配置测试](../tools/tests/test_monster_rewards.py)检查按任务指定主报酬、物品引用、数量和权重。[极吼](../plugins/em108-howling-zinogre/tests/verify_identity.py)和[霸种](../plugins/em110-supremacy-doragyurosu/tests/verify_port.py)回放核对三档剥取选表和主报酬的固定首格、100 个抽选值。[整合包回放](../tools/tests/verify_packed_release.py)挂载自定义素材清单并验证名称与说明。 |
+| 极吼讨伐与地面反应 | [古迹狩猎回放](../plugins/em108-howling-zinogre/tests/verify_hunt.py)使用三个任务的实际强度档，经[怪物耐性回放](../plugins/em108-howling-zinogre/tests/verify_resistances.py)核对 EMD 基础时长、物种反应覆盖、逐击蓄积和实际毒伤，并从个体伤害验证部位硬直、普通地面死亡、一次本体剥取点创建和 GU 成功返程倒计时。参数与原版依据见[极吼狩猎说明](../plugins/em108-howling-zinogre/README.md#地面硬直死亡与讨伐完成)。 |
 | 单个速度、距离或计时参数 | 构建受影响的插件。需要安装时对照安装文件与本次产物。手感由任务内观察确认。 |
 | 装备箱选择、快捷键与 GU 命令优先级 | [装备箱与保存](../plugins/great-sword-extreme/tests/verify_menu.py)、[聊天、目标切换与地图缩放](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py)、[大剑输入及动作生命周期](../plugins/great-sword-extreme/tests/verify_style.py)。 |
 | 枪手换装与防具兼容性 | 设置 `MHGU_ROMFS` 后运行 [枪手防具换装回放](../plugins/mhgu-sdk-runtime/tests/verify_armor_switch.py)。使用 GU 原版防具目录和弓、重弩、轻弩猎人，核对原版与扩展武器的跨类别警告、取消、候选对比、卸甲、装备箱及切回后重新穿戴。 |

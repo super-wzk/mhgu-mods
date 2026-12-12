@@ -1,6 +1,7 @@
 """Replay the packaged quest and Supremacy state transitions with the local GU ELF."""
 
 import argparse
+from collections import Counter
 import json
 import math
 import struct
@@ -15,7 +16,12 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 REPO = Path(__file__).resolve().parents[3]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
-from verify_identity import Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense, member
+from verify_identity import (
+    Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense,
+    member, verify_contact_and_recognition, verify_rewards,
+)
+
+from monster_effect_routes import effect_routes
 
 TAG = "em110_09"
 KIND = 2414
@@ -50,28 +56,30 @@ def verify_thunder_draws(native, sdk):
     # The FZ draw subtracts the arc and trail colors from the framebuffer.
     # Alpha-blended clouds and projectiles take the normal model shader gain.
     arena_rgb = (88, 83, 76)
+    routes = effect_routes((ROOT / "target/assets/bindings.rs").read_text())
+    shells = {key.removeprefix("COMMON_"): ids for key, ids in routes.items() if key.startswith("COMMON_")}
     cases = [
-        (130, 2, 2, 6, (0, 255, 255, 38)),
-        *((layer, mesh, 2, 1, (0, 0, 0, 255)) for layer, mesh in enumerate(range(13, 16), 131)),
-        (134, 0x8000 | 41, 2, 1, (*arena_rgb, 255)),
-        (136, 0x8000 | 74, 5, 1, (*arena_rgb, 255)),
-        (136, 0x8000 | 74, 10, 1, (*arena_rgb, 180)),
-        (137, 0x8000 | 139, 2, 1, (*arena_rgb, 255)),
-        *((layer, mesh, 2, 6, (50, 200, 255, 255)) for layer, mesh in enumerate(range(13, 18), 138)),
-        (143, 2, 2, 6, (64, 128, 128, 20)),
-        (144, 10, 2, 6, (126, 118, 109, 191)),
-        (145, 5, 1, 6, (64, 64, 32, 255)),
-        (146, 2, 1, 6, (0, 255, 255, 128)),
-        *((layer, mesh, 1, 1, (0, 0, 0, 255))
-          for mesh, start in ((17, 147), (16, 153)) for layer in range(start, start + 6)),
+        ("2", 2, 2, 6, (0, 255, 255, 38)),
+        *((str(mesh), mesh, 2, 1, (0, 0, 0, 255)) for mesh in range(13, 16)),
+        ("41", 0x8000 | 41, 2, 1, (*arena_rgb, 255)),
+        ("74", 0x8000 | 74, 5, 1, (*arena_rgb, 255)),
+        ("74", 0x8000 | 74, 10, 1, (*arena_rgb, 180)),
+        ("139", 0x8000 | 139, 2, 1, (*arena_rgb, 255)),
+        *((f"ARC_{mesh}", mesh, 2, 6, (50, 200, 255, 255)) for mesh in range(13, 18)),
+        ("ARC_GLOW", 2, 2, 6, (64, 128, 128, 20)),
+        ("BALL_LAUNCH", 10, 2, 6, (126, 118, 109, 191)),
+        ("BOLT_CORE", 5, 1, 6, (64, 64, 32, 255)),
+        ("BOLT_GLOW", 2, 1, 6, (0, 255, 255, 128)),
+        *((f"BOLT_ARC_{mesh}", mesh, 1, 1, (0, 0, 0, 255)) for mesh in (17, 16)),
     ]
+    assert len(shells["BOLT_ARC_16"]) == len(shells["BOLT_ARC_17"]) == 6
     # PAC member 3 has the species geometry and member 4 has its 128x128 atlas.
     # The same mesh numbers in effect.bin select unrelated sprites.
     vertices = {2: 25, 5: 88, 10: 33, 13: 94, 14: 154, 15: 90, 16: 141, 17: 214}
     with TemporaryDirectory() as directory:
         root = Path(directory)
         load, _, draw = model_renderer(game, root, depth_scene=True)
-        for layer, mesh, frames, blend, rgba in cases:
+        for name, mesh, frames, blend, rgba in cases:
             rel = rf"{namespace}\m{mesh}"
             path = root / f"effect/frontier_{TAG}/m{mesh}.mod"
             if not path.is_file():
@@ -83,22 +91,23 @@ def verify_thunder_draws(native, sdk):
                     mrl = member(arc, rel, 0x2749C8A8)
                     table = struct.unpack_from("<I", mrl, 20)[0]
                     assert mrl[table+12:table+76].split(b"\0")[0].decode() == rf"{namespace}\t0"
-            efl = member(arc, rf"{namespace}\e{layer}", 0x6D5AE854)
-            desc = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
-            assert efl[desc+80:desc+144].split(b"\0")[0].decode() == rel, layer
-            facing = (struct.unpack_from("<I", efl, desc+256)[0] >> 8) & 15
-            assert facing == int(layer in (130, 136, 143, 145, 146)), (layer, facing)
-            packet, = draw(emit_model_layer(game, load, efl, frames))
-            assert selectors == [blend] and (*packet.rgb, packet.alpha) == rgba, (layer, selectors, packet)
-            selectors.clear()
-            if 131 <= layer <= 133 or 138 <= layer <= 142:
-                assert math.dist(packet.uv, (0., 0.23 * frames / 12)) < 1e-5
-            if layer >= 145:
-                size = {145: 1.04, 146: 1.95}.get(layer, 0.52)
-                assert math.isclose(math.hypot(*packet.basis_x), size, abs_tol=1e-5)
-                if layer >= 147 and (phase := (layer-147) % 6):
-                    assert math.dist(packet.uv, (0., 0.23 * phase / 6)) < 1e-5
-                assert not draw(emit_model_layer(game, load, efl, 2)), layer
+            for phase, layer in enumerate(shells[name]):
+                efl = member(arc, rf"{namespace}\e{layer}", 0x6D5AE854)
+                desc = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+                assert efl[desc+80:desc+144].split(b"\0")[0].decode() == rel, layer
+                facing = (struct.unpack_from("<I", efl, desc+256)[0] >> 8) & 15
+                assert facing == int(name in ("2", "74", "ARC_GLOW", "BOLT_CORE", "BOLT_GLOW")), (layer, facing)
+                packet, = draw(emit_model_layer(game, load, efl, frames))
+                assert selectors == [blend] and (*packet.rgb, packet.alpha) == rgba, (layer, selectors, packet)
+                selectors.clear()
+                if 13 <= mesh <= 17 and not name.startswith("BOLT_"):
+                    assert math.dist(packet.uv, (0., 0.23 * frames / 12)) < 1e-5
+                if name.startswith("BOLT_"):
+                    size = {"BOLT_CORE": 1.04, "BOLT_GLOW": 1.95}.get(name, 0.52)
+                    assert math.isclose(math.hypot(*packet.basis_x), size, abs_tol=1e-5)
+                    if phase:
+                        assert math.dist(packet.uv, (0., 0.23 * phase / 6)) < 1e-5
+                    assert not draw(emit_model_layer(game, load, efl, 2)), layer
         atlas = member(arc, rf"{namespace}\t0", 0x241F5DEB)
         assert struct.unpack_from("<I", atlas, 8)[0] == (128 << 19 | 128 << 6 | 1)
     print("GU species meshes, atlas, UV travel, facing, bolt layers and ball/impact colors verified")
@@ -121,15 +130,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert entry["group"] == [0, 0, int(number == G_RANK)] and not entry["prowler"]
     assert entry["unlock"] == {"kind": "mirror", "quest_id": template}
     links = member(quest, rf"loc\quest\questLink\questLink_{number}")
-    key = f"rem_7{number % 100000:05d}"
-    assert key.encode() in links and b"b_m16em110_09" in links
+    assert b"b_m16em110_09" in links
     assert links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
-    reward = member(quest, rf"quest\rem\{key}")
-    assert reward[8:10] == b"\x01\x06"
-    assert list(struct.iter_unpack("<HBB", reward[24:52])) == [
+    verify_rewards(quest, number, links, [
         (26114, 1, 22), (25423, 1, 20), (21338, 1, 18),
-        (21339, 1, 11), (21314, 1, 18), (21315, 1, 11), (0, 0, 255),
-    ]
+        (21339, 1, 11), (21314, 1, 18), (21315, 1, 11),
+    ])
     game = Game((REPO / "mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
@@ -217,6 +223,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     skin = BodyDraws(member(arc, model_path, 0x58A15856), member(arc, model_path, 0x2749C8A8))
     skin.check(game, actor, 0)
     load_defense(game, actor, arc, TAG, KIND)
+    verify_contact_and_recognition(game, actor)
     status = game.get(actor + 5160)
     desc = game.get(QUEST + 164)
     for address, size in (
@@ -301,7 +308,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     game.put(status + 884, 1000)
     game.put(status + 880, 410)
     check_target(game, native, actor, status, patch, tick, clips)
-    print("GU sustained sight (900 samples), range exit, damage threat, bounded rear turn and lost hover target verified")
+    print("GU sustained sight, rear proximity, DTB recognition expiry, damage threat, bounded rear turn and lost hover target verified")
     skin.check(game, actor, 0)
 
     # The model turns independently of status yaw during these attacks.
@@ -370,13 +377,48 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     print("GU keeps the outgoing joint heading on attack recovery, early and deferred transitions")
 
     pel = member(arc, r"effect\frontier_em110_09\particles")
-    emitted, fx_parent = particle_fixture(game, actor, patch, pel)
+    routes = effect_routes((ROOT / "target/assets/bindings.rs").read_text())
+    def shell(name, phase=0):
+        return routes[f"COMMON_{name}"][phase]
+
+    arc_meshes = {shell(f"ARC_{mesh}") for mesh in range(13, 18)}
+    glow_layer = shell("ARC_GLOW")
+    arc_layers = arc_meshes | {glow_layer}
+    resources, requests = {}, {}
+    for bank in ("base", "plus"):
+        path = rf"sound\se\em\{TAG}\{bank}"
+        srqr = member(arc, path, 0x1BCC4966)
+        resource = game.alloc(128)
+        game.put(resource + 80, 1)
+        resources[0x2125BEC, path] = resource
+        requests[resource] = {struct.unpack_from("<H", srqr, 52 + 132 * i)[0]
+                              for i in range(struct.unpack_from("<I", srqr, 8)[0])}
+    plus = resources[0x2125BEC, rf"sound\se\em\{TAG}\plus"]
+    assert requests[plus] == set(range(4096, 4096 + 21))
+    patch(0xB68280, lambda res, cue, *_: int(cue in requests[res]))
+    patch(0x4DF890, lambda engine, area, *_: int(area == cpu.mem_read(actor + 4180, 1)[0]))
+    emitted, fx_parent = particle_fixture(game, actor, patch, pel, resources)
     game.put(actor + 1172, 1)
     game.put(actor + 1176, 1)
 
     def sample(frame):
         write(actor + 1280, "f", frame)
         tick()
+
+    def check_clip_120_audio(expected):
+        sample(43)
+        previous = game.get(0x1896F5C)
+        engine = game.alloc(8192)
+        game.put(0x1896F5C, engine)
+        cpu.hook_del(game.traps.pop(0x4EEAA4))
+        sample(44)
+        sample(44)
+        queue = range(engine + 236, engine + 236 + 64 * 36, 36)
+        heard = [game.get(row + 16) - 4096 for row in queue if game.get(row + 32) == plus
+                 and bytes(cpu.mem_read(row, 4)) == bytes((1, 0, 8, 1)) and game.get(row + 20) == actor]
+        assert heard == expected, heard
+        patch(0x4EEAA4, lambda *_: 0)
+        game.put(0x1896F5C, previous)
 
     # Before rage or awakening, both layers follow the same selected joint.
     write(status + 417, "B", 0)
@@ -389,17 +431,18 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         for frame in range(1, 9):
             sample(float(frame))
         arcs = [(sel, joint) for sel, joint, parent, _ in emitted
-                if parent == fx_parent and sel >= 138]
+                if parent == fx_parent and sel in arc_layers]
         assert len(arcs) == 2, (clip, arcs)
-        assert arcs[0][0] in range(138, 143) and arcs[1][0] == 143, arcs
+        assert arcs[0][0] in arc_meshes and arcs[1][0] == glow_layer, arcs
         assert arcs[0][1] == arcs[1][1]
         if clip == 119:
             tick(True)
             assert clips[-1] == 120
+    check_clip_120_audio([4])
     emitted.clear()
     for frame in range(46, 54):
         sample(float(frame))
-    assert not any(parent == fx_parent and sel >= 138 for sel, _, parent, _ in emitted)
+    assert not any(parent == fx_parent and sel in arc_layers for sel, _, parent, _ in emitted)
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 157)
     tick()
@@ -408,10 +451,10 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         emitted.clear()
         sample(float(start))
         sample(float(start + 1))
-        arcs = [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent and 138 <= sel <= 143]
+        arcs = [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent and sel in arc_layers]
         assert len(arcs) == 2 * pairs, (start, arcs)
         for (sel, joint), glow in zip(arcs[::2], arcs[1::2]):
-            assert sel < 143 and glow == (143, joint)
+            assert sel in arc_meshes and glow == (glow_layer, joint)
     skin.check(game, actor, 0)
     clips.clear()
     emitted.clear()
@@ -427,13 +470,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert action() == (3, 128) and clips == [1], (action(), clips)
     skin.check(game, actor, 1)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, j) for j in (38, 60) for sel in range(91, 100)]
+        (sel, j) for j in (38, 60) for sel in routes["164_0"]]
     emitted.clear()
     write(status + 948, "H", 1)
     tick()
     skin.check(game, actor, 1, severed=True)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, 38) for sel in range(91, 100)]
+        (sel, 38) for sel in routes["164_0"]]
     write(status + 948, "H", 0)
     write(status + 1285, "B", 0)
     write(clock + 104, "f", 1.)
@@ -477,10 +520,19 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert math.isclose(rate(), baseline + 2. * 117 / 120, abs_tol=0.0001)
     for source in (0, 0, 1):
         game.run(0x9DD40, actor, 0, source, 10, 0)
-    flash = [(selector, parent) for selector, _, parent, _ in emitted if selector == 129]
-    assert len(flash) == 2, flash
+    flash = routes["164_23"]
+    assert Counter(sel for sel, *_ in emitted if sel in flash) == {sel: 2 for sel in flash}
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
     print("GU quest, rewards, CommonLarge actor, 40% boundary, rise contact and per-hit suppression verified")
+
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 171)
+    tick()
+    assert clips[-1] == 119
+    tick(True)
+    assert clips[-1] == 120
+    check_clip_120_audio([5, 2])
+    print("GU clip 120 frame 44 selected the packed plus voices before and after awakening")
 
     mapping, bones = game.alloc(256), game.alloc(160 * 64)
     cpu.mem_write(mapping, bytes(range(64)) + b"\xFF" * 192)
@@ -564,12 +616,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     print("GU native hit direction, third stagger, three full clip 140 passes verified")
 
     def check_ball_launch():
-        balls = [unit + 128 for sel, _, _, unit in emitted if sel == 134]
+        balls = [unit + 128 for sel, _, _, unit in emitted if sel == shell(41)]
         assert [struct.unpack("<3f", cpu.mem_read(p + 48, 12)) for p in balls] == [
             (scale,) * 3 for scale in (11., 11., 8., 8., 10., 10.)]
         assert all(game.get(p + 4) & (1 << 30) for p in balls)
         flashes = [struct.unpack("<3f", cpu.mem_read(unit + 128 + 176, 12))
-                   for sel, _, _, unit in emitted if sel == 144]
+                   for sel, _, _, unit in emitted if sel == shell("BALL_LAUNCH")]
         assert len(set(flashes)) == len(flashes) == 2 and all(p[1] == floor_y for p in flashes)
 
     # Legacy macro 3:2 enters 16, then clip 110. Frame 70 emits six independent shots.
@@ -632,8 +684,8 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     floor_y = 1000.
     sample(71.)
     sample(72.)
-    assert sum(sel == 136 for sel, *_ in emitted) == 6
-    assert sum(sel == 137 for sel, *_ in emitted) == 6
+    assert sum(sel == shell(74) for sel, *_ in emitted) == 6
+    assert sum(sel == shell(139) for sel, *_ in emitted) == 6
     floor_y = 0.
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 162)
@@ -641,13 +693,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     emitted.clear()
     sample(88.)
     assert not positions(65, 330.)
-    for selector in (130, 145, 146, 149):
+    for selector in (shell(2), shell("BOLT_CORE"), shell("BOLT_GLOW"), shell("BOLT_ARC_17", 2)):
         assert sum(sel == selector for sel, *_ in emitted) == 6, (selector, emitted)
     emitted.clear()
     sample(89.)
     assert not emitted
     sample(90.)
-    assert sum(sel in (151, 157) for sel, *_ in emitted) == 6
+    assert sum(sel in (shell("BOLT_ARC_17", 4), shell("BOLT_ARC_16", 4)) for sel, *_ in emitted) == 6
     write(actor + 29728, "B", 1)
     print("GU rage joint effects, severed tail, guest ball, impact and ground-bolt presentation verified")
 
@@ -681,11 +733,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[-1] == clip
         emitted.clear()
         sample(float(marker))
-        assert sum(sel == 145 for sel, *_ in emitted) == 2
-        assert sum(sel == 146 for sel, *_ in emitted) == 2
-        assert sum(sel in (148, 154) for sel, *_ in emitted) == 2
+        assert sum(sel == shell("BOLT_CORE") for sel, *_ in emitted) == 2
+        assert sum(sel == shell("BOLT_GLOW") for sel, *_ in emitted) == 2
+        assert sum(sel in (shell("BOLT_ARC_17", 1), shell("BOLT_ARC_16", 1)) for sel, *_ in emitted) == 2
         for sel, _, _, unit in emitted:
-            if sel == 130:
+            if sel == shell(2):
                 assert struct.unpack("<3f", cpu.mem_read(unit + 128 + 48, 12)) == (1.,) * 3
     write(actor + 29728, "B", 1)
 
@@ -709,7 +761,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     write(clock + 104, "f", 6.)
     sample(281.)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, j) for j in (2, 57) for sel in range(91, 100)]
+        (sel, j) for j in (2, 57) for sel in routes["164_0"]]
     write(clock + 104, "f", 1.)
     assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 2000.
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
@@ -789,6 +841,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     game.run(0x70A4C, actor, parts)
     tune = load(rf"enemy\data\{TAG}_dttune", 296, 0x57740)
     game.put(actor + 30188, tune)
+    # EMD rank 3, species 95. No Howling duration override for this variant.
+    for off, initial, frames in ((156, 200, 2400), (160, 300, 600), (164, 200, 600)):
+        row = game.get(tune + off)
+        assert (game.half(row), game.half(row + 6)) == (initial, frames)
+    assert game.half(game.get(tune + 152)) == 200 and game.half(game.get(tune + 184)) == 300
     banks = game.alloc(20)
     corpse = [
         (21, 1, 21337), (18, 1, 21338), (14, 1, 21339), (20, 1, 21313),

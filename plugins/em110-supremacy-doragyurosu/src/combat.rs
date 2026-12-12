@@ -36,13 +36,6 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
     else {
         return;
     };
-    let arcs = [
-        FX_COMMON_ARC_13,
-        FX_COMMON_ARC_14,
-        FX_COMMON_ARC_15,
-        FX_COMMON_ARC_16,
-        FX_COMMON_ARC_17,
-    ];
     for _ in 0..pairs {
         // 81D5F9F2 draws two independent groups. The other two call sites use group 4.
         let group = if clip == 122 {
@@ -62,7 +55,7 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
         let offset = Some(offset);
         unsafe {
             EFFECTS.emit(
-                arcs[random_u32() as usize % arcs.len()],
+                ATTACK_ARCS[random_u32() as usize % ATTACK_ARCS.len()],
                 Anchor::JointAngles {
                     parent,
                     joint,
@@ -150,8 +143,7 @@ impl GroundBolt {
                     trail_position[2] + dz,
                 ];
                 let scale = if wide { 0.5 } else { 1. };
-                let mist = [FX_COMMON_13, FX_COMMON_14, FX_COMMON_15]
-                    [unsafe { random_u32() } as usize % 3];
+                let mist = BOLT_TRAILS[unsafe { random_u32() } as usize % BOLT_TRAILS.len()];
                 unsafe {
                     for (route, yaw) in [(FX_COMMON_2, 0), (mist, random_u32() as u16)] {
                         EFFECTS.emit(

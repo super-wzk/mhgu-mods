@@ -84,7 +84,7 @@ pub fn mesh_assets(
     bindings: &mut String,
 ) -> Result<Vec<Asset>> {
     mesh_bank_assets(
-        bytes,
+        &Fmod::parse(bytes)?,
         images,
         mrl,
         playback,
@@ -97,7 +97,7 @@ pub fn mesh_assets(
 
 #[allow(clippy::too_many_arguments)]
 pub fn mesh_bank_assets(
-    bytes: &[u8],
+    model: &Fmod<'_>,
     images: &[u8],
     mrl: &[u8],
     playback: &native::Compiler,
@@ -106,7 +106,6 @@ pub fn mesh_bank_assets(
     bindings: &mut String,
     ids: core::ops::Range<usize>,
 ) -> Result<Vec<Asset>> {
-    let model = Fmod::parse(bytes)?;
     let objects: Vec<_> = model.objects().collect();
     let mats: Vec<_> = model.materials().collect();
     let textures: Vec<_> = model.textures().collect();
@@ -114,7 +113,13 @@ pub fn mesh_bank_assets(
     let mut assets = Vec::new();
     for &id in playback.meshes.range(ids.clone()) {
         let local = id - ids.start;
-        let obj = *objects.get(local).context("missing effect mesh")?;
+        let obj = *objects.get(local).with_context(|| {
+            format!(
+                "missing effect mesh {local} in bank {:#x} ({} objects)",
+                ids.start,
+                objects.len()
+            )
+        })?;
         let mut mesh = model::static_mesh(obj).with_context(|| format!("effect mesh {id}"))?;
         // The model converter uses OBJ-style flipped V for skinned assets.
         // Effect atlases retain the original top-down PNG orientation: flipping

@@ -11,7 +11,7 @@
 | [plugins/mhgu-sdk-runtime](plugins/mhgu-sdk-runtime/README.md) | 共享运行时 `mhgu-sdk.nro`，管理风格注册、扩展装备与角色存档 |
 | [六种极之型风格](docs/weapon-style-porting.md#1-确认源武器和招式表) | 大剑、双剑、太刀、斩斧 F、单手剑、铳枪的动作、派生与表现插件 |
 | [磁斩锤](plugins/magnet-spike/README.md) / [穿龙棍](plugins/tonfa/README.md) | 独立扩展武器（含专属装备、模型、交易、存档与动作控制） |
-| [tools/mhfz-monster-port](tools/mhfz-monster-port/README.md) | 用物种配置把 Frontier 怪物原始资源和支持的行为转换成 GU ARC 与 SDK 绑定 |
+| [tools/mhfz-monster-port](tools/mhfz-monster-port/README.md) | 将 Frontier 怪物资源转换为 GU ARC 与 SDK 绑定，物种插件通过构建回调选择动态外观和行为命令表 |
 | [tools/mhfz2mhgu](tools/mhfz2mhgu/README.md) | Frontier 动作、模型、粒子、音效与 HUD 资源转换工具 |
 
 ## 文档导航

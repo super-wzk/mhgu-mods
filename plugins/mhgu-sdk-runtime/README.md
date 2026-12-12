@@ -217,6 +217,10 @@ GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 
 
 怪物图鉴服务 `MNT1` 在首次登记有效条目时接入 GU 的怪物列表。打开列表时在已解锁的原版条目后追加当前角色可见的物种，详情沿用原版的资料、生态和狩猎提示页。名称和图标来自物种登记，讨伐、捕获与体型来自该角色已有的狩猎记录。扩展体型以相对标准个体的百分比显示。图鉴解锁无需额外存档字段。[图鉴回放](../em108-howling-zinogre/tests/verify_notes.py)
 
+## 怪物异常服务
+
+`mhgu::MonsterAilments`（`MAI1`）按完整物种编号分派。`9D8B4` 在同帧合并前处理单击，`755B4` 在 GU 装入普通或陷阱内反应计时后通知已登记的物种。运行时对未登记物种保留 GU 的命中、难度、计时及捕获判定。接口见 [mhgu-sdk](../../crates/mhgu-sdk/README.md#怪物异常与受制反应)。
+
 ## 怪物行为服务
 
 怪物插件可按物种登记 `monster::hit::register_damage_queued` 和 `register_attack_rate_bonus`。前者在 GU `9D6F8` 成功提交伤害后逐笔派发，后者在 `C0528` 写入原生攻击系数后叠加有限数值。`register_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽，其他来源使用 `u8::MAX`。硬直阈值事件内可读取 `MonsterContext::damage_reaction_yaw` 取得 GU 保存的受击反应角。每个回调入口按需挂接，其他物种维持 GU 原生流程。[霸种成品回放](../em110-supremacy-doragyurosu/tests/verify_port.py)

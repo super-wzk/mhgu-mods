@@ -6,7 +6,6 @@ use mhgu_sdk::{
     weapon::style::sound::random_u32,
 };
 
-const RECOGNITION: f32 = 360.;
 const SIGHT_SCORE: f32 = 10000.;
 const HIT_SCORE: f32 = 3000.;
 const RECOGNITION_SCORE: f32 = 9000.;
@@ -54,6 +53,7 @@ fn bearing(from: [f32; 3], to: [f32; 3]) -> Bearing {
 
 pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
     let positions = ctx.hunters_in_area();
+    let recognition = ctx.hunter_recognition_frames().map_or(0., f32::from);
     let origin = ctx.simulation_position();
     let heading = Angle::from_units(ctx.yaw());
     let (refresh, lost_primary) = with_state(ctx, |s| {
@@ -106,7 +106,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
                 || within_height && to.distance <= CLOSE_RANGE
                 || score > 0. && hunter.score >= RECOGNITION_SCORE
             {
-                hunter.recognition = RECOGNITION;
+                hunter.recognition = recognition;
                 refresh |= 1 << slot;
             }
         }

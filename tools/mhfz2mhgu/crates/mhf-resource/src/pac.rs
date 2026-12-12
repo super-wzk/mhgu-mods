@@ -18,22 +18,32 @@ pub fn decode(mut data: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub fn member(bytes: &[u8], index: usize) -> Result<Vec<u8>> {
+    optional_member(bytes, index)?.with_context(|| format!("missing or empty PAC member {index}"))
+}
+
+/// PACs may omit optional members entirely or leave an empty directory entry.
+pub fn optional_member(bytes: &[u8], index: usize) -> Result<Option<Vec<u8>>> {
     let count = word(bytes, 0)? as usize;
     ensure!(
-        count <= (bytes.len() - 4) / 8 && index < count,
-        "PAC member {index} outside directory of {count}"
+        count <= (bytes.len() - 4) / 8,
+        "truncated PAC directory of {count}"
     );
+    if index >= count {
+        return Ok(None);
+    }
     let a = word(bytes, 4 + 8 * index)? as usize;
     let len = word(bytes, 8 + 8 * index)? as usize;
-    ensure!(
-        len > 0 && a >= 4 + 8 * count,
-        "empty or invalid PAC member {index}"
-    );
+    if len == 0 {
+        return Ok(None);
+    }
+    ensure!(a >= 4 + 8 * count, "invalid PAC member {index}");
     let part = bytes
         .get(a..)
         .and_then(|s| s.get(..len))
         .context("PAC member exceeds file")?;
-    decode(part.to_vec()).with_context(|| format!("decode PAC member {index}"))
+    decode(part.to_vec())
+        .map(Some)
+        .with_context(|| format!("decode PAC member {index}"))
 }
 
 /// Find an exact member in a Frontier MHA archive. Several names may share a payload.

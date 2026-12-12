@@ -10,6 +10,10 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 `stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。宿主机离线场景资源编解码（`SBC\xff` 碰撞、`SIS\0`、`rAreaInfo`、`rSetItemData`、静态场景 `MOD`/`MRL`）位于 [mhgu-resource](../mhgu-resource/src/lib.rs)，边境古迹转换示例见 [mhfz-stage-port](../../tools/mhfz-stage-port/README.md)。未注册任何自定义地图或当前任务使用原版地图时，所有入口均走 GU 原生路径。
 
+## 怪物异常与受制反应
+
+`monster::ailments` 提供按完整物种编号登记的 `MAI1` 服务。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
+
 ## 自定义怪物报酬
 
 `monster::rewards`（MRW1）允许内容按已注册物种和任务难度提供捕获与部位破坏报酬组，运行时复制数据为 GU 原生报酬行。
@@ -288,7 +292,8 @@ if let Some(species) = SpeciesManager::current() {
 - [behavior](src/monster/behavior.rs)：通过 `behavior::when_ready` 在 Forge 初始化阶段向 `BehaviorRegistry` 登记常驻 `BehaviorHooks`（`on_spawn`、`on_think`、`on_action_request`、`on_action_tick`、`on_event`，含 `Spawned`、`AreaChanged`、`PartThresholdCrossed`）、声明式 `BehaviorProfile`（不设固定条数上限，按 `trigger.group` 建索引）、编译后的 [BehaviorProgram](src/monster/program.rs)（32 位寄存器字节码与解释器），或原生 `EMC` 表覆盖 [EmcOverlay](src/monster/emc.rs)（支持在原生 `EMC` 流中嵌入 `0xA8` 自定义谓词块与 `0xA9` 自定义效应指令）。支持通过 `upsert_hooks` / `upsert_profile` / `upsert_program` / `upsert_emc_overlay` / `upsert_predicate` / `upsert_effect` 与 `unregister_*` 在游戏线程热替换或卸载已登记项。第三方扩展模组还可通过 `register_predicate`（`PredicateId`）、`register_effect`（`EffectId`）与 `register_middleware`（`EngineMiddleware`）扩展规则引擎及 `EMC` 字节码；未注册或未匹配时保留 GU 原生行为。需要修改怪物对猎人的命中反应或异常积蓄时，通过[命中回调](src/monster/hit.rs)登记 `hit::register`。
 - 已登记的怪物动作回调可调用 `MonsterContext::tick_motion_action(clip, first_frame)` 播放单片段并在拥有控制权的实例上通知 EMC 续行。起始帧使用 GU LMT 的采样单位。`tick_motion_action_with` 将有序标记和当前姿势帧传给插件，每次动作进入各执行一次已跨过的标记。`open_attack` 开启主攻击通道。`open_attack_channel(AttackChannel, row, flags)` 选择主或次通道，各自拥有序号与绑骨形状；`open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` 通过 GU `7DC2C`（`a4 = 5`）开启按纯场景时钟倒计时的攻击通道并扣除已过场景帧数，独立于动作播放倍速（`open_attack_channel` 保留 `a4 = 1` 原生路径）；`close_attack_channel` 单独回收所选通道，`close_attacks` 同时回收两者。这些调用只对本地模拟拥有者生效。回调可用 `play_clip` 切换动作内的片段，并可用 `set_motion_speed(speed)` 调用 GU `B0870` 同步设置动作播放倍速（更新 `status+920`、`actor+1292` 与 `actor+1612`）。 `tick_motion_sequence` 接受同一动作的多段 LMT 片段。每段标记采用该片段自己的 GU 采样帧，`transition` 指定切换到下一段的采样帧；最终片段结束后通知 EMC 续行。
 - `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
-- `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。 `hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
+- `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
+- `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
 - [怪物行为工具](../mhgu-monster-dsl/README.md)使用 EM 描述状态、函数、事件和原生动作请求，EMCASM 提供逐指令汇编，EMC 直接交给 GU 解释器。[导出器](../../tools/mhgu-monster-extract/src/main.rs)的 `--all --emit-asm` 按 rEnemyCmd 资源类型遍历 RomFS 并验证两种文本的字节往返。
 
 独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。

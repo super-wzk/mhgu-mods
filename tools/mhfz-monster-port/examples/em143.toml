@@ -1,7 +1,2 @@
 target = 109
 pac = "emmodel/em143.pac"
-model_member = 0
-textures_member = 1
-motion_member = 2
-root = 0
-tag = 0

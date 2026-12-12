@@ -128,11 +128,13 @@ pub fn monster(
     snp: &[u8],
     requests: &[u8],
     program: u8,
-    cues: &[u8],
+    last_request: u8,
     path: &str,
 ) -> Result<Vec<Asset>> {
-    let bank = Bank::monster(snp, requests, program, cues)?;
-    bank_assets(&bank, cues.iter().copied().collect(), path, 1, |i| {
+    let cues: Vec<_> = (0..=last_request).collect();
+    let bank = Bank::monster(snp, requests, program, &cues)?;
+    ensure!(!bank.voices.is_empty(), "no playable requests in monster program {program}");
+    bank_assets(&bank, bank.voices.keys().copied().collect(), path, 1, |i| {
         format!(r"{path}\w{i:02}")
     })
 }

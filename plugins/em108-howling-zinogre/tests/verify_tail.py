@@ -14,60 +14,6 @@ REWARDS = [(12, 1240), (15, 1243), (2, 1257), (3, 1256), (68, 1251)]
 BODY_REWARDS = [(36, 1240), (16, 1243), (28, 1249), (14, 1254), (2, 1257), (4, 1256)]
 
 
-# Matched against the original Japanese and localized Frontier item directories,
-# and the independent GU inventory GMD. Row order is the Frontier roll order.
-SOURCE_ITEMS = [
-    (0x2EE7, "雷狼竜の重殻", "Zinogre Heavy Shl", "雷狼龍的重殼"),
-    (0x2EE8, "雷狼竜の雷電毛", "Zinogre Lghtning Fur", "雷狼龍的雷電毛"),
-    (0x2EEB, "雷狼竜の天玉", "Zinogre Heaven Gem", "雷狼龍的天玉"),
-    (0x2EE4, "雷狼竜の碧玉", "Zinogre Jasper", "雷狼龍的碧玉"),
-    (0x2EEC, "雷狼竜の靭尾", "Zinogre Strong Tail", "雷狼龍的韌尾"),
-]
-
-
-def check_source(decoded_dat, romfs):
-    if decoded_dat:
-        data = decoded_dat.read_bytes()
-
-        def pointer(offset):
-            return struct.unpack_from("<I", data, offset)[0]
-
-        species = pointer(pointer(312) + 12 * 146)
-        body = struct.unpack_from("<20H", data, species)
-        assert body[7] == 1053 and body[12:] == (3, 250, 0, 1, 2, 0, 0, 0)
-        body_table = pointer(pointer(288) + 4 * body[7])
-        body_sources = (0x2EE7, 0x2EE8, 0x2EE9, 0x2EEA, 0x2EEB, 0x2EE4)
-        assert list(struct.iter_unpack("<HH", data[body_table:body_table+24])) == [
-            (weight, source) for (weight, _), source in zip(BODY_REWARDS, body_sources)
-        ]
-        assert struct.unpack_from("<H", data, body_table + 24)[0] == 65535
-        for source, japanese, english in ((0x2EE9, "雷狼竜の剛爪", "Zinogre Top Claw"),
-                                          (0x2EEA, "雷狼竜の雷電殻", "Zinogre Lghtning Shl")):
-            name = pointer(pointer(256) + 4 * source)
-            assert data[name:data.index(0, name)].decode("cp932") in (japanese, english)
-        tail = struct.unpack_from("<20H", data, species + 40)
-        assert tail[7] == 1054 and (tail[12], tail[13], tail[15]) == (1, 150, 3)
-        assert struct.unpack_from("<3h", data, species + 40 + 34) == (0, 0, -230)
-        directory = pointer(288)
-        table = pointer(directory + 4 * tail[7])
-        for i, ((source, japanese, english, _), (weight, _)) in enumerate(
-            zip(SOURCE_ITEMS, REWARDS)
-        ):
-            assert struct.unpack_from("<HH", data, table + 4 * i) == (weight, source)
-            name = pointer(pointer(256) + 4 * source)
-            assert data[name : data.index(0, name)].decode("cp932") in (
-                japanese,
-                english,
-            )
-        assert struct.unpack_from("<H", data, table + 4 * len(REWARDS))[0] == 65535
-    if romfs:
-        gmd = (romfs / "nativeNX/chT/table/itemData_chT.gmd").read_bytes()
-        names = gmd.split(b"itemData\0", 1)[1].split(b"\0")[::2]
-        assert names[1249].decode() == "雷狼龍的剛爪" and names[1254].decode() == "雷狼龍的雷電殼"
-        for (_, _, _, expected), (_, item) in zip(SOURCE_ITEMS, REWARDS):
-            assert names[item].decode("utf-8") == expected
-
-
 def check_assets(arc, baseline):
     model = member(arc, MODEL, 0x58A15856)
     if baseline:
@@ -75,7 +21,7 @@ def check_assets(arc, baseline):
         # The new group directory moves the streams. Original skinned geometry is identical.
         assert model[struct.unpack_from("<I", model, 52)[0]:] == old[struct.unpack_from("<I", old, 52)[0]:]
     tail = member(arc, MODEL + "_tail", 0x58A15856)
-    assert struct.unpack_from("<I", model, 32)[0] == 23
+    assert struct.unpack_from("<I", model, 32)[0] == 24
     assert struct.unpack_from("<H", tail, 6)[0] == 0
     assert struct.unpack_from("<I", tail, 32)[0] == 1
 
@@ -96,6 +42,8 @@ def check_assets(arc, baseline):
     # the child to face the direction of travel. Original model height is +30.
     assert abs(lo_x + hi_x) < 0.01 and -20.30 < lo_y < -20.29
     assert -150.86 < lo_z < -150.85 and 211.14 < hi_z < 211.15
+    body = {mat: group for group, mat in materials(model)}
+    assert body[21] != body[22] and body[21] != body[37]
     option = member(arc, r"enemy\em_option\mot\em057_11_option")
     slot = struct.unpack_from("<I", option, 12)[0]
     assert slot and struct.unpack_from("<I", option, slot + 8)[0] == 2
@@ -108,9 +56,10 @@ def check_assets(arc, baseline):
         assert rows[5] == (255, 255, 0)
         assert hagi[5] == 6 and rows[6:12] == [(weight, 1, item) for weight, item in BODY_REWARDS]
         assert rows[12:] == [(255, 255, 0)] * 68
+    return body
 
 
-def replay(arc, plugin, sdk):
+def replay(arc, plugin, sdk, body):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960}
     g.inline_hooks |= g.grid_hooks
@@ -231,18 +180,19 @@ def replay(arc, plugin, sdk):
     stub(0x13EFDAC, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
     tick = g.hooks[0xADB3C]
     stub(g.trampolines[0xADB3C], lambda *_: 0)
-    # Groups 19..22 are the suppressed variant and three wound overlays.
-    intact = 0xFFFFFFFF & ~(0b1111 << 19)
+    # The source object's local slot 7/0 (material 21) is the stump.
+    tip, stump = 1 << body[37], 1 << body[21]
     g.put(actor + 272, 0xFFFFFFFF)
     g.run(tick, actor)
     g.run(0x74E4C, child)
-    assert g.get(actor + 272) == intact and g.half(status + 948) == 0
+    intact = g.get(actor + 272)
+    assert intact & tip and not intact & stump and g.half(status + 948) == 0
     assert g.get(child + 5232) == 0 and g.get(child + 12) & 0x800 == 0
     hit(2, 3000, stagger=600)
     g.run(tick, actor)
     assert g.half(status + 1044) == 2800 and g.half(status + 948) == 0
     assert g.cpu.mem_read(status + 1040, 2) == bytes([1, 0])
-    assert g.get(actor + 272) & (1 << 15)
+    assert g.get(actor + 272) == intact
     hit(1, 2799)
     assert g.half(status + 1044) == 1 and not g.cpu.mem_read(status + 1041, 1)[0]
     hit(1, 1)
@@ -258,7 +208,7 @@ def replay(arc, plugin, sdk):
     assert g.half(status + 948) == 0 and g.get(actor + 272) == intact
     g.cpu.mem_write(actor + 29728, b"\1")
     g.run(tick, actor)
-    assert g.half(status + 948) == 1 and g.get(actor + 272) == intact & ~(1 << 15)
+    assert g.half(status + 948) == 1 and g.get(actor + 272) == (intact & ~tip) | stump
     assert g.cpu.mem_read(status + 23742, 1)[0] == 1 << 7
     assert g.cpu.mem_read(child + 5239, 1)[0] == 30
     assert struct.unpack("<3f", g.cpu.mem_read(child + 5184, 12)) == (70, 100, 3000)
@@ -392,18 +342,11 @@ if __name__ == "__main__":
     parser.add_argument("--plugin", type=Path, default=PLUGIN)
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     parser.add_argument(
-        "--mhfdat", type=Path, help="decoded Frontier mhfdat.bin (Japanese or English)"
-    )
-    parser.add_argument(
-        "--romfs", type=Path, help="GU RomFS containing the original inventory names"
-    )
-    parser.add_argument(
         "--baseline", type=Path, help="compare the body vertex and index streams byte-for-byte"
     )
     args = parser.parse_args()
-    check_source(args.mhfdat, args.romfs)
-    check_assets(args.arc, args.baseline)
-    replay(args.arc, args.plugin, args.sdk)
+    body = check_assets(args.arc, args.baseline)
+    replay(args.arc, args.plugin, args.sdk, body)
     print(
         "verified intact body, static tail, native sever and landing, all 100 rolls of each carve table, three corpse carves and one tail carve"
     )

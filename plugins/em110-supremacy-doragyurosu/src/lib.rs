@@ -3,7 +3,7 @@ extern crate alloc;
 
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhfz_sdk::monster::{self, MonsterPort};
-use mhfz_sdk::sound::{MonsterAudio, play_monster_events};
+use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
     geometry::{Angle, Bearing},
@@ -72,7 +72,14 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
     on_event: Some(event),
     ..BehaviorHooks::EMPTY
 };
+// 8169FD78 rejects capture for the source quest's variant 9.
+static AILMENTS: mhgu_sdk::monster::ailments::AilmentRules =
+    mhgu_sdk::monster::ailments::AilmentRules {
+        allow_capture: false,
+        ..monster::EMD_AILMENTS
+    };
 static PORT: MonsterPort = MonsterPort {
+    ailments: Some(&AILMENTS),
     hooks: Some((&SELECTOR, &HOOKS)),
     directions: Some(&port::ATTACK_DIRECTIONS),
     ..MonsterPort::new(&SPECIES)
@@ -144,7 +151,7 @@ fn action_for(group: u8, slot: u8) -> ActionId {
     match (group, slot) {
         (0, 5) => PAUSE,
         (1, 2) => TURN,
-        (2, 1) => AIR_LAND,
+        port::AIR_REQUEST => AIR_LAND,
         (3, _) => ActionId::new(3, 131 + slot),
         _ => IDLE,
     }
@@ -191,8 +198,7 @@ fn choose(ctx: &mut MonsterContext<'_>) {
         slot,
         Angle::from_units(ctx.yaw())
             .delta_to(bearing.yaw)
-            .unsigned_abs()
-            >= 0x4000,
+            .unsigned_abs(),
     );
     with_state(ctx, |state| state.requests = requests);
     advance(ctx);
@@ -240,10 +246,29 @@ fn carries_attack_heading(clip: u16) -> bool {
 }
 
 fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
-    let events = with_state(ctx, |s| {
-        s.audio.sample(port::motion_sounds(s.audio.clip), sample)
+    let (clip, first, awake, due) = with_state(ctx, |s| {
+        let clip = s.audio.clip;
+        let first = s.audio.next_index();
+        (
+            clip,
+            first,
+            s.awake,
+            s.audio.sample(port::motion_sounds(clip), sample),
+        )
     });
-    play_monster_events(ctx, events, &BASE, &PLUS);
+    for (offset, &(frame, extra, request, joint)) in due.iter().enumerate() {
+        // 81D961DC replaces the plus-program request when +0xCC7 is set and row +12 is positive.
+        let parameter = port::motion_sound_parameter(clip, first + offset);
+        let cue = if awake && extra && parameter > 0 {
+            let Ok(cue) = u8::try_from(parameter) else {
+                continue;
+            };
+            cue
+        } else {
+            request
+        };
+        play_monster_event(ctx, (frame, extra, cue, joint), &BASE, &PLUS);
+    }
 }
 
 fn wake_wait(ctx: &mut MonsterContext<'_>) {
@@ -519,16 +544,18 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if action == ActionId::new(10, 7) {
         // 81D4E4DE case 12: ordinary ground flinch, or one of the two
         // topple chains for the third stagger on part four (EMD 60 +32).
+        const TOPPLE_INTERVAL: i16 = port::EMD[60].shorts[0];
+        const _: () = assert!(TOPPLE_INTERVAL > 0 && TOPPLE_INTERVAL <= u8::MAX as i16);
         let yaw = ctx.yaw();
         let track = with_state(ctx, |s| {
             if ctx.entering_action() {
                 s.requests = &[];
                 s.air_flinch = s.flight.airborne;
-                s.reaction_hold = 2. * f32::from(port::PARAM_TOPPLE_HOLD);
+                s.reaction_hold = 2. * f32::from(port::EMD[70].shorts[0]);
                 let part = ctx.break_reaction_part();
                 s.reaction = if part == 4
                     && s.part_hits[4] != 0
-                    && s.part_hits[4] % port::PARAM_PART_FOUR_TOPPLE as u8 == 0
+                    && s.part_hits[4] % TOPPLE_INTERVAL as u8 == 0
                 {
                     // 8168D35A compares the incoming direction to the actor's heading.
                     let delta = s.part_four_hit_yaw.wrapping_sub(yaw).wrapping_add(0x4000);
@@ -601,7 +628,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
     if action == IDLE && ctx.locally_owned() {
         if with_state(ctx, |s| s.flight.airborne) {
-            with_state(ctx, |s| s.requests = &[(2, 1)]);
+            with_state(ctx, |s| s.requests = &[port::AIR_REQUEST]);
             advance(ctx);
             return;
         }

@@ -1,112 +1,105 @@
 //! Convert FZ actor-local collision volumes, SDT strikes and EMD hitzone banks.
-use super::behavior::Vita;
+use super::Vita;
 use anyhow::{Context, Result, bail, ensure};
 use mhf_resource::{pac, rig::Rig};
 use mhgu_resource::{arc::Asset, hts::ShapeGroups};
 use serde::Deserialize;
 use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 
+/// Source rank and GU quest balance. All combat data comes from the original tables.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Profile {
-    sdt_family: Option<u16>,
-    legacy_strikes: Option<LegacyStrikes>,
-    #[serde(default)]
-    attacks: Vec<Attack>,
-    defense: Option<Defense>,
-    action_parameters: Option<ActionParameters>,
-    #[serde(default)]
-    placement_tables: Vec<PlacementTable>,
+pub(super) struct Quest {
+    pub rank: usize,
+    base_hp: Option<i16>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyStrikes {
+
+/// The two GU states follow the banks selected by the monster's native hitzone callback.
+/// The attack order is also the order of the compact HDE and direction table.
+pub struct Combat {
+    pub hitzones: [u8; 2],
+    /// GU DTB +105, the relative priority among monsters in one area.
+    pub area_priority: u8,
+    pub promoted_reactions: bool,
+    pub attacks: Vec<Attack>,
+}
+
+/// 8183F946 / 8183F9B2 take a descriptor immediately following a packed table of
+/// 40-byte strikes. The shell initializer supplies its separate shape directory.
+#[derive(Clone, Copy)]
+pub struct LegacyStrikes {
     rows: u32,
     row_count: u16,
     geometry: u32,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlacementTable {
-    name: String,
-    address: u32,
-    count: usize,
+
+impl LegacyStrikes {
+    pub fn read(vita: &Vita<'_>, descriptor: u32, geometry: u32) -> Result<Self> {
+        let rows = vita.ptr(descriptor)?;
+        let len = descriptor
+            .checked_sub(rows)
+            .context("invalid legacy strike directory")?;
+        ensure!(len > 0 && len % 40 == 0, "unaligned legacy strike table");
+        ensure!(
+            vita.at(rows)?.len() >= len as usize,
+            "short legacy strike table"
+        );
+        vita.ptr(geometry)?;
+        Ok(Self {
+            rows,
+            row_count: u16::try_from(len / 40)?,
+            geometry,
+        })
+    }
+
+    pub fn strike(self, name: impl Into<String>, row: u16) -> Attack {
+        Attack {
+            legacy: Some(self),
+            ..Attack::sdt(name, row)
+        }
+    }
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Attack {
+
+/// One call to an original attack allocator. The source owns the stats and shapes.
+/// A callback may supply a different active lifetime or a shell-local transform.
+pub struct Attack {
     name: String,
     source_row: u16,
+    legacy: Option<LegacyStrikes>,
     duration: Option<u16>,
-    gu_reaction: Option<u8>,
-    gu_damage_flags: Option<u32>,
-    gu_stun: Option<u8>,
-    legacy_family: Option<LegacyStrikes>,
-    #[serde(default)]
-    shell_origin: bool,
     shell_joint: Option<u16>,
-    #[serde(default)]
-    shell_windup: bool,
-    #[serde(default)]
-    shell_turn: bool,
-    #[serde(default)]
-    bake_shell_radius: bool,
-    #[serde(default)]
-    callback_sets_scale: bool,
-    #[serde(default)]
-    spawn_tick_consumed: bool,
+    windup: bool,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Defense {
-    base_hp: Option<i16>,
-    sphere_table: u32,
-    wall_sphere_table: Option<u32>,
-    push_sphere_table: Option<u32>,
-    perception_table: u32,
-    #[serde(default)]
-    part_staggers: bool,
-    #[serde(default)]
-    hunter_recognition_frames: u16,
-    species: u8,
-    rank: usize,
-    zones: usize,
-    initial_bank: usize,
-    alternate_bank: usize,
+
+impl Attack {
+    pub fn sdt(name: impl Into<String>, row: u16) -> Self {
+        Self {
+            name: name.into(),
+            source_row: row,
+            legacy: None,
+            duration: None,
+            shell_joint: None,
+            windup: false,
+        }
+    }
+
+    /// Active 30 Hz ticks remaining after the source creation callback.
+    pub fn lasting(mut self, ticks: u16) -> Self {
+        self.duration = Some(ticks);
+        self
+    }
+
+    pub fn at_shell_joint(mut self, joint: u16) -> Self {
+        self.shell_joint = Some(joint);
+        self
+    }
+
+    pub fn with_windup(mut self) -> Self {
+        self.windup = true;
+        self
+    }
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActionParameters {
-    species: u8,
-    fields: Vec<Parameter>,
-    #[serde(default)]
-    float_tables: Vec<FloatTable>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FloatTable {
-    name: String,
-    first: usize,
-    count: usize,
-    offsets: Vec<usize>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Parameter {
-    #[serde(default)]
-    kind: ParameterKind,
-    name: String,
-    row: usize,
-    offset: usize,
-}
-#[derive(Default, Deserialize)]
-enum ParameterKind {
-    #[default]
-    #[serde(rename = "f32")]
-    Float,
-    #[serde(rename = "i16")]
-    Short,
-}
+
 fn word(data: &[u8], at: usize) -> Result<usize> {
     Ok(u32::from_le_bytes(
         data.get(at..)
@@ -132,22 +125,34 @@ fn attack_direction(row: &[u8]) -> String {
     }
 }
 
-fn attack_reaction(row: &[u8], gu_reaction: Option<u8>) -> Result<u8> {
-    match (gu_reaction, half(row, 6)) {
-        (Some(gu), _) => Ok(gu),
-        (None, source @ (1 | 2)) => Ok(source as u8),
-        (None, source) => bail!("SDT reaction {source} requires a GU mapping"),
+fn attack_reaction(source: u16, promoted: bool) -> Result<u8> {
+    // 8183F4DE upgrades these reactions for eligible quest variants before contact.
+    let reaction = match (promoted, source) {
+        (true, 4) => 21,
+        (true, 5) => 38,
+        (true, 15) => 4,
+        (true, 18) => 53,
+        _ => source,
+    };
+    match reaction {
+        1 => Ok(1),
+        2 | 3 | 31 | 48 | 52 | 76 | 150 => Ok(2),
+        4 | 21 | 34 | 50 | 53 => Ok(18),
+        38 => Ok(43),
+        151 => Ok(24),
+        _ => bail!("SDT reaction {source} requires a GU mapping"),
     }
 }
 
-fn active_duration(raw: u16, spawn_tick_consumed: bool) -> Result<u16> {
-    let duration = if spawn_tick_consumed {
-        raw.saturating_sub(1)
-    } else {
-        raw
-    };
-    ensure!(duration > 0, "attack has no lifetime");
-    Ok(duration)
+fn damage_flags(attribute: u8) -> Result<u32> {
+    // 8183F4DE copies +15 to the live strike. GU 178B00 uses the elemental
+    // mask without Frontier's physical bit. Reject unverified attributes.
+    match attribute {
+        0 | 1 => Ok(0),
+        0x21 => Ok(0x20),
+        0x40 => Ok(0x40),
+        _ => bail!("unsupported SDT attack attribute {attribute:#04x}"),
+    }
 }
 
 fn attack_guard_fields(row: &[u8]) -> (u8, u8, u8) {
@@ -230,7 +235,11 @@ fn shapes<'a>(bytes: &'a [u8], rig: &Rig, body: bool) -> Result<Vec<Shape<'a>>> 
     }
     bail!("missing FZ volume terminator")
 }
-fn body_data(rows: &[Shape<'_>], zones: usize) -> Result<Vec<u8>> {
+// Each Frontier bank consists of seven ten-byte rows (e.g. 81B36344).
+// GU has an eighth, unused row. Never infer the stride from visible shapes.
+const ZONES: usize = 7;
+
+fn body_data(rows: &[Shape<'_>]) -> Result<Vec<u8>> {
     ensure!(!rows.is_empty(), "body has no targetable volumes");
     let mut data = b"BDD\0\x19\x02\x11\x20".to_vec();
     data.extend(u32::try_from(rows.len())?.to_le_bytes());
@@ -238,7 +247,7 @@ fn body_data(rows: &[Shape<'_>], zones: usize) -> Result<Vec<u8>> {
     for r in rows {
         let s = r.source;
         ensure!(
-            usize::from(half(s, 4)) < zones && half(s, 6) < 8,
+            usize::from(half(s, 4)) < ZONES && half(s, 6) < 8,
             "unrepresentable body zone or stagger part"
         );
         data.extend(r.joint.to_le_bytes());
@@ -271,11 +280,54 @@ fn collision_sphere_row(vita: &Vita<'_>, address: u32) -> Result<[u8; 52]> {
     Ok(row)
 }
 
+/// Vita 8168D472 selects a common row by PAC species, independently of quest rank.
+struct CommonParameters {
+    push_priority: u8,
+    recognition_frames: i16,
+    capture_enabled: bool,
+    pitfall_ticks: i16,
+}
+
+impl CommonParameters {
+    fn read(emd: &[u8], species: u8) -> Result<Self> {
+        let base = word(emd, 8)?;
+        ensure!(
+            base != 0 && species < 177,
+            "missing EMD common row for species {species}"
+        );
+        let row = emd
+            .get(base..)
+            .and_then(|table| table.as_chunks::<52>().0.get(usize::from(species)))
+            .context("short EMD common row")?;
+
+        // 816B107E initializes actor +1823. Preserve the order around the hunter
+        // (Vita 8183C376: 1, GU 17F188: 4). GU 11 bypasses equal-priority contacts.
+        let push_priority = *[3, 4, 5, 6, 8, 9]
+            .get(usize::from(row[11]))
+            .with_context(|| format!("unsupported FZ push priority {}", row[11]))?;
+        // 8169C722 refreshes each hunter's counter at +2688 or decrements
+        // it at 30 Hz. The -1 sentinel gives no positive retention time.
+        let ticks = half(row, 44) as i16;
+        ensure!(ticks >= -1, "invalid EMD recognition duration {ticks}");
+        let recognition_frames = ticks
+            .max(0)
+            .checked_mul(2)
+            .context("hunter recognition duration exceeds the GU signed frame field")?;
+        Ok(Self {
+            push_priority,
+            recognition_frames,
+            capture_enabled: half(row, 38) as i16 >= 0,
+            pitfall_ticks: half(row, 48) as i16, // 816A073E
+        })
+    }
+}
+
 fn base_parameters(
-    defense: &Defense,
+    common: &CommonParameters,
+    area_priority: u8,
     wall_row: [u8; 52],
     push_row: Option<[u8; 52]>,
-) -> Result<Vec<u8>> {
+) -> Vec<u8> {
     // GU 538BC reads a packed stream, including the unaligned float at +21.
     // The exported MOD already uses Frontier model units. Keep its native size.
     let mut data = b"DTB\0".to_vec();
@@ -287,22 +339,24 @@ fn base_parameters(
     sections[11] = 1; // GU C3144 and C8DDC read the pair returned by 71304
     data.extend(sections);
     data.extend(1.0f32.to_le_bytes());
-    // GU AA278/71254 reads +104 as push priority (>4 pushes hunters; large monsters use 8)
-    // and C1750/71264 reads +105 (Zinogre em057 uses 3).
-    data.extend([8, 3, 0, 0]);
-    data.extend((u32::from(defense.part_staggers) << 1).to_le_bytes()); // 9CE0C -> status +936
+    // 538BC loads bytes 25/26 into +104/+105. AA278 uses the former;
+    // B75F4 compares the latter across monsters in the same area via C1750.
+    data.extend([common.push_priority, area_priority, 0, 0]);
+    let mut flags = 0x02u32; // enable the EMD part stagger thresholds
+    if common.pitfall_ticks > 0 {
+        flags |= 0x20; // 81A14 / 8208C, pitfall contact types 8 and 69
+    }
+    data.extend(flags.to_le_bytes()); // 9CE0C -> status +936
     data.extend([0; 1 + 20]);
     data.extend(wall_row);
     data.extend(wall_row);
     if let Some(row) = push_row {
         data.extend(row);
     }
-    let recognition = i16::try_from(defense.hunter_recognition_frames)
-        .context("hunter recognition duration exceeds the GU signed frame field")?;
-    data.extend(recognition.to_le_bytes()); // C4194: per-hunter recognition timer
+    data.extend(common.recognition_frames.to_le_bytes()); // C4194: per-hunter recognition timer
     data.extend([0; 2]); // C8DDC: extra battle phase time after recognition expires
     data.extend([0; 32]); // native neutral direction, retain actor yaw
-    Ok(data)
+    data
 }
 
 fn perception_row(vita: &Vita<'_>, address: u32) -> Result<[u8; 32]> {
@@ -327,12 +381,121 @@ fn perception_row(vita: &Vita<'_>, address: u32) -> Result<[u8; 32]> {
     Ok(row)
 }
 
-fn tune_data(b: &[u8], p: &Defense, perception: [u8; 32], cut_part: Option<u8>) -> Result<Vec<u8>> {
-    ensure!(
-        p.rank < 12 && (1..=8).contains(&p.zones),
-        "invalid EMD rank or zone count"
-    );
-    let species = usize::from(p.species);
+fn append_ailments(
+    dtt: &mut Vec<u8>,
+    emd: &[u8],
+    species: u8,
+    rank: usize,
+    common: &CommonParameters,
+    record: &[u8],
+) -> Result<()> {
+    // Vita 8169E5BC / 8169E606 select an 80-byte row by quest rank and species.
+    let directory = word(emd, 16)?;
+    ensure!(directory != 0, "missing EMD ailment directory");
+    let bank = word(emd, directory + 4 * rank)?;
+    ensure!(bank != 0, "missing EMD ailment bank");
+    let start = bank + 80 * usize::from(species);
+    let row = emd
+        .get(start..start + 80)
+        .context("short EMD ailment row")?;
+    let frames = |ticks: u16| -> Result<i16> {
+        i16::try_from(i32::from(ticks) * 2).context("ailment duration exceeds GU frame field")
+    };
+    let field = |offset| i16::from_le_bytes([row[offset], row[offset + 1]]);
+    let maximum = |initial: i16, step: i16, cap: u8| -> Result<i16> {
+        ensure!(
+            initial > 0 && step >= 0,
+            "invalid source ailment thresholds"
+        );
+        Ok((i32::from(initial) + i32::from(step) * i32::from(cap)).min(30000) as i16)
+    };
+    fn section(dtt: &mut Vec<u8>, flag: usize, values: &[i16]) {
+        dtt[flag] = 0;
+        for v in values {
+            dtt.extend(v.to_le_bytes());
+        }
+    }
+    // 57740 reads poison, sleep, paralysis, stun, tranq, blast, then trap timers.
+    for (flag, offset, time, growth, cap) in [
+        (36, 0, 8, 12, 70),
+        (37, 34, 40, 42, 68),
+        (38, 14, 20, 22, 71),
+        (39, 24, 30, 32, 72),
+    ] {
+        let initial = field(offset);
+        if initial <= 0 {
+            continue;
+        }
+        let step = field(growth);
+        let values = [
+            initial,
+            frames(half(row, offset + 2))?,
+            field(offset + 4),
+            frames(half(row, time))?,
+            step,
+            maximum(initial, step, row[cap])?,
+        ];
+        section(dtt, flag, &values);
+        if flag == 36 {
+            ensure!(field(10) > 0, "invalid source poison tick interval");
+            // The poison reader takes two additional halfwords in the same row.
+            dtt.extend(field(6).to_le_bytes());
+            dtt.extend(frames(half(row, 10))?.to_le_bytes());
+        }
+    }
+    if field(44) > 0 {
+        // Vita 8169FD78 uses the species' rank HP fraction plus 10% for capture.
+        let fraction = f32::from_bits(word(record, 120 + 4 * rank)? as u32);
+        ensure!(
+            (-1.0..=1.0).contains(&fraction),
+            "invalid EMD capture HP fraction"
+        );
+        let percent = (100. * fraction).round() as i16;
+        let weak = u8::try_from(percent).unwrap_or(255);
+        let capture = if common.capture_enabled {
+            u8::try_from((percent + 10).min(100)).unwrap_or(255)
+        } else {
+            255
+        };
+        let pair = i16::from_le_bytes([weak, capture]);
+        section(dtt, 43, &[field(44), pair, pair, pair, pair, pair]);
+    }
+    let blast = field(54);
+    if blast > 0 {
+        let step = field(58);
+        section(
+            dtt,
+            44,
+            &[
+                blast,
+                0,
+                0,
+                0,
+                step,
+                maximum(blast, step, row[73])?,
+                field(56),
+            ],
+        );
+    }
+    if common.pitfall_ticks > 0 {
+        let duration = frames(common.pitfall_ticks as u16)?;
+        dtt[45] = 0;
+        section(dtt, 46, &[duration; 3]);
+    }
+    Ok(())
+}
+
+fn tune_data(
+    b: &[u8],
+    p: &Quest,
+    hitzones: [u8; 2],
+    source: u8,
+    perception: [u8; 32],
+    cut_part: Option<u8>,
+    common: &CommonParameters,
+) -> Result<Vec<u8>> {
+    ensure!(p.rank < 12, "invalid EMD rank");
+    let species = usize::from(source);
     let meta = word(b, 12)? + 192 * species;
     let record = b
         .get(meta..meta + 192)
@@ -378,9 +541,10 @@ fn tune_data(b: &[u8], p: &Defense, perception: [u8; 32], cut_part: Option<u8>) 
         dtt[8] = 3;
         dtt.extend([1, 255, 255]); // 710F0 can inspect all three channel slots
     }
-    for bank in [p.initial_bank, p.alternate_bank] {
-        let width = 10 * p.zones;
-        let start = bank
+    for bank in hitzones {
+        ensure!(bank < record[60 + p.rank], "missing hitzone bank {bank}");
+        let width = 10 * ZONES;
+        let start = usize::from(bank)
             .checked_mul(width)
             .and_then(|i| base.checked_add(i))
             .context("invalid hitzone bank")?;
@@ -397,433 +561,547 @@ fn tune_data(b: &[u8], p: &Defense, perception: [u8; 32], cut_part: Option<u8>) 
             dtt.extend(&row[1..10]);
             dtt.push(0);
         }
-        dtt.resize(dtt.len() + (8 - p.zones) * 10, 0);
+        dtt.resize(dtt.len() + (8 - ZONES) * 10, 0);
     }
     dtt.extend(perception);
+    append_ailments(&mut dtt, b, source, p.rank, common, record)?;
     dtt.extend([0; 20]);
     Ok(dtt)
 }
-impl Profile {
-    pub(super) fn defense_species_rank(&self) -> Option<(u8, usize)> {
-        self.defense.as_ref().map(|p| (p.species, p.rank))
+
+/// 81D935DC and 81D9360E index 200 rows of 40 bytes per action bank.
+#[derive(Clone, Copy)]
+pub struct ActionRow {
+    pub multipliers: [f32; 4],
+    pub floats: [f32; 4],
+    pub shorts: [i16; 4],
+}
+
+#[derive(Clone, Copy)]
+pub struct ShellRow {
+    pub turn: f32,
+    pub scale: f32,
+    pub windup: u16,
+}
+
+/// The same decoded EMD and SDT back both combat conversion and plugin callbacks.
+pub struct MonsterTables {
+    pub(super) emd: Vec<u8>,
+    action_base: Option<usize>,
+    sdt: Vec<u8>,
+    family: Option<[u8; 28]>,
+}
+
+impl MonsterTables {
+    pub(super) fn load(
+        profile: &super::Profile,
+        dat: &Path,
+        native: Option<&Combat>,
+        behavior: bool,
+    ) -> Result<Self> {
+        let emd = if profile.quest.is_some() || behavior {
+            pac::decode(fs::read(dat.join("mhfemd.bin"))?)?
+        } else {
+            Vec::new()
+        };
+        let mut action_base = None;
+        let mut sdt = Vec::new();
+        let mut family = None;
+        if profile.quest.is_some() {
+            let species = profile.source_species()?;
+            let meta = word(&emd, 12)? + 192 * usize::from(species);
+            let base = word(&emd, meta + 176)?;
+            if base != 0 {
+                ensure!(
+                    emd.get(base..base + 8000).is_some(),
+                    "short EMD action table"
+                );
+                action_base = Some(base);
+            }
+            if native.is_none_or(|c| c.attacks.iter().any(|a| a.legacy.is_none())) {
+                sdt = pac::decode(fs::read(dat.join("mhfsdt.bin"))?)?;
+                // Old shell classes have no species family in the SDT directory.
+                family = sdt
+                    .as_chunks::<28>()
+                    .0
+                    .iter()
+                    .take_while(|h| half(&h[..], 2) < 0x8000)
+                    .find(|h| half(&h[..], 2) == u16::from(species))
+                    .copied();
+            }
+        }
+        Ok(Self {
+            emd,
+            action_base,
+            sdt,
+            family,
+        })
+    }
+
+    pub fn action_row(&self, row: usize) -> Result<ActionRow> {
+        ensure!(row < 200, "invalid EMD parameter row");
+        let at = self.action_base.context("missing EMD action parameters")? + row * 40;
+        let bytes = self.emd.get(at..at + 40).context("short EMD action row")?;
+        let mut values = [0.; 8];
+        for (chunk, v) in bytes[..32].as_chunks::<4>().0.iter().zip(&mut values) {
+            *v = f32::from_le_bytes(*chunk);
+            ensure!(v.is_finite(), "non-finite EMD float in action row {row}");
+        }
+        Ok(ActionRow {
+            multipliers: values[..4].try_into()?,
+            floats: values[4..].try_into()?,
+            shorts: [32, 34, 36, 38].map(|n| half(bytes, n) as i16),
+        })
+    }
+
+    pub fn shell_row(&self, row: u16) -> Result<ShellRow> {
+        let family = self.family.as_ref().context("missing SDT family")?;
+        let stats = word(family, 20)?;
+        ensure!(
+            stats != 0 && usize::from(row) < word(family, 24)?,
+            "missing SDT shell parameters"
+        );
+        let at = stats + 32 * usize::from(row);
+        let bytes = self.sdt.get(at..at + 32).context("short SDT shell row")?;
+        Ok(ShellRow {
+            turn: f32::from_bits(word(bytes, 0)? as u32),
+            scale: f32::from_bits(word(bytes, 12)? as u32),
+            windup: half(bytes, 16),
+        })
+    }
+
+    // Preserve row identity. The meaning of each column belongs to the callback.
+    fn action_bindings(&self, out: &mut String) -> Result<()> {
+        if self.action_base.is_none() {
+            return Ok(());
+        }
+        out.push_str("#[derive(Clone, Copy)]\npub struct ActionRow { pub floats:[f32;4], pub shorts:[i16;4] }\n");
+        out.push_str("pub const EMD: [ActionRow; 200] = [\n");
+        for i in 0..200 {
+            let ActionRow { floats, shorts, .. } = self.action_row(i)?;
+            writeln!(
+                out,
+                "ActionRow {{ floats: {floats:?}, shorts: {shorts:?} }},"
+            )?;
+        }
+        out.push_str("];\n");
+        Ok(())
+    }
+
+    fn strike_row(&self, row: u16) -> Result<&[u8; 40]> {
+        let family = self.family.as_ref().context("missing species SDT family")?;
+        let base = word(family, 8)?;
+        ensure!(
+            base != 0 && row < half(family, 4),
+            "invalid SDT attack {row}"
+        );
+        self.sdt
+            .get(base + 40 * usize::from(row)..)
+            .and_then(|b| b.first_chunk())
+            .context("short SDT attack")
+    }
+
+    fn strike_shapes(&self, id: u16) -> Result<&[u8]> {
+        let family = self.family.as_ref().context("missing species SDT family")?;
+        let base = word(family, 16)?;
+        ensure!(
+            base != 0 && id < half(family, 6),
+            "invalid SDT shape index {id}"
+        );
+        // 81E1B136 takes the first list in the 32-byte shape descriptor.
+        let ptr = word(&self.sdt, base + 32 * usize::from(id))?;
+        ensure!(ptr != 0, "missing SDT attack shapes");
+        self.sdt
+            .get(ptr..)
+            .filter(|s| s.len() >= 40)
+            .context("short SDT attack shapes")
+    }
+
+    /// Standalone resource export. Only bind complete source windows. Native
+    /// callers explicitly request their attacks and always fail on invalid data.
+    fn standalone(&self, species: u8, quest: &Quest) -> Result<Combat> {
+        let meta = word(&self.emd, 12)? + 192 * usize::from(species);
+        let count = *self
+            .emd
+            .get(meta + 60 + quest.rank)
+            .context("missing EMD hitzone count")?;
+        let mut attacks = Vec::new();
+        if let Some(family) = &self.family {
+            for index in 0..half(family, 4) {
+                let row = self.strike_row(index)?;
+                if half(row, 2) < 2 {
+                    continue;
+                }
+                if let Err(reason) =
+                    attack_reaction(half(row, 6), false).and_then(|_| damage_flags(row[15]))
+                {
+                    eprintln!("SDT {species}:{index} omitted: {reason}");
+                    continue;
+                }
+                let shape = self.strike_shapes(half(row, 16))?;
+                if matches!(half(shape, 0), 121 | 127) && usize::from(index) >= word(family, 24)? {
+                    eprintln!("SDT {species}:{index} requires a shell callback");
+                    continue;
+                }
+                attacks.push(Attack::sdt(format!("SDT_{index}"), index));
+            }
+        }
+        Ok(Combat {
+            hitzones: [0, u8::from(count > 1)],
+            area_priority: 3,
+            promoted_reactions: false,
+            attacks,
+        })
     }
 }
 
-pub(super) fn convert(
-    p: &Profile,
-    tail: Option<&super::tail::Profile>,
-    em: &str,
-    rig: &Rig,
-    elf: Option<&Path>,
-    dat: &Path,
-    assets: &mut Vec<Asset>,
-) -> Result<String> {
-    ensure!(
-        p.defense.is_some()
-            || !p.attacks.is_empty()
-            || p.action_parameters.is_some()
-            || !p.placement_tables.is_empty(),
-        "empty combat profile"
-    );
-    let mut bindings = String::new();
-    let image = if p.defense.is_some() || !p.placement_tables.is_empty() || p.legacy_strikes.is_some() {
-        Some(fs::read(
-            elf.context("--vita is required for executable tables")?,
-        )?)
-    } else {
-        None
-    };
-    let vita = image.as_deref().map(Vita::new).transpose()?;
-    if !p.placement_tables.is_empty() {
-        let vita = vita.as_ref().context("missing placement image")?;
-        let mut names = BTreeSet::new();
-        for table in &p.placement_tables {
+// Both table formats feed the same GU encoders.
+struct Strike<'a> {
+    row: &'a [u8; 40],
+    shapes: &'a [u8],
+    shell: Option<ShellRow>,
+}
+
+impl Attack {
+    fn read<'a>(&self, tables: &'a MonsterTables, vita: &Vita<'a>) -> Result<Strike<'a>> {
+        if let Some(table) = self.legacy {
             ensure!(
-                !table.name.is_empty()
-                    && table
-                        .name
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b == b'_')
-                    && names.insert(&table.name),
-                "invalid placement table name"
+                self.source_row < table.row_count,
+                "invalid legacy attack {}",
+                self.source_row
             );
-            let size = table
-                .count
-                .checked_mul(8)
-                .context("invalid placement count")?;
+            let s = vita
+                .at(table.rows + 40 * u32::from(self.source_row))?
+                .first_chunk::<40>()
+                .context("short legacy attack")?;
+            let address = table
+                .geometry
+                .checked_add(4 * u32::from(half(s, 16)))
+                .context("invalid legacy geometry index")?;
+            let ptr = vita.ptr(address)?;
+            let len = table
+                .rows
+                .checked_sub(ptr)
+                .context("invalid legacy geometry pointer")?;
             let bytes = vita
-                .at(table.address)?
-                .get(..size)
-                .context("short placement table")?;
-            writeln!(
-                bindings,
-                "pub const PLACEMENT_{}:[(i32,i32);{}]=[",
-                table.name, table.count
-            )?;
-            for pair in bytes.as_chunks::<8>().0 {
-                writeln!(
-                    bindings,
-                    "({},{}),",
-                    i32::from_le_bytes(pair[..4].try_into()?),
-                    i32::from_le_bytes(pair[4..].try_into()?)
-                )?;
-            }
-            writeln!(bindings, "];")?;
-        }
-    }
-    let emd = if p.defense.is_some() || p.action_parameters.is_some() {
-        pac::decode(fs::read(dat.join("mhfemd.bin"))?)?
-    } else {
-        Vec::new()
-    };
-    if let Some(params) = &p.action_parameters {
-        let base = word(
-            &emd,
-            word(&emd, 12)? + 192 * usize::from(params.species) + 176,
-        )?;
-        ensure!(base != 0, "missing EMD parameter table");
-        let mut names = BTreeSet::new();
-        for table in &params.float_tables {
-            ensure!(
-                !table.name.is_empty()
-                    && table
-                        .name
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-                    && names.insert(&table.name)
-                    && table.count > 0
-                    && table.first < 200
-                    && table.count <= 200 - table.first
-                    && !table.offsets.is_empty()
-                    && table.offsets.iter().all(|&off| off <= 36 && off % 4 == 0),
-                "invalid or duplicate EMD float table {}",
-                table.name
-            );
-            writeln!(
-                bindings,
-                "pub const PARAM_{}: [[f32; {}]; {}] = [",
-                table.name,
-                table.offsets.len(),
-                table.count
-            )?;
-            for row in table.first..table.first + table.count {
-                let mut values = Vec::new();
-                for &off in &table.offsets {
-                    let value = f32::from_bits(word(&emd, base + 40 * row + off)? as u32);
-                    ensure!(value.is_finite(), "nonfinite EMD value in row {row}");
-                    values.push(value);
-                }
-                writeln!(bindings, "    {values:?},")?;
-            }
-            writeln!(bindings, "];")?;
-        }
-        for param in &params.fields {
-            ensure!(
-                param.row < 200
-                    && match param.kind {
-                        ParameterKind::Float =>
-                            param.offset <= 36 && param.offset.is_multiple_of(4),
-                        ParameterKind::Short =>
-                            param.offset <= 38 && param.offset.is_multiple_of(2),
-                    }
-                    && !param.name.is_empty()
-                    && param
-                        .name
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
-                    && names.insert(&param.name),
-                "invalid EMD action parameter"
-            );
-
-            let pos = base + 40 * param.row + param.offset;
-            match param.kind {
-                ParameterKind::Float => {
-                    let value = f32::from_bits(word(&emd, pos)? as u32);
-                    ensure!(value.is_finite(), "nonfinite EMD parameter");
-                    writeln!(bindings, "pub const PARAM_{}:f32={value:?};", param.name)?;
-                }
-                ParameterKind::Short => {
-                    let bytes = emd.get(pos..pos + 2).context("short EMD parameter")?;
-                    let value = i16::from_le_bytes(bytes.try_into()?);
-                    writeln!(bindings, "pub const PARAM_{}:i16={value};", param.name)?;
-                }
-            }
-        }
-    }
-    if let Some(defense) = &p.defense {
-        let vita = vita.as_ref().context("missing monster parameter image")?;
-        let body = shapes(vita.at(defense.sphere_table)?, rig, true)?;
-        let mut cut_part = None;
-        if let Some(tail) = tail {
-            let rule = vita.at(tail.rule)?.get(..2).context("missing sever rule")?;
-            ensure!(rule[0] < 8 && rule[1] == 2, "unsupported sever rule");
-            ensure!(
-                body.iter()
-                    .any(|s| s.gate == 1 && half(s.source, 6) == u16::from(rule[0])),
-                "missing gated tail volume"
-            );
-            cut_part = Some(rule[0]);
-            writeln!(bindings, "pub const TAIL_PART: u8 = {};", rule[0])?;
-        }
-        assets.push(Asset {
-            kind: 0x1ac7b52d,
-            name: format!(r"enemy\hit_data\{em}_bodydata"),
-            data: body_data(&body, defense.zones)?,
-        });
-        let wall_row = defense
-            .wall_sphere_table
-            .map(|addr| collision_sphere_row(vita, addr))
-            .transpose()?
-            .unwrap_or([0; 52]);
-        let push_row = defense
-            .push_sphere_table
-            .map(|addr| collision_sphere_row(vita, addr))
-            .transpose()?;
-        assets.push(Asset {
-            kind: 0x59d9c3da,
-            name: format!(r"enemy\dt_base\{em}_dtbase"),
-            data: base_parameters(defense, wall_row, push_row)?,
-        });
-        assets.push(Asset {
-            kind: 0x48e8ac29,
-            name: format!(r"enemy\data\{em}_dttune"),
-            data: tune_data(
-                &emd,
-                defense,
-                perception_row(vita, defense.perception_table)?,
-                cut_part,
-            )?,
-        });
-    }
-    if p.attacks.is_empty() {
-        ensure!(p.sdt_family.is_none() && p.legacy_strikes.is_none(), "attack table has no selected rows");
-        return Ok(bindings);
-    }
-    let sdt = p.sdt_family
-        .map(|_| pac::decode(fs::read(dat.join("mhfsdt.bin"))?))
-        .transpose()?
-        .unwrap_or_default();
-    let family = match (p.sdt_family, &p.legacy_strikes) {
-        (Some(family_id), None) => Some(sdt
-            .as_chunks::<28>()
-            .0
-            .iter()
-            .take_while(|h| half(&h[..], 2) < 0x8000)
-            .find(|h| half(&h[..], 2) == family_id)
-            .context("missing SDT family")?),
-        (None, Some(_)) => None,
-        _ => bail!("select exactly one attack table"),
-    };
-    let mut groups = Vec::new();
-    let mut geo_ids = Vec::new();
-    ensure!(
-        (1..=256).contains(&p.attacks.len()),
-        "bad number of strikes"
-    );
-    let mut hde = b"HDE\0\x21\x01\x16\x20".to_vec();
-    hde.extend((p.attacks.len() as u32).to_le_bytes());
-    hde.extend([0; 4]);
-    let mut names = BTreeSet::new();
-    let mut directions = Vec::with_capacity(p.attacks.len());
-
-    for (index, atk) in p.attacks.iter().enumerate() {
-        ensure!(
-            !atk.name.is_empty()
-                && atk
-                    .name
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-                && names.insert(&atk.name),
-            "invalid or duplicate attack name {}",
-            atk.name
-        );
-        let (s, bytes, shell) = if let Some(family) = family {
-            ensure!(atk.legacy_family.is_none(), "legacy family on an SDT strike");
-            ensure!(atk.source_row < half(family, 4), "invalid SDT attack");
-            let at = word(family, 8)? + 40 * usize::from(atk.source_row);
-            let s = sdt.get(at..at + 40).context("short SDT attack")?;
-            let id = half(s, 16);
-            ensure!(id < half(family, 6), "SDT shape index out of range");
-            // 81E1B136 uses the first shape list in the 32-byte descriptor.
-            let ptr = word(&sdt, word(family, 16)? + 32 * usize::from(id))?;
-            let bytes = sdt.get(ptr..).context("missing attack shapes")?;
+                .at(ptr)?
+                .get(..len as usize)
+                .context("short legacy geometry")?;
+            Ok(Strike {
+                row: s,
+                shapes: bytes,
+                shell: None,
+            })
+        } else {
+            let s = tables.strike_row(self.source_row)?;
+            let bytes = tables.strike_shapes(half(s, 16))?;
             let shell = if matches!(half(bytes, 0), 121 | 127) {
-                let stats = word(family, 20)?;
-                ensure!(
-                    stats != 0 && usize::from(atk.source_row) < word(family, 24)?,
-                    "missing SDT shell parameters"
-                );
-                let params = stats + 32 * usize::from(atk.source_row);
-                let scale = f32::from_bits(word(&sdt, params + 12)? as u32);
+                let params = tables.shell_row(self.source_row)?;
+                let scale = params.scale;
                 ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
-                Some((params, scale))
+                Some(params)
             } else {
                 None
             };
-            (s, bytes, shell)
-        } else {
-            let table = atk.legacy_family.as_ref().or(p.legacy_strikes.as_ref())
-                .context("missing legacy attack table")?;
-            let vita = vita.as_ref().context("missing legacy attack image")?;
-            ensure!(atk.source_row < table.row_count, "invalid legacy attack");
-            let s = vita.at(table.rows + 40 * u32::from(atk.source_row))?
-                .get(..40).context("short legacy attack")?;
-            let id = half(s, 16);
-            let bytes = vita.at(vita.ptr(table.geometry + 4 * u32::from(id))?)?;
-            (s, bytes, None)
-        };
-        directions.push(attack_direction(s));
-        let raw_duration = atk.duration.unwrap_or(half(s, 2) / 2);
-        let duration = active_duration(raw_duration, atk.spawn_tick_consumed)?;
-        writeln!(
-            bindings,
-            "pub const ATTACK_{}: (u16, u32) = ({index}, {duration});",
-            atk.name
-        )?;
-        let id = half(s, 16);
-        // 8183AD9E and 8183AFA2 scale only the radius. Baking it keeps GU
-        // from multiplying a nonzero capsule endpoint again at submission.
-        let radius_scale = if atk.bake_shell_radius {
-            shell.context("radius scaling requires a world shell")?.1
-        } else {
-            1.
-        };
-        ensure!(!atk.shell_origin || atk.shell_joint.is_none(), "conflicting shell anchors");
-        let shell_joint = atk.shell_joint.or(atk.shell_origin.then_some(0));
-        let geometry = (id, bytes.as_ptr(), radius_scale.to_bits(), shell_joint);
-        let group = if let Some(i) = geo_ids.iter().position(|v| *v == geometry) {
-            i
-        } else {
-            let mut group = Vec::new();
-            let rows = shapes(bytes, rig, false)?;
+            Ok(Strike {
+                row: s,
+                shapes: bytes,
+                shell,
+            })
+        }
+    }
+}
+
+fn attack_shapes(
+    rows: &[Shape<'_>],
+    shell_joint: Option<u16>,
+    radius_scale: f32,
+) -> Result<Vec<[u8; 48]>> {
+    let mut group = Vec::with_capacity(rows.len());
+    ensure!(
+        rows.iter().all(|r| r.joint >= 0xfffe) || rows.iter().all(|r| r.joint < 0xfffe),
+        "mixed actor and world anchors in SDT shape group"
+    );
+    for r in rows {
+        let mut g = [0; 48];
+        let joint = if let Some(local) = shell_joint {
             ensure!(
-                rows.iter().all(|r| r.joint >= 0xfffe) || rows.iter().all(|r| r.joint < 0xfffe),
-                "mixed actor and world anchors in SDT shape group"
+                half(r.source, 0) == local && r.gate == 0,
+                "expected shell-local volume"
             );
-            for r in rows {
-                let mut g = [0; 48];
-                let joint = if let Some(local) = shell_joint {
-                    ensure!(half(r.source, 0) == local && r.gate == 0, "expected shell-local volume");
-                    u16::MAX
-                } else {
-                    r.joint
-                };
-                g[..2].copy_from_slice(&joint.to_le_bytes());
-                g[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-                let kind = if half(r.source, 0) == 126 && r.source[16..28] == r.source[28..40] {
-                    0
-                } else {
-                    half(r.source, 2)
-                };
-                g[4..6].copy_from_slice(&kind.to_le_bytes());
-                g[8..10].copy_from_slice(&r.gate.to_le_bytes());
-                g[12..28].copy_from_slice(&r.source[12..28]);
-                if atk.bake_shell_radius {
-                    let radius = f32::from_bits(word(r.source, 12)? as u32) * radius_scale;
-                    g[12..16].copy_from_slice(&radius.to_le_bytes());
-                }
-                g[32..44].copy_from_slice(&r.source[28..40]);
-                group.push(g);
-            }
-            ensure!(!group.is_empty(), "empty attack shapes");
-            groups.push(group);
-            geo_ids.push(geometry);
-            groups.len() - 1
+            u16::MAX
+        } else {
+            r.joint
         };
-        let reaction = attack_reaction(s, atk.gu_reaction)?;
-        let mut row = [0; 32];
-        let delay = (half(s, 0) / 2) * 2;
-        row[..2].copy_from_slice(&delay.to_le_bytes());
-        if delay != 0 && atk.duration.is_some() {
-            writeln!(bindings, "pub const DELAY_{}: f32 = {delay}.0;", atk.name)?;
-        }
-        if let Some((params, scale)) = shell {
-            if atk.shell_turn {
-                let degrees = f32::from_bits(word(&sdt, params)? as u32);
-                ensure!(degrees.is_finite(), "invalid shell turn rate");
-                writeln!(bindings, "pub const TURN_{}: f32 = {degrees:?};", atk.name)?;
-            }
-            if atk.shell_windup {
-                let ticks = half(&sdt, params + 16);
-                let windup = ticks
-                    .checked_mul(2)
-                    .and_then(|n| n.checked_add(delay))
-                    .context("shell windup overflow")?;
-                row[..2].copy_from_slice(&windup.to_le_bytes());
-            }
-            let scale = if atk.bake_shell_radius { 1. } else { scale };
-            if !atk.callback_sets_scale {
-                writeln!(bindings, "pub const SCALE_{}: f32 = {scale:?};", atk.name)?;
-            }
-        }
-        row[2..4].copy_from_slice(&i16::try_from(u32::from(duration) * 2)?.to_le_bytes());
-        row[4..6].copy_from_slice(&s[4..6]);
-        row[6] = reaction;
-        let (hde8, hde9, hde11) = attack_guard_fields(s);
-        row[8] = hde8;
-        row[9] = hde9;
-        row[11] = hde11;
-        // FZ 8183F4DE copies SDT +15 to the live strike at +119. GU
-        // 178B00 reads the HDE damage flags and selects hunter resistance 24.
-        let damage_flags = match (atk.gu_damage_flags, s[15]) {
-            (Some(flags), _) => flags,
-            (None, 0 | 1) => 0u32,
-            (None, 0x40) => 0x40,
-            (None, attribute) => bail!("unsupported SDT attack attribute {attribute:#04x}"),
+        g[..2].copy_from_slice(&joint.to_le_bytes());
+        g[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
+        let kind = if half(r.source, 0) == 126 && r.source[16..28] == r.source[28..40] {
+            0
+        } else {
+            half(r.source, 2)
         };
-        row[12..16].copy_from_slice(&damage_flags.to_le_bytes());
-        // 816F6514 takes stun from SDT +33; GU 168BE8 reads HDE +29
-        // as a nonnegative signed byte. Both hunters test the gauge at 50.
-        let stun = atk.gu_stun.unwrap_or(s[33]);
-        ensure!(stun <= i8::MAX as u8, "stun amount exceeds signed HDE field");
-        row[29] = stun;
-        // 816F42C6 submits SDT mask 4 and its independent +24 amount
-        // to the hunter paralysis accumulator. GU 178B00 uses mask 4 too.
-        if word(s, 20)? & 4 != 0 {
-            row[16..20].copy_from_slice(&4u32.to_le_bytes());
-            row[24] = u8::try_from(word(s, 24)?).context("SDT paralysis exceeds HDE amount")?;
+        g[4..6].copy_from_slice(&kind.to_le_bytes());
+        g[8..10].copy_from_slice(&r.gate.to_le_bytes());
+        g[12..28].copy_from_slice(&r.source[12..28]);
+        if radius_scale != 1. {
+            let radius = f32::from_bits(word(r.source, 12)? as u32) * radius_scale;
+            ensure!(
+                radius.is_finite() && radius > 0.,
+                "invalid scaled shell radius"
+            );
+            g[12..16].copy_from_slice(&radius.to_le_bytes());
         }
-        row[25] = u8::try_from(group)?;
-        // GU `sub_16CF28` indexes `byte_173EC24 = [0, 5, 15, 25, 40, 50, 100, 200]`
-        // by HDE +31 (`a2 + 158`) to deal destructible stage-object (`uKowareObj`) damage.
-        let power = u16::from_le_bytes([s[4], s[5]]);
-        row[31] = match power {
-            0..=34 => 0,
-            35..=54 => 3,
-            55..=74 => 4,
-            75..=94 => 5,
-            _ => 6,
-        };
-        hde.extend(row);
+        g[32..44].copy_from_slice(&r.source[28..40]);
+        group.push(g);
     }
-    writeln!(
-        bindings,
-        "pub static ATTACK_DIRECTIONS: [mhgu_sdk::monster::direction::AttackDirection; {}] = [",
-        directions.len()
-    )?;
-    for direction in directions {
+    ensure!(!group.is_empty(), "empty attack shapes");
+    Ok(group)
+}
+
+fn hit_record(s: &[u8; 40], duration: u16, group: u8, promoted: bool) -> Result<[u8; 32]> {
+    ensure!(duration > 0, "attack needs a callback lifetime");
+    let mut row = [0; 32];
+    let delay = (half(s, 0) / 2) * 2;
+    row[..2].copy_from_slice(&delay.to_le_bytes());
+    row[2..4].copy_from_slice(&i16::try_from(u32::from(duration) * 2)?.to_le_bytes());
+    row[4..6].copy_from_slice(&s[4..6]);
+    row[6] = attack_reaction(half(s, 6), promoted)?;
+    let (hde8, hde9, hde11) = attack_guard_fields(s);
+    row[8] = hde8;
+    row[9] = hde9;
+    row[11] = hde11;
+    row[12..16].copy_from_slice(&damage_flags(s[15])?.to_le_bytes());
+    // 816F6514 takes stun from SDT +33. GU 168BE8 reads a signed byte.
+    row[29] = s[33].min(i8::MAX as u8);
+    // 816F42C6 submits SDT mask 4 and its independent +24 amount
+    // to the hunter paralysis accumulator. GU 178B00 uses mask 4 too.
+    if word(s, 20)? & 4 != 0 {
+        row[16..20].copy_from_slice(&4u32.to_le_bytes());
+        row[24] = u8::try_from(word(s, 24)?).context("SDT paralysis exceeds HDE amount")?;
+    }
+    row[25] = group;
+    // GU `sub_16CF28` indexes `byte_173EC24 = [0, 5, 15, 25, 40, 50, 100, 200]`
+    // by HDE +31 (`a2 + 158`) to deal destructible stage-object (`uKowareObj`) damage.
+    let power = u16::from_le_bytes([s[4], s[5]]);
+    row[31] = match power {
+        0..=34 => 0,
+        35..=54 => 3,
+        55..=74 => 4,
+        75..=94 => 5,
+        _ => 6,
+    };
+    Ok(row)
+}
+
+pub(super) fn convert(
+    profile: &super::Profile,
+    native: Option<Combat>,
+    em: &str,
+    rig: &Rig,
+    vita: &Vita<'_>,
+    tables: &MonsterTables,
+    assets: &mut Vec<Asset>,
+) -> Result<String> {
+    let quest = profile.quest.as_ref().context("missing quest rank")?;
+    let species = profile.source_species()?;
+    ensure!(quest.rank < 12, "invalid EMD rank");
+    let emd = &tables.emd;
+    let common = CommonParameters::read(emd, species)?;
+    let combat = match native {
+        Some(combat) => combat,
+        None => tables.standalone(species, quest)?,
+    };
+    let mut bindings = String::new();
+    tables.action_bindings(&mut bindings)?;
+    let descriptor = super::body_descriptor(species);
+    let body = shapes(vita.at(vita.ptr(descriptor)?)?, rig, true)?;
+    let mut cut_part = None;
+    if profile.tail.is_some() {
+        let rule = vita
+            .at(vita.ptr(super::species_tables(species) + 32)?)?
+            .get(..2)
+            .context("missing sever rule")?;
+        ensure!(rule[0] < 8 && rule[1] == 2, "unsupported sever rule");
+        ensure!(
+            body.iter()
+                .any(|s| s.gate == 1 && half(s.source, 6) == u16::from(rule[0])),
+            "missing gated tail volume"
+        );
+        cut_part = Some(rule[0]);
+        writeln!(bindings, "pub const TAIL_PART: u8 = {};", rule[0])?;
+    }
+    assets.push(Asset {
+        kind: 0x1ac7b52d,
+        name: format!(r"enemy\hit_data\{em}_bodydata"),
+        data: body_data(&body)?,
+    });
+    let sphere = |offset| -> Result<Option<[u8; 52]>> {
+        let ptr = vita.ptr(descriptor + offset)?;
+        (ptr != 0)
+            .then(|| collision_sphere_row(vita, ptr))
+            .transpose()
+    };
+    let wall_row = sphere(4)?.unwrap_or([0; 52]);
+    let push_row = sphere(8)?;
+    assets.push(Asset {
+        kind: 0x59d9c3da,
+        name: format!(r"enemy\dt_base\{em}_dtbase"),
+        data: base_parameters(&common, combat.area_priority, wall_row, push_row),
+    });
+    assets.push(Asset {
+        kind: 0x48e8ac29,
+        name: format!(r"enemy\data\{em}_dttune"),
+        data: tune_data(
+            emd,
+            quest,
+            combat.hitzones,
+            species,
+            perception_row(vita, vita.ptr(descriptor + 12)?)?,
+            cut_part,
+            &common,
+        )?,
+    });
+    if !combat.attacks.is_empty() {
+        combat.encode_attacks(em, rig, vita, tables, assets, &mut bindings)?;
+    }
+    Ok(bindings)
+}
+
+impl Combat {
+    fn encode_attacks(
+        &self,
+        em: &str,
+        rig: &Rig,
+        vita: &Vita<'_>,
+        tables: &MonsterTables,
+        assets: &mut Vec<Asset>,
+        bindings: &mut String,
+    ) -> Result<()> {
+        let attacks = &self.attacks;
+        let mut groups = Vec::new();
+        let mut geo_ids = Vec::new();
+        ensure!((1..=256).contains(&attacks.len()), "bad number of strikes");
+        let mut hde = b"HDE\0\x21\x01\x16\x20".to_vec();
+        hde.extend((attacks.len() as u32).to_le_bytes());
+        hde.extend([0; 4]);
+        let mut names = BTreeSet::new();
+        let mut directions = Vec::with_capacity(attacks.len());
+        let mut scales = String::new();
+
+        for (index, atk) in attacks.iter().enumerate() {
+            ensure!(
+                !atk.name.is_empty()
+                    && atk
+                        .name
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                    && names.insert(&atk.name),
+                "invalid or duplicate attack name {}",
+                atk.name
+            );
+            let Strike {
+                row: s,
+                shapes: bytes,
+                shell,
+            } = atk
+                .read(tables, vita)
+                .with_context(|| format!("attack {} source row {}", atk.name, atk.source_row))?;
+            directions.push(attack_direction(s));
+            let duration = atk.duration.unwrap_or(half(s, 2) / 2);
+            writeln!(
+                bindings,
+                "pub const ATTACK_{}: (u16, u32) = ({index}, {duration}); // source row {}",
+                atk.name, atk.source_row
+            )?;
+            let id = half(s, 16);
+            // 8183AD9E / 8183AFA2 only scale radii. GU scales the endpoints
+            // too, so bake the radius for any non-centred sphere or capsule.
+            let rows = shapes(bytes, rig, false)?;
+            let radius_scale = if rows
+                .iter()
+                .any(|r| r.source[16..40].iter().any(|b| *b != 0))
+            {
+                shell.map_or(1., |params| params.scale)
+            } else {
+                1.
+            };
+            let shell_joint = atk.shell_joint;
+            let geometry = (id, bytes.as_ptr(), radius_scale.to_bits(), shell_joint);
+            let group = if let Some(i) = geo_ids.iter().position(|v| *v == geometry) {
+                i
+            } else {
+                let group = attack_shapes(&rows, shell_joint, radius_scale)?;
+                groups.push(group);
+                geo_ids.push(geometry);
+                groups.len() - 1
+            };
+            let mut row = hit_record(s, duration, u8::try_from(group)?, self.promoted_reactions)?;
+            let delay = half(&row, 0);
+            if delay != 0 && atk.duration.is_some() {
+                writeln!(bindings, "pub const DELAY_{}: f32 = {delay}.0;", atk.name)?;
+            }
+            ensure!(
+                !atk.windup || shell.is_some(),
+                "shell windup needs SDT parameters"
+            );
+            if let Some(params) = shell {
+                let degrees = params.turn;
+                if degrees != 0. {
+                    ensure!(degrees.is_finite(), "invalid shell turn rate");
+                    writeln!(bindings, "pub const TURN_{}: f32 = {degrees:?};", atk.name)?;
+                }
+                if atk.windup {
+                    let ticks = params.windup;
+                    let windup = ticks
+                        .checked_mul(2)
+                        .and_then(|n| n.checked_add(delay))
+                        .context("shell windup overflow")?;
+                    row[..2].copy_from_slice(&windup.to_le_bytes());
+                }
+                if scales.is_empty() {
+                    scales.push_str("pub const fn shell_scale(attack: (u16, u32)) -> f32 {\n    match attack.0 {\n");
+                }
+                // Centred shells carry their source scale. HTS already contains the
+                // scaled radius of offset capsules, so those use the unit default.
+                if radius_scale == 1. && params.scale != 1. {
+                    writeln!(scales, "        {index} => {:?},", params.scale)?;
+                }
+            }
+            hde.extend(row);
+        }
         writeln!(
             bindings,
-            "    mhgu_sdk::monster::direction::AttackDirection::{direction},"
+            "pub static ATTACK_DIRECTIONS: [mhgu_sdk::monster::direction::AttackDirection; {}] = [",
+            directions.len()
         )?;
+        for direction in directions {
+            writeln!(
+                bindings,
+                "    mhgu_sdk::monster::direction::AttackDirection::{direction},"
+            )?;
+        }
+        writeln!(bindings, "];")?;
+        if !scales.is_empty() {
+            bindings.push_str(&scales);
+            bindings.push_str("        _ => 1.,\n    }\n}\n");
+        }
+        assets.push(Asset {
+            kind: 0x70bb64ba,
+            name: format!(r"enemy\hit_data\{em}_attackdata"),
+            data: hde,
+        });
+        assets.push(Asset {
+            kind: 0x5653c1b0,
+            name: format!(r"enemy\hit_data\{em}_hitsize"),
+            data: ShapeGroups::new(groups).encode()?,
+        });
+        Ok(())
     }
-    writeln!(bindings, "];")?;
-    assets.push(Asset {
-        kind: 0x70bb64ba,
-        name: format!(r"enemy\hit_data\{em}_attackdata"),
-        data: hde,
-    });
-    assets.push(Asset {
-        kind: 0x5653c1b0,
-        name: format!(r"enemy\hit_data\{em}_hitsize"),
-        data: ShapeGroups::new(groups).encode()?,
-    });
-    Ok(bindings)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Defense, active_duration, attack_direction, attack_guard_fields, attack_reaction};
+    use super::{attack_direction, attack_guard_fields, attack_reaction, damage_flags};
 
     #[test]
     fn attack_guard_fields_map_knockback_and_guard_bits() {
@@ -844,11 +1122,11 @@ mod tests {
     }
 
     #[test]
-    fn active_duration_accounts_for_spawn_tick_consumption() {
-        assert_eq!(active_duration(10, false).unwrap(), 10);
-        assert_eq!(active_duration(10, true).unwrap(), 9);
-        assert!(active_duration(1, true).is_err());
-        assert!(active_duration(0, false).is_err());
+    fn elemental_mask_strips_only_verified_physical_combinations() {
+        for (raw, flags) in [(0, 0), (1, 0), (0x21, 0x20), (0x40, 0x40)] {
+            assert_eq!(damage_flags(raw).unwrap(), flags);
+        }
+        assert!(damage_flags(0x82).is_err());
     }
 
     #[test]
@@ -866,31 +1144,121 @@ mod tests {
     }
 
     #[test]
-    fn sdt_reaction_uses_the_entire_halfword() {
-        let mut row = [0; 32];
+    fn sdt_reaction_uses_the_entire_halfword_and_source_promotion() {
+        assert_eq!(attack_reaction(2, false).unwrap(), 2);
+        assert!(attack_reaction(0x102, false).is_err());
+        assert!(attack_reaction(5, false).is_err());
+        assert_eq!(attack_reaction(5, true).unwrap(), 43);
+        for source in [4, 15, 18, 34, 50] {
+            assert_eq!(attack_reaction(source, true).unwrap(), 18);
+        }
+    }
+
+    #[test]
+    fn contact_fields_and_duration_limits() {
+        let mut row = [0u8; 40];
+        row[0] = 3;
+        row[4] = 80;
         row[6] = 2;
-        assert_eq!(attack_reaction(&row, None).unwrap(), 2);
-        row[7] = 1;
-        assert!(attack_reaction(&row, None).is_err());
-        assert_eq!(attack_reaction(&row, Some(43)).unwrap(), 43);
+        row[15] = 0x21;
+        row[20] = 4;
+        row[24] = 15;
+        row[33] = 255;
+        let hde = super::hit_record(&row, 9, 7, true).unwrap();
+        assert_eq!(hde[..7], [2, 0, 18, 0, 80, 0, 2]);
+        assert_eq!(hde[12..20], [0x20, 0, 0, 0, 4, 0, 0, 0]);
+        assert_eq!((hde[24], hde[25], hde[29]), (15, 7, 127));
+        assert!(super::hit_record(&row, 0, 7, true).is_err());
+        assert!(super::hit_record(&row, 16384, 7, true).is_err());
+    }
+
+    #[test]
+    fn action_columns_keep_their_offsets_and_signedness() {
+        let mut emd = vec![0; 200 * 40];
+        let last = &mut emd[199 * 40..];
+        last[12..16].copy_from_slice(&1.5f32.to_le_bytes());
+        last[16..20].copy_from_slice(&(-2.5f32).to_le_bytes());
+        last[38..40].copy_from_slice(&(-45i16).to_le_bytes());
+        let tables = super::MonsterTables {
+            emd,
+            action_base: Some(0),
+            sdt: Vec::new(),
+            family: None,
+        };
+        let row = tables.action_row(199).unwrap();
+        assert_eq!(row.multipliers[3], 1.5);
+        assert_eq!(row.floats[0], -2.5);
+        assert_eq!(row.shorts[3], -45);
+    }
+
+    #[test]
+    fn source_rows_cannot_spill_into_the_next_table() {
+        let mut family = [0; 28];
+        family[4] = 1;
+        family[6] = 1;
+        family[8] = 32;
+        family[16] = 72;
+        family[20] = 104;
+        family[24] = 1;
+        let mut tables = super::MonsterTables {
+            emd: vec![0; 8040],
+            action_base: Some(0),
+            sdt: vec![0; 176],
+            family: Some(family),
+        };
+        assert!(tables.action_row(199).is_ok());
+        assert!(tables.action_row(200).is_err());
+        assert!(tables.strike_row(0).is_ok());
+        assert!(tables.strike_row(1).is_err());
+        assert!(tables.shell_row(0).is_ok());
+        assert!(tables.shell_row(1).is_err());
+        assert!(tables.strike_shapes(0).is_err()); // null pointer
+        tables.sdt[72] = 136;
+        assert!(tables.strike_shapes(0).is_ok());
+        assert!(tables.strike_shapes(1).is_err());
+        tables.sdt[72] += 1;
+        assert!(tables.strike_shapes(0).is_err()); // truncated first volume
+    }
+
+    fn common_table(push: u8, ticks: i16) -> Vec<u8> {
+        let mut emd = vec![0; 16 + 2 * 52];
+        emd[8..12].copy_from_slice(&16u32.to_le_bytes());
+        let row = &mut emd[16 + 52..];
+        row[11] = push;
+        row[38..40].copy_from_slice(&(-1i16).to_le_bytes());
+        row[44..46].copy_from_slice(&ticks.to_le_bytes());
+        row[48..50].copy_from_slice(&240i16.to_le_bytes());
+        emd
+    }
+
+    #[test]
+    fn common_row_preserves_hunter_order_and_converts_signed_ticks() {
+        use super::CommonParameters;
+        for (fz, gu) in [(0, 3), (1, 4), (2, 5), (3, 6), (4, 8), (5, 9)] {
+            let common = CommonParameters::read(&common_table(fz, 1800), 1).unwrap();
+            assert_eq!(common.push_priority, gu);
+            assert_eq!(common.recognition_frames, 3600);
+            assert!(!common.capture_enabled);
+            assert_eq!(common.pitfall_ticks, 240);
+        }
+        for (ticks, frames) in [(-1, 0), (0, 0), (2970, 5940), (16383, 32766)] {
+            let common = CommonParameters::read(&common_table(4, ticks), 1).unwrap();
+            assert_eq!(common.recognition_frames, frames);
+        }
+        for (push, ticks) in [(6, 1), (4, -2), (4, 16384)] {
+            assert!(CommonParameters::read(&common_table(push, ticks), 1).is_err());
+        }
+        let mut emd = common_table(4, 1800);
+        emd.pop();
+        assert!(CommonParameters::read(&emd, 1).is_err());
+        emd.resize(16 + 178 * 52, 0);
+        assert!(CommonParameters::read(&emd, 177).is_err());
+        emd[8..12].fill(0);
+        assert!(CommonParameters::read(&emd, 1).is_err());
     }
 
     #[test]
     fn base_parameters_packs_wall_and_push_spheres_before_recognition() {
-        let defense = Defense {
-            base_hp: None,
-            sphere_table: 0,
-            wall_sphere_table: None,
-            push_sphere_table: None,
-            perception_table: 0,
-            part_staggers: true,
-            hunter_recognition_frames: 60,
-            species: 146,
-            rank: 7,
-            zones: 7,
-            initial_bank: 2,
-            alternate_bank: 3,
-        };
         let mut wall_row = [0u8; 52];
         wall_row[4..8].copy_from_slice(&160.0f32.to_le_bytes());
         wall_row[48..52].copy_from_slice(&600.0f32.to_le_bytes());
@@ -898,7 +1266,9 @@ mod tests {
         push_row[4..8].copy_from_slice(&200.0f32.to_le_bytes());
         push_row[48..52].copy_from_slice(&300.0f32.to_le_bytes());
 
-        let dtb = super::base_parameters(&defense, wall_row, Some(push_row)).unwrap();
+        let common = super::CommonParameters::read(&common_table(3, 900), 1).unwrap();
+        let dtb = super::base_parameters(&common, 1, wall_row, Some(push_row));
+        assert_eq!(&dtb[25..29], &[6, 1, 0, 0]);
         assert_eq!(dtb.len(), 246);
         assert_eq!(dtb[8 + 9], 2);
         assert_eq!(dtb[8 + 10], 1);
@@ -906,6 +1276,9 @@ mod tests {
         assert_eq!(&dtb[54..106], &wall_row);
         assert_eq!(&dtb[106..158], &wall_row);
         assert_eq!(&dtb[158..210], &push_row);
-        assert_eq!(&dtb[210..212], &60i16.to_le_bytes());
+        assert_eq!(&dtb[210..212], &1800i16.to_le_bytes());
+        let dtb = super::base_parameters(&common, 1, wall_row, None);
+        assert_eq!(dtb[8 + 10], 0);
+        assert_eq!(&dtb[158..160], &1800i16.to_le_bytes());
     }
 }

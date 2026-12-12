@@ -5,122 +5,177 @@ use mhf_resource::{
     rig::{Rig, rotation},
 };
 use mhgu_resource::lmt::{Track, Usage, Writer};
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+mod tests;
+
+pub(super) type Clips = BTreeMap<usize, Clip>;
+
+pub(super) struct Clip {
+    pub frames: u32,
+    /// Channels with an authored slot. Idle substitutions contribute pose only.
+    pub active: Vec<usize>,
+}
+
+const CLIPS_PER_CHANNEL: usize = 200;
+
+struct Curve {
+    keys: Vec<Key>,
+    // 81002BDE computes the line in native units. Scaling the endpoints
+    // first loses precision when two keys are close late in a clip.
+    linear_scale: Option<f32>,
+}
 
 struct Key {
     frame: f32,
     value: f32,
-    incoming: f32,
-    outgoing: f32,
+    tangents: [f32; 2],
 }
 
-fn curve(channel: &Channel<'_>, axis: usize) -> Result<Vec<Key>> {
-    let mut points = Vec::new();
-    for i in 0..usize::from(channel.native_key_count()) {
-        let (v, t, a, b) = match channel.key(i)? {
+fn curve(channel: &Channel<'_>, axis: usize) -> Result<Curve> {
+    // 81007858 scales integer rotations and linear coordinates differently.
+    let unit = if (3..6).contains(&axis) {
+        core::f32::consts::TAU / 16384.
+    } else {
+        1. / 16.
+    };
+    let count = usize::from(channel.native_key_count());
+    ensure!(count != 0, "empty channel");
+    let mut keys = Vec::with_capacity(count);
+    let mut linear_scale = None;
+    for i in 0..count {
+        let key = match channel.key(i)? {
+            Keyframe::I16Pair { value, frame } => {
+                linear_scale = Some(unit);
+                Key {
+                    frame: f32::from(frame),
+                    value: f32::from(value),
+                    tangents: [0.; 2],
+                }
+            }
             Keyframe::I16Quad {
                 value,
                 frame,
-                parameters: [a, b],
+                parameters,
             }
             | Keyframe::Mixed12 {
-                // Vita 810027EE selects Hermite interpolation only for 0x20000.
                 unknown_00: 0x0002_0000,
                 value,
                 frame,
-                parameters: [a, b],
-            } => {
-                // Vita 81007858 applies these units after sampling an integer channel.
-                let unit = if (3..6).contains(&axis) {
-                    core::f32::consts::TAU / 16384.
-                } else {
-                    1. / 16.
-                };
-                (
-                    value as f32 * unit,
-                    frame as f32,
-                    a as f32 * unit,
-                    b as f32 * unit,
-                )
-            }
+                parameters,
+            } => Key {
+                frame: f32::from(frame),
+                value: f32::from(value) * unit,
+                tangents: parameters.map(|v| f32::from(v) * unit),
+            },
             Keyframe::F32Quad {
                 value_bits,
                 frame_bits,
-                parameter_bits: [a, b],
-            } => (
-                f32::from_bits(value_bits),
-                f32::from_bits(frame_bits),
-                f32::from_bits(a),
-                f32::from_bits(b),
+                parameter_bits,
+            }
+            | Keyframe::F32Five {
+                unknown_00: 0x0002_0000,
+                value_bits,
+                frame_bits,
+                parameter_bits,
+            } => Key {
+                frame: f32::from_bits(frame_bits),
+                value: f32::from_bits(value_bits),
+                tangents: parameter_bits.map(f32::from_bits),
+            },
+            _ => anyhow::bail!(
+                "unsupported MOT curve {:#x} at {:#x}, key {i}",
+                channel.header.kind,
+                channel.offset
             ),
-            _ => anyhow::bail!("unsupported MOT curve"),
         };
-        ensure!([v, t, a, b].iter().all(|x| x.is_finite()), "nonfinite key");
         ensure!(
-            points.last().is_none_or(|p: &Key| p.frame < t),
-            "unordered channel"
+            key.frame.is_finite()
+                && key.value.is_finite()
+                && key.tangents.into_iter().all(f32::is_finite),
+            "nonfinite key"
         );
-        points.push(Key {
-            frame: t,
-            value: v,
-            incoming: a,
-            outgoing: b,
-        });
+        ensure!(
+            keys.last().is_none_or(|p: &Key| p.frame <= key.frame),
+            "decreasing MOT key time at {:#x}, key {i}",
+            channel.offset
+        );
+        keys.push(key);
     }
-    ensure!(!points.is_empty(), "empty channel");
-    Ok(points)
+    Ok(Curve { keys, linear_scale })
 }
 
-// 81002A26 and 81002ED4 use the left outgoing and right incoming derivatives.
-fn sample(keys: &[Key], t: f32) -> f32 {
-    let i = keys.partition_point(|p| p.frame < t);
-    if i == 0 {
-        return keys[0].value;
+fn sample(curve: &Curve, t: f32) -> f32 {
+    let keys = &curve.keys;
+    let scale = curve.linear_scale.unwrap_or(1.);
+    // 81002A26 tests the first endpoint before the last. In forward playback
+    // an exact time hits the first equal key, then departs from the last one.
+    if t <= keys[0].frame {
+        return keys[0].value * scale;
     }
+    let last = &keys[keys.len() - 1];
+    if t >= last.frame {
+        return last.value * scale;
+    }
+    let i = keys.partition_point(|p| p.frame < t);
     let a = &keys[i - 1];
-    let Some(b) = keys.get(i) else { return a.value };
+    let b = &keys[i];
+    if t == b.frame {
+        return b.value * scale;
+    }
     let span = b.frame - a.frame;
+    if let Some(unit) = curve.linear_scale {
+        // 81002BDE (0x11) uses the line's slope and intercept.
+        let slope = (b.value - a.value) / span;
+        let intercept = (b.frame * a.value - a.frame * b.value) / span;
+        return (intercept + slope * t) * unit;
+    }
+    // 810027EE and 81002D2E select the same Hermite rule as 0x12/0x22
+    // when the left key's selector is 0x20000.
     let u = (t - a.frame) / span;
     let v = 1. - u;
     a.value * (1. + 2. * u) * v * v
         + b.value * (3. - 2. * u) * u * u
-        + span * (a.outgoing * u * v * v - b.incoming * u * u * v)
+        + span * (a.tangents[1] * u * v * v - b.tangents[0] * u * u * v)
 }
 
 fn pose(
     writer: &mut Writer,
     slot: usize,
-    layers: &[(u16, Motion<'_>)],
+    layers: &[(&[usize], Motion<'_>)],
     rig: &Rig,
-    root: usize,
     travel: Option<usize>,
-) -> Result<()> {
+) -> Result<u32> {
     let mut tracks = Vec::new();
-    // Some channels stop early. Hold their last value through the longest channel.
-    let mut end = None::<u32>;
+    // 8100101A takes the maximum last key over all tracks before binding.
+    // Individual tracks may end on fractional frames.
+    let mut end = None::<f32>;
     let mut decoded = Vec::new();
-    for (tag, motion) in layers {
-        let order = rig.bind(motion.tracks.len(), Some(*tag), Some(root))?;
-        for (tr, joint) in motion.tracks.iter().zip(order) {
-            let mut curves: [Option<Vec<Key>>; 9] = Default::default();
+    for (order, motion) in layers {
+        for (index, tr) in motion.tracks.iter().enumerate() {
+            let mut curves: [Option<Curve>; 9] = Default::default();
             for c in &tr.channels {
                 let axis = c.target_slot().context("invalid channel mask")? as usize;
                 ensure!(
                     (0..9).contains(&axis) && curves[axis].is_none(),
                     "unexpected or repeated channel"
                 );
-                let keys = curve(c, axis)?;
-                let last = keys.last().unwrap().frame;
-                ensure!(
-                    (0.0..=65535.0).contains(&last) && last.fract() == 0.,
-                    "invalid end frame"
-                );
-                end = Some(end.unwrap_or(0).max(last as u32));
-                curves[axis] = Some(keys);
+                let curve = curve(c, axis)?;
+                let last = curve.keys.last().unwrap().frame;
+                ensure!((0.0..=65535.0).contains(&last), "invalid end frame");
+                end = Some(end.unwrap_or(0.).max(last));
+                curves[axis] = Some(curve);
             }
-            decoded.push((joint, curves));
+            // 81007F54 consumes just one track per matching node, in order.
+            if let Some(&joint) = order.get(index) {
+                decoded.push((joint, curves));
+            }
         }
     }
     let end = end.context("missing animation keys")?;
+    ensure!(end.fract() == 0., "fractional MOT duration {end}");
+    let end = end as u32;
     for (joint, curves) in decoded {
         let bind = &rig.joints[joint];
         for (first, usage, rest) in [
@@ -175,21 +230,39 @@ fn pose(
             });
         }
     }
-    writer.clip(slot, end + 1, &tracks)
+    let frames = end + 1;
+    writer.clip(slot, frames, &tracks)?;
+    Ok(frames)
+}
+
+// 81695980 addresses each channel in two 100-slot groups. 817315F8 passes
+// the channel number as the skeleton tag to 81007FA2. Only the first root
+// belongs to the body. A tag elsewhere in the skeleton need not have a MOT.
+fn joint_order(rig: &Rig, root: usize, channel: usize) -> Vec<usize> {
+    let first = if channel == 0 {
+        root
+    } else {
+        let Some(first) = rig
+            .motion_nodes(root, None)
+            .find(|&i| usize::from(rig.joints[i].tag) == channel)
+        else {
+            return Vec::new();
+        };
+        first
+    };
+    rig.motion_nodes(first, Some(rig.joints[first].tag))
+        .collect()
 }
 
 pub(super) fn convert(
     bytes: &[u8],
     rig: &Rig,
     profile: &super::Profile,
-) -> Result<(Vec<u8>, usize)> {
-    let root = profile.root;
-    let tag = profile.tag;
-    let selected = profile.motion_groups.as_deref();
+) -> Result<Option<(Vec<u8>, Clips)>> {
+    let root = *rig.roots.first().context("missing monster skeleton root")?;
     let travel = if profile.root_motion {
-        let root_index = *rig.roots.get(root).context("missing movement root")?;
         Some(
-            rig.joints[root_index]
+            rig.joints[root]
                 .child
                 .context("movement root has no child")?,
         )
@@ -197,29 +270,7 @@ pub(super) fn convert(
         None
     };
     let bank = MotionArchive::from_directory(bytes)?;
-    ensure!(
-        bank.groups.iter().all(|g| g.motion_offsets.len() <= 100),
-        "overlapping source clip groups"
-    );
-    let mut omissions = std::collections::BTreeSet::new();
-    for &slot in &profile.omitted_motion_slots {
-        ensure!(
-            omissions.insert(slot) && bank.motion_by_native_id(slot)?.is_some(),
-            "invalid or duplicate omitted MOT slot {slot}"
-        );
-    }
-    if !profile.synchronized_motion_tags.is_empty() {
-        ensure!(
-            selected.is_none(),
-            "synchronized motions select their own groups"
-        );
-        let mut tags = vec![tag];
-        for &tag in &profile.synchronized_motion_tags {
-            ensure!(!tags.contains(&tag), "duplicate synchronized MOT tag {tag}");
-            tags.push(tag);
-        }
-        return synchronized(&bank, rig, root, &tags, travel, &omissions);
-    }
+    let selected = profile.motion_groups.as_deref();
     if let Some(groups) = selected {
         ensure!(!groups.is_empty(), "motion_groups is empty");
         for (i, &group) in groups.iter().enumerate() {
@@ -227,98 +278,78 @@ pub(super) fn convert(
             ensure!(!groups[..i].contains(&group), "duplicate MOT group {group}");
         }
     }
-    let slots = bank
-        .groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| i * 100 + g.motion_offsets.len())
-        .max()
-        .context("missing motion groups")?;
-    let mut writer = Writer::new(slots)?;
-    let mut count = 0;
+
+    // An explicit group selection exports raw slot IDs on the primary tag.
+    // Otherwise fold channel-local slots together, ignoring empty directories.
+    let mut orders = BTreeMap::new();
+    let mut sources = BTreeMap::<usize, Vec<usize>>::new();
+    let mut slots = 0;
     for (group, dir) in bank.groups.iter().enumerate() {
+        ensure!(
+            dir.motion_offsets.len() <= 100,
+            "overlapping source clip groups"
+        );
+        slots = group * 100 + dir.motion_offsets.len();
         if selected.is_some_and(|groups| !groups.contains(&group)) {
             continue;
         }
-        for index in 0..dir.motion_offsets.len() {
-            if omissions.contains(&(group * 100 + index)) {
+        let (channel, base) = if selected.is_some() {
+            (0, group * 100)
+        } else {
+            (group / 2, group % 2 * 100)
+        };
+        for (index, offset) in dir.motion_offsets.iter().enumerate() {
+            if offset.is_none() {
                 continue;
             }
-            if let Some(m) = bank.motion(group, index)? {
-                pose(
-                    &mut writer,
-                    group * 100 + index,
-                    &[(tag, m)],
-                    rig,
-                    root,
-                    travel,
-                )
-                .with_context(|| format!("MOT {group}/{index}"))?;
-                count += 1;
+            orders
+                .entry(channel)
+                .or_insert_with(|| joint_order(rig, root, channel));
+            sources.entry(base + index).or_default().push(channel);
+        }
+    }
+    // Some auxiliary actors have a valid directory consisting entirely of
+    // null offsets. A model export has no motion resource to register.
+    if sources.is_empty() && selected.is_none() && !profile.root_motion {
+        return Ok(None);
+    }
+    if orders.keys().any(|&channel| channel != 0) {
+        slots = CLIPS_PER_CHANNEL;
+    }
+    let mut writer = Writer::new(slots)?;
+    let mut clips = Clips::new();
+    for (clip, active) in sources {
+        let mut layers = Vec::new();
+        let mut incompatible = false;
+        for (&channel, order) in &orders {
+            // Missing layers use their own idle pose, without its audio events.
+            let present = active.contains(&channel);
+            if !present && order.is_empty() {
+                continue;
             }
+            let id = channel * CLIPS_PER_CHANNEL + if present { clip } else { 1 };
+            let motion = bank
+                .motion_by_native_id(id)
+                .with_context(|| format!("MOT {id} for clip {clip}"))?
+                .with_context(|| format!("missing idle MOT {id} for clip {clip}"))?;
+            let tracks = motion.tracks.len();
+            if order.is_empty() || tracks < order.len() {
+                // Never substitute idle for a populated but foreign track set.
+                eprintln!(
+                    "MOT clip {clip} omitted: channel {channel} (slot {id}) has {tracks} tracks for {} joints",
+                    order.len()
+                );
+                incompatible = true;
+            }
+            layers.push((order.as_slice(), motion));
         }
-    }
-    ensure!(count > 0, "selected groups contain no motion clips");
-    Ok((writer.finish(), count))
-}
-
-fn synchronized(
-    bank: &MotionArchive<'_>,
-    rig: &Rig,
-    root: usize,
-    tags: &[u16],
-    travel: Option<usize>,
-    omissions: &std::collections::BTreeSet<usize>,
-) -> Result<(Vec<u8>, usize)> {
-    let limit = 2 * tags.len();
-    ensure!(
-        bank.groups.len() >= limit
-            && bank.groups[limit..]
-                .iter()
-                .all(|g| g.motion_offsets.iter().all(Option::is_none)),
-        "MOT groups do not match the configured channels"
-    );
-    ensure!(
-        omissions.iter().all(|slot| *slot < 200),
-        "omit the base slot of a synchronized motion"
-    );
-    let motion = |layer, clip| {
-        let id: usize = 200 * layer + clip;
-        if id % 100 < bank.groups[id / 100].motion_offsets.len() {
-            bank.motion_by_native_id(id)
-        } else {
-            Ok(None)
-        }
-    };
-    let mut writer = Writer::new(200)?;
-    let mut count = 0;
-    for clip in 0..200 {
-        if omissions.contains(&clip) {
+        if incompatible {
             continue;
         }
-        let sources = (0..tags.len())
-            .map(|layer| motion(layer, clip))
-            .collect::<Result<Vec<_>, _>>()?;
-        if sources.iter().all(Option::is_none) {
-            continue;
-        }
-        let layers = sources
-            .into_iter()
-            .zip(tags.iter().copied())
-            .enumerate()
-            .map(|(layer, (source, tag))| {
-                // 817315F8 resolves a missing channel-local slot to slot 1.
-                let source = match source {
-                    Some(motion) => motion,
-                    None => motion(layer, 1)?.context("missing MOT fallback slot")?,
-                };
-                Ok((tag, source))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        pose(&mut writer, clip, &layers, rig, root, travel)
-            .with_context(|| format!("synchronized MOT {clip}"))?;
-        count += 1;
+        let frames = pose(&mut writer, clip, &layers, rig, travel)
+            .with_context(|| format!("MOT clip {clip}"))?;
+        clips.insert(clip, Clip { frames, active });
     }
-    ensure!(count > 0, "selected groups contain no motion clips");
-    Ok((writer.finish(), count))
+    ensure!(!clips.is_empty(), "no compatible motion clips");
+    Ok(Some((writer.finish(), clips)))
 }

@@ -64,14 +64,7 @@ impl Bank {
                 && seq.len() == 16 + 32 * count,
             "invalid monster dbsT request directory"
         );
-        let bank = Self::parse(file, &seq, cues.iter().copied(), Some(program))?;
-        for cue in cues {
-            ensure!(
-                bank.voices.contains_key(cue),
-                "no zone for program {program}, request {cue}"
-            );
-        }
-        Ok(bank)
+        Self::parse(file, &seq, cues.iter().copied(), Some(program))
     }
     fn parse(
         file: &[u8],

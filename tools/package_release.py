@@ -214,6 +214,7 @@ def package(
             shutil.copy2(source, dst)
         native = Path("romfs/nativeNX")
         monsters_nx = release / MONSTERS_FOLDER / native
+        registered_items = set()
         for enabled, plugin, manifest in (
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre"),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu"),
@@ -225,6 +226,17 @@ def package(
             for required in (nro, f"table/quest/{manifest}.json"):
                 if not (source / required).is_file():
                     raise ValueError(f"Build {plugin} before assembling the release (missing {required})")
+            materials = PLUGINS / plugin / "materials.json"
+            table = source / f"table/item/{manifest}.json"
+            published = table.read_bytes() if table.is_file() else None
+            expected = materials.read_bytes() if materials.is_file() else None
+            if published != expected:
+                raise ValueError(f"Rebuild {plugin} to update its material manifest")
+            if published is not None:
+                for item in json.loads(published)["items"]:
+                    if item["id"] in registered_items:
+                        raise ValueError(f"Conflicting monster material ID {item['id']} in {plugin}")
+                    registered_items.add(item["id"])
             if plugin == HOWLING_ZINOGRE and (source / "loc/arc/stage/map_com/m70.arc").is_file():
                 raise ValueError(f"Rebuild {plugin} to remove the old bundled m70 map")
             for file in source.rglob("*"):

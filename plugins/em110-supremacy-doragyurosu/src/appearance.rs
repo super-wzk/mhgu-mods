@@ -2,16 +2,18 @@
 use crate::{COLLAPSE, WAKE_WAIT, port::*, with_state};
 use mhgu_sdk::monster::{ActionId, context::MonsterContext};
 
-const BREAKS: [(usize, i16, u16); 8] = [
-    (0, PARAM_HEAD_BREAK, 2),
-    (1, PARAM_BACK_BREAK, 4),
-    (2, PARAM_WING_A_BREAK, 8),
-    (3, PARAM_WING_B_BREAK, 16),
-    (2, PARAM_WING_A_TIP_BREAK, 32),
-    (3, PARAM_WING_B_TIP_BREAK, 64),
-    (5, PARAM_LEG_A_BREAK, 128),
-    (6, PARAM_LEG_B_BREAK, 256),
-];
+// 81D4E01C reads the second count of EMD 150..=157 for standard quests.
+// The two wing tips share their corresponding wing's stagger counter.
+const BREAKS: [(usize, i16, u16); 8] = {
+    let parts = [0, 1, 2, 3, 2, 3, 5, 6];
+    let mut out = [(0, 0, 0); 8];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = (parts[i], EMD[150 + i].shorts[1], 2 << i);
+        i += 1;
+    }
+    out
+};
 
 pub(super) fn apply(ctx: &mut MonsterContext<'_>, phase: u8, broken: u16) {
     for &(group, phases, required, forbidden) in BODY_GROUPS {

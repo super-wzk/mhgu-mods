@@ -10,11 +10,13 @@ from unicorn import (
     UC_HOOK_CODE,
     UC_MODE_ARM,
     Uc,
-    UcError,
 )
 from unicorn import (
     arm_const as arm,
 )
+
+
+ACTOR_SIZE = 3824  # Vita monster slot stride
 
 
 def machine(elf):
@@ -65,7 +67,7 @@ def trace(elf, emd, args, group, slot, yaw=0):
     put(actor + 516, 0xFFFFFFFF)
     for field in args.actor_byte:
         offset, value = map(int, field.split("="))
-        if not 0 <= offset < 4096:
+        if not 0 <= offset < ACTOR_SIZE:
             raise ValueError(f"initial field outside traced actor: {offset}")
         cpu.mem_write(actor + offset, bytes([value]))
     put(actor + 164, yaw)
@@ -86,7 +88,7 @@ def trace(elf, emd, args, group, slot, yaw=0):
         cpu.reg_write(arm.UC_ARM_REG_LR, stop | 1)
         cpu.emu_start(address | 1, stop, count=8000)
 
-    # Resolve motions through the profile's source species table. Vita 81695980
+    # Resolve motions through the source species table. Vita 81695980
     # addresses 12-byte records; 817315F8 selects the PAC clip on channel 0.
     motion_table = args.motion_table
     put(0x82C3B324, base + 0x38000)
@@ -184,28 +186,21 @@ def trace(elf, emd, args, group, slot, yaw=0):
     hook(0x8173331C, pass_frame_gate)
     reason = "tick limit"
     seen = set()
-    for tick in range(32):
+    for _ in range(32):
         frame_gate = None
-        phase = (bytes(cpu.mem_read(obj, 256)), bytes(cpu.mem_read(actor, 4096)))
+        phase = (bytes(cpu.mem_read(obj, 256)), bytes(cpu.mem_read(actor, ACTOR_SIZE)))
         if phase in seen:
             reason = "repeating actor state"
             break
         seen.add(phase)
-        try:
-            run(0x81D96FD4)
-        except UcError as error:
-            reason = f"{error} at {cpu.reg_read(arm.UC_ARM_REG_PC):08x}"
-            break
+        run(0x81D96FD4)
         if ended:
             reason = "end"
             break
         if cpu.reg_read(arm.UC_ARM_REG_PC) != stop:
-            reason = "instruction limit"
-            break
+            raise ValueError(f"instruction limit in Vita handler {group}:{slot}")
     if not clips:
         raise ValueError(f"no motion for {group}:{slot} ({reason})")
-    if reason != "end" and not args.allow_partial:
-        raise ValueError(f"unresolved {group}:{slot}: {reason}")
     return clips, reason
 
 
@@ -215,23 +210,20 @@ def main():
     for field in ("species", "variant", "vtable", "motion_table"):
         p.add_argument(field, type=int)
     p.add_argument("actions", nargs="+")
-    p.add_argument("--allow-partial", action="store_true")
     p.add_argument("--actor-byte", action="append", default=[])
     p.add_argument("--directional", action="append", default=[])
     args = p.parse_args()
     elf = args.elf.read_bytes()
     emd = sys.stdin.buffer.read()
+    stops = {"end": "end", "tick limit": "limit", "repeating actor state": "repeat"}
     for action in args.actions:
         group, slot = map(int, action.split(":"))
-        clips, reason = trace(elf, emd, args, group, slot)
-        print(action, *(":".join(map(str, motion)) for motion in clips))
-        print(f"FZ {action}: {clips} ({reason})", file=sys.stderr)
-        if action in args.directional:
-            # The fixture has a fixed bearing of -0x4000. Turn the actor half
-            # a revolution so the same native request sees the opposite side.
-            other, reason = trace(elf, emd, args, group, slot, 0x8000)
-            print("right/" + action, *(":".join(map(str, m)) for m in other))
-            print(f"FZ {action} opposite side: {other} ({reason})", file=sys.stderr)
+        # The fixed bearing is -0x4000. Turn half a revolution for the other side.
+        for yaw in ((0, 0x8000) if action in args.directional else (0,)):
+            clips, reason = trace(elf, emd, args, group, slot, yaw)
+            key = "right/" + action if yaw else action
+            print(key, stops[reason], *(":".join(map(str, m)) for m in clips))
+            print(f"FZ {key}: {clips} ({reason})", file=sys.stderr)
 
 
 if __name__ == "__main__":

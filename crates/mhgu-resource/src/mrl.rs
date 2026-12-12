@@ -179,6 +179,10 @@ pub fn encode(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SkinBlend {
     Alpha,
+    AddAlpha,
+    Add,
+    ReverseSubtract,
+    InverseComposite,
     /// A complemented map with the vertex intensity in RGB and alpha yields
     /// D * (1 - T * V) using GU's (DST_COLOR, INV_SRC_ALPHA) RGB blend.
     InverseSourceColor,
@@ -224,7 +228,7 @@ pub fn encode_skin(
         let blend = blends.get(&(i as u32));
         let choice = match blend {
             Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
-            Some(SkinBlend::Alpha) => choices[0].as_ref(),
+            Some(_) => choices[0].as_ref(),
             None => choices[m.cutout as usize].as_ref(),
         };
         let t = choice.with_context(|| {
@@ -239,6 +243,10 @@ pub fn encode_skin(
         if let Some(blend) = blend {
             let state = match blend {
                 SkinBlend::Alpha => BS_BLEND_ALPHA,
+                SkinBlend::AddAlpha => BS_ADD_ALPHA,
+                SkinBlend::Add => 0x04f9_218c, // BSAdd (ONE, ONE)
+                SkinBlend::ReverseSubtract => 0x6a58_31a4, // BSRevSub (ONE, ONE)
+                SkinBlend::InverseComposite => 0xeb00_e18a, // BSInvComposite (ONE, SRC_ALPHA)
                 SkinBlend::InverseSourceColor => 0xb2935210, // BSBlendBlendAddDestColorRGB
             };
             out.patch(row + 12, state);
