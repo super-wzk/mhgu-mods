@@ -1,8 +1,20 @@
-# 黑冠龙 em072_02 · Moru-Main-001
+# 黑冠龙 em072_02 · Moru-Main-001 + Moru-Gear-001
 
 [黑冠龙编号登记表](../../docs/morudomunto-ids.md) · [全局挂钩](../../tools/em072-02-morudomunto/Moru-Main-001.csv) · [物种私有槽](../../tools/em072-02-morudomunto/Moru-Main-001-private.csv)
 
-官方 main 0f44c0a79360ea3d912150a7b3a06829c887182c。独立包双击 launch.cmd，在首个角色的集会所 G4 选择《忌讳之狂王》，任务 10011585，极圈 20。存档位于同级 save/save_0。沿用 Test-002 的猎人回血金手指。要判断受击请观察击退、裂伤和减速。
+官方 main 0f44c0a79360ea3d912150a7b3a06829c887182c。任务、物种、猎虫和原六把武器沿用 Moru-Main-001。Moru-Gear-001 仅新增 21 个装备档案和两份清单。
+
+## 装备增量安装
+
+将 Moru-Gear-001 的 `9-em072-02-morudomunto` 整个内容目录放进总包 mods，沿用原来的加载位置。已安装 001 时合并同名目录，只保留一份黑冠龙。沿用总包官方 SDK、爆速斧插件及其风格资源。只装防具时可省去 `table/equipment/weapon/moru/w18.json` 和 `arc/xr/moru/acaxe015.arc`，两个路径均相对 romfs/nativeNX。
+
+- 工房生产剑士 6600、射手 6601，各五件，男女独立外形。查看八孔、三项发动技能和 Lv6 满防 820 / 495。重点核对女剑士白毛肩与菱格胸甲、腰腿联动和头发遮挡。
+- 工房的爆速斧分类生产 4612「忌讳者之狂奔」，在扩展装备箱换装。攻击 330、冰 40、会心 +10%、两孔。核对刃下缺口、三颗蓝色圆件、拔刀和过热，存档重进确认保留。
+- `gear.csv` 记录 21 个成品与 XR 定义的对应关系，`resources.csv` 为完整内容哈希。增量不含启动器、存档、SDK 或第二份爆速斧风格。
+
+## 原独立包
+
+Moru-Main-001 独立包双击 launch.cmd，在首个角色的集会所 G4 选择《忌讳之狂王》，任务 10011585，极圈 20。存档位于同级 save/save_0。沿用 Test-002 的猎人回血金手指。要判断受击请观察击退、裂伤和减速。
 
 总包只取交付目录里的 9-em072-02-morudomunto 整个文件夹，加入 mods 和加载顺序。使用总包自己的同提交官方运行时。不要叠装旧黑冠龙、私有存档或第二份 SDK。Moru-Main-001.csv 只登记全局指令写入。Moru-Main-001-private.csv 单列物种虚表。resources.csv 按内容目录给出全部文件及 SHA-256，FILES.json 是 GU 第 60 行在成品内的逐槽解析。cross-check.csv 用于比较已有模块，不是总包的最终装载表。
 
@@ -23,5 +35,14 @@
 ## 本地复现与验收
 
 工具位于 tools/em072-02-morudomunto。可通过环境变量 MHGU_PORT_LAB 指定本地 port-lab 根目录，通过 MOLTEN_ZIG 指定 Zig 0.14.1。仅编译插件可在插件目录运行 cargo forge build --release。资源生成和装配还依赖本地 port-lab 的 002 数据、ARM 编译器、GU 主程序和现有转换工具。运行 overlay_moru.py，再用 build.ps1 -Plugins @('mhgu-sdk-runtime','em072-02-morudomunto') 构建，最后运行 profile_moru.py。该脚本只装配到新目录。运行 launch.ps1 -CheckOnly 可离线核对哈希和路径。
+
+装备增量需原 Moru-Main-001 内容目录、MHXR 原始资源包、GU 原始档案和 002 的本地模型工具。使用主机 Rust 工具链在仓库根目录运行下列命令。脚本从同级 `delivery-0f44c0a` 取材，输出至同级 `delivery-gear-0f44c0a`，可用 `--source`、`--dest` 指定其他目录。目标必须为新目录。
+
+```powershell
+$tool = "tools/em072-02-morudomunto"
+$target = "$HOME/MHGU-Moru-Main-0f44c0a/equipment-tools"
+cargo build --locked --release --manifest-path "$tool/Cargo.toml" --target-dir $target
+python "$tool/gear_moru.py" --converter "$target/release/moru-axe-model.exe"
+```
 
 实机请测出生与部位破坏、地刺消失和黑雨、半血转阶段与收招、结算及中止重进。总包另核对天廻龙、冰麒麟、大轰龙、砦蟹、浮岳龙任务的正常回退和音乐。

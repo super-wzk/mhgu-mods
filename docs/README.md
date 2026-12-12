@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [插件索引](../plugins/README.md) · [待验证问题](known-issues.md)
 
-[黑冠龙编号登记表](morudomunto-ids.md) 收录物种、任务、报酬、六种素材、六把武器和专属猎虫的编号。
+[黑冠龙编号登记表](morudomunto-ids.md) 收录物种、任务、报酬、六种素材、七把武器、专属猎虫和两套防具的编号。
 
 ## 从需求到交付
 

@@ -1,0 +1,15 @@
+[package]
+name = "moru-axe-model"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "moru-axe-model"
+path = "axe.rs"
+
+[dependencies]
+anyhow = "1"
+glam = "0.33"
+mhgu-resource = { path = "../../crates/mhgu-resource" }
+texture2ddecoder = "0.1"
