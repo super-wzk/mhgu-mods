@@ -53,12 +53,12 @@ def prepare(a):
             f'New-Item -ItemType Junction -Path {q(target)} -Target {q(source)} | Out-Null'],check=True)
     shutil.copytree(base/'mods/Forge Resources',out/'mods/Forge Resources')
     for name in ('1-frontier-weapons','2-frontier-monsters'):shutil.copytree(front/name,out/'mods'/name)
-    moon=out/'mods/3-lucent-nargacuga'
+    moon=out/'mods/3-em037-02-lucent-nargacuga'
     shutil.copytree(a.overlay/'romfs',moon/'romfs')
     shutil.copy2(a.overlay/'assembly.json',moon/'assembly.json')
     sdk=out/'mods/0-mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro'
     sdk.parent.mkdir(parents=True);shutil.copy2(a.sdk,sdk)
-    order=['Forge Resources','0-mhgu-sdk','1-frontier-weapons','2-frontier-monsters','3-lucent-nargacuga']
+    order=['Forge Resources','0-mhgu-sdk','1-frontier-weapons','2-frontier-monsters','3-em037-02-lucent-nargacuga']
     (out/'mods/load_order.txt').write_text('\n'.join(order)+'\n',encoding='utf8')
     nros=list((out/'mods').rglob('*.nro'));assert len(nros)==11 and sum(p.name=='mhgu-sdk.nro'for p in nros)==1
     # Cross-mod overrides must be explicit; only the original package's SDK is replaced.

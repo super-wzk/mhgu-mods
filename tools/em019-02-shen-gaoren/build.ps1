@@ -21,10 +21,10 @@ $oldTarget = $env:CARGO_TARGET_DIR
 $env:CARGO_TARGET_DIR = Join-Path $iconBuild 'target'
 Push-Location $repo
 try {
-    cargo run --manifest-path plugins/lucent-nargacuga/icon-tool/Cargo.toml --release --locked --target x86_64-pc-windows-gnu -- $Icon $iconTex
+    cargo run --manifest-path plugins/em037-02-lucent-nargacuga/icon-tool/Cargo.toml --release --locked --target x86_64-pc-windows-gnu -- $Icon $iconTex
     if ($LASTEXITCODE -ne 0) { throw 'Icon conversion failed.' }
 } finally { Pop-Location; $env:CARGO_TARGET_DIR = $oldTarget }
-foreach ($plugin in @('mhgu-sdk-runtime','shen-gaoren')) {
+foreach ($plugin in @('mhgu-sdk-runtime','em019-02-shen-gaoren')) {
     Push-Location (Join-Path $repo "plugins/$plugin")
     try {
         cargo forge build --release

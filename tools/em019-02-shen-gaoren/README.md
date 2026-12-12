@@ -1,5 +1,7 @@
 # 砦蟹内容插件
 
+分支 `monster-port/em019-02-shen-gaoren` 对应 GU 资源 `em019_02`。插件和装配工具分别位于 [plugins/em019-02-shen-gaoren](../../plugins/em019-02-shen-gaoren/) 和 [tools/em019-02-shen-gaoren](../../tools/em019-02-shen-gaoren/)。更新时请用 `em019_02_shen_gaoren.nro` 替换 `shen_gaoren.nro`，避免重复加载。
+
 适用于 MHGU Switch 1.4 与 Forge。在集会所接 G★4《迫近的仙高人》，从营地出口进入一区触发砦蟹登场。内容包含独立物种、七区砦场地、攻城任务、十种素材、大剑／重弩／狩猎笛各三级，以及单独登记的「天上天下天地无双刀」。
 
 ## 版本与依赖
@@ -12,7 +14,7 @@
 
 边境、月迅龙和砦蟹共用一份 `mhgu-sdk.nro`。砦蟹直接使用现有的物种、行为、地图、任务、破坏报酬、道具、装备和粒子接口。酸弹使用与月迅相同的 `MonsterWorldAttack` MWS1 扫掠入口。新增 SDK 接口 0 项。
 
-分支保留月迅配套提交，复用其图标转换、资源装配和独立运行目录工具。砦蟹 Forge 入口与移植的 C/ARM 代码位于 [plugins/shen-gaoren](../../plugins/shen-gaoren/)，装配入口位于 [tools/shen-gaoren](./)。运行时由砦蟹 NRO、配套资源和共享 SDK 提供功能。
+分支保留月迅配套提交，复用其图标转换、资源装配和独立运行目录工具。砦蟹 Forge 入口与移植的 C/ARM 代码位于 [plugins/em019-02-shen-gaoren](../../plugins/em019-02-shen-gaoren/)，装配入口位于 [tools/em019-02-shen-gaoren](./)。运行时由砦蟹 NRO、配套资源和共享 SDK 提供功能。
 
 ## 编号和资源来源
 
@@ -45,10 +47,10 @@
 | `SHEN_ASSEMBLY` | 尚未创建的输出目录 |
 
 ~~~powershell
-./tools/shen-gaoren/build.ps1 -SourceRepo $env:SHEN_SOURCE_REPO -Native $env:SHEN_NATIVE_NX -Icon $env:SHEN_ICON_PNG -Zig $env:SHEN_ZIG -ToolDirectories @($env:SHEN_TOOL_BIN) -HostLinker $env:SHEN_HOST_LINKER -Output $env:SHEN_ASSEMBLY
+./tools/em019-02-shen-gaoren/build.ps1 -SourceRepo $env:SHEN_SOURCE_REPO -Native $env:SHEN_NATIVE_NX -Icon $env:SHEN_ICON_PNG -Zig $env:SHEN_ZIG -ToolDirectories @($env:SHEN_TOOL_BIN) -HostLinker $env:SHEN_HOST_LINKER -Output $env:SHEN_ASSEMBLY
 ~~~
 
-- `romfs/` 包含完整砦蟹内容，包括 `shen_gaoren.nro`、任务、怪物、场地、特效、装备和素材清单。
+- `romfs/` 包含完整砦蟹内容，包括 `em019_02_shen_gaoren.nro`、任务、怪物、场地、特效、装备和素材清单。
 - `sdk/romfs/nativeNX/plugins/mhgu-sdk.nro` 是配套共享 SDK。
 - `assembly.json` 记录源资源与最终文件 SHA-256、SDK 提交与 NRO 哈希以及实际编号。
 
@@ -56,14 +58,14 @@
 
 ## 安装与恢复
 
-1. 备份现用模组配置和存档，把砦蟹装配输出的 `romfs/` 放进独立目录，例如 `mods/4-shen-gaoren/`。
+1. 备份现用模组配置和存档，把砦蟹装配输出的 `romfs/` 放进独立目录，例如 `mods/4-em019-02-shen-gaoren/`。
 2. 用装配输出的 SDK 更新共享 SDK 目录，保留一份启用的 `mhgu-sdk.nro`。按 Forge Resources、共享 SDK、边境、月迅龙、砦蟹的顺序加载。
 3. 恢复时停用砦蟹模组，按备份恢复 SDK 和加载顺序。若已用砦蟹内容写入装备或素材，也恢复对应的原存档副本。
 
-独立验收目录从现有 Recomp 运行目录和测试存档副本装配。将 `SHEN_BASE_RUNTIME` 指向含 Forge Resources、`mhgurecomp.ini` 和 `data/exefs`、`data/romfs` 的基准运行目录，`SHEN_TEST_SAVE` 指向含 `save_0/system` 的存档目录，`SHEN_FRONTIER` 指向解压后的配套边境包，`SHEN_LUCENT_OVERLAY` 指向月迅资源装配目录，`SHEN_LUCENT_NRO` 指向配套月迅 NRO，`SHEN_TEST_RUNTIME` 指向尚未创建的目录。[月迅装配说明](../../plugins/lucent-nargacuga/README.md)
+独立验收目录从现有 Recomp 运行目录和测试存档副本装配。将 `SHEN_BASE_RUNTIME` 指向含 Forge Resources、`mhgurecomp.ini` 和 `data/exefs`、`data/romfs` 的基准运行目录，`SHEN_TEST_SAVE` 指向含 `save_0/system` 的存档目录，`SHEN_FRONTIER` 指向解压后的配套边境包，`SHEN_LUCENT_OVERLAY` 指向月迅资源装配目录，`SHEN_LUCENT_NRO` 指向配套月迅 NRO，`SHEN_TEST_RUNTIME` 指向尚未创建的目录。[月迅装配说明](../../plugins/em037-02-lucent-nargacuga/README.md)
 
 ~~~powershell
-python tools/shen-gaoren/prepare_runtime.py --runtime $env:SHEN_BASE_RUNTIME --save $env:SHEN_TEST_SAVE --frontier $env:SHEN_FRONTIER --overlay $env:SHEN_LUCENT_OVERLAY --lucent-nro $env:SHEN_LUCENT_NRO --lucent-commit b535f368fb94d99e7ca25ab2059417c176577ef6 --shen $env:SHEN_ASSEMBLY --output $env:SHEN_TEST_RUNTIME --frontier-label 'mhgu边境-202612110013.7z'
+python tools/em019-02-shen-gaoren/prepare_runtime.py --runtime $env:SHEN_BASE_RUNTIME --save $env:SHEN_TEST_SAVE --frontier $env:SHEN_FRONTIER --overlay $env:SHEN_LUCENT_OVERLAY --lucent-nro $env:SHEN_LUCENT_NRO --lucent-commit b535f368fb94d99e7ca25ab2059417c176577ef6 --shen $env:SHEN_ASSEMBLY --output $env:SHEN_TEST_RUNTIME --frontier-label 'mhgu边境-202612110013.7z'
 & "$env:SHEN_TEST_RUNTIME/launch.cmd" -CheckOnly
 ~~~
 

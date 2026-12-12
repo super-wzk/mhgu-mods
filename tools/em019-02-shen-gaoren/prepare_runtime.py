@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
-spec = importlib.util.spec_from_file_location("lucent_runtime", SCRIPT.parents[1] / "lucent/prepare_runtime.py")
+spec = importlib.util.spec_from_file_location("lucent_runtime", SCRIPT.parents[1] / "em037-02-lucent-nargacuga/prepare_runtime.py")
 lucent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lucent)
 
@@ -39,12 +39,17 @@ def prepare(args):
     if hp.is_file():
         shutil.copy2(hp, out / "cheats/HP.txt")
     shutil.copy2(SCRIPT.with_name("README.md"), out / "README.md")
-    moon = out / "mods/3-lucent-nargacuga"
-    moon_path = "plugins/lucent_nargacuga.nro"
+    moon = out / "mods/3-em037-02-lucent-nargacuga"
+    moon_path = "plugins/em037_02_lucent_nargacuga.nro"
     installed_moon = moon / "romfs/nativeNX" / moon_path
-    installed_moon.write_bytes(moon_nro)
     moon_manifest = moon / "assembly.json"
     moon_data = json.loads(moon_manifest.read_text(encoding="utf8"))
+    old_path = "plugins/lucent_nargacuga.nro"
+    if old_path in moon_data["files"]:
+        assert moon_path not in moon_data["files"]
+        (moon / "romfs/nativeNX" / old_path).rename(installed_moon)
+        del moon_data["files"][old_path]
+    installed_moon.write_bytes(moon_nro)
     moon_data["files"][moon_path] = {
         "bytes": len(moon_nro), "sha256": lucent.digest(installed_moon),
         "source": str(args.lucent_nro.resolve()),
@@ -52,7 +57,7 @@ def prepare(args):
     moon_data["sdk_baseline"] = args.sdk_baseline
     moon_data["content_commit"] = args.lucent_commit
     moon_manifest.write_text(json.dumps(moon_data, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
-    mod = "4-shen-gaoren"
+    mod = "4-em019-02-shen-gaoren"
     target = out / "mods" / mod
     shutil.copytree(args.shen / "romfs", target / "romfs")
     shutil.copy2(args.shen / "assembly.json", target / "assembly.json")

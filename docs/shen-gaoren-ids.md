@@ -1,6 +1,6 @@
 # 砦蟹迁移编号登记表
 
-编号以砦蟹 Test-011 的实际装配资源和对应注册代码 `1bd3f9c` 为准。装配目录中的 `assembly.json` 记录源文件、最终资源的 SHA-256 和 SDK 基线 `a728e39978f145809a3e0b619b2ea269cefd115b`。[构建与安装](../tools/shen-gaoren/README.md)
+编号以砦蟹 Test-011 的实际装配资源和对应注册代码 `1bd3f9c` 为准。装配目录中的 `assembly.json` 记录源文件、最终资源的 SHA-256 和 SDK 基线 `a728e39978f145809a3e0b619b2ea269cefd115b`。[构建与安装](../tools/em019-02-shen-gaoren/README.md)
 
 **在任务中引用砦蟹时，使用物种 `531`、图标 `6001`。使用砦场地时，地图填 `61`。新任务另行分配任务 ID。**
 
@@ -16,9 +16,9 @@
 | 原生武器 | **`w00/w04/w12: 215–217`、`w07: 215`** | `table/equipment/shen-gaoren/wXX.json`，按武器类别与装备 ID 查重 |
 | 武器模型 | **`w00/w04/w07/w12: 301`** | 按武器类别与模型 ID 查重，同一类别的武器共用其模型 |
 
-砦蟹继承大名盾蟹 `0x0013`（`19`、`em019_00`）的原生构造，登记亚种 `2`。在任务出怪栏填 `19` 会刷出普通大名盾蟹。物种的密集表行由 SDK 在运行时分配，任务和存档使用完整物种 ID。[物种与地图注册](../plugins/shen-gaoren/src/lib.rs)
+砦蟹继承大名盾蟹 `0x0013`（`19`、`em019_00`）的原生构造，登记亚种 `2`。在任务出怪栏填 `19` 会刷出普通大名盾蟹。物种的密集表行由 SDK 在运行时分配，任务和存档使用完整物种 ID。[物种与地图注册](../plugins/em019-02-shen-gaoren/src/lib.rs)
 
-砦使用场地载体槽 `2`。它由 SDK 根据分区数选取，任务 EXT 填实际地图 `61`。砦场地主档和分区使用 `arc/stage/m61d/`，小地图全图使用 `map_com/m61`，各区放大图使用 `mapUI/m61d/`。营地为 `a00`，行军经过 `a01`–`a05`。砦蟹的设施逻辑与任务 `10011580` 和砦场地绑定。[场地与任务装配](../tools/shen-gaoren/package.py)
+砦使用场地载体槽 `2`。它由 SDK 根据分区数选取，任务 EXT 填实际地图 `61`。砦场地主档和分区使用 `arc/stage/m61d/`，小地图全图使用 `map_com/m61`，各区放大图使用 `mapUI/m61d/`。营地为 `a00`，行军经过 `a01`–`a05`。砦蟹的设施逻辑与任务 `10011580` 和砦场地绑定。[场地与任务装配](../tools/em019-02-shen-gaoren/package.py)
 
 ## 任务号与配套资源
 
@@ -51,7 +51,7 @@
 | 3908 | **6014** | 砦蟹的尖爪 | 3909 | 10／1 |
 | 3909 | **6015** | 砦蟹的刚爪 | 3910 | 10／1 |
 
-当前任务的两个固定报酬池各有五条，分别引用 `6006–6010`、`6011–6015`。部位报酬按 `(物种, 难度代码)` 登记，砦蟹使用 `(531, 2)` 和 `(531, 4)`，各有条件码 `20` 与 `30`。月迅使用 `(549, 4)`，相同的条件码在各自物种的报酬表内解释。[部位报酬登记](../plugins/shen-gaoren/src/rewards.rs)
+当前任务的两个固定报酬池各有五条，分别引用 `6006–6010`、`6011–6015`。部位报酬按 `(物种, 难度代码)` 登记，砦蟹使用 `(531, 2)` 和 `(531, 4)`，各有条件码 `20` 与 `30`。月迅使用 `(549, 4)`，相同的条件码在各自物种的报酬表内解释。[部位报酬登记](../plugins/em019-02-shen-gaoren/src/rewards.rs)
 
 | 使用入口 | 成品引用的 GU 原生道具 ID |
 | --- | --- |
@@ -76,14 +76,14 @@
 | `w12` 狩猎笛 | 砦蟹巨钟 | 216 → **216** | 199 → **301** | `hue199` | 217（Lv1） |
 | `w12` 狩猎笛 | 砦蟹轰天钟 | 217 → **217** | 199 → **301** | `hue199` | — |
 
-模型 ARC 为 `arc/weapon/shen-gaoren/wXX/model.arc`。七把近战武器的 `sharpness_type` 涉及 `8`、`10`、`28`、`66`。精确斩味由 SDK 随装备等级读取 `sharpness` 的七色累计值。大剑沿用模型三段蓄力材质动画和 PWL 显示类型 `1`。笛谱和重弩弹表随相应装备记录读取。[装备装配](../tools/shen-gaoren/package.py)
+模型 ARC 为 `arc/weapon/shen-gaoren/wXX/model.arc`。七把近战武器的 `sharpness_type` 涉及 `8`、`10`、`28`、`66`。精确斩味由 SDK 随装备等级读取 `sharpness` 的七色累计值。大剑沿用模型三段蓄力材质动画和 PWL 显示类型 `1`。笛谱和重弩弹表随相应装备记录读取。[装备装配](../tools/em019-02-shen-gaoren/package.py)
 
 ## 资源槽与运行时编号
 
 - 砦蟹怪物 ARC 为 `arc/enemy/em019_02.arc`。酸弹使用 `effect/pel/shen/projectile`、`effect/pel/shen/secondary` 以及 `effect/mod/shen/`、`effect/efl/shen/` 下的资产。MWS1 扫掠句柄由 SDK 按怪物对象分配。
-- GU 第 35 槽 `actiontune` 继承大名盾蟹的键 `enemy\action_tune\em019_00_actiontune`，类型为 `0x496F8F22`。砦蟹 ARC 中该键使用与原版宿主逐字节相同的 FUP。GU 在武器碰撞扫描前需要该槽参与资源就绪判定。[怪物 ARC 装配](../tools/shen-gaoren/package.py)
-- 登场镜头使用砦蟹 LCM 轨道 `70`。音乐序列 `0x9F0`、`0x9F1`、`0x9F2` 分别用于行军、五区和登场，来自 `sound/bgm/battle/bgm_fu_shen.stqr`，曲目重定向限于任务 `10011580`。[镜头入口](../plugins/shen-gaoren/native/stage-m4/gu_intro.c) · [音乐作用域](../plugins/shen-gaoren/native/music.c)
-- 下列 36 个槽属于砦蟹自己的物种资源表，其他物种可以在各自表中使用相同槽号。常规大名盾蟹使用原生资源表。[资源槽定义](../plugins/shen-gaoren/src/resources.rs)
+- GU 第 35 槽 `actiontune` 继承大名盾蟹的键 `enemy\action_tune\em019_00_actiontune`，类型为 `0x496F8F22`。砦蟹 ARC 中该键使用与原版宿主逐字节相同的 FUP。GU 在武器碰撞扫描前需要该槽参与资源就绪判定。[怪物 ARC 装配](../tools/em019-02-shen-gaoren/package.py)
+- 登场镜头使用砦蟹 LCM 轨道 `70`。音乐序列 `0x9F0`、`0x9F1`、`0x9F2` 分别用于行军、五区和登场，来自 `sound/bgm/battle/bgm_fu_shen.stqr`，曲目重定向限于任务 `10011580`。[镜头入口](../plugins/em019-02-shen-gaoren/native/stage-m4/gu_intro.c) · [音乐作用域](../plugins/em019-02-shen-gaoren/native/music.c)
+- 下列 36 个槽属于砦蟹自己的物种资源表，其他物种可以在各自表中使用相同槽号。常规大名盾蟹使用原生资源表。[资源槽定义](../plugins/em019-02-shen-gaoren/src/resources.rs)
 
 <details>
 <summary>展开 36 个显式覆盖资源槽</summary>

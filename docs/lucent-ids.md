@@ -88,7 +88,7 @@
 - SDK 为物种分配的表行随加载顺序产生。任务、道具奖励和存档的跨包引用应使用上表的稳定对象编号。
 - 物种占用的资源命名空间为 `arc/enemy/em037_02.arc` 及其内部成员。弹体加载的 `shell/lucent/lb030_tail71_hitdata`、`shell/lucent/lb030_tail71_hitsize` 以及 `effect/pel/lucent` 属于资源路径。包里也使用 `em061` 的原生效果资源，物种表只新增月迅。
 - 现有毒棘使用内容内部对象 ID `1..48`，与代次一起标识每根弹体。旧攻击行 `71/73`、怪物受击反应 `2` 与原攻击反应 `33` 是战斗数据。别的怪物可独立使用自己的弹体编号和参数。
-- 普通迅龙动作参数槽 `35` 通过原生宿主继承。以下列的是月迅最终显式覆盖的 42 个 SDK 资源槽，槽的编号可以在另一物种资源表复用。完整位置见 [月迅 resources.rs](../plugins/lucent-nargacuga/src/resources.rs)。
+- 普通迅龙动作参数槽 `35` 通过原生宿主继承。以下列的是月迅最终显式覆盖的 42 个 SDK 资源槽，槽的编号可以在另一物种资源表复用。完整位置见 [月迅 resources.rs](../plugins/em037-02-lucent-nargacuga/src/resources.rs)。
 
 <details>
 <summary>展开 42 个已登记资源槽</summary>

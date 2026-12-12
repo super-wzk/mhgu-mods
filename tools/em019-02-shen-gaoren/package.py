@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = ROOT / "plugins/shen-gaoren"
+PLUGIN = ROOT / "plugins/em019-02-shen-gaoren"
 SDK = "a728e39978f145809a3e0b619b2ea269cefd115b"
 ICON = 6001
 SOURCE = "e9b480b321928d18a80a2eca81f3fb261d0c3a64"
@@ -90,7 +90,7 @@ class Overlay:
 
 
 def lucent_formats():
-    path = ROOT / "plugins/lucent-nargacuga/package.py"
+    path = ROOT / "plugins/em037-02-lucent-nargacuga/package.py"
     spec = importlib.util.spec_from_file_location("lucent_formats", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -399,7 +399,7 @@ def main():
     tools = args.source_repo / "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools"
     sys.path.insert(0, str(tools))
     import arcpack
-    nro = PLUGIN / "shen_gaoren.nro"
+    nro = PLUGIN / "em019_02_shen_gaoren.nro"
     sdk = ROOT / "plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro"
     assert nro.is_file() and sdk.is_file(), "Build both plugins before assembly"
     args.output.mkdir(parents=True, exist_ok=False)
@@ -421,7 +421,7 @@ def main():
     for track in ("intro", "march", "final"):
         path = f"sound/bgm/battle/wav/bgm_fu_shen_{track}.opus"
         overlay.emit(path, overlay.read(overlay.source / path))
-    overlay.emit("plugins/shen_gaoren.nro", overlay.read(nro))
+    overlay.emit("plugins/em019_02_shen_gaoren.nro", overlay.read(nro))
     sdk_out = args.output / "sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
     sdk_out.parent.mkdir(parents=True)
     sdk_data = overlay.read(sdk)
