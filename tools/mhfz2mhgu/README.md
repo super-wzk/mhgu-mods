@@ -7,7 +7,7 @@ cargo run --release --manifest-path tools/mhfz2mhgu/Cargo.toml -- --help
 cargo test --workspace --manifest-path tools/mhfz2mhgu/Cargo.toml
 ```
 
-`effects` 模块也供[怪物转换器](../mhfz-monster-port/README.md)使用，可将 Frontier 发射器、粒子网格及纹理写成 GU PEL、EFL 及其依赖。
+`effects` 模块也供[怪物转换器](../mhfz-monster-port/README.md#粒子与原生回调)使用，可将 Frontier 发射器、粒子网格及纹理写成 GU PEL、EFL 及其依赖。特效网格省略 FMOD 渲染参数块时，导出为线性过滤、重复寻址的 GU 材质。
 
 `sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM，同时生成 SBKR 和 SRQR。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/README.md#怪物音效)。
 

@@ -166,6 +166,47 @@ fn compare_motions(tag: &str, standalone: &Path, packaged: &Path) -> Result<()> 
     Ok(())
 }
 
+// Local mesh 13 has no 0xF0000 block. Both selectors must still draw it.
+fn check_optional_fx_state(id: &str, entries: &[arc::Entry<'_>], bindings: &str) -> Result<()> {
+    let (bank, atlas, layers, missing_joints) = if id.starts_with("104") {
+        (1016, 1, [215, 220], 4)
+    } else {
+        (1037, 2, [537, 542], 3)
+    };
+    let get = |name: &str, kind| {
+        entries
+            .iter()
+            .find(|e| e.kind == kind && e.name == name)
+            .with_context(|| format!("em{id} missing {name} of type {kind:x}"))?
+            .unpack()
+    };
+    let word = |b: &[u8], at| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let prefix = r"effect\frontier_em109_00";
+    let mesh = format!(r"{prefix}\m13");
+    assert!(get(&mesh, arc::MODEL)?.starts_with(b"MOD\0"));
+    let mrl = get(&mesh, arc::MATERIAL)?;
+    let texture = format!(r"{prefix}\t{atlas}");
+    let path = word(&mrl, 20) + 12;
+    assert_eq!(&mrl[path..path + texture.len()], texture.as_bytes());
+    assert!(get(&texture, arc::TEXTURE)?.starts_with(b"TEX\0"));
+    let material = word(&mrl, 24);
+    let block = word(&mrl, material + 52);
+    assert!((0..word(&mrl, material + 24) & 0xfff).any(|i| {
+        let p = block + 12 * i;
+        word(&mrl, p) & 15 == 2
+            && word(&mrl, p + 8) == 0xcaa79222
+            && word(&mrl, p + 4) == 0x7100317e // SSWrapLinear
+    }));
+    for (selector, layer) in [0, 2].into_iter().zip(layers) {
+        assert!(bindings.contains(&format!("pub const FX_{bank}_{selector}:")));
+        let efl = get(&format!(r"{prefix}\e{layer}"), 0x6d5ae854)?;
+        let start = 48 + (word(&efl, 52) >> 8) + 80;
+        assert_eq!(&efl[start..start + mesh.len()], mesh.as_bytes());
+    }
+    assert_eq!(bindings.matches(", 65535)").count(), missing_joints);
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires MHFZ_DAT and MHGU_ROMFS"]
 fn motion_archive_regressions() -> Result<()> {
@@ -186,6 +227,8 @@ fn motion_archive_regressions() -> Result<()> {
         ("084 084_b", 95),
         ("085", 123),
         ("100 100_d", 159),
+        ("104 104_b", 92),
+        ("112 112_e", 108),
         ("127", 68),
         ("071 071_c", 66),
         ("083 083_b 083_e", 93),
@@ -221,6 +264,9 @@ fn motion_archive_regressions() -> Result<()> {
             let entries = arc::entries(&bytes)?;
             assert!(entries.iter().any(|e| e.kind == arc::MODEL));
             let bindings = fs::read_to_string(output.with_extension("bindings.rs"))?;
+            if matches!(id, "104" | "104_b" | "112" | "112_e") {
+                check_optional_fx_state(id, &entries, &bindings)?;
+            }
             assert_eq!(bindings.contains("pub const SOUND_BASE:"), expected > 0);
             let sound = |name: &str| {
                 entries
