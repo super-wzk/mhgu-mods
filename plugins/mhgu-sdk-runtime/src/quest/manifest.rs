@@ -46,6 +46,7 @@ pub struct ParsedQuest {
     pub unlock: QuestUnlock,
     pub required_species: Vec<u16>,
     pub required_map: Option<MapId>,
+    pub player_start_area: Option<u8>,
     pub icons: [Option<u32>; 5],
 }
 
@@ -112,6 +113,8 @@ struct JsonQuest {
     required_species: Option<JsonRequiredSpecies>,
     #[serde(default)]
     required_map: Option<u8>,
+    #[serde(default)]
+    player_start_area: Option<u8>,
     #[serde(default)]
     icons: Option<Vec<Option<u32>>>,
 }
@@ -219,6 +222,7 @@ pub fn parse_manifest_bytes(bytes: &[u8]) -> Result<Vec<ParsedQuest>, String> {
             unlock,
             required_species,
             required_map,
+            player_start_area: q.player_start_area,
             icons,
         });
     }
@@ -240,6 +244,7 @@ mod tests {
                 "unlock": { "kind": "mirror", "quest_id": 10334 },
                 "required_species": 2873,
                 "required_map": 70,
+                "player_start_area": 1,
                 "icons": [10146, null, 0]
             },
             {
@@ -259,9 +264,11 @@ mod tests {
         assert_eq!(parsed[0].unlock, QuestUnlock::Mirror { quest_id: 10334 });
         assert_eq!(parsed[0].required_species, vec![2873]);
         assert_eq!(parsed[0].required_map, Some(MapId(70)));
+        assert_eq!(parsed[0].player_start_area, Some(1));
         assert_eq!(parsed[0].icons, [Some(10146), None, Some(0), None, None]);
         assert_eq!(parsed[1].required_species, Vec::<u16>::new());
         assert_eq!(parsed[1].required_map, None);
+        assert_eq!(parsed[1].player_start_area, None);
         assert_eq!(parsed[1].icons, [None; 5]);
         assert_eq!(parsed[1].synthetic_class_id(), 11401);
         assert_eq!(parsed[1].unlock, QuestUnlock::Always);
