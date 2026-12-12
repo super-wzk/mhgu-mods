@@ -1,0 +1,32 @@
+# 内容编号与清单
+
+[开发指引](development.md) · [已使用编号](../plugins/README.md) · [运行时清单示例](../plugins/mhgu-sdk-runtime/examples/README.md)
+
+先查当前内容插件、任务和装备清单，确认编号可用。项目的边境号段比 SDK 可接受的取值范围更窄。保留已发布的编号，避免旧存档和联机数据指向其他内容。
+
+| 对象 | 边境项目的取值 | 保持一致的位置 |
+| --- | --- | --- |
+| 风格 | 自定义风格 ID `10..=65535`，全局唯一 | 常驻 `Style`、注册回调、手册、联机、验收用例 |
+| 武器动作 | 风格内部 `0..=255`，GU 组 16 的 `0x8000..=0x80ff` | 动作声明、请求路由、实际处理器 |
+| 原生武器新增装备 | `w00`–`w14`，不含 `w05`，装备 ID `200..=255` | 武器种类、等级表、模型、配方和实例。等级行的 `mNo` 为 `u8` |
+| 扩展武器 | `(weapon << 8) \| seq`，`seq` 为 1–255。`w16` 用 4097–4351，`w17` 用 4353–4607 | 类型登记、装备 ID、交易、强化和存档 |
+| 防具系列 | `10000 + fz_armor_id`，范围 10000–19999 | 系列与部位。原生武器和防具的自定义资源可省略 `model_id` 或填 `null` 由运行时分配 |
+| 大型怪物 | 基础号 1–255，变种 0–15。`(variant << 8) \| target` | `port.toml`、资源名、物种注册、任务目标、`required_species`。保护原生种和原生变种，避开小型怪标志 `0x1000` |
+| 怪物图标 | `10000 + fz_species_id` | 源物种号生成贴图，插件 `SpeciesIcon` 的 `code` 与清单 `icons` 对应槽一致 |
+| 场地 | 基础 `MapId` 70–89。夜晚编码为基础号加 100 | `m70`–`m89` 资源、地图注册与 `required_map` 用基础号。夜间任务数据用 170–189 |
+| 任务 | `11000000..=11999999` | 清单、任务 ARC、EXT、QDL、GMD 与柜台。低于 10000000 的任务 ID 受原版保护 |
+| 边境物品 | `20000 + fz_item_id`，范围 20000–39999 | `materials.json` 显式登记最终编号。使用现有 GU 物品时直接引用原生编号 1–2990 |
+
+## 交叉检查
+
+极吼目录名含 `em108`，源 PAC 是 `em146_b`，目标为 `57 + 11 × 256 = 2873`。因此敌人资源名是 `em057_11`，任务的 `required_species` 是 `2873`，图标用 `10146`。可对照[源配置](../plugins/em108-howling-zinogre/port.toml)、[任务清单](../plugins/em108-howling-zinogre/quest.json)和[登记代码](../plugins/em108-howling-zinogre/src/lib.rs)。
+
+## 运行时扫描位置
+
+路径相对每个模组的 `romfs/nativeNX/`。所有自定义任务（`>= 10_000_000`）都在任务清单中显式声明 `category`、`star`、`prowler`、`group`、`unlock`、`required_species` 和 `icons`。分类与开放条件不从 ID 位数推断。编译时的 `quest.json` 还可以包含主报酬，生成的登记清单仅保存路由字段。
+
+| 目录 | 对应资料 |
+| --- | --- |
+| `table/quest/**/*.json` | [任务登记与依赖](porting/maps-and-quests.md#任务清单) |
+| `table/item/**/*.json` | [素材、剥取与报酬](../tools/mhfz-monster-port/docs/rewards.md) |
+| `table/equipment/` | [武器、防具、护石示例](../plugins/mhgu-sdk-runtime/examples/README.md) |

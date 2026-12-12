@@ -1,0 +1,25 @@
+# 开发文档
+
+[项目首页](../README.md) · [插件索引](../plugins/README.md) · [待验证问题](known-issues.md)
+
+## 从需求到交付
+
+| 当前要做的事 | 阅读顺序 | 完成时应有 |
+| --- | --- | --- |
+| 第一次运行 | [准备环境](build.md#本地输入和构建) → [构建一个插件](build.md#单插件构建) | 能加载的一份 SDK 和匹配的内容目录 |
+| 确认实现放在哪里 | [职责边界](development.md#sdk-职责边界) → [编号与清单](content-ids.md) | 源数据、转换器、插件和 SDK 各自负责的部分 |
+| 移植新内容 | [武器](porting/weapons.md) · [怪物](porting/monsters.md) · [地图与任务](porting/maps-and-quests.md) · [装备与道具](porting/equipment.md) | 每阶段的源证据、构建产物和验收记录 |
+| 排查故障 | [通用定位](validation.md#定位失败阶段) → [武器与共享入口](troubleshooting.md) 或 [具体插件](../plugins/README.md) | 可复现的输入、首次出现偏差的步骤和回归用例 |
+| 准备交付 | [选择回归](validation.md) → [组装整合包](build.md#整合包与归档) → [安装和确认](build.md#安装和确认) → [文档同步](development.md#文档同步) | 可追溯到同一批文件的成品、安装核对与实测范围 |
+
+## 查接口和原版依据
+
+| 主题 | 实现与格式 | 调用与例子 |
+| --- | --- | --- |
+| GU 公共入口 | [Rust SDK](../crates/mhgu-sdk/README.md) · [Forge 运行时](../plugins/mhgu-sdk-runtime/README.md) | [扩展清单与回调示例](../plugins/mhgu-sdk-runtime/examples/README.md) |
+| 边境动作、判定、表现 | [边境共用库](../crates/mhfz-sdk/README.md) · [武器转换工具](../tools/mhfz2mhgu/README.md) | [武器时钟、命令与表现](reference/weapon-runtime.md) |
+| 怪物资源 | [转换入口](../tools/mhfz-monster-port/README.md) · [模型与动作](../tools/mhfz-monster-port/docs/model.md) | [战斗与选招](../tools/mhfz-monster-port/docs/behavior.md) · [音效和特效](../tools/mhfz-monster-port/docs/presentation.md) · [剥取与报酬](../tools/mhfz-monster-port/docs/rewards.md) |
+| 怪物脚本 | [MHF-Z 指令对照](reference/mhfz-monster-opcode-catalog.md) · [GU EMC 指令](reference/emc-opcode-catalog.md) | [EM 脚本与往返验证](../crates/mhgu-monster-dsl/README.md) |
+| 场地、地图与任务 | [场地转换工具](../tools/mhfz-stage-port/README.md) · [任务打包器](../tools/frontier_monster.py) | [地图插件](../plugins/frontier-maps/README.md) · [任务登记](../plugins/mhgu-sdk-runtime/docs/monsters.md#地图与任务清单) |
+
+具体武器的按键、物种招式、场地参数及其回放由各自插件维护。查某项内容时，从[插件目录](../plugins/README.md)进入即可。

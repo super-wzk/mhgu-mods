@@ -1,0 +1,56 @@
+# 回归与交付验收
+
+[开发文档](README.md) · [环境与成品目录](build.md) · [武器验收](porting/weapons.md#5-按功能验收) · [怪物验收](porting/monsters.md#按功能验收)
+
+从改动会影响的路径选择最小有效回归。单个速度、距离或计时参数可直接构建并复现目标动作。资源格式或共用入口改变时，增加既有内容的兼容性检查。下表链接到实际脚本，专用输入和执行顺序见对应插件首页。
+
+## 选择检查
+
+| 影响范围 | 从这里检查 | 观察结果 |
+| --- | --- | --- |
+| 风格登记、手册、预读 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py) | 插件发现、两种加载顺序、两个手册入口、动作库、声音、形状、粒子与 HUD |
+| 输入和方向 | [快捷键](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py) · [方向类型](../plugins/mhgu-sdk-runtime/tests/verify_direction_type.py) · [拔刀](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py) | 交换布局、按住与补键、回中、实际接受的请求和朝向 |
+| 公共动作与狩技 | [受身](../plugins/mhgu-sdk-runtime/tests/verify_ground_recovery.py) · [攀爬](../plugins/mhgu-sdk-runtime/tests/verify_climbing.py) · [弹刀](../plugins/mhgu-sdk-runtime/tests/verify_deflection.py) · [狩技](../plugins/mhgu-sdk-runtime/tests/verify_weapon_arts.py) | 退出条件、控制权交还、公共动作不被误接管 |
+| 声音、粒子与材质 | [资源](../plugins/great-sword-extreme/tests/verify_assets.py) · [原生粒子](../plugins/great-sword-extreme/tests/verify_native_fx.py) · [材质](../plugins/great-sword-extreme/tests/verify_native_material.py) | 资源引用、曲线、实际绘制参数和停止时机。亮度、遮挡与听感留给实机 |
+| 物种、选招和攻击 | [物种变种](../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [EMC](../plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py) · [分段扫掠](../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) | 同族隔离、命令续行、跨刻弹道、序号去重。另跑该怪物的任务与战斗用例 |
+| 地图、任务和物品 | [地图](../plugins/mhgu-sdk-runtime/tests/verify_stage.py) · [任务](../plugins/mhgu-sdk-runtime/tests/verify_quest_registry.py) · [物品](../plugins/mhgu-sdk-runtime/tests/verify_item_registry.py) · [报酬](../tools/tests/test_monster_rewards.py) | 缺依赖、原版保护、目标与报酬、回程和重入 |
+| 装备、预设、词条 | [登记](../plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py) · [派生](../plugins/mhgu-sdk-runtime/tests/verify_weapon_derivation.py) · [特效](../plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py) · [词条](../plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py) | 空清单、重复与非法行、引用、装备选择和生命周期 |
+| 交易与存档 | [菜单](../plugins/great-sword-extreme/tests/verify_menu.py) · [商店与工房](../plugins/great-sword-extreme/tests/verify_trade.py) · [防具兼容](../plugins/mhgu-sdk-runtime/tests/verify_armor_switch.py) | 取消、库存满、写入失败、角色切换、保存退出后再读取 |
+| 联机与跨区 | [大剑与双剑](../plugins/mhgu-sdk-runtime/tests/verify_gs_db_multiplayer.py) · [片手与铳枪](../plugins/mhgu-sdk-runtime/tests/verify_sns_gl_multiplayer.py) · [收刀](../plugins/mhgu-sdk-runtime/tests/verify_sheathe_multiplayer.py) · [集会所模型](../plugins/magnet-spike/tests/verify_lobby_model.py) | 收发两端、命中归属、重复事件、队友槽复用。双机表现另测 |
+| 合包与升级 | [组装与校验命令](build.md#整合包与归档) · [验证脚本](../tools/tests/verify_packed_release.py) | 开发资源完整、共享引用正确、归档解压后一致、安装目录无旧版混用 |
+
+## 共用入口验收
+
+1. **SDK 单独加载**。用原生装备、物种或任务走同一入口，确认输入、碰撞、解锁和保存仍走原生路径。
+2. **内容登记**。用同一批产物比较运行时先加载和最后加载。登记只生效一次。用匹配和不匹配对象各运行一次。
+3. **清理与重入**。重复切换风格、角色、区域或任务。留意预加载资源、命中序号、计时、远端槽与模型引用。
+4. **故障分支**。选择缺文件、无效清单、注册失败、中断或旧版本中的相关情形，验证能诊断且不污染其他对象。
+
+## 定位失败阶段
+
+| 症状 | 第一处要比对的证据 |
+| --- | --- |
+| 修改后表现不变 | [安装目录](build.md#安装和确认)与本次 `dist` 的文件内容，运行时实际启用的版本与重复目录 |
+| 能加载 NRO 但没有内容 | 就绪回调、服务版本、登记结果、装备或物种是否匹配、任务依赖 |
+| ARC 成功却缺动作 | 制作时选择的 PAC、MOT 空槽、绑定、EMC 或动作程序、运行时实际请求 |
+| 判定正常但模型或音画不对 | 从本帧发射器或音轨事件，追到具体材质与波形、挂点、绘制和发声请求 |
+| 只在下一场或联机复现 | 记录上一场退出原因、任务与集会所对象交接、双方文件版本、模拟权和旧对象残留 |
+
+武器的典型故障见[共用排查](troubleshooting.md)。特定招式和物种的证据从[插件索引](../plugins/README.md)进入。
+
+## 验收记录
+
+在对应插件的开发文档或交付说明中填写。把“未执行”和“已验证失败”分开记录。每条结果附可复现的证据，不适用时说明原因。
+
+```text
+对象与版本    插件、目标 ID、提交、源资源版本、GU 版本
+原版依据      函数、表行、触发条件、帧与预期行为
+构建          命令、目标、成品路径、资源绑定或哈希
+离线          输入文件、脚本、正例与反例、实际值
+安装          目录与成品比对、运行时版本、启用的依赖
+实机          任务和区域、角色状态、站位、输入、持续时间、结果
+双机          双方版本、房主、控制权、入退场顺序、双方观察
+差异与遗留    有意适配、失败项、未覆盖场景及下一次复现步骤
+```
+
+例如验证“收招后突然掉头”，需要记录是哪一招、目标方位、交接前后两帧的朝向和后续动作。静态表匹配、离线选招通过、安装文件一致分别回答不同问题，均不能代替任务内复现。

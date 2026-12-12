@@ -1,0 +1,107 @@
+# MHGU SDK · 装备与道具
+
+[返回 SDK 首页](../README.md)
+
+## 自定义素材与道具注册
+
+[item](../src/item.rs) 模块通过版本化服务 `mhgu::ItemRegistry`（`ITM1`）与启动队列 `mhgu::ItemRegistry::Startup`（`IMS1`，经 `item::when_ready` 订阅初始化）为内容插件提供只追加的自定义素材与道具注册。GU 原版 `rItemData` 占用 `0..=2990`（`NATIVE_ITEM_COUNT = 2991`），扩展道具须显式指定稳定 ID **`2991..=65534`**（严格拒绝覆盖或修改原版道具行与文本），`max_carry` 为 `1..=99`。
+
+`ItemRowData::material(id, rarity, sell_price, icon_type, icon_color)` 提供素材快捷构造，搭配九语言 `ItemText` 通过 `ItemRegistry::register(&ItemDefinition)` 登记。使用 JSON 时见[物品登记与配方](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#物品登记与配方)。
+
+注册后，工房配方和道具商店可直接引用该 ID。运行时按角色保存道具箱和随身袋内的扩展道具；内容插件无需另行读写存档。未注册任何自定义道具时走 GU 原生路径。
+
+## 武器类型与装备注册
+
+在游戏线程通过 Rust 注册，或使用[运行时装备清单](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#扩展装备与约定目录扫描)。两条路径都要求显式、稳定且未占用的 `id`。仅追加新行。现有装备、GMD、PWL、模型与派生槽位均受保护。
+
+| 目标 | Rust 模块与服务 | SDK 接受的范围 |
+| --- | --- | --- |
+| 原生武器的新装备 | [weapon::native](../src/weapon/native.rs) · `mhgu::NativeWeaponRegistry` / `NWP1` | `w00`–`w14`，跳过 `w05`。以 `native_weapon_count(kind)` 为下限，最大 255。用 `is_valid_extended_index` 验证 |
+| 独立类型与装备 | [weapon::registry](../src/weapon/registry.rs) | `WeaponId::FIRST_CUSTOM` 为 16，`EquipmentId::FIRST_CUSTOM` 为 256。构造和注册时都检查保留范围 |
+| 防具 | [armor](../src/armor.rs) · `mhgu::ArmorRegistry` / `ARM1` | 系列 1287–65535。支持等级、生产、强化、商店、语言文本及男女模型与物理链 |
+| 护石 | [amulet](../src/amulet.rs) · `mhgu::AmuletRegistry` / `AML1` | 等级 11–255。可追加技能池、孔数池与 GMD |
+
+防具配置顺序是头、胸、手、腰、脚，模型槽顺序是 `body/arm/wst/leg/helm`。用 `ArmorPart::model_slot` 和 `from_model_slot` 双向转换。内置模型范围及成长行的处理见[目录校验](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#清单字段与模型)。
+
+### 独立武器与装备实例
+
+在 `weapon::registry::when_ready` 的初始化回调中调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`。风格的 `weapon` 填类型的 `style_key()`。同一类型共用风格，每件装备有自己的名称、模型和等级。购买和生产类别显示 `weapon_name` 与 `Weapon.icon`。`style::hunter::uses_primary_model` 可按已绑定的主手模型选择反馈，也适用于队友。
+
+自定义图标通过 `register_icon(slot, texture)` 把 128–255 的全局槽位绑定到一张独立的 64×64 GU TEX。路径相对于 `nativeNX`，使用 GU 反斜杠且省略 `.tex`。同一类型的装备均继承 `Weapon.icon`，运行时按各自的稀有度应用 GU 颜色。原生图集槽位仍可直接使用。
+
+`register_equipment(&EQUIPMENT, LEVELS, name, description, model)` 接收常驻数据。`WeaponEquipment` 对应 GU 基础表中的稀有度、基准价值字段（`price`、`price_change_level`、`limit_level`）、两路属性或异常类型、固有技能号、音效请求号和打击音色。`EquipmentModel` 指定 ARC 和 MOD 的无扩展名资源路径。每个 `EquipmentLevel` 对应一个强化等级，依次声明攻击、防御、会心、属性值、孔数、斩味表编号和斩味等级。第 0 行为游戏里的 Lv.1，最后一行决定强化上限。
+
+GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能可以由游戏的命中与装备逻辑消费。音效请求号、音色目前可通过装备定义查询。自定义招式的刀光、粒子和时间点由风格的动作事件提供。
+
+在游戏线程用 `registry.equipment(id)`、`registry.level(id, upgrade)`、`registry.model(id)` 查询注册值。用 `grant(equipment_id)` 发放实例，`upgrade(instance_id)` 提升强化等级，`equipped_instance()` 查询当前实例。存档仅保存装备 ID、实例号和强化等级。[磁斩锤注册示例](../../../plugins/magnet-spike/src/lib.rs)
+
+### 商店、生产与派生
+
+在同一次初始化回调中，给已注册的装备登记商店上架与纯材料配方。四类登记相互独立，每把武器可登记一条商店上架项（`trade::register_shop` 或带 GU 解锁标志的 `trade::register_shop_with_flags(id, open_flag, open_flag2)`）、一条制造配方、每个起始等级一条强化配方，以及最多 `trade::MAX_DERIVATIONS`（5）条正向派生配方。
+
+商店购买价（`3 * price`）、工房制造费（`price + price / 2`）、各等级强化费（GU `calcLevelPrice(next_upgrade)`）、派生费（`target.price`）及出售基础价（`calcLevelPrice(cur_upgrade)`，再叠加已镶嵌装饰珠卖价）均按 GU 原生公式由 `WeaponEquipment` 的基准价值字段自动推导；SDK 亦提供 `trade::{level_price, shop_price, forge_price, upgrade_price, derivation_price, base_sale_price}` 供查询。
+
+商店购买与工房制造会生成一个未强化实例。强化配方的起始等级与派生的最低要求等级 `min_upgrade` 均从 0 计，对应游戏显示的 Lv.1。
+
+派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明；工房首页的「扩展装备强化」从装备格中读取所选实例，同时投影当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览），确认派生后将当前实例替换为目标装备的 Lv.1 并返还超槽装饰珠；新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
+
+```rust
+use mhgu_sdk::weapon::trade::{self, Material, Recipe};
+
+trade::register_shop(EQUIPMENT.id)?;
+// 或按 GU 原生村/集会所进度条件上架：
+// trade::register_shop_with_flags(EQUIPMENT.id, 2, 0)?;
+
+trade::register_recipe(EQUIPMENT.id, Recipe {
+    materials: [
+        Material { item: 100, quantity: 3 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
+trade::register_upgrade(EQUIPMENT.id, 0, Recipe {
+    materials: [
+        Material { item: 101, quantity: 2 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
+trade::register_derivation(EQUIPMENT.id, 2, TARGET_EQUIPMENT.id, Recipe {
+    materials: [
+        Material { item: 102, quantity: 1 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
+// 或从子装备侧反向声明来源父武器：
+trade::register_derived_from(TARGET_EQUIPMENT.id, EQUIPMENT.id, 2, Recipe {
+    materials: [
+        Material { item: 102, quantity: 1 },
+        Material::EMPTY,
+        Material::EMPTY,
+        Material::EMPTY,
+    ],
+})?;
+```
+
+材料填写 GU 道具编号，每项数量为 1–255，同一配方内编号不重复。`WeaponEquipment::price` 范围为 0–9,999,999z（超出上限、`price_change_level == 1` 或 `limit_level >= levels.len()` 均会被拒绝）。运行时在确认页用游戏的道具表检查编号，同时检查角色的余额、持有量和装备箱容量。
+
+## 装备特效、预设与内建模板（`equipment_effect`）
+
+[equipment_effect](../src/equipment_effect.rs) 通过版本化服务 `mhgu::EquipmentEffectV1`（`EEF1`）及启动队列 `mhgu::EquipmentEffectStartupV1`（`EES1`，经 `equipment_effect::when_ready` 订阅初始化）为**新增装备**（追加的原生武器、追加的防具系列/部位及 `WeaponId >= 16` 扩展武器）提供可扩展的特效、机关动画、粒子与音效模板登记机制。
+
+- **插件自定 Schema 与只读参数视图**：内容插件无需引入 JSON 解析器，只需声明常驻静态 `ParamField` 数组（支持 `Bool`、`Int`、`Float`、`Str`、`ResourcePath`、`IntArray`、`FloatArray`、`StrArray`、`RawJson` 九种 `ParamType` 及范围/默认值），用 `EffectTemplate::new(name, schema, instantiate)` 构造描述符，并通过 `EquipmentEffectRegistry::register_template` 注册一次。运行时在解析 JSON 清单与预设链并完成类型、范围校验及默认值填充后，将只读 `ParamView`（含字段读取与 `raw_json()`）交由 `instantiate(target, params)` 消费。公共注册入口禁止占用保留的 `"mhgu:"` 命名空间，且拒绝绑定到 GU 原版内置装备。
+- **生命周期与自定义武器状态**：模板按需实现回调 `on_preload`、`on_attach`、`on_part_update`（接收 `PartUpdateContext`，含 `native_state` 位标、`motion_id`、`delta_frames` 与 `custom_states`）、`on_detach`、`on_particle_release` 及 `resolve_arc`。扩展武器插件可通过 `bind_state_provider(weapon_id, StateProviderFn)` 提交自定义武器状态掩码，并在动作或音效回调中用 `resolve_for_actor` / `resolve_for_target` 查询当前绑定的模板实例句柄。
+- **共用原生部件原语（`part_fx`）**：内置模板与第三方插件共用 `equipment_effect::part_fx`，覆盖绘制组开关（`set_draw_group` / `get_draw_group`）、MRL 材质动画与跳转末尾（`play_material_anim`）、部件 LMT 运动层管理（`ensure_motion_layers`、`bind_lmt_bank`、`play_motion_layer`、`stop_motion_layer`）、原生/外部 SRQR 音效挂载与触发（`bind_native_sound_request`、`play_native_weapon_se`、`play_srqr_cue`）以及 PEL 显式选择器粒子发射（`emit_pel_selectors`）。运行时亦可通过 `attach_json` 与 `register_preset_json` 动态追加预设与绑定。
+
+## 装备战斗与数值词条（`equipment_trait`）
+
+[equipment_trait](../src/equipment_trait.rs) 通过版本化服务 `mhgu::EquipmentTraitV1`（`ETR1`）与启动队列 `mhgu::EquipmentTraitStartupV1`（`ETS1`，经 `equipment_trait::when_ready` 订阅初始化）为**新增装备**（追加原生武器、追加防具系列/部位及 `WeaponId >= 16` 扩展武器）提供独立于外观特效的战斗与面板词条扩展。
+
+- **严格绑定实际装备（不跟幻化）**：词条只认实际穿戴的装备编号（`record + 6` 及扩展武器注册记录），**忽略防具幻化字段（`record + 8`）**；公共 `register_template` 禁止使用 `"mhgu:"` 命名空间，且拒绝绑定到 GU 原版内置装备。
+- **参数与实例**。复用 `equipment_effect` 的 `ParamField`、`ParamType`、`ParamView`、`EquipmentTarget` 和 `InstanceHandle`。构造常驻 `TraitTemplate::new(name, schema, instantiate)`。
+- **事件回调**。按需实现 `on_evade`（`TraitEvadeContext`）、`on_art_gauge`（`TraitArtGaugeContext`，来源为 `Hit`、`Other`、`Alchemy`）、`on_crit_roll`（`TraitCritContext`）、`on_stats`（`TraitStatsContext`）、`query_chaotic_affinity` 与 `query_named`。
+- **运行时调用**。在游戏线程经 `EquipmentTraitRegistry` 的 `register_template`、`resolve_for_actor`、`resolve_for_target`、`attach_json`、`register_preset_json` 注册和查询。`equipment_trait::combat_fx` 提供原生斩味恢复、回避装填、狩技槽增加、技能查询与音效反馈。
