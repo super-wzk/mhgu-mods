@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import struct
@@ -166,14 +167,28 @@ def gu_materials():
     return env, hair
 
 
+def hunter_model(converted):
+    # The shared 002 weapon converter retains XR mesh numbering and group
+    # spheres. Match GU hunter flags and mhgu-resource's single-group bounds.
+    mod = bytearray(converted)
+    check(U(mod, 32) == 1 and U(mod, 0x78) == 0x80000000, 'XR armor header')
+    struct.pack_into('<I', mod, 0x78, 0x80000001)
+    groups, meshes = U(mod, 40), U(mod, 48)
+    bounds = struct.unpack_from('<8f', mod, 0x50)
+    lo, hi = bounds[:3], bounds[4:7]
+    center = [(a + b) / 2 for a, b in zip(lo, hi)]
+    struct.pack_into('<4f', mod, groups + 16, *center, math.dist(lo, hi) / 2)
+    for i in range(H(mod, 8)):
+        struct.pack_into('<H', mod, meshes + 48*i + 38, i+1)
+    return bytes(mod)
+
+
 def armor_arc(rows, base, part, sex, env, hair):
     model, = [d for s, k, d in rows if k == MOD and s == base.replace('mod\\moru\\', 'mod\\')]
     converted, names = bm.convert_mhxr_mod_v5(gu_skeleton(model))
-    output = [(base, MOD, converted)]
+    output = []
     maps = {}
     for path, kind, data in rows:
-        if kind in (CTC, CCL):
-            output.append((base, kind, data))
         if kind != TEX or not path.endswith(('_BM', '_MM')):
             continue
         role = ('skin_' if '_skin_' in path else '') + path[-2:]
@@ -199,6 +214,11 @@ def armor_arc(rows, base, part, sex, env, hair):
             key = 'unlit'
         requests.append((name, key, slots, [], {}, dict(mtype=2 if key == 'skin' else 0)))
     output.append((base, MRL, bm.mb.build(Rom(), requests, [s for s, k, d in output if k == TEX])))
+    # GU reads registered archives sequentially. The MRL must exist when the
+    # MOD binds its materials, and all of the MRL's textures must precede it.
+    output.append((base, MOD, hunter_model(converted)))
+    for resource in (CTC, CCL):
+        output.extend((base, kind, data) for _, kind, data in rows if kind == resource)
     if part == 0:
         output.append((base, HAIR, hair[sex]))
     return arcpack.build(output)
@@ -234,14 +254,19 @@ def armor_row(variant, part):
         row['model'][gender] = rf'player\mod\moru\{sex}\pl{model}\{sex}_{PARTS[part]}{model}'
     if part == 0:
         row['chain'] = row['model'].copy()
+    elif part == 1:
+        # Only the male chest archives have a CTC (KIND_CHN 0x535D969F).
+        row['chain'] = {'male': row['model']['male']}
     return row
 
 
 def axe_manifest():
-    axe = dict(id=4612, rarity=9, element=5, model=AXE_MOD, price=120000, shop=False,
+    text = strings(10)
+    axe = dict(id=4612, rarity=11, element=5, model=AXE_MOD, price=120000, shop=False,
+               name=text['name']['chS'], details=text['details'],
                forge_recipe=dict(materials=[[6044,5],[6045,4],[6047,2],[6048,1]]),
                levels=[dict(attack=330, element_value=40, affinity=10, slots=2,
-                            sharpness_type=108, sharpness_level=10)], **strings(10))
+                            sharpness_type=108, sharpness_level=10)])
     return dict(weapon=18, archive=AXE_ARC, equipments=[axe])
 
 
@@ -253,6 +278,8 @@ def inspect_arc(path, model, helmet=False):
     rows = arc(path)
     table = {(name, kind): data for name, kind, data in rows}
     check(len(table) == len(rows), path)
+    order = [k for _, k, _ in rows]
+    check(order == sorted(order, key=(TEX, MRL, MOD, CTC, CCL, HAIR).index), 'ARC order '+model)
     geom = bm.mod.parse(table[model, MOD])
     mat = bm.mrl.read(table[model, MRL])
     check(geom['version'] == 0xd4 and mat['version'] == 34, model)
@@ -262,6 +289,12 @@ def inspect_arc(path, model, helmet=False):
     for m in mat['mats']:
         check(all(1 <= v <= len(mat['textures']) for _, typ, v in m['params'] if typ == 3), model)
     if model != AXE_MOD:
+        check(geom['metadata'][2] == 0x80000001, 'hunter flags '+model)
+        check(all(x['meshIndex'] == i+1 and x['visible'] and x['group'] == 0
+                  for i, x in enumerate(geom['mesh_list'])), 'hunter meshes '+model)
+        _, x, y, z, radius = geom['group_list'][0]
+        check(all(math.dist((x, y, z), geom['aabb'][i:i+3]) <= radius + 1e-4
+                  for i in (0, 4)), 'hunter bounds '+model)
         check(geom['remap'][13] == 255 and ((model, HAIR) in table) == helmet, model)
         for i, bone in enumerate(geom['bone_list']):
             check(geom['remap'][bone['index']] == i and bone['parent'] in (*range(i), 255), model)
@@ -334,7 +367,7 @@ def generate(nx, converter, scratch):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument('--source', type=Path, default=repo.parent/'delivery-0f44c0a')
-    cli.add_argument('--dest', type=Path, default=repo.parent/'delivery-gear-0f44c0a')
+    cli.add_argument('--dest', type=Path, default=repo.parent/'delivery-gear-002-0f44c0a')
     cli.add_argument('--converter', type=Path, default=work/'equipment-tools/release/moru-axe-model.exe')
     args = cli.parse_args()
     src, dest = args.source.resolve(), args.dest.resolve()
@@ -363,11 +396,11 @@ def main():
             writer.writerow('XR定义,mID,mModelID,FPK,源ARC,装备ID,部位或武器种,性别,GU档案,GU模型,骨骼,顶点,CTC,CCL,SHA256'.split(','))
             writer.writerows(audit)
         meta['weapons'].append([18, None, 4612])
-        meta.update(version='Moru-Gear-001', armor=[6600,6601], w18_requires='accel-axe')
+        meta.update(version='Moru-Gear-002', armor=[6600,6601], w18_requires='accel-axe')
         dump(stage/'manifest.json', meta)
         guide = (plugin/'README.md').read_text('utf8').split('## 装备增量安装')[1].split('## 原独立包')[0]
         ids = (repo/'docs/morudomunto-ids.md').read_text('utf8').split('### 6600 ')[1].split('## 怪物内部资源与挂钩')[0]
-        (stage/'README.md').write_text('# 黑冠龙 Moru-Gear-001 · 官方 main 0f44c0a' + guide + '## 6600 ' + ids, 'utf8')
+        (stage/'README.md').write_text('# 黑冠龙 Moru-Gear-002 · 官方 main 0f44c0a' + guide + '## 6600 ' + ids, 'utf8')
         stage.rename(dest)
         print(f'{dest}: {len(old)} unchanged + 23 new files, {len(audit)} verified models')
 
