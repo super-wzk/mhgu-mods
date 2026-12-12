@@ -93,6 +93,8 @@
 
 物种可通过 `direction::register(kind, rows)` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 
+资源覆盖可用 `ResourceSlot::ActionTuning` 指定 FILES 第 35 槽的 FUP 动作参数。沿用宿主时，ARC 内的资源键须匹配宿主行。
+
 ## 怪物异常与受制反应
 
 `monster::ailments` 提供按完整物种编号登记的 `MAI1` 服务。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
