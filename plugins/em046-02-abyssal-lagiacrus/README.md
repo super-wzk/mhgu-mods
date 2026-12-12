@@ -18,7 +18,7 @@
 
 ## 冥海龙防具与组合装配
 
-剑士系列 1440、射手系列 1441，各五件、男女独立外观。详见[逐件编号、路径、属性和配方](../../docs/abyssal-lagiacrus-ids.md#アビス系列防具)。ARM1 扫描 `table/equipment/armor/abyssal_lagiacrus.json`，模型号由 SDK 分配。水流技能尚无 GU 接口，仅保留原盘点数。腰用皇海龙 6042，脚用月迅龙 6005。单独加载水战时无法从任务取得月迅龙素材。大地的龙神玉、灵水晶尚未登记，暂用古龙的大宝玉、纯水晶。
+深渊系列包括剑士 1440、射手 1441，各五件，男女独立外观。每件听觉保护 +3，五件发动高级耳塞。详见[逐件编号、路径、属性和配方](../../docs/abyssal-lagiacrus-ids.md#深渊系列防具)。ARM1 扫描 `table/equipment/armor/abyssal_lagiacrus.json`，模型号由 SDK 分配。腰用皇海龙 6042，脚用月迅龙 6005。单独加载水战时无法从任务取得月迅龙素材。大地的龙神玉、灵水晶尚未登记，暂用古龙的大宝玉、纯水晶。
 
 防具构建使用 Python 3.14、NumPy、Pillow、项目已有的 `LAB/lucent/tools`（含 gx2）和 `LAB/vendor/MHGU-Definitive-Edition-main/tools`。LAB 指向 port-lab，原盘放在 `LAB/../MH3G/MH3G HD Ver. (JP).wua`。GU 模板取输入包的 `data/romfs/nativeNX`。从 Dev05 重建时，下方 HCM1 装配器会先核对怪物资源差分，再加入防具并重新计算清单。
 

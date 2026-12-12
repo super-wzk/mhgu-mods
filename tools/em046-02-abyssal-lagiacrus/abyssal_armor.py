@@ -17,7 +17,24 @@ PARTS = ('helm', 'body', 'arm', 'wst', 'leg')
 OFFSETS = (0x259c4, 0x1ce2c, 0x1f154, 0x213bc, 0x236b4)
 TREES = {0x1e: 80, 0x77: 187, 0x78: 188, 0x12: 70}
 DEFENSE = ((128, 134, 140, 148, 156, 166), (76, 80, 84, 89, 94, 100))
-NAMES = (('头盔', '铠甲', '腕甲', '护裙', '护腿'), ('帽', '轻甲', '手甲', '护腰', '胫甲'))
+# GU skill tree 5 (Hearing), not the triggered skill IDs 10/11.
+HEARING = (5, 3)
+CHS = (
+    (
+        ('深渊头盔', '穿戴上它，便宛如一头\r\n令人胆寒的凶猛海龙。'),
+        ('深渊铠甲', '能让狂暴肆虐的大海\r\n变得仿佛风平浪静。'),
+        ('深渊腕甲', '其威严之姿，据说连飞龙的\r\n吐息都能阻挡。'),
+        ('深渊腰甲', '即便面对撕裂苍穹的雷霆\r\n也毫不动摇。'),
+        ('深渊护腿', '柔韧灵活的构造，\r\n丝毫不会妨碍水下畅游。'),
+    ),
+    (
+        ('深渊头饰', '蕴含着深海神祇般的无上威严。'),
+        ('深渊轻甲', '任何海洋生物的攻击\r\n都无法将其贯穿。'),
+        ('深渊护手', '神明的加护赋予手中武器\r\n更强的威力。'),
+        ('深渊裙甲', '能让穿戴者在深海之中\r\n亦如履平地。'),
+        ('深渊绑腿', '赋予猎人如同洄游鱼群般\r\n矫健迅捷的泳姿。'),
+    ),
+)
 ENGLISH = (('Helm', 'Mail', 'Vambraces', 'Faulds', 'Greaves'),
            ('Cap', 'Vest', 'Guards', 'Coat', 'Leggings'))
 # Whole-roster recipes. GU substitutes for Earth Dragongem and Ghostly Quartz.
@@ -302,12 +319,13 @@ def series_levels(gunner):
 def piece(gunner, part, row, color):
     series = 1440+gunner
     assert row[2] == row[3] == 147+gunner and row[5] == 39 and row[7] == 9
-    points = {k: v for k, v in struct.iter_unpack('>Bb', row[14:]) if v}
-    water = points.pop(0x6a, 0)  # no GU skill tree for Current Res
+    # Replace Cafe Current Res on every piece, including the two arms.
+    skills = [(TREES[k], v) for k, v in struct.iter_unpack('>Bb', row[14:]) if v and k != 0x6a]
+    title, description = CHS[gunner][part]
     armor = dict(id=series, part=part, slots=row[13],
-                 skills=[(TREES[k], v) for k, v in points.items()],
-                 name=dict(chS='冥海龙'+NAMES[gunner][part], default='Abyssal '+ENGLISH[gunner][part]),
-                 details=dict(chS='以冥海龙素材制成的'+('剑士','射手')[gunner]+'防具。',
+                 skills=skills + [HEARING],
+                 name=dict(chS=title, default='Abyssal '+ENGLISH[gunner][part]),
+                 details=dict(chS='讨伐了冥海龙的证明。\r\n'+description,
                               default='Armor made from Abyssal Lagiacrus materials.'),
                  archive={}, model={},
                  forge_recipe=dict(materials=RECIPES[part], keys=[2, 0, 0, 0]))
@@ -319,7 +337,7 @@ def piece(gunner, part, row, color):
                      symbol_color=1, male_color=[0, 0, color], female_color=[0, 0, color])
         if not gunner:
             armor['chain'] = {}
-    return armor, water
+    return armor
 
 
 def convert_part(w, gu, sex, gunner, slot):
@@ -361,13 +379,11 @@ def build(dest, gu, lab):
     palette = payload(arcpack.read((gu/'loc/arc/resident.arc').read_bytes())[1], 0x252bd342)
     color = data[OFFSETS[0]+5]
     assert palette[8+color*3:11+color*3] == colors[color*3:color*3+3] == bytes.fromhex('00fa52')
-    records, arcs, missing = [], {}, {}
+    records, arcs = [], {}
     for g in range(2):
-        current = []
         for part, slot in enumerate(PARTS):
             off = OFFSETS[part]+24*g
-            armor, water = piece(g, part, data[off:off+24], color)
-            current.append(water)
+            armor = piece(g, part, data[off:off+24], color)
             for sex, gender in [('m','male'), ('f','female')]:
                 key, path, packed = convert_part(w, gu, sex, g, slot)
                 arcs[key.replace('\\', '/')+'.arc'] = packed
@@ -376,15 +392,13 @@ def build(dest, gu, lab):
                 if part == 0 and not g:
                     armor['chain'][gender] = path
             records.append(armor)
-        missing[str(1440+g)] = current
-        assert sum(current) == 15
     assert len(arcs) == 20 and len({(r['id'], r['part']) for r in records}) == 10
     arcs[MANIFEST] = (json.dumps(dict(equipments=records), ensure_ascii=False, indent=2)+'\n').encode()
     for rel, content in arcs.items():
         target = dest/rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-    return dict(series=[1440, 1441], manifest=MANIFEST, cafe_current_res=missing,
+    return dict(series=[1440, 1441], manifest=MANIFEST,
                 substitutions={'Earth Dragongem': 1553, 'Ghostly Quartz': 333})
 
 
