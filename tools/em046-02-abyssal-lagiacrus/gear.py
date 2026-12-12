@@ -3,6 +3,7 @@ import importlib.util
 import hashlib
 import json
 import struct
+import sys
 
 from frontier_quest import archive, emit, members
 
@@ -20,14 +21,60 @@ def greatsword_display(entry):
     pwl["disp_type"] = 1
 
 
-def greatsword_materials(path):
-    """Apply the Dire weapon conversion rule to the pinned Cafe w00_40."""
+def greatsword_charge(data, table, gu, lab):
+    """Bind Cafe add00/add01 to the same GU charge stages as Shen Gaoren."""
+    sys.path.insert(0, str(lab / "vendor/MHGU-Definitive-Edition-main/tools"))
+    import mrl_anim
+
+    donor = (gu / "arc/weapon/w00/028.arc").read_bytes()
+    mrl, = (unpack() for _, kind, _, _, unpack in members(donor) if kind == 0x2749C8A8)
+    stages, = mrl_anim.material_anims(mrl)[1].values()
+    if len(stages) != 3:
+        raise ValueError("Expected the three GU w00/028 charge stages")
+
+    # Only these two materials animate. Their blocks occupy the tail of the
+    # pinned MRL. Keep the MOD name hashes, shader parameters and texture slots.
+    animations = mrl_anim.material_anims(data)[1]
+    del data[struct.unpack_from("<I", data, table + 56)[0]:]
+    for index in (0, 2):
+        offset = table + 60 * index
+        words = struct.unpack_from("<15I", data, offset)
+        source, = animations[words[1]]
+        uv, *pulse = source["tracks"]
+        entries = []
+        for stage in stages:
+            color, = stage["tracks"]
+            # GU 028 has constant RGB per stage. Keep the Cafe UV period
+            # and add01 alpha pulse, with looping but no auto-start.
+            rgb = color["keys"][0][1:4]
+            alpha = ([(k[0], k[4]) for k in pulse[0]["keys"]] if pulse else
+                     [(0, 1.), (source["frames"], 1.)])
+            keys = [(frame, *rgb, a) for frame, a in alpha]
+            entries.append(dict(name=stage["name"], frames=source["frames"],
+                                flags=(2 << 2) | 1, tracks=[uv, dict(color, keys=keys)]))
+        block = mrl_anim.build(entries)
+        data.extend(bytes(-len(data) % 16))
+        # GU 6030A5D8 -> 603090CC selects slots 0/1/2 only on type 8.
+        struct.pack_into("<I", data, offset + 24, (words[6] & ~(255 << 21)) | (8 << 21))
+        struct.pack_into("<I", data, offset + 48, len(block))
+        struct.pack_into("<I", data, offset + 56, len(data))
+        data.extend(block)
+
+
+def greatsword_materials(path, gu, lab=None):
+    """Accept the 002 original or the reflection-corrected Dev05 archive."""
+    if lab is None:
+        lab = next(p for p in path.resolve().parents if (p / "vendor/MHGU-Definitive-Edition-main/tools/mrl_anim.py").is_file())
+
     def transform(name, kind, unpack):
         if kind != 0x2749C8A8:
             return None
         data = bytearray(unpack())
-        if hashlib.sha256(data).hexdigest() != "9593f6a34cf35f4df929e8c9c1f0afda8836d5725edeb4c367712fdbc19266a9":
-            raise ValueError("Unexpected 002 Abyssal greatsword MRL")
+        if hashlib.sha256(data).hexdigest() not in (
+            "9593f6a34cf35f4df929e8c9c1f0afda8836d5725edeb4c367712fdbc19266a9",
+            "7f50e488cafe1500c21c9c8c0c1afbe2c3996d58fe7379c325c5dc936f8263bd",
+        ):
+            raise ValueError("Unexpected Abyssal greatsword MRL")
         # The standard blade has bMaterialStdEnvMap=0. The other three
         # materials use CBMaterialConstant. None supplies an environment
         # reflection gain. Preserve the sphere/BC4 bindings and charge tracks.
@@ -39,6 +86,7 @@ def greatsword_materials(path):
                       for j in range(words[6] & 4095))
             cb, = (value for tag, value, key in params if tag & 15 == 1 and key == 0x6C801214)
             struct.pack_into("<3f", data, block + cb + 16, 0., 0., 0.)
+        greatsword_charge(data, table, gu, lab)
         return name, bytes(data)
     return archive(path, transform)
 
@@ -157,7 +205,7 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
         row = layout.base_layout(kind).dec(rows[0])
         model = row["mModelID"]
         model_path = source / f"arc/weapon/w{tag}/{model:03}.arc"
-        model_arc = greatsword_materials(model_path) if kind == 0 else model_path.read_bytes()
+        model_arc = greatsword_materials(model_path, resident.parents[2]) if kind == 0 else model_path.read_bytes()
         models = {name.rsplit("\\", 1)[-1]: name for name, kind, *_ in members(model_arc)
                   if kind == 0x58A15856}
         primary, *offhand = [models[f"{prefix}{model:03}"] for prefix in prefixes]

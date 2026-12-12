@@ -171,6 +171,8 @@ def build(base,gu,source,ledger,output,lab=None):
     import abyssal_armor
     if lab is None:
         lab=next(p for p in source.parents if (p/'lucent/tools/arc3u.py').is_file())
+    model=dest/(blade['archive']+'.arc')
+    model.write_bytes(ce.gear.greatsword_materials(model,base/'data/romfs/nativeNX',lab))
     info['abyssal_armor']=abyssal_armor.build(dest,base/'data/romfs/nativeNX',lab)
     files=hashes(dest)
     info.update(files=files,sdk_sha256=sha256(installed),commit=MAIN,version=output.name,plugin=NRO,
