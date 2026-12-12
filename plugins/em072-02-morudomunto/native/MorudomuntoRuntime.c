@@ -122,12 +122,15 @@ static unsigned g_sh00_ring_cursor = 0u;
 
 #define MORU_SPIKE_SHELL_CAP 64u
 typedef struct {
-    uint32_t sh;
+    uint32_t sh, setup;
     float rearm_countdown;
     uint16_t fadeout_frames;
-    bool hardened;
+    bool hardened, retry_exit;
 } MoruSpikeShellTracker;
 static MoruSpikeShellTracker g_spike_shells[MORU_SPIKE_SHELL_CAP];
+extern void moru_track_spike(uint32_t sh, uint32_t unit);
+extern uint32_t moru_stop_spike(uint32_t sh, uint32_t unit);
+extern void moru_clear_spikes(void);
 
 
 static uint32_t instance;
@@ -1287,12 +1290,6 @@ static MoruSpikeShellTracker *find_spike_tracker(uint32_t sh) {
 }
 
 static MoruSpikeShellTracker *alloc_spike_tracker(uint32_t sh) {
-    MoruSpikeShellTracker *existing = find_spike_tracker(sh);
-    if (existing) {
-        memset(existing, 0, sizeof(*existing));
-        existing->sh = sh;
-        return existing;
-    }
     for (unsigned i = 0u; i < MORU_SPIKE_SHELL_CAP; i++) {
         if (g_spike_shells[i].sh == 0u) {
             memset(&g_spike_shells[i], 0, sizeof(g_spike_shells[i]));
@@ -1308,17 +1305,20 @@ static MoruSpikeShellTracker *alloc_spike_tracker(uint32_t sh) {
 static void hook_ushellem01_init(Cpu *c) {
     uint32_t sh = c->r[0];
     uint32_t req = c->r[1];
+    /* GU recycles the shell object, including across monster types. */
+    MoruSpikeShellTracker *previous = find_spike_tracker(sh);
+    if (previous) memset(previous, 0, sizeof(*previous));
     bool is_moru_ground_spike = false;
     if (is_active_moru_quest() && sh >= 0x10000u && req >= 0x10000u) {
         uint32_t launcher = read32(req + 0x04u);
         uint32_t sh01_launcher = read32(g_moru.actor + 0xcac8u);
-        if (sh01_launcher != 0u && launcher == sh01_launcher && read32(req + 0x0cu) == g_moru.actor) {
+        if (sh01_launcher != 0u && launcher == sh01_launcher && read8(req + 8u) == 1u && read32(req + 0x0cu) == g_moru.actor) {
             is_moru_ground_spike = true;
         }
     }
     forward_original(c, RVA_USHELLEM01_INIT);
     if (is_moru_ground_spike && c->r[0] != 0u && writable_span(sh, 0x1660u) && read8(sh + 0x04u) == 1u) {
-        alloc_spike_tracker(sh);
+        alloc_spike_tracker(sh)->setup = req;
         /* Enable native 0x3fc010 Stage-0 -> Stage-1 EFX transition (bit 0x20 @ +0x15ec), keep +0x15ed bit 0 OFF
          * so 0x3fbd04 never auto-rearms an invisible hitbox, and configure 75f Stage-0 liquid pool + 150f Stage-1 3D spikes! */
         write8(sh + 0x15ecu, (uint8_t)(read8(sh + 0x15ecu) | 0x20u));
@@ -1351,79 +1351,125 @@ static void stop_spike_layers(uint32_t sh) {
     }
 }
 
+static MoruSpikeShellTracker *owned_spike(uint32_t sh) {
+    if (!writable_span(sh, 0x1660u) || !is_active_moru_quest()) return NULL;
+    MoruSpikeShellTracker *tr = find_spike_tracker(sh);
+    if (tr && (read32(sh + 0x136cu) != tr->setup ||
+               read32(tr->setup + 12u) != g_moru.actor)) {
+        memset(tr, 0, sizeof(*tr));
+        return NULL;
+    }
+    return tr;
+}
+
+/* Oroshi's post_pillar_main, using the same GU shell request ABI as 3FC010.
+ * Submit while the mine is still live. GU 3FBB30 owns the resulting +1630
+ * handle through state FE and releases the shell when all four layers end. */
+static uint32_t post_spike_exit(uint32_t sh) {
+    static const uint32_t exit_pair[2] = {0u, 2303u};
+    typedef uint32_t (*Request)(uint32_t);
+    typedef void (*Context)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,int);
+    typedef uint32_t (*Post)(uint32_t,const uint32_t *,uint32_t);
+    _Alignas(16) uint32_t storage[56] = {0};
+    uint32_t req = (uint32_t)storage;
+    ((Request)(MAIN + RVA_CEFFECTREQ_INIT))(req);
+    uint32_t model = ((Request)read32(read32(sh) + 304u))(sh);
+    ((Context)(MAIN + 0x4a1d34u))(sh, req, model, 0, read8(sh + 0x1054u), sh + 0x40u, -1);
+    uint32_t handle = ((Post)(MAIN + 0x4a1e50u))(sh, exit_pair, req);
+    ((Request)(MAIN + 0x40b50u))(req);
+    return handle;
+}
+
 static void hook_ushellem01_finish(Cpu *c) {
     uint32_t sh = c->r[0];
-    uint32_t force_cleanup = c->r[1];
-    if (is_active_moru_quest() && sh >= 0x10000u) {
-        MoruSpikeShellTracker *tr = find_spike_tracker(sh);
-        if (tr != NULL && writable_span(sh, 0x1660u)) {
-            /* uShellEmBase01::onHit (0x3fc140) tail-calls finish(sh, 0) on contact during Stage 1.
-             * Suppress ONLY mid-Stage-1 contact finish (active_rem > 1.5f, elapsed < 224.0f, PEL 91 handle live)
-             * and schedule a 45-frame hit_serial_id rearm so standing spikes remain solid & hazardous for 150f! */
-            if (force_cleanup == 0u && tr->hardened && read8(sh + 0x04u) == 1u &&
-                read32(sh + 0x162cu) != 0u && readf32(sh + 0x1408u) > 1.5f && readf32(sh + 0x1618u) < 224.0f) {
-                if (tr->rearm_countdown <= 0.0f) {
-                    tr->rearm_countdown = 22.5f;
-                }
+    MoruSpikeShellTracker *tr = owned_spike(sh);
+    if (!tr) {
+        forward_original(c, RVA_USHELLEM01_FINISH);
+        return;
+    }
+    bool forced = c->r[1] != 0u;
+    bool active = read8(sh + 4u) == 1u;
+    bool timed = false;
+    if (!forced && active && tr->hardened) {
+        float age = readf32(sh + 0x1618u);
+        float life = readf32(sh + 0x1614u);
+        /* 3FBCB4 and 3FC140 both tail-call slot 82 with zero. Never
+         * suppress owner loss, even when a standing layer is still live. */
+        typedef uint32_t (*OwnerLive)(uint32_t);
+        if (((OwnerLive)(MAIN + 0x4a1ba4u))(sh)) {
+            if (age < life && read32(sh + 0x162cu) != 0u) {
+                if (tr->rearm_countdown <= 0.0f) tr->rearm_countdown = 22.5f;
                 return;
             }
-            moru_tar_pools_remove_at(&g_tar_pools, read8(sh + 0x1054u),
-                                     readf32(sh + 0x40u), readf32(sh + 0x48u));
-            write8(sh + 0x13adu, 0u);
-            /* GU 3FBCB4 also calls finish(sh,0) on owner loss. Only the timer
-             * branch matches XR shell053 types 13..18 at 23910E0. */
-            if (force_cleanup == 0u && tr->hardened && read8(sh + 4u) == 1u &&
-                readf32(sh + 0x1618u) > readf32(sh + 0x1614u)) {
-                static const uint32_t end_effect[2] = {0u, 2303u};
-                uint32_t saved = read32(sh + 0x15d4u);
-                stop_spike_layers(sh);
-                memset(tr, 0, sizeof(*tr));
-                /* GU 4A1E50 reads the pair synchronously. GU tracks the new
-                 * handle at +1630 until it ends, independent of the old layers. */
-                write32(sh + 0x15d4u, (uint32_t)end_effect);
-                forward_original(c, RVA_USHELLEM01_FINISH);
-                write32(sh + 0x15d4u, saved);
-                moru_se(g_moru.actor, SE_SKEWER_END, sh + 0x40u);
-                return;
-            }
-            if (force_cleanup == 0u) {
-                /* Keep the existing reclaim limit for early soft stops. */
-                tr->hardened = false;
-                tr->rearm_countdown = 0.0f;
-                tr->fadeout_frames = 36u;
-            } else {
-                memset(tr, 0, sizeof(*tr));
-            }
+            timed = age >= life;
         }
+    }
+    moru_tar_pools_remove_at(&g_tar_pools, read8(sh + 0x1054u),
+                             readf32(sh + 0x40u), readf32(sh + 0x48u));
+    write8(sh + 0x13adu, 0u);
+    if (forced || !active) {
+        if (forced) memset(tr, 0, sizeof(*tr));
+        forward_original(c, RVA_USHELLEM01_FINISH);
+        return;
+    }
+    tr->hardened = false;
+    tr->rearm_countdown = 0.0f;
+    tr->fadeout_frames = timed ? 0u : 36u;
+    if (timed) {
+        /* XR Shell053 23910E0 stops the standing model before 2391180
+         * posts fragments. Keep GU's stop for the other two layers and
+         * for a missing observer. Do not stop a released handle twice. */
+        uint32_t standing = read32(sh + 0x162cu);
+        if (standing && moru_stop_spike(sh, standing))
+            write32(sh + 0x162cu, 0u);
+        stop_spike_layers(sh);
+        uint32_t burst = post_spike_exit(sh);
+        uint32_t saved = read32(sh + 0x15d4u);
+        write32(sh + 0x15d4u, 0u);
+        forward_original(c, RVA_USHELLEM01_FINISH);
+        write32(sh + 0x15d4u, saved);
+        write32(sh + 0x1630u, burst);
+        tr->retry_exit = !burst;
+        moru_se(g_moru.actor, SE_SKEWER_END, sh + 0x40u);
+        return;
     }
     forward_original(c, RVA_USHELLEM01_FINISH);
 }
 
 static void hook_ushellem01_move(Cpu *c) {
     uint32_t sh = c->r[0];
+    MoruSpikeShellTracker *tr = owned_spike(sh);
+    /* 40978 may reject a request at the particle limit. Retry only a
+     * rejected burst, before FE can recycle the shell, without replaying SE. */
+    if (tr && tr->retry_exit && read8(sh + 4u) == 0xfeu) {
+        tr->retry_exit = false;
+        typedef uint32_t (*OwnerLive)(uint32_t);
+        if (!read32(sh + 0x1630u) && ((OwnerLive)(MAIN + 0x4a1ba4u))(sh))
+            write32(sh + 0x1630u, post_spike_exit(sh));
+    }
     forward_original(c, RVA_USHELLEM01_MOVE);
-    MoruSpikeShellTracker *tr = (is_active_moru_quest() && sh >= 0x10000u) ? find_spike_tracker(sh) : NULL;
-    if (tr == NULL || !writable_span(sh, 0x1660u)) return;
+    if (!tr || tr->sh != sh) return;
 
     uint8_t st = read8(sh + 0x04u);
     if (st != 1u) {
-        moru_tar_pools_remove_at(&g_tar_pools, read8(sh + 0x1054u),
-                                 readf32(sh + 0x40u), readf32(sh + 0x48u));
-        write8(sh + 0x13adu, 0u);
+        /* A rejected burst retains only the retry, never the old model. */
+        if (st == 0xFEu && tr->retry_exit) return;
         if (st == 0xFEu && tr->fadeout_frames > 0u) {
             bool any_efx = (read32(sh + 0x1624u) != 0u) || (read32(sh + 0x1628u) != 0u) || (read32(sh + 0x162cu) != 0u);
-            if (!any_efx) {
-                memset(tr, 0, sizeof(*tr));
-                return;
-            }
-            tr->fadeout_frames--;
-            if (tr->fadeout_frames == 0u) {
-                stop_spike_layers(sh);
-                memset(tr, 0, sizeof(*tr));
-            }
-            return;
+            if (any_efx && --tr->fadeout_frames == 0u) stop_spike_layers(sh);
+            if (any_efx && tr->fadeout_frames) return;
         }
         memset(tr, 0, sizeof(*tr));
+        return;
+    }
+
+    /* GU uses >life. An exact landing on the last tick must also take
+     * the same finish path, before a contact can end the shell silently. */
+    if (tr->hardened && readf32(sh + 0x1618u) >= readf32(sh + 0x1614u)) {
+        Cpu finish = *c;
+        finish.r[0] = sh;
+        finish.r[1] = 0u;
+        hook_ushellem01_finish(&finish);
         return;
     }
 
@@ -1434,6 +1480,7 @@ static void hook_ushellem01_move(Cpu *c) {
                                      readf32(sh + 0x40u), readf32(sh + 0x48u));
             if (read32(sh + 0x162cu) != 0u) {
                 tr->hardened = true;
+                moru_track_spike(sh, read32(sh + 0x162cu));
                 moru_se(g_moru.actor, SE_SKEWER, sh + 0x40u);
                 tr->rearm_countdown = 0u;
             } else {
@@ -1663,6 +1710,7 @@ void moru_created(uint32_t actor) {
     memset(&g_act_rt,0,sizeof g_act_rt);
     memset(&g_aura,0,sizeof g_aura);
     memset(g_sh00_ring,0,sizeof g_sh00_ring);
+    moru_clear_spikes();
     memset(g_spike_shells,0,sizeof g_spike_shells);
     moru_tar_pools_clear(&g_tar_pools);
     g_last_moru_mot=g_meat_actor=g_ult_shown_actor=g_roar_wave_efx=g_sh00_ring_cursor=0;

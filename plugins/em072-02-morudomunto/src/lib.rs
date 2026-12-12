@@ -2,6 +2,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}}};
 mod native_hooks;
+mod spikes;
 mod resources;
 mod rewards;
 mod names;
@@ -13,6 +14,7 @@ unsafe extern "C" {
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!("Moru spawn {:x}",ctx.kind().0);
     if ctx.kind()==KIND && ctx.sub_kind()==2 {
+        spikes::bind();
         let actor = ctx.actor_address();
         unsafe {
             moru_created(if native_hooks::bind_private(actor) { actor } else { 0 });
