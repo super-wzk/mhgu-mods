@@ -22,6 +22,23 @@ RECIPES = (
     [(6000, 2), (6004, 4), (6005, 1), (402, 5)],
 )
 DEFENSE = ((128, 134, 140, 148, 156, 166), (76, 80, 84, 89, 94, 100))
+# GU armor descriptions use three lines. Rows follow PARTS for each series.
+ARMOR_DETAILS = (
+    (  # 月光
+        '在月光映照下\r\n泛着白银色泽的毛皮极为美丽。',
+        '能完美融入漆黑的夜色之中，\r\n令猎物毫无察觉。',
+        '配备着连月光都能斩断的\r\n锋利刀刃。',
+        '轻盈而富有韧性，\r\n丝毫不会妨碍穿戴者的动作。',
+        '能将脚步声彻底消弭，\r\n悄无声息地逼近猎物。',
+    ),
+    (  # 白影
+        '赋予猎人即便在暗夜中也能\r\n精准锁定猎物的锐利目光。',
+        '身形宛如迷雾般消散，\r\n可轻松闪避一切攻势。',
+        '能够稳固双臂，\r\n实现毫无偏差的精密射击。',
+        '宛如披着月夜薄雾一般，\r\n散发着梦幻般的气息。',
+        '以疾风般轻快的步伐\r\n纵横驰骋于战场之上。',
+    ),
+)
 
 
 def model(cafe, mod, converter):
@@ -220,7 +237,7 @@ def assemble(a, arcpack):
             skills = [(TREES[k], v) for k, v in struct.iter_unpack('>Bb', row[14:]) if v]
             name = title+'【'+('额当', '帷子', '手甲', '带', '具足')[part]+'】'
             armor = dict(id=series, part=part, name=name, slots=row[13], skills=skills,
-                         details='以月迅龙素材制成的'+('剑士','射手')[g]+'防具。',
+                         details='使用月迅龙素材打造而成。\r\n'+ARMOR_DETAILS[g][part],
                          archive={}, model={}, forge_recipe=dict(materials=RECIPES[part], keys=[2,0,0,0]))
             if part == 0:
                 # The SDK writes raw GU rarity directly to the series (+115).
