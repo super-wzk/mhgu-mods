@@ -67,7 +67,12 @@ fn packed_selectors_match_pac() -> Result<()> {
                         referenced.insert((half(row, 20), half(row, 18) & 0x7fff));
                         // Scan source records independently of the runtime index.
                         let motion = half(row, 12);
-                        if tag == "em110_09" && matches!(motion, 1136 | 1137 | 1143 | 1165..=1167) {
+                        let used = match tag {
+                            "em057_11" => matches!(motion, 1156 | 1174 | 1177 | 1178 | 1193),
+                            "em110_09" => matches!(motion, 1136 | 1137 | 1143 | 1165..=1167),
+                            _ => unreachable!(),
+                        };
+                        if used {
                             events.push((motion - 1000, half(row, 14), row.to_vec()));
                         }
                     }
@@ -76,9 +81,9 @@ fn packed_selectors_match_pac() -> Result<()> {
             }
         }
         let bindings = fs::read_to_string(root.join("target/assets/bindings.rs"))?;
-        if tag == "em110_09" {
+        {
             events.sort_by_key(|(clip, frame, _)| (*clip, *frame));
-            assert_eq!(events.len(), 69);
+            assert_eq!(events.len(), if tag == "em057_11" { 32 } else { 69 });
             let mut clip = 0;
             let mut actual = Vec::new();
             for line in bindings

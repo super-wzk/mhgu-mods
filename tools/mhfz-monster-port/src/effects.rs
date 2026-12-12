@@ -126,7 +126,7 @@ fn motion_effects(
                 let bank = half(row, 20)?;
                 let flags = half(row, 22)?;
                 ensure!(
-                    matches!(flags, 1 | 3 | 9 | 41),
+                    matches!(flags, 1 | 2 | 3 | 8 | 9 | 0x29 | 0xc1 | 0xc9),
                     "unsupported motion effect flags {flags:#x}"
                 );
                 ensure!(

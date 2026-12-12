@@ -137,7 +137,22 @@ def verify_resistances(g, actor, tick, animation):
         tick()
         if channel == 11:
             assert animation[-1][0] == 108 and g.run(0x89079C, actor, 4) == 1
-        tick(ended=True)
+            tick(ended=True)
+        if channel in (11, 13):
+            assert animation[-1][0] == 112
+            contact = status + 2456
+            serial = None
+            for frame in (65., 66., 66.):
+                g.cpu.mem_write(actor + 1280, struct.pack("<f", frame))
+                tick()
+                assert bool(g.cpu.mem_read(contact + 5, 1)[0]) == (frame == 66.), (channel, frame)
+                if frame == 66.:
+                    assert g.cpu.mem_read(contact + 58, 1)[0] == 43
+                    if serial is not None:
+                        assert g.half(contact + 52) == serial
+                    serial = g.half(contact + 52)
+        else:
+            tick(ended=True)
         if channel == 11:
             assert animation[-1][0] == 112 and g.run(0x89079C, actor, 4) == 0
         tick(ended=True)

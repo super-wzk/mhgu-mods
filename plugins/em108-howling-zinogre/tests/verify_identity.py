@@ -1704,8 +1704,8 @@ def verify_lightning(
             g.cpu.mem_write(hunter + 12768, saved)
             g.cpu.mem_write(hunter + 5280, facing)
 
-    # Source 3:43 queries the live target and yaw on entering 182. A blocked
-    # path uses the current target, while a failed floor query leaves GU in place.
+    # 81B3CFBC / 81B3D34E use the saved target for distance, but rotate
+    # along the actor's final yaw. Blocked paths use the live hunter.
     saved_pose = bytes(g.cpu.mem_read(actor + 64, 12))
     saved_sim = bytes(g.cpu.mem_read(status + 64, 24))
     saved_target = bytes(g.cpu.mem_read(status + 464, 12))
@@ -1725,8 +1725,10 @@ def verify_lightning(
     def coords(z):
         return struct.pack("<3f", 0, 0, z)
     g.cpu.mem_write(status + 564, bytes(1))
-    for lead, blocked, floor_found, expected in (
-        (168, False, True, 3000.), (164, True, True, 4500.), (168, False, False, 0.)
+    for lead, distance, blocked, floor_found in (
+        (168, 1500., False, True), (164, 1500., False, True),
+        (169, 2000., False, True), (161, 2000., False, True),
+        (164, 1500., True, True), (168, 1500., False, False),
     ):
         g.cpu.mem_write(actor + 64, coords(0))
         g.cpu.mem_write(status + 64, coords(0))
@@ -1734,11 +1736,14 @@ def verify_lightning(
         g.cpu.mem_write(status + 464, coords(3000))
         begin(lead)
         g.cpu.mem_write(status + 464, coords(4500))
+        g.put(status + 84, 0x4000)
         g.cpu.reg_write(arm.UC_ARM_REG_S0, 0xC61C3C00)  # -9999.0f poison before soft-float call
         begin(162)
-        assert endpoint[-1] == (0., 0., 3000.)
+        assert math.dist(endpoint[-1], (distance, 0., 0.)) < 0.01, (lead, endpoint[-1])
+        expected = (4500. if blocked else distance) if floor_found else 0.
         assert seen_s0[-1] == 30.0, seen_s0[-1]
-        assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(expected)
+        point = struct.unpack("<3f", g.cpu.mem_read(status + 64, 12))
+        assert math.dist(point, (0., 0., expected) if blocked else (expected, 0., 0.)) < 0.01, point
         g.cpu.mem_write(actor + 1206, bytes([4]))
         g.cpu.mem_write(clock + 104, struct.pack("<f", 19.))
         sample(1)
@@ -1914,22 +1919,33 @@ def verify_lightning(
 
     # Replay every wave of the second fan. Vita sub_81E18308 starts after 1 tick
     # (age 2) and fires 24 waves (4 frames apart) over life 50.
+    old_yaw = g.get(status + 84)
+    saved_sim = bytes(g.cpu.mem_read(status + 64, 12))
+    g.put(status + 84, 0)
+    g.cpu.mem_write(status + 64, struct.pack("<3f", 100., 0., 200.))
     sample(206)
+    g.cpu.mem_write(status + 64, saved_sim)
+    g.put(status + 84, old_yaw)
     assert not contacts()
     g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))
     sample(208)
     center = geometry(contacts()[0])[0][2:5]
+    assert (center[0], center[2]) == (100., 500.), center
     assert len(contacts(True)) == 4
     g.cpu.mem_write(clock + 104, struct.pack("<f", 4.0))
     for wave in range(1, 24):
         sample(208 + wave * 4)
         hits = contacts()
         assert len(hits) == 4
+        points = []
         for hit in hits:
             (shape,) = geometry(hit)
             assert shape[1] == 500 and g.half(hit + 56) == 80
-            dist = ((shape[2] - center[0]) ** 2 + (shape[4] - center[2]) ** 2) ** 0.5
-            assert abs(dist - 700 * wave) < 3, (wave, dist)
+            points.append((shape[2], shape[4]))
+        for angle in (-5461, -1820, 1821, 5462):
+            yaw = angle * math.tau / 65536
+            target = (center[0] + 700 * wave * math.sin(yaw), center[2] + 700 * wave * math.cos(yaw))
+            assert min(math.dist(target, point) for point in points) < .03, (wave, target, points)
         contacts(True)
     sample(304)
     assert not contacts()
@@ -1990,7 +2006,7 @@ def verify_lightning(
     g.put(clock + 104, 0)
 
     # Strict HP boundaries, interruption before the latch, then conversion to
-    # the alternate DTT bank on exactly sample 628 of the second performance.
+    # the alternate DTT bank on exactly sample 314 of the second performance.
     from unicorn import UC_HOOK_CODE
 
     stop = g.cpu.hook_add(
@@ -2031,14 +2047,36 @@ def verify_lightning(
     g.cpu.mem_write(actor + 1206, b"\0")
     assert observed[-1] == (177, 0.)
     assert abs(struct.unpack("<f", g.cpu.mem_read(status + 920, 4))[0] - 1.0) < 1e-6
+    before = len(effects)
+    sample(140)
+    sample(140)
+    for k in (6, 7, 8, 9):
+        for sel in routes[f"1230_{k}"]:
+            assert sum((layer, owner, j) == (sel, parent, 26) for layer, owner, j, _ in effects[before:]) == 2
     initial = bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3))
+    # Damage during the first performance cannot retroactively take gate two.
+    g.put(status + 880, 3999)
     sample(314)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+    # A guest following the same monster must not infer a phase change
+    # from the new HP during an ordinary motion or an interrupted charge.
+    g.cpu.mem_write(actor + 29728, bytes(1))
+    begin(128)
+    assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+    g.cpu.mem_write(actor + 29728, bytes([1]))
     g.cpu.mem_write(status + 64, coords(0))
     g.put(status + 84, 0)
     g.put(status + 880, 4000)
     assert not choose()
     g.put(status + 880, 3999)
+    g.cpu.mem_write(actor + 29728, bytes(1))
+    phase_slot = g.cpu.mem_read(g.get(g.get(tables) + 12) + 2, 1)[0]
+    begin(phase_slot)
+    assert observed[-1] == (177, 0.)
+    sample(313)
+    begin(128)
+    assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+    g.cpu.mem_write(actor + 29728, bytes([1]))
     assert choose()
     sample(313)
     g.cpu.mem_write(status + 64, coords(0))
@@ -2525,6 +2563,8 @@ def verify_lightning(
         pivot_164[2] - 116. * math.cos(yaw_26 * math.tau / 65536),
     )
     assert math.dist(cur_164, exp_164) < 0.1, (cur_164, exp_164)
+    from verify_callbacks import check_lights
+    check_lights(g, actor, clock, begin, sample, effects, parent, routes, units, stopped)
     contacts(True)
     g.cpu.mem_write(status + 64, saved_sim)
     g.cpu.mem_write(status + 464, saved_target)

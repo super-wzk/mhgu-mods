@@ -139,7 +139,7 @@ impl Tracking {
     }
 }
 
-fn offset(from: [f32; 3], angle: Angle, travel: f32) -> [f32; 3] {
+pub(super) fn offset(from: [f32; 3], angle: Angle, travel: f32) -> [f32; 3] {
     let (sin, cos) = angle.sin_cos();
     [from[0] + travel * sin, from[1], from[2] + travel * cos]
 }
@@ -720,8 +720,9 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) -> bool {
         ctx.set_yaw(Angle::from_units(ctx.yaw()).step_toward(target, aim_step));
     }
     if let Some(jump) = landing {
-        // 81B3CEE4 queries 8171B126 against the live target and yaw on 182 entry
-        // for 3:43 / 3:44 (fixed.is_none()), while 174 / 198 lock at entry.
+        // 81B3CFBC / 81B3D34E take the distance to the point cached at
+        // +116. Only the yaw and actor origin are live at the end of the
+        // windup. 81702950 falls back to the current hunter if obstructed.
         let live_target = ctx.primary_target_position().unwrap_or(jump.target);
         let live_yaw = ctx.yaw();
         let preferred = jump.fixed.or_else(|| {
@@ -729,11 +730,11 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) -> bool {
                 ctx,
                 ctx.simulation_position(),
                 live_yaw,
-                live_target,
+                jump.target,
                 jump.standoff,
             )
         });
-        let resolved = [preferred, ctx.primary_target_position(), Some(live_target)]
+        let resolved = [preferred, Some(live_target)]
             .into_iter()
             .flatten()
             .find_map(|mut spot| {

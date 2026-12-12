@@ -37,7 +37,12 @@ impl Fan {
         };
         self.next = end;
         let rays = rays.max(2);
+        // 81E19D50 rounds the half-angle and step independently, then
+        // accumulates the step in the engine's 16-bit angle units.
         let arc = arc.max(1);
+        let units = |degrees: i16| (i32::from(degrees) * 65536 + 180) / 360;
+        let start = Angle::from_units(fan.yaw).offset(-units(arc / 2));
+        let stride = units(arc / (rays - 1));
         let (row, route, step) = if fan.second {
             (port::ATTACK_FAN_35, port::FX_1233_14, 2.)
         } else {
@@ -50,8 +55,7 @@ impl Fan {
                 continue;
             }
             for ray in 0..rays {
-                let degree = i32::from(ray) * i32::from(arc / (rays - 1)) - i32::from(arc / 2);
-                let angle = Angle::from_units(fan.yaw.wrapping_add((degree * 65536 / 360) as u16));
+                let angle = start.offset(i32::from(ray) * stride);
                 let (sin, cos) = angle.sin_cos();
                 let distance = spacing * step * wave as f32;
                 let mut p = [
@@ -100,8 +104,13 @@ fn ground(ctx: &MonsterContext<'_>, mut p: [f32; 3]) -> Option<[f32; 3]> {
 }
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     if clip == 199 && matches!(frame, 110 | 206) {
-        let p = ctx.world_offset([0., 0., FAN.floats[3]]);
+        // 81B479A2 uses actor+172, which can be ahead of the displayed root.
         let yaw = ctx.yaw();
+        let p = crate::turn::offset(
+            ctx.simulation_position(),
+            Angle::from_units(yaw),
+            FAN.floats[3],
+        );
         let mut fan = Fan {
             origin: p,
             yaw,
@@ -114,7 +123,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         }
     }
     if clip == 191 && frame == 70 {
-        let [x, _, z] = ctx.position();
+        let [x, _, z] = ctx.simulation_position();
         let Some(center) = ground(ctx, [x, 500., z]) else {
             return;
         };
@@ -163,7 +172,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         }
     }
     if clip == 192 && frame == DROP_FRAME {
-        let origin = ctx.position();
+        let origin = ctx.simulation_position();
         let yaw = ctx.yaw();
         let mut drops = Vec::new();
         for (i, (radius, delay)) in port::PLACEMENT_STORM.into_iter().enumerate() {

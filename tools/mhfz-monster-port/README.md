@@ -47,7 +47,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 cargo test --manifest-path tools/mhfz-monster-port/Cargo.toml --test effect_catalog -- --ignored
 ```
 
-下列检查核对独立 CLI 无需动作跟踪即可导出资源、命令表仅随插件生成、包内 EMC 与独立文件一致，同时比较 EMD 动作行、身体与耐性数据、攻击窗口和粒子。极吼的 708 层仅允许移动子层循环和雷球深度策略有差异。霸种的 3,269 个 PAC 层与插件包逐字节一致，插件另加 52 层，其中 23 层用于普通爆破。动作特效回归还会独立扫描 PAC 并比对六个片段的 69 条事件。
+下列检查核对独立 CLI 无需动作跟踪即可导出资源、命令表仅随插件生成、包内 EMC 与独立文件一致，同时比较 EMD 动作行、身体与耐性数据、攻击窗口和粒子。极吼的 708 层仅允许移动子层循环和雷球深度策略有差异。霸种的 3,269 个 PAC 层与插件包逐字节一致，插件另加 52 层，其中 23 层用于普通爆破。动作特效回归独立扫描 PAC，比对极吼五个片段的 32 条事件和霸种六个片段的 69 条事件。
 
 ```sh
 cargo test --release --manifest-path tools/mhfz-monster-port/Cargo.toml --test standalone -- --ignored
