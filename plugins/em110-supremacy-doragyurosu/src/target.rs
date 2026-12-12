@@ -128,7 +128,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
     }
 }
 
-pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<Bearing> {
+pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<(Bearing, f32)> {
     let origin = ctx.simulation_position();
     let chosen = with_state(ctx, |s| {
         let ai = &mut s.targeting;
@@ -157,18 +157,23 @@ pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<Bearing> {
             best = candidates[unsafe { random_u32() } as usize % count];
         }
         ai.primary = Some(best.0);
-        Some((best.0, bearing(origin, best.2)))
+        Some((best.0, bearing(origin, best.2), best.2[1] - origin[1]))
     });
-    if let Some((slot, _)) = chosen {
+    if let Some((slot, ..)) = chosen {
         ctx.track_hunter(slot as u8);
     } else {
         ctx.clear_primary_target();
     }
-    chosen.map(|(_, bearing)| bearing)
+    chosen.map(|(_, bearing, height)| (bearing, height))
 }
 
 /// 8168E01E keeps the current hunter while its roster slot is valid in this area.
 pub fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+    if !ctx.locally_owned() {
+        return ctx
+            .primary_target_position()
+            .map(|position| bearing(ctx.simulation_position(), position));
+    }
     let position = with_state(ctx, |s| {
         s.targeting
             .primary

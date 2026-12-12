@@ -53,6 +53,41 @@ pub(super) fn build(source: &Source<'_>) -> Result<Program> {
     let mut bindings = format!(
         "pub const DISTANCE_LIMITS: [f32; 4] = {limits:?};\npub const SELECTOR: [[[u8; 32]; 5]; 3] = {phases:?};\npub const AIR_REQUEST: (u8,u8) = {air:?};\n"
     );
+    let rage = source.rage()?;
+    writeln!(
+        bindings,
+        "pub const RAGE_THRESHOLD: u16 = {};",
+        rage.threshold
+    )?;
+    writeln!(
+        bindings,
+        "pub const RAGE_FRAMES: f32 = {:?};",
+        2. * f32::from(rage.ticks)
+    )?;
+    writeln!(
+        bindings,
+        "pub const RAGE_GAINS: [f32;11] = {:?};",
+        rage.gains
+    )?;
+    writeln!(bindings, "pub const BASE_SPEED: f32 = {:?};", rage.speed)?;
+    writeln!(bindings, "pub const RAGE_ATTACK: f32 = {:?};", rage.attack)?;
+    // 81D5595C / 81D5597E pass literal species 85 to 81D93538.
+    let [_, _, end, turn] = source.action_row(85, 104)?.shorts;
+    ensure!(end > 0 && turn > 0, "invalid clip 163 tracking parameters");
+    writeln!(
+        bindings,
+        "pub const TRIPLE_AIM: (u16,u16) = ({end},{turn});"
+    )?;
+    // 81695980: the primary table has a signed entry/exit blend at +6/+7.
+    let table = vita
+        .at(vita.ptr(0x8257eccc + 20)?)?
+        .get(..169 * 12)
+        .ok_or_else(|| anyhow::anyhow!("short motion descriptor"))?;
+    let blends: Vec<_> = table.chunks_exact(12).map(|row| (row[6], row[7])).collect();
+    writeln!(
+        bindings,
+        "pub const MOTION_BLEND: [(u8,u8);169] = {blends:?};"
+    )?;
     bindings.push_str(
         "pub fn requests(slot: u8, angle: u16) -> &'static [(u8, u8)] {\n    match slot {\n",
     );

@@ -64,9 +64,17 @@
 | `open_attack` | 开启主通道 |
 | `open_attack_channel(AttackChannel, row, flags)` | 选择主或次通道，沿用 GU `7DC2C` 的 `a4 = 1` |
 | `open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` | 用 `a4 = 5` 按场景帧倒计时，扣除已过去的帧数，独立于动作倍速 |
+| `set_attack_channel_hit(channel, power, reaction)` | 修改本地控制的活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
+| `extend_attack_channel(channel, frames)` | 为活动通道设置剩余时长下限，保留准备时间和命中编号。已关闭的通道保持关闭 |
 | `close_attack_channel`、`close_attacks` | 分别关闭指定通道或两个通道 |
 
 `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
+
+### 怒态与攻击倍率
+
+`MonsterContext::attack_rate()` 读取 GU 当前攻击倍率。在已登记的攻击倍率回调中，这个值是本次 `C0528` 算出的原生值，回调只返回要增加的量。未登记或物种不匹配时沿用 GU 结果。
+
+`start_enrage(frames)` 供持有模拟权的活体显式调用。已绑定 DTT、个体标志允许且帧数为有限正数时，经 GU `BD184` 进入生效状态 2，成功后设置持续帧数并返回 `true`。`extend_enrage(frames)` 只延长已经生效的怒态。触发条件、时长和动作由调用者提供。
 
 ### 目标和感知
 
@@ -79,9 +87,11 @@
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。
 
-每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。
+每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。换片回调可用只读上下文调用 `cancel_world_attack(id)` 撤销本个体的旧判定。
 
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
+
+需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2`、无模拟权或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
 
 需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 

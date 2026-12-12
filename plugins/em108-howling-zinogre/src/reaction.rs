@@ -10,6 +10,7 @@ pub(super) struct Playback {
     thresholds: [u8; 8],
     track: &'static [MotionSegment<'static>],
     slain_started: bool,
+    in_pit: bool,
     control: Option<Control>,
 }
 
@@ -19,6 +20,7 @@ struct Control {
     clip: u16,
     duration: f32,
     pitfall: f32,
+    roar_fired: bool,
 }
 
 // 81B40C86 first applies the common EMD control, then changes the timer for
@@ -58,7 +60,12 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         (10, 98) => 116,
         (10, 99..=102) => 115,
         _ => {
-            lightning::with_reaction(ctx, |s| s.control = None);
+            lightning::with_reaction(ctx, |s| {
+                s.control = None;
+                if action.group != 11 {
+                    s.in_pit = false;
+                }
+            });
             return false;
         }
     };
@@ -70,8 +77,16 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
                 clip: first,
                 duration: ctx.ailment_frames(),
                 pitfall: ctx.trap_frames(),
+                roar_fired: false,
             });
         }
+        // 81B38B62 sets actor+3195 on the tick after entering 114.
+        // 81B36CB2 clears it on entry to 116, before the escape ends.
+        s.in_pit = match slot {
+            96 => !entry,
+            97 | 99..=102 => true,
+            _ => false,
+        };
         (entry, s.control.unwrap())
     }) else {
         return false;
@@ -89,6 +104,13 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         return true;
     }
     sound::sample(ctx, ctx.motion_sample());
+    // The wake-up and paralysis recovery paths play 112 outside the
+    // combat EMC. They still dispatch 81B4386C at sample 66.
+    if state.clip == 112 && !state.roar_fired && ctx.motion_sample() >= 66. {
+        state.roar_fired = true;
+        lightning::with_reaction(ctx, |s| s.control = Some(state));
+        crate::combat::body_marker(ctx, 112, 66, ctx.motion_sample());
+    }
     let ended = ctx.motion_ended();
     let change = |ctx: &mut MonsterContext<'_>, next| {
         ctx.request_action(ActionId::new(10, next), TransitionMode::Interrupt);
@@ -175,6 +197,10 @@ const DEATH: &[MotionSegment<'static>] = &[MotionSegment {
     markers: &[4, 180],
     ..motion(113)
 }];
+const PIT_DEATH: &[MotionSegment<'static>] = &[MotionSegment {
+    markers: &[24, 182],
+    ..motion(115)
+}];
 
 pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     if control(ctx, action) {
@@ -183,20 +209,20 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     let track = match (action.group, action.slot) {
         (11, _) => {
             // GU A134C runs inside 0xADB3C before on_action_tick and flips
-            // phase (status + 417) from 0 to 1 without starting clip 113.
-            let started = lightning::with_reaction(ctx, |s| {
+            // phase (status + 417) from 0 to 1 without starting the death motion.
+            let (started, death) = lightning::with_reaction(ctx, |s| {
                 let first = !s.slain_started;
                 s.slain_started = true;
-                first
+                (first, if s.in_pit { PIT_DEATH } else { DEATH })
             })
-            .unwrap_or(false);
+            .unwrap_or((false, DEATH));
             if started && !ctx.entering_action() {
-                sound::begin(ctx, 113, 0, None);
+                sound::begin(ctx, death[0].clip, 0, None);
                 let blend = lightning::blend_frames(ctx, 6, 0);
-                ctx.play_clip_blended(113, 0, blend);
+                ctx.play_clip_blended(death[0].clip, 0, blend);
                 return true;
             }
-            DEATH
+            death
         }
         (10, 7) => lightning::with_reaction(ctx, |s| {
             s.slain_started = false;
@@ -231,7 +257,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             |ctx, clip| {
                 sound::begin(ctx, clip, first(clip), None);
                 let blend = match clip {
-                    113 => 6,
+                    113 | 115 => 6,
                     100 | 101 | 103 | 104 => 4,
                     _ => 0,
                 };

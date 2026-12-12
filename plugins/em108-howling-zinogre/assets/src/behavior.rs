@@ -13,6 +13,10 @@ const VARIANT: u8 = 11;
 const CHARGE: u8 = 3;
 
 pub(super) fn build(source: &Source<'_>) -> Result<Program> {
+    let rage = source.rage()?;
+    ensure!(rage.attack > 0., "invalid Howling rage rate");
+    let rage_frames = 2. * f32::from(rage.ticks);
+    let rage_attack = rage.attack;
     let mut selector = source.emd_script(272)?;
     let bands = selector.bands()?;
     selector.controls(&[Return(1)])?;
@@ -101,7 +105,7 @@ pub(super) fn build(source: &Source<'_>) -> Result<Program> {
         macros,
         motions: traces.motions,
         bindings: format!(
-            "pub const SOURCE_MACROS: &[u8] = &{slots:?};\npub const SOURCE_VARIANT: u8 = {VARIANT};\npub const INITIAL_CHARGE: u8 = {CHARGE};\n"
+            "pub const RAGE_FRAMES:f32={rage_frames:?};\npub const RAGE_ATTACK:f32={rage_attack:?};\npub const SOURCE_MACROS: &[u8] = &{slots:?};\npub const SOURCE_VARIANT: u8 = {VARIANT};\npub const INITIAL_CHARGE: u8 = {CHARGE};\n"
         ),
     })
 }

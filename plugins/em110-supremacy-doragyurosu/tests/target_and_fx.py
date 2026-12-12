@@ -156,6 +156,77 @@ def check_target(g, native, actor, status, patch, tick, clips):
     position(1, 0., 0., 1500.)
     idle()
     assert primary() == 1
+    # At roll zero, band 0 opens with 3:9 and band 1 with 0:5.
+    for y, expected in ((399., 140), (400., 140), (401., 130)):
+        position(1, 0., y, 300.)
+        idle()
+        assert action() == (3, expected), (y, action())
+    for x, roll, slot, clip in (
+        (-600., 3, 5, 112), (600., 3, 4, 111),
+        (-600., 6, 8, 114), (600., 6, 7, 113),
+        (-300., 11, 22, 118), (300., 11, 21, 117),
+    ):
+        patch(0x27C8F8, lambda *_: roll)
+        position(1, x, 0., 0.)
+        g.put(status + 84, 0)
+        idle()
+        assert action() == (3, 131 + slot), (x, action())
+        tick()
+        if slot < 10:
+            assert clips[-1] == 16
+            tick(True)
+        assert clips[-1] == clip
+        if clip in (117, 118):
+            for _ in range(2):
+                before = yaw()
+                for i in range(1, 76):
+                    g.cpu.mem_write(actor + 1280, struct.pack("<f", i * 1.2))
+                    tick()
+                delta = (yaw() - before) & 65535
+                assert 16100 < (delta if clip == 118 else 65536 - delta) < 16800, delta
+                assert clips[-1] == clip
+    patch(0x27C8F8, lambda *_: 0)
+    position(1, 800., 0., 1500.)
+    for slot, start, stop, step in ((27, 2, 100, 256), (39, 0, 40, 256),
+                                     (62, 180, 240, 455), (62, 360, 420, 455)):
+        g.put(status + 84, 0)
+        g.cpu.mem_write(actor + 29664, bytes((3, 131 + slot)))
+        g.cpu.mem_write(status + 417, bytes(1))
+        tick()
+        if start:
+            g.cpu.mem_write(actor + 1280, struct.pack("<f", start))
+            tick()
+        g.put(status + 84, 0)
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", start + 1))
+        tick()
+        assert yaw() == step, (slot, start, yaw())
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", stop))
+        tick()
+        before = yaw()
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", stop + 1))
+        tick()
+        assert yaw() == before
+    g.put(status + 84, 0)
+    position(1, 0., 0., 1800.)
+    g.cpu.mem_write(actor + 29664, bytes((3, 146)))
+    g.cpu.mem_write(status + 417, bytes(1))
+    tick()
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
+    tick()
+    assert clips[-1] == 17
+    # Reaching the hunter after the marker must wait for the next loop.
+    position(1, 0., 0., 300.)
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 41.))
+    tick()
+    assert clips[-1] == 17
+    tick(True)
+    assert clips[-1] == 17
+    position(1, 0., 0., 1800.)
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
+    tick()
+    assert clips[-1] == 121
+    print("GU 3D band edge, directional variants, two spins, pursuit and timed aim verified")
+    position(1, 0., 0., 1500.)
     g.cpu.mem_write(actor + 29664, bytes((3, 196)))
     g.cpu.mem_write(status + 417, b'\0')
     tick()

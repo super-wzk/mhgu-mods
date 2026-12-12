@@ -93,11 +93,21 @@ fn compare_combat(
         }
         "em110_09" => {
             assert!(!standard.contains_key(&0x70bb64ba) && !standard.contains_key(&0x5653c1b0));
-            assert_eq!(hde.len(), 16 + 46 * 32);
+            assert_eq!(hde.len(), 16 + 57 * 32);
             assert!(native.contains("fn motion_sound_parameter("));
             assert!(!native.contains("fn shell_scale("));
+            let shapes = mhgu_resource::hts::ShapeGroups::read(&packaged[&0x5653c1b0]).unwrap();
+            // Vita 81E5B856 scales the radius by 1.1, leaving the Z offset alone.
+            for (row, radius, z) in [(16, 240., 50.), (24, 240., 50.), (32, 1000., 100.)] {
+                let group = usize::from(hit(row)[25]);
+                let shape = &shapes.groups[group][0];
+                let float = |at: usize| f32::from_le_bytes(shape[at..at + 4].try_into().unwrap());
+                assert_eq!(float(12), radius * 1.1);
+                assert_eq!(float(24), z);
+            }
+            assert_eq!([4, 16, 24].map(|i| half(hit(i), 2)), [10, 98, 178]);
             assert_eq!(hit(43)[29], 127); // class 62 row 251
-            assert_eq!((0..46).filter(|&i| hit(i)[12] == 0x20).count(), 17);
+            assert_eq!((0..57).filter(|&i| hit(i)[12] == 0x20).count(), 25);
         }
         _ => unreachable!(),
     }
@@ -379,9 +389,10 @@ fn native_draws_are_only_added_by_the_plugin() -> Result<()> {
     assert!(!bindings.contains("FX_COMMON_") && !bindings.contains("FX_JOINT_GROUPS"));
     assert!(bindings.contains("FX_142_26:") && bindings.contains("FX_3505_3:"));
     assert_eq!(bindings.matches("pub const CHILD_").count(), 8);
-    assert!(!bindings.contains("CHILD_164_20:")); // Alternates selectors 21 and 22.
+    assert!(!bindings.contains("CHILD_164_20:")); // The selector changes from 21 to 22.
+    assert!(!bindings.contains("BREATH_SPARKS") && !bindings.contains("motion_effects("));
     assert_eq!(standard.len(), 3269);
-    assert_eq!(packaged.len(), standard.len() + 29);
+    assert_eq!(packaged.len(), standard.len() + 29 + 23);
     for (name, bytes) in standard {
         assert!(
             packaged.get(&name) == Some(&bytes),

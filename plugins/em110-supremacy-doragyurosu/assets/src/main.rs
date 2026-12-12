@@ -7,13 +7,28 @@ use std::fmt::Write;
 
 mod appearance;
 mod behavior;
+mod discharge;
 
 fn main() -> Result<()> {
     mhfz_monster_port::run(Extensions {
         appearance: Some(appearance::build),
         behavior: Some(behavior::build),
         combat: Some(combat),
+        prepare_particles: Some(|banks, _, _| {
+            // 81F4B76E: the short controller changes child selector after frame 2.
+            let bank = banks
+                .iter()
+                .find(|b| b.id == 164)
+                .context("missing storm bank")?;
+            let mut names = String::from("pub const BREATH_SPARKS:&[(u32,usize)]=&[");
+            for (frame, child) in bank.child_keys(20)? {
+                write!(names, "({frame},FX_164_{child}),")?;
+            }
+            names.push_str("];\n");
+            Ok(names)
+        }),
         particles: Some(draws),
+        motion_effect_clips: &[136, 137, 143, 165, 166, 167],
         // 818DE2F0 / 818DF67A select the c banks for quest variant 9.
         sound_bank_suffix: "c",
         // 81D93642 uses alternate descriptor 0 (+4) for the same variant.
@@ -22,12 +37,28 @@ fn main() -> Result<()> {
     })
 }
 
-fn combat(vita: &Vita<'_>, _: &mut String) -> Result<Combat> {
+fn combat(vita: &Vita<'_>, bindings: &mut String) -> Result<Combat> {
     // 81E5B856, 81E59578 and 81E68028 use different descriptor/geometry
     // pairs. The same numeric row in two classes is a different attack.
-    let body = LegacyStrikes::read(vita, 0x8276a8b0, 0x82c7b208)?;
+    // 81E5B856 multiplies +236 on both joint and world shapes.
+    let body = LegacyStrikes::read(vita, 0x8276a8b0, 0x82c7b208)?.with_radius_scale(1.1);
     let ball = LegacyStrikes::read(vita, 0x82766794, 0x82c7b200)?;
     let storm = LegacyStrikes::read(vita, 0x8277174c, 0x82c7b2c8)?;
+    let speed = f32::from_bits(vita.ptr(0x82774038 + 249 * 4)?);
+    let gravity = f32::from_bits(vita.ptr(0x82774564 + 249 * 4)?);
+    ensure!(speed > 0. && gravity < 0., "invalid shell 249 trajectory");
+    writeln!(
+        bindings,
+        "pub const STORM_MOTION:(f32,f32)=({speed:?},{gravity:?});"
+    )?;
+    for (name, row) in [("SLIDE", 106), ("TRIPLE", 112)] {
+        let track = vita.vector_track(vita.ptr(0x82c7b560 + row * 4)?)?;
+        let [(0, [_, _, 0.]), (5, [_, _, reach]), (10, [_, _, end])] = track.as_slice() else {
+            anyhow::bail!("unexpected beam track for class 62 row {row}");
+        };
+        ensure!(reach == end && *reach > 0., "invalid beam length");
+        writeln!(bindings, "pub const {name}_REACH: f32 = {reach:?};")?;
+    }
     let mut attacks = Vec::new();
     // Class 61 requests in 81D5C4E8 and the wake-up branch 81D511A0.
     for row in [
@@ -36,7 +67,7 @@ fn combat(vita: &Vita<'_>, _: &mut String) -> Result<Combat> {
     ] {
         let shell = body.strike(format!("SHELL_{row}"), row);
         attacks.push(match row {
-            21 | 58 | 61 => shell.lasting(99),
+            58 => shell.lasting(99),
             67 | 77 => shell.at_shell_joint(0),
             _ => shell,
         });
@@ -49,6 +80,15 @@ fn combat(vita: &Vita<'_>, _: &mut String) -> Result<Combat> {
         storm.strike("STORM_LANE", 251).at_shell_joint(1),
         storm.strike("STORM_HEAD", 252),
         storm.strike("STORM_HEAD_AWAKE", 253),
+    ]);
+    // The mirror routes, 81D57A0E and the third strike of clip 167.
+    for row in [2, 3, 27, 37, 52, 83, 87, 88] {
+        attacks.push(body.strike(format!("SHELL_{row}"), row));
+    }
+    attacks.extend([
+        storm.strike("SLIDE_BEAM", 106).lasting(126),
+        storm.strike("TRIPLE_BEAM", 112).lasting(20),
+        storm.strike("FAN_BOLT", 248),
     ]);
     Ok(Combat {
         hitzones: [2, 3],
@@ -166,26 +206,17 @@ fn draws(compiler: &mut ParticleCompiler, rig: &Rig, vita: Option<&Vita<'_>>) ->
         model(0, 41, 121, &[(0, [1.; 3])], &[(0, arena)], Blend::Alpha),
     )?;
 
-    // 81FA8C38 draws mesh 73 per dust particle. This GU layer approximates its rise.
+    // 81FA8C38 draws each fragment using the live pose from 81FA36BE.
     emit(
         "73",
-        ModelParticle {
-            motion: &[
-                (0, [0.; 3]),
-                (6, [0., 210., 0.]),
-                (12, [0., 290., 0.]),
-                (18, [0., 200., 0.]),
-                (24, [0.; 3]),
-            ],
-            ..model(
-                0,
-                73,
-                34,
-                &[(0, [1.; 3])],
-                &[(0, 0xffffffff), (24, 0xffffffff), (34, 0x00ffffff)],
-                Blend::Alpha,
-            )
-        },
+        model(
+            0,
+            73,
+            151,
+            &[(0, [1.; 3])],
+            &[(0, 0xffffffff)],
+            Blend::Alpha,
+        ),
     )?;
 
     // 81E596E0 supplies a translation, scale and alpha track for each impact.
@@ -316,5 +347,6 @@ fn draws(compiler: &mut ParticleCompiler, rig: &Rig, vita: Option<&Vita<'_>>) ->
             "pub const FX_COMMON_BOLT_ARC_{mesh}:[usize;6]={routes:?};"
         )?;
     }
+    discharge::append(compiler, vita, &mut names)?;
     Ok(names)
 }
