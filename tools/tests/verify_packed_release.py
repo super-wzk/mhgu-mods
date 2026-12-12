@@ -99,7 +99,7 @@ def verify_payloads(
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
     if include_howling_zinogre or include_supremacy_doragyurosu:
         folders.append(MONSTERS_FOLDER)
-    if include_frontier_maps or include_howling_zinogre:
+    if include_frontier_maps:
         folders.append(MAPS_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / SDK_FOLDER
@@ -148,7 +148,7 @@ def verify_payloads(
     if (destination / "table/item").is_dir():
         verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), destination / "table/item")
     expected_files += len(monster_files)
-    if include_frontier_maps or include_howling_zinogre:
+    if include_frontier_maps:
         source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
         maps = release / MAPS_FOLDER / native
         files = {"plugins/frontier_maps.nro", "arc/stage/m70d/a00.arc",

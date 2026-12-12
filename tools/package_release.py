@@ -237,8 +237,8 @@ def package(
                     if item["id"] in registered_items:
                         raise ValueError(f"Conflicting monster material ID {item['id']} in {plugin}")
                     registered_items.add(item["id"])
-            if plugin == HOWLING_ZINOGRE and (source / "loc/arc/stage/map_com/m70.arc").is_file():
-                raise ValueError(f"Rebuild {plugin} to remove the old bundled m70 map")
+            if any((source / "loc/arc/stage/map_com").glob("*.arc")):
+                raise ValueError(f"Rebuild {plugin} to remove bundled map resources")
             for file in source.rglob("*"):
                 if not file.is_file() or file.name == ".DS_Store" or file.name.startswith("._"):
                     continue
@@ -250,7 +250,7 @@ def package(
                     continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file, dst)
-        if include_frontier_maps or include_howling_zinogre:
+        if include_frontier_maps:
             source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
             for required in ("plugins/frontier_maps.nro", "loc/arc/stage/map_com/m70.arc"):
                 if not (source / required).is_file():
@@ -304,11 +304,12 @@ if __name__ == "__main__":
                         help="include the Magnet Spike transaction test plugin")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true",
-                        help="include Howling Zinogre and its three Sanctuary quests")
+                        help="include Howling Zinogre and its three Hub quests "
+                             "(add --include-frontier-maps to bundle the map)")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
                         help="include Supremacy Doragyurosu and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
-                        help="include the Frontier map pack, automatically included with Howling Zinogre")
+                        help="include the independent Frontier map pack")
     parser.add_argument(
         "--7z", nargs="?", const="", default=None, dest="archive", metavar="PATH",
         help="also compress the release into a .7z archive (defaults to dist/mhgu边境-YYYYMMDDHHMM.7z)",

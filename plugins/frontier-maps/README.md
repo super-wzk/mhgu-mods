@@ -15,7 +15,7 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 将 `plugins/frontier-maps/dist/frontier-maps/` 和 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 作为独立 Forge 模组启用。要游玩古迹讨伐任务，再启用提供该任务的内容模组。任务在 `questData.ext` 使用地图 ID `70`，并在任务清单中指定 `"required_map": 70`。
 
-整合包用 `--include-frontier-maps` 加入 `3-frontier-maps/`。启用 `--include-howling-zinogre` 时会自动收入同一地图包。升级时用新版地图包替换此前安装的单地图模组。
+整合包用 `--include-frontier-maps` 加入 `3-frontier-maps/`。地图与怪物分别选择，打包极吼时需要单独指定地图开关才能同时收录古迹。升级时用新版地图包替换此前安装的单地图模组。
 
 ## 验证
 

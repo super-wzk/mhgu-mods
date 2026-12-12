@@ -107,7 +107,7 @@ python3 tools/package_release.py
 
 穿龙棍构建后可在组装和打包回归命令上追加 `--include-tonfa`，同样收入 `1-frontier-weapons/`，可与 `--include-magnet-spike` 同时使用。两个扩展都打包时共有 22 个文件。
 
-按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成极吼和边境地图两个模组。整合包使用 `--include-howling-zinogre` 时，将怪物和三个任务收入 `2-frontier-monsters/`，并自动将地图包收入 `3-frontier-maps/`。单独添加地图包时使用 `--include-frontier-maps`。打包回归使用相同开关。追加 `--7z` 可将 `dist/mods` 下的各个模组目录归档为 `.7z`。
+按[极吼构建说明](../plugins/em108-howling-zinogre/README.md#构建与使用)生成极吼和边境地图两个模组。整合包使用 `--include-howling-zinogre` 时，将怪物和三个任务收入 `2-frontier-monsters/`。需要随包提供古迹时，另加 `--include-frontier-maps` 将地图包收入 `3-frontier-maps/`。打包回归使用相同开关。追加 `--7z` 可将 `dist/mods` 下的各个模组目录归档为 `.7z`。
 
 按[霸种冥雷龙构建说明](../plugins/em110-supremacy-doragyurosu/README.md#构建与使用)生成模组后，在组装和 `tools/tests/verify_packed_release.py` 上追加 `--include-supremacy-doragyurosu`。敌人 ARC、NRO、EMC、任务图标、素材清单和集会所下位 ★3、上位 ★7、G★4 任务收入 `2-frontier-monsters/`。开关可与 `--include-howling-zinogre` 共用。
 
@@ -124,8 +124,8 @@ python3 tools/package_release.py
 - **边境防具系列 ID**：统一使用 **`10000..=19999`**，按 **`10000 + fz_armor_id`** 一对一映射 MHF-Z 原版防具系列 ID（避开 GU 原版 `0..=1286` 与常规第三方 `1287..=9999`；原生武器与防具携带自定义资源时省略或填 `null` `model_id` 由运行时自动分配）。
 
 ```sh
-python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre --7z
-python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre
+python3 tools/package_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre --include-frontier-maps --7z
+python3 tools/tests/verify_packed_release.py --include-magnet-spike --include-tonfa --include-howling-zinogre --include-frontier-maps
 ```
 
 逐招核对穿龙棍时，运行 `python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"`，参数为解码后的 `mhfdat.bin` 文件。该回放在宿主机运行武器使用的 Rust 动作解释器，将片段结束、派生受理与执行、事件和长短棍条件逐项对照 Vita 原函数。成品动作入口和跨循环的实际位移分别看 `verify_port.py` 和 `verify_sockets.py`。
