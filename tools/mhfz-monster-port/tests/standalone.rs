@@ -1,4 +1,4 @@
-//! Compare the CLI with both plugins’ appearance, behavior, combat and effect callbacks.
+//! Compare the CLI with both plugins' appearance, behavior, combat, effects and audio.
 use anyhow::{Context, Result};
 use mhgu_resource::arc;
 use std::{collections::BTreeMap, env, fs, path::Path, process::Command};
@@ -11,6 +11,24 @@ fn layers(path: &Path) -> Result<Layers> {
         .filter(|e| e.kind == 0x6d5ae854)
         .map(|e| Ok((e.name.to_owned(), e.unpack()?)))
         .collect()
+}
+
+fn compare_sound_banks(tag: &str, standard: &Path, packaged: &Path) -> Result<()> {
+    let prefix = format!(r"sound\se\em\{tag}\");
+    let read = |path: &Path| -> Result<BTreeMap<_, _>> {
+        arc::entries(&fs::read(path)?)?
+            .into_iter()
+            .filter(|e| e.name.starts_with(&prefix))
+            .map(|e| Ok(((e.name.to_owned(), e.kind), e.unpack()?)))
+            .collect()
+    };
+    // The plugin can select a different motion timeline with the same banks.
+    let banks = read(standard)?;
+    for name in ["base", "plus"] {
+        assert!(banks.contains_key(&(format!("{prefix}{name}"), 0x1bcc4966)));
+    }
+    assert!(banks == read(packaged)?, "sound banks differ for {tag}");
+    Ok(())
 }
 
 fn combat_data(path: &Path) -> Result<BTreeMap<u32, Vec<u8>>> {
@@ -166,6 +184,7 @@ fn motion_archive_regressions() -> Result<()> {
         ("047 047_b", 73),
         ("076 076_b 076_e", 91),
         ("084 084_b", 95),
+        ("085", 123),
         ("100 100_d", 159),
         ("127", 68),
         ("071 071_c", 66),
@@ -201,10 +220,44 @@ fn motion_archive_regressions() -> Result<()> {
             let bytes = fs::read(&output)?;
             let entries = arc::entries(&bytes)?;
             assert!(entries.iter().any(|e| e.kind == arc::MODEL));
+            let bindings = fs::read_to_string(output.with_extension("bindings.rs"))?;
+            assert_eq!(bindings.contains("pub const SOUND_BASE:"), expected > 0);
+            let sound = |name: &str| {
+                entries
+                    .iter()
+                    .find(|e| e.kind == 0x1bcc4966 && e.name.ends_with(name))
+            };
+            if id == "085" {
+                // Clip 106 requests a note from the second em999 group.
+                let srqr = sound(r"\base").context("missing base bank")?.unpack()?;
+                let count = u32::from_le_bytes(srqr[8..12].try_into()?) as usize;
+                assert!(
+                    srqr[52..52 + 132 * count]
+                        .as_chunks::<132>()
+                        .0
+                        .iter()
+                        .any(|row| row[..2] == (4096u16 + 115).to_le_bytes())
+                );
+                assert!(bindings.contains("(204, false, 115, 34)"));
+            }
+            if matches!(id, "017_e" | "071_c" | "172") {
+                assert!(sound(r"\plus").is_some(), "em{id}");
+            }
+            if id == "100" {
+                let mut rates = std::collections::BTreeSet::new();
+                for entry in entries
+                    .iter()
+                    .filter(|e| e.kind == 0x79c47b59 && e.name.contains(r"\plus\"))
+                {
+                    let data = entry.unpack()?;
+                    rates.insert(u32::from_le_bytes(data[100..104].try_into()?));
+                }
+                assert_eq!(rates, [44100, 48000].into_iter().collect());
+            }
             let lmt = entries.iter().find(|e| e.kind == arc::MOTION);
             if expected == 0 {
                 assert!(lmt.is_none());
-                let bindings = fs::read_to_string(output.with_extension("bindings.rs"))?;
+                assert!(sound(r"\base").is_none());
                 assert!(!bindings.contains("fz_pose"));
                 continue;
             }
@@ -261,6 +314,7 @@ fn compare(plugin: &str, tag: &str) -> Result<(String, Layers, Layers)> {
         fs::read(emc)?
     );
     compare_motions(tag, &output, &packaged)?;
+    compare_sound_banks(tag, &output, &packaged)?;
     compare_appearance(tag, &output, &packaged)?;
     compare_combat(
         tag,

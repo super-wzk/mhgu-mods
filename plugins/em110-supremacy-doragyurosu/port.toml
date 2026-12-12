@@ -7,13 +7,6 @@ root_motion = true
 # 82580874[8] -> 8254E790. Part 7, cutting damage. 8257ECCC+34 gives FSKL 59.
 object = 1
 
-[sound]
-last_request = 99
-banks = [
-    { name = "base", snp = "sound/em095c.snp", program = 95 },
-    { name = "plus", snp = "sound/em095c_plus.snp", program = 254 },
-]
-
 [quest]
 rank = 3 # 21985d0, variant 9
 base_hp = 7200 # Before GU quest multipliers.

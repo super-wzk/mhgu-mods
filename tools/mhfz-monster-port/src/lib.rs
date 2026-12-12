@@ -58,6 +58,8 @@ pub struct Extensions {
     pub combat: Option<PrepareCombat>,
     pub prepare_particles: Option<PrepareParticles>,
     pub particles: Option<ExtraParticles>,
+    /// Native variant selected by the species' sound loader, empty for standard banks.
+    pub sound_bank_suffix: &'static str,
     /// Descriptor index in the alternate mhfdat motion-sound directory (81D93642).
     pub motion_sound_table: Option<u16>,
 }
@@ -90,7 +92,6 @@ struct Profile {
     #[serde(default)]
     root_motion: bool,
     quest: Option<combat::Quest>,
-    sound: Option<sound::Profile>,
 }
 
 // 8168ED54's standard 40-byte body row and the independent ten-word
@@ -414,8 +415,13 @@ pub fn run(extensions: Extensions) -> Result<()> {
         rig: &rig,
         profile: &profile,
     };
+    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, &profile)?;
+    // A PAC-only export may have no sound installation. A playable plugin
+    // requires its source banks and must not silently lose them.
+    let audio = motion.is_some()
+        && (extensions.needs_sound() || args.dat.join("sound/em999.snd").try_exists()?);
     // Both gathering and motion audio use the same file and pointer space.
-    let mhfdat = if gathering.is_some() || profile.sound.is_some() {
+    let mhfdat = if gathering.is_some() || audio {
         pac::decode(fs::read(args.dat.join("mhfdat.bin")).context("read mhfdat.bin")?)?
     } else {
         Vec::new()
@@ -453,8 +459,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
             &mut assets,
         )?;
     }
-    let clips = if let Some((lmt, clips)) = motion::convert(&pac::member(&pac, 2)?, &rig, &profile)?
-    {
+    let clips = if let Some((lmt, clips)) = motion {
         assets.push(Asset {
             name: format!(r"{dir}\mot\fz_pose"),
             kind: arc::MOTION,
@@ -463,10 +468,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
         clips
     } else {
         ensure!(
-            extensions.behavior.is_none()
-                && profile.quest.is_none()
-                && profile.tail.is_none()
-                && profile.sound.is_none(),
+            !extensions.needs_sound() && profile.quest.is_none() && profile.tail.is_none(),
             "empty MOT directory cannot supply monster actions"
         );
         eprintln!("MOT directory contains no motions, exporting model without a body LMT");
@@ -486,12 +488,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
             )
         })
         .transpose()?;
-    let tables = MonsterTables::load(
-        &profile,
-        &args.dat,
-        native.as_ref(),
-        extensions.behavior.is_some(),
-    )?;
+    let tables = MonsterTables::load(&profile, &args.dat, native.as_ref(), audio)?;
     if profile.quest.is_some() {
         attack_bindings.push_str(&combat::convert(
             &profile,
@@ -547,15 +544,17 @@ pub fn run(extensions: Extensions) -> Result<()> {
     bindings.push_str(&tail_bindings);
     bindings.push_str(&attack_bindings);
     bindings.push_str(&particle_bindings);
-    sound::convert(
-        &monster,
-        &args.dat,
-        &mhfdat,
-        &clips,
-        extensions.motion_sound_table,
-        &mut assets,
-        &mut bindings,
-    )?;
+    if audio {
+        bindings.push_str(&sound::convert(
+            &monster,
+            &args.dat,
+            &tables.emd,
+            &mhfdat,
+            &clips,
+            &extensions,
+            &mut assets,
+        )?);
+    }
     let output = arc::encode(&assets)?;
     for (entry, source) in arc::entries(&output)?.into_iter().zip(&assets) {
         ensure!(

@@ -14,7 +14,9 @@ fn main() -> Result<()> {
         behavior: Some(behavior::build),
         combat: Some(combat),
         particles: Some(draws),
-        // 81D93642 uses alternate descriptor 0 (+4) for species 95, quest variant 9.
+        // 818DE2F0 / 818DF67A select the c banks for quest variant 9.
+        sound_bank_suffix: "c",
+        // 81D93642 uses alternate descriptor 0 (+4) for the same variant.
         motion_sound_table: Some(0),
         ..Default::default()
     })

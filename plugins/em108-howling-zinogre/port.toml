@@ -7,14 +7,6 @@ root_motion = true
 object = 1
 # Species 146 descriptor 8258106C[8]; 81F9189E reads joint 30 from 8257F4C4+34.
 
-[sound]
-# 818DF67A loads the common requests and both monster programs.
-last_request = 99
-banks = [
-    { name = "base", snp = "sound/em146.snp", program = 146 },
-    { name = "plus", snp = "sound/em146_plus.snp", program = 243 },
-]
-
 [quest]
 rank = 7 # 55535 / 55919, variant 11
 base_hp = 7200 # Before GU quest multipliers.

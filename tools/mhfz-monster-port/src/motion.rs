@@ -18,7 +18,7 @@ pub(super) struct Clip {
     pub active: Vec<usize>,
 }
 
-const CLIPS_PER_CHANNEL: usize = 200;
+pub(super) const CLIPS_PER_CHANNEL: usize = 200;
 
 struct Curve {
     keys: Vec<Key>,

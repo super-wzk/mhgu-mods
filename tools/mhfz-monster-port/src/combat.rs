@@ -100,7 +100,7 @@ impl Attack {
     }
 }
 
-fn word(data: &[u8], at: usize) -> Result<usize> {
+pub(super) fn word(data: &[u8], at: usize) -> Result<usize> {
     Ok(u32::from_le_bytes(
         data.get(at..)
             .and_then(|s| s.first_chunk())
@@ -288,18 +288,20 @@ struct CommonParameters {
     pitfall_ticks: i16,
 }
 
+pub(super) fn common_row(emd: &[u8], species: u8) -> Result<&[u8; 52]> {
+    let base = word(emd, 8)?;
+    ensure!(
+        base != 0 && species < 177,
+        "missing EMD common row for species {species}"
+    );
+    emd.get(base..)
+        .and_then(|table| table.as_chunks::<52>().0.get(usize::from(species)))
+        .context("short EMD common row")
+}
+
 impl CommonParameters {
     fn read(emd: &[u8], species: u8) -> Result<Self> {
-        let base = word(emd, 8)?;
-        ensure!(
-            base != 0 && species < 177,
-            "missing EMD common row for species {species}"
-        );
-        let row = emd
-            .get(base..)
-            .and_then(|table| table.as_chunks::<52>().0.get(usize::from(species)))
-            .context("short EMD common row")?;
-
+        let row = common_row(emd, species)?;
         // 816B107E initializes actor +1823. Preserve the order around the hunter
         // (Vita 8183C376: 1, GU 17F188: 4). GU 11 bypasses equal-priority contacts.
         let push_priority = *[3, 4, 5, 6, 8, 9]
@@ -597,9 +599,9 @@ impl MonsterTables {
         profile: &super::Profile,
         dat: &Path,
         native: Option<&Combat>,
-        behavior: bool,
+        needs_emd: bool,
     ) -> Result<Self> {
-        let emd = if profile.quest.is_some() || behavior {
+        let emd = if profile.quest.is_some() || needs_emd {
             pac::decode(fs::read(dat.join("mhfemd.bin"))?)?
         } else {
             Vec::new()
