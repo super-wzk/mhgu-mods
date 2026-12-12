@@ -9,6 +9,7 @@
 | 影响范围 | 从这里检查 | 观察结果 |
 | --- | --- | --- |
 | 风格登记、手册、预读 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py) | 八个成员各登记一次、SDK 最先或居中或最后加载、两个手册入口、动作库、声音、形状、粒子与 HUD |
+| 探险武器 | [爆速斧回放](../plugins/accel-axe/tests/verify_port.py) | XR 成品与手册、预读、交易与旧编号、动作和双槽。加 `--all-weapons` 检查两组九个成员的混合加载 |
 | 输入和方向 | [快捷键](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py) · [方向类型](../plugins/mhgu-sdk-runtime/tests/verify_direction_type.py) · [拔刀](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py) | 交换布局、按住与补键、回中、实际接受的请求和朝向 |
 | 猎人控制器组 | [多组接管](../plugins/mhgu-sdk-runtime/tests/verify_controllers.py)，加 `--example <NRO>` 可检查[独立插件](../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)的两种加载顺序 | SDK 单独加载、八个成品暂停与恢复、同组换成员、优先级、非栈顶失效、起播失败、原生恢复、退场、队友隔离与增量包 |
 | 公共动作与狩技 | [受身](../plugins/mhgu-sdk-runtime/tests/verify_ground_recovery.py) · [攀爬](../plugins/mhgu-sdk-runtime/tests/verify_climbing.py) · [弹刀](../plugins/mhgu-sdk-runtime/tests/verify_deflection.py) · [狩技](../plugins/mhgu-sdk-runtime/tests/verify_weapon_arts.py) | 退出条件、控制权交还、公共动作不被误接管 |

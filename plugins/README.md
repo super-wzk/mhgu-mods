@@ -6,9 +6,9 @@
 
 点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。
 
-这八个插件共用[边境装备控制器组](../crates/mhfz-sdk/src/weapon.rs)，一次只启用当前武器的成员。更新时请一并替换 [SDK 运行时](mhgu-sdk-runtime/README.md)和使用的武器 NRO。风格、装备和存档编号保持不变。
+八把边境武器共用[边境装备控制器组](../crates/mhfz-sdk/src/weapon.rs)，一次只启用当前武器的成员。更新时请一并替换 [SDK 运行时](mhgu-sdk-runtime/README.md)和使用的武器 NRO。风格、装备和存档编号保持不变。
 
-| 插件 | FZ 编号与动作文件 | GU 类型 | 风格 ID | 开发与排查 |
+| 插件 | 源编号与动作文件 | GU 类型 | 风格 ID | 开发与排查 |
 | --- | --- | ---: | ---: | --- |
 | [大剑](great-sword-extreme/README.md) | 0 · `w00.mot` | 0 | 10 | [蓄力、精防、辉烈剑](great-sword-extreme/docs/implementation.md) |
 | [双剑](dual-blades-extreme/README.md) | 6 · `w06.mot` | 11 | 11 | [鬼人、分段取消、刃打](dual-blades-extreme/docs/implementation.md) |
@@ -18,12 +18,15 @@
 | [铳枪](gunlance-extreme/README.md) | 9 · `w09.mot` | 9 | 15 | [炮击与点火](gunlance-extreme/docs/implementation.md) · [故障](gunlance-extreme/docs/troubleshooting.md) |
 | [磁斩锤](magnet-spike/README.md) | 13 · `w13.mot`、`w13w.mot` | 16 | 16 | [战斗入口](magnet-spike/docs/battle.md) · [验收](magnet-spike/docs/validation.md) · [故障](magnet-spike/docs/troubleshooting.md) |
 | [穿龙棍](tonfa/README.md) | 11 · `w11goku.mot` | 17 | 17 | [空中派生与龙气](tonfa/docs/implementation.md) · [故障](tonfa/docs/troubleshooting.md) |
+| [爆速斧](accel-axe/README.md) | MHXR · `mot_w15`、`mot_wg15` | 18 | 18 | [接入与验收](accel-axe/docs/implementation.md) · [动作值](accel-axe/docs/moves.md) |
+
+爆速斧使用独立的 [MHXR 装备控制器组](../crates/mhxr-sdk/README.md)，和八把边境武器共用同一份 GU 运行时。
 
 ### 共用操作
 
 六种原生武器在装备箱切换风格。持刀时向同一方向连推两次摇杆，中间回中，进入持刀冲刺。刹停中可先推一次，恢复行动时再推一次。两次都在刹停结束前完成时需重新双推。冲刺和刹停时可发动已蓄满的狩技。方向、肩键与道具栏的实际优先级以各武器操作表和游戏键位设置为准。
 
-磁斩锤和穿龙棍使用独立装备。先通过商店或工房取得武器，再在扩展装备箱换装。存档与换装问题见[运行时说明](mhgu-sdk-runtime/docs/equipment.md#角色存档)。
+磁斩锤、穿龙棍和爆速斧使用独立装备。先通过商店或工房取得武器，再在扩展装备箱换装。存档与换装问题见[运行时说明](mhgu-sdk-runtime/docs/equipment.md#角色存档)。
 
 ## 怪物与地图
 

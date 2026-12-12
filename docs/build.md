@@ -10,6 +10,7 @@
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
+| `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，另需 FFmpeg。也支持[展开目录](../tools/mhxr2mhgu/README.md) |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
 | `MHGU_ROMFS` | 指向 GU 1.4 原版 RomFS 根，下一层为 `nativeNX/` |
 | 本地 ELF | `mhfz/eboot.bin.elf` 和 `mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `mhfz/out/` 和 `mhgu/out/` |
@@ -35,10 +36,11 @@ export MHFZ_PYTHON="$(command -v python3)"
 
 ## 单插件构建
 
-选择一条命令验证环境。武器脚本的两个位置参数依次为边境数据、GU 资源。怪物与地图先传 GU 资源，再传 `--dat`。
+选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧依次传 MHXR 数据、GU 资源，省略时先读已导出的 `MHXR_DAT` 与 `MHGU_ROMFS`，再读仓库根目录的 `.env`。怪物与地图先传 GU 资源，再传 `--dat`。
 
 ```sh
 python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
+python3 plugins/accel-axe/package.py
 python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 ```
@@ -80,12 +82,14 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   set -e
   python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
+  python3 plugins/accel-axe/package.py
   python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
-  set -- --include-magnet-spike --include-tonfa --include-frontier-maps \
+  set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
          --include-howling-zinogre --include-supremacy-doragyurosu
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
+  python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 tools/package_release.py "$@" --7z
   python3 tools/tests/verify_packed_release.py "$@"
 )
@@ -97,6 +101,7 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
 | `2-frontier-monsters` | `--include-howling-zinogre` 或 `--include-supremacy-doragyurosu` 选择相应怪物与任务 |
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
+| `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。
 

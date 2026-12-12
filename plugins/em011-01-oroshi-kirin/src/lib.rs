@@ -8,13 +8,20 @@ mod names;
 const KIND: MonsterKind = MonsterKind(0x10b);
 unsafe extern "C" {
     static mut g_main_base: u32;
-    fn oroshi_created(actor:u32);
-    fn oroshi_retired(actor:u32);
+    fn oroshi_created(actor: u32, stamp: u32, slot: i32) -> bool;
 }
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
-    forge::log::prelude::info!("Oroshi spawn {:x}",ctx.kind().0);
-    if ctx.kind()==KIND && ctx.sub_kind()==1 {
-        unsafe { oroshi_created(ctx.actor_address()) };
+    if ctx.kind() != KIND || ctx.base_kind() != 11 || ctx.sub_kind() != 1 { return; }
+    let actor = ctx.actor_address();
+    if !unsafe { native_hooks::bind_actor(actor) } {
+        forge::log::prelude::error!("Oroshi: incompatible GU table or plugin set");
+        return;
+    }
+    let slot = ctx.roster_slot().map_or(-1, |i| i as i32);
+    let id = ctx.spawn();
+    let key = u32::from(id.set_id) | (u32::from(id.revision) << 16);
+    if !unsafe { oroshi_created(actor, key, slot) } {
+        forge::log::prelude::error!("Oroshi: actor capacity exhausted");
     }
 }
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -34,10 +41,7 @@ extern "C" fn bind() {
     if rewards::register() != 0 {
         forge::log::prelude::error!("oroshi part rewards unavailable"); return;
     }
-    if !unsafe { species::observe_retirement(KIND,oroshi_retired) } || !native_hooks::install() {
-        forge::log::prelude::error!("Oroshi native callbacks unavailable");return;
-    }
-    forge::log::prelude::info!("Oroshi 010B ready, 9 native callbacks");
+    forge::log::prelude::info!("Oroshi 010B registered, binding on creation");
     REGISTERED.store(true,Ordering::Release);
 }
 #[allow(clippy::not_unsafe_ptr_arg_deref)]

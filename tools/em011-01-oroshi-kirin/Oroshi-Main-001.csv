@@ -1,0 +1,8 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+oroshi_kirin,0x003FBCB4,8,函数,hook_shell_step,em011-01-oroshi-kirin/src/native_hooks.rs [8] fbe49a4d531d5cec,仅五怪子集独占，禁与其他弹体入口安装者同装。首次有效出生时安装，原指令 0xe92d4010 / 0xe1a04000。不匹配时沿保存的续行返回。
+oroshi_kirin,0x0048C388,8,函数,hook_shell_load,em011-01-oroshi-kirin/src/native_hooks.rs [0] fbe49a4d531d5cec,首次有效出生时安装，原指令 0xe92d4010 / 0xe1a0e000。不匹配时沿保存的续行返回。
+oroshi_kirin,0x0048C4F0,8,函数,hook_shell_post,em011-01-oroshi-kirin/src/native_hooks.rs [1] fbe49a4d531d5cec,仅五怪子集独占，禁与其他弹体入口安装者同装。首次有效出生时安装，原指令 0xe92d41f0 / 0xe24dd008。不匹配时沿保存的续行返回。
+oroshi_kirin,0x00D7049C,8,函数,hook_em011_action_chg,em011-01-oroshi-kirin/src/native_hooks.rs [6] fbe49a4d531d5cec,首次有效出生时安装，原指令 0xe92d4830 / 0xe1a04000。不匹配时沿保存的续行返回。
+oroshi_kirin,0x00D707EC,8,函数,hook_em011_emitter,em011-01-oroshi-kirin/src/native_hooks.rs [2] fbe49a4d531d5cec,首次有效出生时安装，原指令 0xe92d4ff0 / 0xe28db01c。不匹配时沿保存的续行返回。
+oroshi_kirin,0x00D71E54,8,函数,hook_em011_charge,em011-01-oroshi-kirin/src/native_hooks.rs [4] fbe49a4d531d5cec,首次有效出生时安装，原指令 0xe92d4070 / 0xe1a04000。不匹配时沿保存的续行返回。
+oroshi_kirin,0x00D748D4,8,函数,hook_em011_frost_atk,em011-01-oroshi-kirin/src/native_hooks.rs [5] fbe49a4d531d5cec,首次有效出生时安装，原指令 0xe92d41f0 / 0xed2d8b02。不匹配时沿保存的续行返回。

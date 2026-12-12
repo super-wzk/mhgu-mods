@@ -1,6 +1,6 @@
 """Convert the accepted G-only Oroshi delta into SDK content; no 002 loader."""
 from pathlib import Path
-import os,sys,json,struct,re,zlib,collections
+import hashlib,os,sys,json,struct,re,zlib,collections
 repo=Path(__file__).resolve().parents[2]
 work=repo.parent
 lab=Path(os.environ.get('OROSHI_LAB',work.parent)).resolve()
@@ -8,7 +8,7 @@ src=lab/'oroshi-next'
 source=src/'runtime/mods/10-MHGU-SevenMonsters/romfs/nativeNX'
 out=work/'overlay/romfs/nativeNX'
 plugin=repo/'plugins/em011-01-oroshi-kirin'
-sys.path[:0]=[str(lab/'molten-sdk-20261212/mhgu-mods/plugins/molten-tigrex'),str(repo/'tools'),str(lab/'vendor/MHGU-DE-upstream/tools')]
+sys.path[:0]=[str(Path(os.environ.get('OROSHI_FORMATS',lab/'molten-sdk-20261212/mhgu-mods/plugins/molten-tigrex'))),str(repo/'tools'),str(lab/'vendor/MHGU-DE-upstream/tools')]
 import oroshi_gear as gear
 import package as fmt,tex
 from package import U,H,arc,arcpack
@@ -82,7 +82,7 @@ def enemy():
     final=[(n,k,fmt.patch_hagi(d) if k==0x33a84e14 else d)for n,k,d in rows]
     put(path,arcpack.build(final))
     assert arc(out/path)==final
-    elf=(lab/'abyssal-water-sdk-20261211/mhgu-mods/mhgu/main.elf').read_bytes()
+    elf=Path(os.environ.get('OROSHI_GU_ELF',repo/'mhgu/main.elf')).read_bytes()
     gu=bytearray(0x2000000)
     for i in range(H(elf,44)):
         typ,off,v,_,size=struct.unpack_from('<5I',elf,U(elf,28)+i*H(elf,42))
@@ -93,8 +93,14 @@ def enemy():
     types=(repo/'plugins/mhgu-sdk-runtime/src/species/custom.rs').read_text().split('const TYPES: [u32; 51] = [')[1].split('];')[0]
     types=[int(v,0) for v in types.strip().rstrip(',').split(',')]
     enum=(repo/'crates/mhgu-sdk/src/monster/species/resources.rs').read_text().split('pub enum ResourceSlot {')[1].split('}')[0]
-    tags=re.findall(r'^\s+(\w+)(?: = \d+)?,',enum,re.M)
-    tags.insert(36,None)
+    # Preserve GU indices even when the SDK omits a native slot (35, 36).
+    tags=[None]*51
+    pos=0
+    for tag,index in re.findall(r'^\s+(\w+)(?: = (\d+))?,',enum,re.M):
+        if index:pos=int(index)
+        assert tags[pos] is None
+        tags[pos]=tag
+        pos+=1
     assert len(tags)==51 and tags[46]=='Carve0'
     file=ss['FILE']
     actual={(crc(n),k):(n,b) for n,k,b in final}
@@ -114,12 +120,12 @@ def enemy():
         if private:
             assert tags[i]
             bindings.append('Resource { slot:ResourceSlot::%s, path:c%s },'%(tags[i],json.dumps(n)))
-        audit.append(dict(slot=i,source='private' if private else 'GU row '+str(retail[11]),archive=path,member=n,type=hex(key[1]),bytes=len(b)))
+        audit.append(dict(slot=i,source='private' if private else 'GU row '+str(retail[11]),archive=path,member=n,type=hex(key[1]),bytes=len(b),sha256=hashlib.sha256(b).hexdigest()))
     shell=struct.unpack_from('<II',file,212+8*23)
     assert shell in actual and shell==(0x64d032b1,0x4aa69872)
     assert len(bindings)==29 and len(slots)==36 and slots[37][:3]==b'EMC'
     write('src/resources.rs','use mhgu_sdk::monster::species::{Resource,ResourceSlot};\npub const RESOURCES:&[Resource]=&[\n'+'\n'.join(bindings)+'\n];\n')
-    (work/'FILES.json').write_text(json.dumps(dict(slots=audit,shell01=actual[shell][0]),indent=2))
+    (work/'FILES.json').write_text(json.dumps(dict(slots=audit,shell01=actual[shell][0],members=len(final),archive_sha256=hashlib.sha256((out/path).read_bytes()).hexdigest()),indent=2))
     print('FILES',len(slots),'of 51 verified, shell01',actual[shell][0])
 
 def equipment():
@@ -136,7 +142,7 @@ def equipment():
         rel=f'table/equipment/weapon/oroshi/w{n:02}.json'
         obj=readj(out/rel);e=obj['equipments'][0]
         if n==11:
-            assert e['creates'][0]['items']==[6051,6050,6021,6018]
+            assert e['creates'][0]['items']==[6051,6050,6021,6018] and e['creates'][0]['nums']==[7,3,3,6]
             assert (e['element'],e['element2'],e['levels'][0]['element_value2'])==(5,7,18)
         snd=f"arc/weapon/w{n:02}/snd/{e['sound_request']:03}.arc"
         if n==13:assert (fmt.ROM/snd).exists()

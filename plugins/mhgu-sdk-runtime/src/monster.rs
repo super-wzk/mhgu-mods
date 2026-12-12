@@ -1008,7 +1008,7 @@ unsafe fn emc_interpret(actor: u32, mode: u32, out_status: *mut u32) -> u32 {
 #[forge::hook(offset = 0xc9d98)]
 unsafe fn enemy_dtor(actor: u32) -> i32 {
     if on_game_thread() {
-        unsafe { crate::shared_entries::retire(actor); mhgu_sdk::monster::world::retire(actor) };
+        unsafe { mhgu_sdk::monster::world::retire(actor) };
     }
     let result = original!(actor);
     if on_game_thread() {

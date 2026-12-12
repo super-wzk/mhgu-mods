@@ -43,8 +43,6 @@ pub enum ResourceSlot {
     BaseParameters,
     Tuning,
     Parts,
-    /// Native action tuning (FUP) used during the monster resource load.
-    ActionTuning = 35,
     Commands = 37,
     Hyper,
     HyperG,

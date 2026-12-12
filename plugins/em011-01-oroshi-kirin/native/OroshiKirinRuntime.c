@@ -70,7 +70,10 @@ static bool g_rd32_safe(uint32_t address,uint32_t *out) {
     return true;
 }
 static uint32_t g_oroshi_shell01_def;
-static uint32_t actors[8];
+typedef struct { uint32_t addr, stamp; int slot; } Actor;
+static Actor actors[8];
+extern int oroshi_identity(uint32_t actor, uint32_t *stamp);
+void oroshi_retired(uint32_t actor);
 /* Per-actor handle table for 4U 7e9404/7ee2b0 attached em035_005 (PEL 3223).
  * Never stored in GU work+0x54 (which GU d72dfc uses as an obstacle flag). */
 typedef struct Frost005Slot {
@@ -81,8 +84,19 @@ static Frost005Slot g_frost005[8];
 
 static bool is_oroshi_obj(uint32_t obj) {
     if (!obj) return false;
-    for(unsigned i=0;i<8;i++)
-        if (actors[i]==obj) return g_rd16(obj+EN_ID_OFF)==OROSHI_EM_ID && g_rd16(obj+0xb5f4)==OROSHI_EM_ID;
+    for (unsigned i=0; i<8; ++i) {
+        Actor *a=&actors[i];
+        if (a->addr!=obj) continue;
+        uint32_t stamp=0;
+        int slot=oroshi_identity(obj,&stamp);
+        if (slot==-1) return false; /* between roster updates */
+        if (slot<0 || (a->slot>=0 && a->stamp!=stamp)) {
+            oroshi_retired(obj);
+            return false;
+        }
+        a->stamp=stamp; a->slot=slot;
+        return true;
+    }
     return false;
 }
 static void call_prev(Cpu *c,unsigned i) { oroshi_boundary_call(c,oroshi_originals[i]); }
@@ -111,24 +125,44 @@ static uint32_t resolve_oroshi_shell01_def(Cpu *c) {
     if (!def || (g_rd32(def+0x50)&0x51u)!=1u) return 0;
     return g_oroshi_shell01_def=def;
 }
-void oroshi_created(uint32_t actor) {
-    for(unsigned i=0;i<8;i++) if(!actors[i] || actors[i]==actor) {
-        actors[i]=actor;return;
+bool oroshi_created(uint32_t actor, uint32_t stamp, int slot) {
+    /* Reinitialization at the same address starts a new lifetime, even if
+     * GU reused both the set id and revision. Do not follow old pointers. */
+    oroshi_retired(actor);
+    int vacant=-1, missing=-1;
+    for (int i=0; i<8; ++i) {
+        Actor *a=&actors[i];
+        if (a->addr) {
+            uint32_t key=0;
+            int current=oroshi_identity(a->addr,&key);
+            if (current==-1) missing=i;
+            else if (current<0 || (a->slot>=0 && key!=a->stamp))
+                oroshi_retired(a->addr);
+        }
+        if (!a->addr && vacant<0) vacant=i;
     }
+    /* Only reclaim an unlisted entry under actual capacity pressure. */
+    if (vacant<0 && missing>=0) {
+        oroshi_retired(actors[missing].addr);
+        vacant=missing;
+    }
+    if (vacant<0) return false;
+    actors[vacant]=(Actor){actor,stamp,slot};
+    return true;
 }
 void oroshi_retired(uint32_t actor) {
     unsigned live=0;
     for(unsigned i=0;i<8;i++){
-        if(actors[i]==actor)actors[i]=0;
+        if(actors[i].addr==actor)actors[i]=(Actor){0};
         if(g_frost005[i].self==actor)g_frost005[i]=(Frost005Slot){0};
-        if(actors[i])live++;
+        if(actors[i].addr)live++;
     }
     if(!live)g_oroshi_shell01_def=0;
 }
 static void hook_shell_load(Cpu *c) {
     uint32_t owner=c->r[1],sid=c->r[2];
     call_prev(c,0);
-    if(sid==OROSHI_SHELL01_ID && owner>=0x10000u && g_rd16(owner+EN_ID_OFF)==OROSHI_EM_ID)
+    if(sid==OROSHI_SHELL01_ID && is_oroshi_obj(owner))
         (void)resolve_oroshi_shell01_def(c);
 }
 /* Hook 1: sShellManager::postShell (0x48c4f0) — bind Oroshi's ice-pillar shell def ONLY for 0x010B! */
@@ -330,17 +364,19 @@ static void hook_em011_emitter(Cpu *c) {
     }
 }
 
-/* Hook 3: uEnemy::postEffect (0x6ff74) — ensure mode-2 Kirin code posts map to shaped 4U ice PEL records */
+/* Private virtual +0x138. At 6FF74 and 70028 the model is already in
+ * r1, the list and id are in r2/r3, and request + table are on the stack. */
 static void hook_post_efx(Cpu *c) {
     uint32_t self = c->r[0];
-    if (c->r[1] == 2u && is_oroshi_obj(self)) {
-        switch (c->r[2]) {
-        case 0u:  c->r[2] = 3222u; break; /* 4U 7edb40: em035_000, flags 5, joint 0 */
+    /* GU 6FF74 calls this method at 70010. Leave direct PSL callers alone. */
+    if (c->r[14] == MAIN + 0x70014u && c->r[2] == 2u && is_oroshi_obj(self)) {
+        switch (c->r[3]) {
+        case 0u:  c->r[3] = 3222u; break; /* 4U 7edb40: em035_000, flags 5, joint 0 */
         case 30u:
-        case 31u: c->r[2] = 3203u; break; /* 3D ef_em035 ice pillar (GU id 30 shape) */
-        case 60u: c->r[2] = 3222u; break; /* second normal mist post, 4U 7edb40 */
-        case 61u: c->r[2] = 3221u; break; /* 4U 7edac0: em035_004; not the attack's em035_005 */
-        case 90u: c->r[2] = 3208u; break; /* close-range multi-shard ice eruption (em035_006, GU id 30 shape) */
+        case 31u: c->r[3] = 3203u; break; /* 3D ef_em035 ice pillar (GU id 30 shape) */
+        case 60u: c->r[3] = 3222u; break; /* second normal mist post, 4U 7edb40 */
+        case 61u: c->r[3] = 3221u; break; /* 4U 7edac0: em035_004; not the attack's em035_005 */
+        case 90u: c->r[3] = 3208u; break; /* close-range multi-shard ice eruption (em035_006, GU id 30 shape) */
         default: break;
         }
     }
@@ -571,7 +607,7 @@ static void finish_oroshi_shell(Cpu *c, uint32_t sh) {
     }
 }
 
-/* Called by the actual 3FBB30 move BL, after native handle maintenance.
+/* 3FBB30 tail-branches at 3FBC8C after native handle maintenance.
  * Native 3FBCB4 owns delta/age and owner cancellation; its HDS completion no
  * longer decides source shell39's visual lifetime. No additional actor state. */
 static void hook_shell_step(Cpu *c) {

@@ -5,6 +5,9 @@
 !/mhfz/.gitkeep
 /mhgu/*
 !/mhgu/.gitkeep
+/mhxr/*
+!/mhxr/.gitkeep
+game_resources/
 target
 __pycache__/
 .venv/

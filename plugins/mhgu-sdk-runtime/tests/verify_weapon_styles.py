@@ -301,10 +301,12 @@ def check_case_coverage(repo):
     )
 
 
-def replay_load_order(repo, elf):
+def replay_load_order(repo, elf, *, include_accel_axe=False):
     config = character_save({weapon: style for _, weapon, style, *_ in CASES})
     modules = [PROVIDER]
     names = [name + "-extreme" for name, *_ in CASES] + ["magnet-spike", "tonfa"]
+    if include_accel_axe:
+        names.append("accel-axe")
     for mod in names:
         modules.append(repo / "plugins" / mod / "dist" / mod / "romfs/nativeNX/plugins" / (mod.replace("-", "_") + ".nro"))
     ordered = sorted(modules, key=lambda p: p.name)
@@ -327,15 +329,16 @@ def replay_load_order(repo, elf):
         select_character(g, 0)
         found = [name for name, weapon, style, *_ in CASES if g.run(selected, weapon) == style]
         assert len(found) == len(CASES), found
-        assert sorted(g.get(style) for style in registrations) == list(range(10, 18))
+        assert sorted(g.get(style) for style in registrations) == list(range(10, 19 if include_accel_axe else 18))
         for style in registrations:
             owner = g.get(style + 20)
             group = g.get(owner + 8)
-            assert bytes(g.cpu.mem_read(group, 4)) == b"MHFZ" and g.get(group + 4) == 0
+            expected_group = b"MHXR" if g.get(style) == 18 else b"MHFZ"
+            assert bytes(g.cpu.mem_read(group, 4)) == expected_group and g.get(group + 4) == 0
             assert g.get(owner + 12) == g.get(style) and not g.get(owner + 16)
             assert all(g.get(owner + offset) for offset in (0, 4, 24))
         assert not [msg for _, msg in g.logs if "registration failed" in msg.lower()], g.logs
-    print("Eight equipment controllers registered once in the same group with the SDK first, middle and last.")
+    print(f"{len(names)} equipment controllers registered once in their equipment groups with the SDK first, middle and last.")
 
 
 def verify_native_status_without_meter(elf):
