@@ -198,16 +198,16 @@ def frontier(sdt, emd):
     return rows
 
 
-def converted_rows(arc, source):
+def converted_rows(arc, source, bindings):
     hde = member(arc, r"enemy\hit_data\em057_11_attackdata")
-    profile = (ROOT / "plugins/em108-howling-zinogre/port.toml").read_text()
-    attacks = re.findall(r'\{\s*name\s*=\s*"(\w+)",\s*source_row\s*=\s*(\d+)', profile)
-    assert word(hde, 8) == len(attacks)
+    attacks = [int(n) for n in re.findall(r"^pub const ATTACK_\w+: .*?; // source row (\d+)$", bindings, re.M)]
+    assert word(hde, 8) == len(attacks) == 42 and len(set(attacks)) == 29
     rows = {}
-    for index, (_, row) in enumerate(attacks):
-        number = int(row)
+    for index, number in enumerate(attacks):
         h = hde[16 + 32*index:48 + 32*index]
         s = source[number]
+        assert h[4:6] == s[4:6] and h[11] == s[14]
+        assert word(h, 12) == {1: 0, 0x40: 0x40}[s[15]]
         assert h[29] == s[33]
         assert (word(h, 16), word(h, 20), h[24]) == (word(s, 20), 0, word(s, 24) if number == 9 else 0)
         rows[number] = h
@@ -335,5 +335,8 @@ if __name__ == "__main__":
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     args = parser.parse_args()
     source = frontier(args.sdt.read_bytes(), args.emd.read_bytes())
-    gu(converted_rows(args.arc, source), args.sdk, args.plugin)
+    bindings = args.arc.with_suffix(".bindings.rs")
+    if not bindings.exists():
+        bindings = ROOT / "plugins/em108-howling-zinogre/target/assets/bindings.rs"
+    gu(converted_rows(args.arc, source, bindings.read_text()), args.sdk, args.plugin)
     print("Vita variant 11 and GU em108 hunter launch, hit history, thunderblight, stun and paralysis verified")

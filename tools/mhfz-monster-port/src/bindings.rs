@@ -32,7 +32,8 @@ pub(super) fn encode(
             0x33a84e14 => {
                 let index = (0..5)
                     .find(|i| {
-                        asset.name == format!(r"enemy\hagi\hagi_s{i}_em{target:03}_{target_variant:02}")
+                        asset.name
+                            == format!(r"enemy\hagi\hagi_s{i}_em{target:03}_{target_variant:02}")
                     })
                     .ok_or_else(|| anyhow::anyhow!("unknown carve path {}", asset.name))?;
                 ["Carve0", "Carve1", "Carve2", "Carve3", "Carve4"][index]

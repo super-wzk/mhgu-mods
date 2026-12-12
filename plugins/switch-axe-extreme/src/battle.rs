@@ -8,10 +8,7 @@ use crate::{
     program::{self, AXE_BRAKE, AXE_SPRINT, Gauges, SWORD_BRAKE, SWORD_SPRINT, SprintForm},
     read, sound, write,
 };
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::*},
-};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::*};
 use mhfz_sdk::{
     action::Cursor,
     combat::{
@@ -20,8 +17,9 @@ use mhfz_sdk::{
     },
     effects::MotionClock,
     sound::Clock,
-    sprint::{self, Flick, Resume},
+    sprint,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::collision::{CachedHitShape, Contact},
     weapon::style::{
@@ -258,8 +256,7 @@ struct Battle {
     charge: f32,
     evades: u8,
     poise: bool,
-    flick: Flick,
-    resume_sprint: Resume,
+    sprint: mhfz_sdk::sprint::Sprint,
     sprint_elapsed: f32,
     sprint_form: SprintForm,
     audio: Clock,
@@ -292,8 +289,7 @@ impl Battle {
             charge: 0.,
             evades: 0,
             poise: false,
-            flick: Flick::default(),
-            resume_sprint: Resume::default(),
+            sprint: Default::default(),
             sprint_elapsed: 0.,
             sprint_form: SprintForm::Axe,
             audio: Clock::default(),
@@ -408,7 +404,7 @@ impl Battle {
             if matches!(id, 116 | 122 | 155 | 157) {
                 self.alternate_swing = false;
             }
-            self.resume_sprint.set(false);
+            self.sprint.set_resume(false);
             let source = program::source_state(id);
             self.sprint_elapsed = if id == source {
                 0.
@@ -1141,7 +1137,7 @@ impl Battle {
             );
             let stance = input.command(STANCE);
             let charge = !chord && input.command(CHARGE);
-            let dash = self.flick.update(input, dt);
+            let dash = self.sprint.update(input, dt);
             if let Some(state) = action::custom_id(current.0, current.1) {
                 // Honor GU's common sheathe command during sprint and braking.
                 if (program::is_sprint(state) || matches!(state, AXE_BRAKE | SWORD_BRAKE))
@@ -1230,7 +1226,7 @@ impl Battle {
             }
             let ground = movement::ground_idle(current);
             let sheathed_move = !drawn && movement::sheathed_movement(current);
-            self.resume_sprint.on_native(
+            self.sprint.on_native(
                 actor,
                 current,
                 ground,
@@ -1287,7 +1283,7 @@ impl Battle {
             if !ground && !sheathed_move {
                 return false;
             }
-            let terrain_exit = ground && self.resume_sprint.pending();
+            let terrain_exit = ground && self.sprint.resume_pending();
             let axe_sprint = self.sprint_form == SprintForm::Axe;
             // FZ 812103F4 waits for the sword to return to neutral, then
             // requests the normal sword-to-axe animation with no input.
@@ -1381,23 +1377,11 @@ unsafe fn scaled_gain(actor: u32, index: usize) -> u16 {
     (u32::from(program::param(index)) * u32::from(factor) / 1000) as u16
 }
 
-struct Local(UnsafeCell<Option<Battle>>);
-unsafe impl Sync for Local {}
-static STATE: Local = Local(UnsafeCell::new(None));
-static BUSY: AtomicBool = AtomicBool::new(false);
+static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
 
-fn with_local<T>(visit: impl FnOnce(&mut Option<Battle>) -> T) -> Option<T> {
-    if BUSY.swap(true, Acquire) {
-        return None;
-    }
-    let result = visit(unsafe { &mut *STATE.0.get() });
-    BUSY.store(false, Release);
-    Some(result)
-}
-
-pub unsafe extern "C" fn dispatch(actor: u32, raw: *const Input) -> u32 {
-    let handled = with_local(|state| unsafe {
-        if let Some(input) = raw.as_ref() {
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
+    let handled = BATTLE
+        .try_with(|state| unsafe {
             let equipment = read(actor, 5060);
             if actor != OWNER.load(Relaxed)
                 || state.as_ref().is_none_or(|s| s.equipment != equipment)
@@ -1418,29 +1402,35 @@ pub unsafe extern "C" fn dispatch(actor: u32, raw: *const Input) -> u32 {
                 movement::defer_stamina_recovery(actor);
             }
             handled
-        } else {
-            if actor != 0
-                && actor == OWNER.load(Relaxed)
-                && let Some(battle) = state.as_mut()
-            {
-                let (group, slot) = action::current(actor);
-                if action::custom(group, slot) {
-                    battle.finish(actor);
-                }
-            }
-            EXPLOSIONS.with(|slots| slots[0] = None);
-            fx::clear(0);
-            *state = None;
-            OWNER.store(0, Relaxed);
-            HITS.store(0, Relaxed);
-            false
+        })
+        .unwrap_or(false);
+    if handled { 0 } else { style::PASS }
+}
+
+pub(super) unsafe extern "C" fn suspend(_actor: u32) {
+    BATTLE.try_with(|slot| {
+        if let Some(b) = slot {
+            unsafe { b.clear_visuals() };
+            *b = Battle {
+                gauges: b.gauges,
+                ..Battle::new(b.equipment)
+            };
         }
     });
-    if handled == Some(true) {
-        0
-    } else {
-        style::PASS
-    }
+    clear_guard_block();
+    EXPLOSIONS.with(|slots| slots[0] = None);
+    HITS.store(0, Relaxed);
+    DISCHARGE_HITS.store(0, Relaxed);
+}
+
+pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
+    BATTLE.try_with(|slot| *slot = None);
+    clear_guard_block();
+    EXPLOSIONS.with(|slots| slots[0] = None);
+    unsafe { fx::clear(0) };
+    OWNER.store(0, Relaxed);
+    HITS.store(0, Relaxed);
+    DISCHARGE_HITS.store(0, Relaxed);
 }
 
 pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const action::command::CommandSet {

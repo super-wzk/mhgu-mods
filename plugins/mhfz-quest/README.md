@@ -1,7 +1,6 @@
-# mhfz-quest（已由 `mhgu-sdk-runtime` 约定目录任务清单取代）
+# 旧版 MFZQ 任务清单
 
-> [!NOTE]
-> 千万以上自定义任务（`>= 10_000_000`）现已由 `mhgu-sdk-runtime` 直接扫描 `nativeNX/table/quest/**/*.json` 完成注册与分类路由，不再需要 `mhfz-quest.nro` 或打包汇总 `quests.bin`。本目录仅保留作历史参考。
+此插件只保留作历史格式参考。当前 [SDK 运行时](../mhgu-sdk-runtime/docs/monsters.md)扫描 `nativeNX/table/quest/**/*.json`，整合包不再生成 `quests.bin` 或加载 `mhfz-quest.nro`。新任务按[地图与任务移植流程](../../docs/porting/maps-and-quests.md)处理。
 
 ## 清单格式（`MFZQ` v1）
 
@@ -13,11 +12,3 @@
   - `unlock_arg: u32`
   - `required_species: u16`（`0` = 不限；非零时要求对应自定义物种已在 `SpeciesManager` 注册，否则保持锁定）
   - `reserved: u16`
-
-## 构建
-
-```sh
-python3 plugins/mhfz-quest/package.py
-```
-
-输出位于 `plugins/mhfz-quest/dist/mhfz-quest/`，由 `tools/package_release.py` 自动合入 `dist/mods/2-frontier-monsters/` 并汇总各怪物或任务包的 `quest_manifest.json` 生成 `quests.bin`。

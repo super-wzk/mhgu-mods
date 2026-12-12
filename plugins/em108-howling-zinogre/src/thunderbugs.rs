@@ -1,10 +1,13 @@
-//! Vita family 146 shell 7. The ball and its children have separate clocks.
+//! Flying thunderbugs, clip 178 scatter and world-space child emitters.
 use super::{ACTORS, OwnedEffect, fx, port, state};
 use alloc::vec::Vec;
 use mhgu_sdk::monster::world::WorldAttack;
 use mhgu_sdk::{
     geometry::Angle, monster::context::MonsterContext, weapon::style::particle::Anchor,
 };
+
+const PAIR_INTERVAL: i16 = port::EMD[193].shorts[0];
+const _: () = assert!(PAIR_INTERVAL > 0);
 
 impl port::ChildEmitter {
     pub(crate) fn pulse(self, age: f32) -> Option<u32> {
@@ -16,12 +19,12 @@ impl port::ChildEmitter {
 #[derive(Default)]
 pub(super) struct Swarm {
     shots: Vec<Shot>,
+    scatter: Vec<ScatterBug>,
     clouds: Vec<Cloud>,
 }
 
 struct Shot {
-    core: OwnedEffect,
-    children: OwnedEffect,
+    particles: OwnedEffect,
     contact: Option<u32>,
     swept: bool,
     position: [f32; 3],
@@ -70,9 +73,91 @@ impl Shot {
     }
 }
 
+// 81B3FA6A creates shell 2. This visual path never allocates a contact.
+struct ScatterBug {
+    particles: OwnedEffect,
+    position: [f32; 3],
+    direction: [f32; 2],
+    speed: f32,
+    acceleration: f32,
+    remaining: u16,
+    remainder: f32,
+}
+
+impl ScatterBug {
+    fn advance(&mut self, delta: f32) -> bool {
+        self.remainder += delta;
+        while self.remainder >= 2. {
+            self.remainder -= 2.;
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                return false;
+            }
+            // 81E194FA clamps deceleration before 8183EBA8 integrates velocity.
+            if self.speed.abs() < 5. * self.acceleration.abs() {
+                self.acceleration = 0.;
+            }
+            self.speed += self.acceleration;
+            self.position[0] += self.direction[0] * self.speed;
+            self.position[2] += self.direction[1] * self.speed;
+        }
+        true
+    }
+}
+
+fn scatter(ctx: &MonsterContext<'_>, late: f32) {
+    if !ctx.in_active_area() {
+        return;
+    }
+    let Some(mut origin) = ctx.joint_position(port::JOINT_1 as u16) else {
+        return;
+    };
+    origin[1] = ctx
+        .floor_at([origin[0], 1000., origin[2]])
+        .unwrap_or(ctx.ground_height())
+        + 150.;
+    let yaw = ctx.yaw();
+    let mut bugs = Vec::with_capacity(port::SCATTER_FLIGHTS.len());
+    for &(offset, speed, acceleration, remaining) in port::SCATTER_FLIGHTS {
+        let (sin, cos) = Angle::from_units(yaw.wrapping_add(offset)).sin_cos();
+        let mut bug = ScatterBug {
+            particles: OwnedEffect::default(),
+            position: origin,
+            direction: [sin, cos],
+            speed,
+            acceleration,
+            remaining,
+            remainder: 0.,
+        };
+        // 81E1B136 enters 81EC71DA on the creation tick.
+        if bug.advance(late + 2.) {
+            bug.particles = OwnedEffect::emit_routes(
+                &port::SCATTER_PARTICLES,
+                Anchor::World(bug.position, offset),
+            )
+            .0;
+            bugs.push(bug);
+        }
+    }
+    state(ctx, |s| s.bugs.scatter.append(&mut bugs));
+}
+
 struct Cloud {
+    child: port::ChildEmitter,
     center: [f32; 3],
     age: f32,
+}
+
+pub(super) fn stationary(
+    ctx: &MonsterContext<'_>,
+    child: port::ChildEmitter,
+    center: [f32; 3],
+    age: f32,
+) {
+    if child.pulse(age).is_some() {
+        fx(ctx, child.route, center, 1.);
+        state(ctx, |s| s.bugs.clouds.push(Cloud { child, center, age }));
+    }
 }
 
 pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
@@ -87,7 +172,7 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
     }) else {
         return;
     };
-    if bugs.shots.is_empty() && bugs.clouds.is_empty() {
+    if bugs.shots.is_empty() && bugs.clouds.is_empty() && bugs.scatter.is_empty() {
         return;
     }
     // 81E1854A creates shells with mode 8. 81EC71DA only checks the
@@ -110,12 +195,10 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
             return false;
         }
         if !ctx.in_active_area() {
-            shot.core = OwnedEffect::default();
-            shot.children = OwnedEffect::default();
+            shot.particles = OwnedEffect::default();
         } else if shot.ticks != before {
             // Vita 81E1978E turns the shell that owns the 1230:3 effect and its attached 1230:4 child.
-            shot.core.move_to(shot.position, Some(shot.heading));
-            shot.children.move_to(shot.position, Some(shot.heading));
+            shot.particles.move_to(shot.position, Some(shot.heading));
         }
         if shot.ticks != before
             && let Some(id) = shot.contact
@@ -125,15 +208,21 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
         }
         true
     });
+    bugs.scatter.retain_mut(|bug| {
+        if !ctx.in_active_area() || !bug.advance(delta) {
+            return false;
+        }
+        bug.particles.move_to(bug.position, None);
+        true
+    });
     bugs.clouds.retain_mut(|cloud| {
         let before = cloud.age;
         cloud.age += delta;
-        // 1231:30, short definition 36, child track 14. Its own mesh is transparent.
-        if cloud.age >= (port::CHILD_1231_30.delay + port::CHILD_1231_30.life) as f32 {
+        if cloud.age >= (cloud.child.delay + cloud.child.life) as f32 {
             return false;
         }
-        if port::CHILD_1231_30.pulse(cloud.age) != port::CHILD_1231_30.pulse(before) {
-            fx(ctx, port::CHILD_1231_30.route, cloud.center, 1.);
+        if cloud.child.pulse(cloud.age) != cloud.child.pulse(before) {
+            fx(ctx, cloud.child.route, cloud.center, 1.);
         }
         true
     });
@@ -141,8 +230,8 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
 }
 
 pub(super) const fn marked(frame: u32) -> bool {
-    matches!(frame, 0 | 26 | 60 | 64 | 72 | 88)
-        || (frame >= 60 && frame <= 90 && (frame - 60) % port::PARAM_BUG_193_INTERVAL as u32 == 0)
+    matches!(frame, 0 | 26 | 60 | 64 | 72 | 88 | 168)
+        || (frame >= 60 && frame <= 90 && (frame - 60) % PAIR_INTERVAL as u32 == 0)
 }
 
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
@@ -155,16 +244,18 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         state(ctx, |s| s.bug_yaw = Some((clip, ctx.yaw())));
         return;
     }
-    if (clip, frame) == (177, 148) && port::CHILD_1231_30.pulse(late).is_some() {
-        let center = ctx.position();
-        fx(ctx, port::CHILD_1231_30.route, center, 1.);
-        state(ctx, |s| s.bugs.clouds.push(Cloud { center, age: late }));
+    if (clip, frame) == (177, 148) {
+        stationary(ctx, port::CHILD_1231_30, ctx.simulation_position(), late);
+        return;
+    }
+    if (clip, frame) == (178, 168) {
+        scatter(ctx, late);
         return;
     }
     if !matches!(
         (clip, frame),
         (151, 72) | (156, 88) | (164, 64) | (193, 60..=90)
-    ) || clip == 193 && (frame - 60) % port::PARAM_BUG_193_INTERVAL as u32 != 0
+    ) || clip == 193 && (frame - 60) % PAIR_INTERVAL as u32 != 0
     {
         return;
     }
@@ -199,8 +290,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             + 0.5) as i16;
         let (turn_sin, turn_cos) = Angle::from_units(turn as u16).sin_cos();
         let mut shot = Shot {
-            core: Default::default(),
-            children: Default::default(),
+            particles: Default::default(),
             contact: None,
             swept: clip == 151,
             position,
@@ -222,23 +312,18 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             row: port::ATTACK_FLYING_BUG.0,
             position: shot.position,
             yaw: shot.heading,
-            scale: port::SCALE_FLYING_BUG,
+            scale: port::shell_scale(port::ATTACK_FLYING_BUG),
             elapsed: late,
             delay: 0.,
             damage_flags: 0,
         });
-        (shot.core, shot.children) = if ctx.in_active_area() {
-            (
-                OwnedEffect::emit(port::FX_1230_3, Anchor::World(shot.position, shot.heading)).0,
-                OwnedEffect::emit(
-                    port::CHILD_1230_3.route,
-                    Anchor::World(shot.position, shot.heading),
-                )
-                .0,
+        if ctx.in_active_area() {
+            shot.particles = OwnedEffect::emit_routes(
+                &port::FLYING_BUG_PARTICLES,
+                Anchor::World(shot.position, shot.heading),
             )
-        } else {
-            (OwnedEffect::default(), OwnedEffect::default())
-        };
+            .0;
+        }
         shots.push(shot);
     };
     match clip {
@@ -259,11 +344,12 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         156 | 164 => {
             // 81B3F39E / 81B3F79A, level 3, variant 11. Each group has its own yaw and origin.
             let right = clip == 164;
-            let (speed, vertical) = if right {
-                (port::PARAM_BUG_164_SPEED, port::PARAM_BUG_164_DY)
+            let [_, vertical, speed, _] = if right {
+                port::EMD[164]
             } else {
-                (port::PARAM_BUG_156_SPEED, port::PARAM_BUG_156_DY)
-            };
+                port::EMD[156]
+            }
+            .floats;
             let (outer, inner) = if right {
                 ([-3640, -6371, -1819, -9101], [-7281, -12742, -3640, -18203])
             } else {
@@ -291,20 +377,11 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         }
         193 => {
             // 81B3FB88 emits two every EMD[193]+32 frames, for sixteen pairs.
-            let pair = ((frame - 60) / port::PARAM_BUG_193_INTERVAL as u32) as i32;
-            for (degrees, vertical) in [
-                (150 - 25 * pair, port::PARAM_BUG_193_DY),
-                (162 - 25 * pair, -port::PARAM_BUG_193_DY),
-            ] {
+            let [_, dy, speed, _] = port::EMD[193].floats;
+            let pair = ((frame - 60) / PAIR_INTERVAL as u32) as i32;
+            for (degrees, vertical) in [(150 - 25 * pair, dy), (162 - 25 * pair, -dy)] {
                 let offset = (degrees as f32 * 65536. / 360. + 0.5) as i32;
-                launch(
-                    origin,
-                    offset,
-                    port::PARAM_BUG_193_SPEED,
-                    vertical,
-                    true,
-                    120,
-                );
+                launch(origin, offset, speed, vertical, true, 120);
             }
         }
         _ => unreachable!(),

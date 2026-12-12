@@ -256,7 +256,7 @@ def replay(weapon, name, vtable):
     g.cpu.mem_write(sender + 5, b"\0")
     g.cpu.mem_write(sender + 10057, b"\1")
     g.put(sender + 1188, 1)
-    g.run(g.get(desc + 20), sender, g.alloc(40))
+    g.run(g.style_update(desc), sender, g.alloc(40))
     outgoing = 29 if weapon == 0 else 0
     half(sender + 9482, 0x8000 + outgoing)
     g.run(g.hooks[0x1FED90], packet, sender, 0)

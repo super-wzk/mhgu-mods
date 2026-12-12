@@ -6,7 +6,7 @@ pub mod sheet;
 use crate::model;
 use anyhow::{Context, Result, ensure};
 use mhf_resource::{
-    fmod::{ADDRESS_WORD, FILTER_WORD, Fmod},
+    fmod::{ADDRESS_WORD, Component, FILTER_WORD, Fmod, RENDERING},
     image, pac,
 };
 use mhgu_resource::{
@@ -84,7 +84,7 @@ pub fn mesh_assets(
     bindings: &mut String,
 ) -> Result<Vec<Asset>> {
     mesh_bank_assets(
-        bytes,
+        &Fmod::parse(bytes)?,
         images,
         mrl,
         playback,
@@ -95,9 +95,36 @@ pub fn mesh_assets(
     )
 }
 
+fn effect_wrap(components: &[Component<'_>]) -> Result<bool> {
+    // 81001712 returns -1 for an absent block. 8172D068 clears the override
+    // flags, so 8172CB68 leaves the active sampler alone. GU needs a fixed
+    // sampler in the MRL. Use the particle bank's normal linear wrap mode.
+    let Some(component) = components
+        .iter()
+        .find(|c| c.block().header.kind == RENDERING)
+    else {
+        return Ok(true);
+    };
+    let Component::Rendering(render) = component else {
+        anyhow::bail!(
+            "invalid FX render state count {}",
+            component.block().header.count
+        );
+    };
+    ensure!(
+        render.words[FILTER_WORD] == 0,
+        "unsupported FX texture filter"
+    );
+    match render.words[ADDRESS_WORD] {
+        0 => Ok(true),
+        1 => Ok(false),
+        mode => anyhow::bail!("unsupported FX texture addressing {mode}"),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn mesh_bank_assets(
-    bytes: &[u8],
+    model: &Fmod<'_>,
     images: &[u8],
     mrl: &[u8],
     playback: &native::Compiler,
@@ -106,7 +133,6 @@ pub fn mesh_bank_assets(
     bindings: &mut String,
     ids: core::ops::Range<usize>,
 ) -> Result<Vec<Asset>> {
-    let model = Fmod::parse(bytes)?;
     let objects: Vec<_> = model.objects().collect();
     let mats: Vec<_> = model.materials().collect();
     let textures: Vec<_> = model.textures().collect();
@@ -114,7 +140,13 @@ pub fn mesh_bank_assets(
     let mut assets = Vec::new();
     for &id in playback.meshes.range(ids.clone()) {
         let local = id - ids.start;
-        let obj = *objects.get(local).context("missing effect mesh")?;
+        let obj = *objects.get(local).with_context(|| {
+            format!(
+                "missing effect mesh {local} in bank {:#x} ({} objects)",
+                ids.start,
+                objects.len()
+            )
+        })?;
         let mut mesh = model::static_mesh(obj).with_context(|| format!("effect mesh {id}"))?;
         // The model converter uses OBJ-style flipped V for skinned assets.
         // Effect atlases retain the original top-down PNG orientation: flipping
@@ -123,18 +155,7 @@ pub fn mesh_bank_assets(
         for (vertex, uv) in mesh.vertices.iter_mut().zip(original_uv) {
             vertex.uv = glam::Vec2::from_array(*uv);
         }
-        let render = model
-            .rendering_block(local)?
-            .context("missing FX render state")?;
-        ensure!(
-            render.words[FILTER_WORD] == 0,
-            "unsupported FX texture filter"
-        );
-        let wrap = match render.words[ADDRESS_WORD] {
-            0 => true,
-            1 => false,
-            mode => anyhow::bail!("unsupported FX texture addressing {mode}"),
-        };
+        let wrap = effect_wrap(&obj.components).with_context(|| format!("effect mesh {id}"))?;
         let path = format!(r"effect\{namespace}\m{id}");
         let mut names = Vec::new();
         let mut material_atlases = Vec::new();
@@ -218,7 +239,11 @@ pub fn mesh_bank_assets(
                 data: mhgu_resource::model::static_colored(&mesh, &names, colors.as_deref())?,
             });
         }
-        for sheet in playback.tile_sheets.iter().filter(|s| usize::from(s.mesh) == id) {
+        for sheet in playback
+            .tile_sheets
+            .iter()
+            .filter(|s| usize::from(s.mesh) == id)
+        {
             let [img] = images_used.as_slice() else {
                 anyhow::bail!("animated atlas spans multiple materials on FX mesh {id}");
             };
@@ -242,4 +267,37 @@ pub fn mesh_bank_assets(
         }
     }
     Ok(assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mhf_resource::fmod::{FILE, MAIN, OBJECT, RENDERING_VERSION, RENDERING_WORDS};
+
+    #[test]
+    fn only_absent_fx_state_uses_the_default_sampler() -> Result<()> {
+        fn sampler(count: u32, filter: u32, address: u32) -> Result<bool> {
+            let mut words = [0u32; RENDERING_WORDS];
+            words[0] = RENDERING_VERSION;
+            words[FILTER_WORD] = filter;
+            words[ADDRESS_WORD] = address;
+            let mut bytes = words
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>();
+            for (kind, n) in [(RENDERING, count), (OBJECT, 1), (MAIN, 1), (FILE, 1)] {
+                let size = bytes.len() as u32 + 12;
+                bytes.splice(..0, [kind, n, size].into_iter().flat_map(u32::to_le_bytes));
+            }
+            let fmod = Fmod::parse(&bytes)?;
+            effect_wrap(&fmod.objects().next().unwrap().components)
+        }
+        assert!(effect_wrap(&[])?);
+        assert!(sampler(1, 0, 0)?);
+        assert!(!sampler(1, 0, 1)?);
+        assert!(sampler(2, 0, 0).is_err());
+        assert!(sampler(1, 1, 0).is_err());
+        assert!(sampler(1, 0, 2).is_err());
+        Ok(())
+    }
 }

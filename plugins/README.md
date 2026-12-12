@@ -1,0 +1,41 @@
+# 插件索引
+
+[项目首页](../README.md) · [移植流程](../docs/README.md) · [构建与安装](../docs/build.md) · [验收记录](../docs/validation.md)
+
+## 武器
+
+点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。
+
+八把边境武器共用[边境装备控制器组](../crates/mhfz-sdk/src/weapon.rs)，一次只启用当前武器的成员。更新时请一并替换 [SDK 运行时](mhgu-sdk-runtime/README.md)和使用的武器 NRO。风格、装备和存档编号保持不变。
+
+| 插件 | 源编号与动作文件 | GU 类型 | 风格 ID | 开发与排查 |
+| --- | --- | ---: | ---: | --- |
+| [大剑](great-sword-extreme/README.md) | 0 · `w00.mot` | 0 | 10 | [蓄力、精防、辉烈剑](great-sword-extreme/docs/implementation.md) |
+| [双剑](dual-blades-extreme/README.md) | 6 · `w06.mot` | 11 | 11 | [鬼人、分段取消、刃打](dual-blades-extreme/docs/implementation.md) |
+| [太刀](long-sword-extreme/README.md) | 7 · `w07.mot` | 7 | 12 | [化解、瞬斩与解放](long-sword-extreme/docs/implementation.md) |
+| [斩斧 F](switch-axe-extreme/README.md) | 12 · `w12.mot` | 8 | 13 | [变形、双槽、吸收](switch-axe-extreme/docs/implementation.md) |
+| [单手剑](sword-shield-extreme/README.md) | 4 · `w04.mot` | 1 | 14 | [刃药、盾击与真空波](sword-shield-extreme/docs/implementation.md) |
+| [铳枪](gunlance-extreme/README.md) | 9 · `w09.mot` | 9 | 15 | [炮击与点火](gunlance-extreme/docs/implementation.md) · [故障](gunlance-extreme/docs/troubleshooting.md) |
+| [磁斩锤](magnet-spike/README.md) | 13 · `w13.mot`、`w13w.mot` | 16 | 16 | [战斗入口](magnet-spike/docs/battle.md) · [验收](magnet-spike/docs/validation.md) · [故障](magnet-spike/docs/troubleshooting.md) |
+| [穿龙棍](tonfa/README.md) | 11 · `w11goku.mot` | 17 | 17 | [空中派生与龙气](tonfa/docs/implementation.md) · [故障](tonfa/docs/troubleshooting.md) |
+| [爆速斧](accel-axe/README.md) | MHXR · `mot_w15`、`mot_wg15` | 18 | 18 | [接入与验收](accel-axe/docs/implementation.md) · [动作值](accel-axe/docs/moves.md) |
+
+爆速斧使用独立的 [MHXR 装备控制器组](../crates/mhxr-sdk/README.md)，和八把边境武器共用同一份 GU 运行时。
+
+### 共用操作
+
+六种原生武器在装备箱切换风格。持刀时向同一方向连推两次摇杆，中间回中，进入持刀冲刺。刹停中可先推一次，恢复行动时再推一次。两次都在刹停结束前完成时需重新双推。冲刺和刹停时可发动已蓄满的狩技。方向、肩键与道具栏的实际优先级以各武器操作表和游戏键位设置为准。
+
+磁斩锤、穿龙棍和爆速斧使用独立装备。先通过商店或工房取得武器，再在扩展装备箱换装。存档与换装问题见[运行时说明](mhgu-sdk-runtime/docs/equipment.md#角色存档)。
+
+## 怪物与地图
+
+| 插件 | 原始资源 | GU 登记 | 入口 |
+| --- | --- | --- | --- |
+| [极吼雷狼龙](em108-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em108-howling-zinogre/docs/behavior.md) · [攻击](em108-howling-zinogre/docs/combat.md) · [验收](em108-howling-zinogre/docs/validation.md) |
+| [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
+| [边境地图](frontier-maps/README.md) | `st460`、`st461` | `m70` 古迹 | [区域、石柱、碰撞与材质](frontier-maps/docs/ancient-ruins.md) |
+
+## 公共运行时与历史插件
+
+[MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。[mhfz-quest](mhfz-quest/README.md)只用于查阅旧格式。

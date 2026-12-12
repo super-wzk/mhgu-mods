@@ -67,13 +67,24 @@ def check_target(g, native, actor, status, patch, tick, clips):
     assert action() == (3, 128) and primary() == 255
     assert g.cpu.mem_read(status + 589, 1) == b'\0'
 
+    # A missing recognition section must not supply a plugin default.
+    base = g.get(actor + 30184)
+    timer = g.run(0x71304, actor)
+    duration = g.half(timer)
+    assert duration == 3600
+    g.cpu.mem_write(base + 199, b'\0')
+    position(0, 0., 0., -900.)
+    idle()
+    assert primary() == 255 and g.cpu.mem_read(status + 589, 1) == b'\0'
+    g.cpu.mem_write(base + 199, b'\1')
+
     # The second roster slot acquires through sight and stays ahead of the
     # closer hunter until repeated positive hits overtake its threat.
     position(0, 0., 0., -900.)
     position(1, 0., 0., 1500.)
     idle()
     assert primary() == 1, (action(), primary())
-    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 360.
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == duration
     position(0, 0., 0., -1500.)
     for _ in range(4):
         credit(0)
@@ -83,9 +94,19 @@ def check_target(g, native, actor, status, patch, tick, clips):
     tick()
     assert clips[-1] == 5
     position(0, 0., 0., 900.)
-    tick(True)
-    assert yaw() == 0xC000 and action() == (3, 129) and clips[-1] == 5
-    tick(True)
+    first_turn = len(clips)
+    for end in (0xC000, 0x8000):
+        for frame in range(70):
+            # Simulate a stale final sample, then a completion flag with a reset sample.
+            g.cpu.mem_write(actor + 1280, struct.pack("<f", 68. if frame == 0 else 0.))
+            previous = yaw()
+            tick(frame != 0)
+            assert 0 < ((previous - yaw()) & 0xffff) <= 300, (frame, previous, yaw())
+            if yaw() == end:
+                break
+        assert yaw() == end
+        if end == 0xC000:
+            assert action() == (3, 129) and clips[first_turn:] == [5]
     assert yaw() == 0x8000 and action() != (3, 129)
 
     g.cpu.mem_write(hunters[0] + 4180, other)
@@ -100,6 +121,112 @@ def check_target(g, native, actor, status, patch, tick, clips):
     g.cpu.mem_write(hunters[1] + 4180, same)
     idle()
     assert primary() == 1
+    # This used to clear slot 1 after its initial sight bonus decayed.
+    position(1, 0., 0., 1500.)
+    g.cpu.mem_write(status + 716, struct.pack("<f", 1.))
+    for _ in range(900):
+        idle()
+        assert primary() == 1
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == duration
+    # The close-range branch must renew the timer even directly behind the
+    # monster. A short DTB value also catches a separate baked plugin timer.
+    g.cpu.mem_write(timer, struct.pack("<h", 4))
+    for distance in (300., 900.):
+        position(1, 0., 0., -distance)
+        for _ in range(400):
+            idle()
+            assert primary() == 1
+        assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4))[0] == 4.
+    position(1, 0., 0., 5100.)
+    for _ in range(3):
+        idle()
+        assert primary() == 1
+    idle()
+    assert primary() == 255
+    g.cpu.mem_write(timer, struct.pack("<h", duration))
+    position(1, 0., 0., 1500.)
+    idle()
+    assert primary() == 1
+    position(1, 0., 0., 5100.)
+    for _ in range(duration - 1):
+        idle()
+        assert primary() == 1
+    idle()
+    assert primary() == 255
+    position(1, 0., 0., 1500.)
+    idle()
+    assert primary() == 1
+    # At roll zero, band 0 opens with 3:9 and band 1 with 0:5.
+    for y, expected in ((399., 140), (400., 140), (401., 130)):
+        position(1, 0., y, 300.)
+        idle()
+        assert action() == (3, expected), (y, action())
+    for x, roll, slot, clip in (
+        (-600., 3, 5, 112), (600., 3, 4, 111),
+        (-600., 6, 8, 114), (600., 6, 7, 113),
+        (-300., 11, 22, 118), (300., 11, 21, 117),
+    ):
+        patch(0x27C8F8, lambda *_: roll)
+        position(1, x, 0., 0.)
+        g.put(status + 84, 0)
+        idle()
+        assert action() == (3, 131 + slot), (x, action())
+        tick()
+        if slot < 10:
+            assert clips[-1] == 16
+            tick(True)
+        assert clips[-1] == clip
+        if clip in (117, 118):
+            for _ in range(2):
+                before = yaw()
+                for i in range(1, 76):
+                    g.cpu.mem_write(actor + 1280, struct.pack("<f", i * 1.2))
+                    tick()
+                delta = (yaw() - before) & 65535
+                assert 16100 < (delta if clip == 118 else 65536 - delta) < 16800, delta
+                assert clips[-1] == clip
+    patch(0x27C8F8, lambda *_: 0)
+    position(1, 800., 0., 1500.)
+    for slot, start, stop, step in ((27, 2, 100, 256), (39, 0, 40, 256),
+                                     (62, 180, 240, 455), (62, 360, 420, 455)):
+        g.put(status + 84, 0)
+        g.cpu.mem_write(actor + 29664, bytes((3, 131 + slot)))
+        g.cpu.mem_write(status + 417, bytes(1))
+        tick()
+        if start:
+            g.cpu.mem_write(actor + 1280, struct.pack("<f", start))
+            tick()
+        g.put(status + 84, 0)
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", start + 1))
+        tick()
+        assert yaw() == step, (slot, start, yaw())
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", stop))
+        tick()
+        before = yaw()
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", stop + 1))
+        tick()
+        assert yaw() == before
+    g.put(status + 84, 0)
+    position(1, 0., 0., 1800.)
+    g.cpu.mem_write(actor + 29664, bytes((3, 146)))
+    g.cpu.mem_write(status + 417, bytes(1))
+    tick()
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
+    tick()
+    assert clips[-1] == 17
+    # Reaching the hunter after the marker must wait for the next loop.
+    position(1, 0., 0., 300.)
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 41.))
+    tick()
+    assert clips[-1] == 17
+    tick(True)
+    assert clips[-1] == 17
+    position(1, 0., 0., 1800.)
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
+    tick()
+    assert clips[-1] == 121
+    print("GU 3D band edge, directional variants, two spins, pursuit and timed aim verified")
+    position(1, 0., 0., 1500.)
     g.cpu.mem_write(actor + 29664, bytes((3, 196)))
     g.cpu.mem_write(status + 417, b'\0')
     tick()
@@ -137,7 +264,7 @@ def check_target(g, native, actor, status, patch, tick, clips):
     clips.clear()
 
 
-def particle_fixture(g, actor, patch, pel_data):
+def particle_fixture(g, actor, patch, pel_data, resources):
     # GU's PEL directory supplies the selector bounds. Substitute only the
     # resource manager, renderer and pool around the plugin's submission path.
     assert pel_data[:4] == b'PEL\0'
@@ -147,8 +274,8 @@ def particle_fixture(g, actor, patch, pel_data):
     g.put(cache, table)
     g.put(table + 48, load)
     g.put(pel + 80, 1)
-    patch(load, lambda _, kind, path, mode: pel if kind == 0x1889FDC and
-          g.string(path) == r"effect\frontier_em110_09\particles" else 0)
+    resources[0x1889FDC, r"effect\frontier_em110_09\particles"] = pel
+    patch(load, lambda _, kind, path, mode: resources.get((kind, g.string(path)), 0))
     g.put(0x188A0D4, g.alloc(128))
     g.put(0x2126F48, g.alloc(128))
     patch(0x3268D8, lambda _, p, *args: handle if p == pel else 0)

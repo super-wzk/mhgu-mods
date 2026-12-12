@@ -23,6 +23,8 @@ MONSTERS_FOLDER = "2-frontier-monsters"
 MAPS_FOLDER = "3-frontier-maps"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
+ACCEL_AXE = "accel-axe"
+XR_WEAPONS_FOLDER = "4-xr-weapons"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
 FRONTIER_MAPS = "frontier-maps"
@@ -159,7 +161,7 @@ def write_arc(path, resources):
 
 
 def package(
-    *, include_magnet_spike=False, include_tonfa=False,
+    *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_frontier_maps=False,
 ):
@@ -168,7 +170,11 @@ def package(
     if other:
         raise ValueError("Unexpected resources in the SDK development overlay")
     equipment_files = []
-    for name, enabled in ((MAGNET_SPIKE, include_magnet_spike), (TONFA, include_tonfa)):
+    for name, enabled, folder, namespace in (
+        (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
+        (TONFA, include_tonfa, WEAPONS_FOLDER, "frontier"),
+        (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
+    ):
         if enabled:
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
@@ -180,12 +186,12 @@ def package(
             ) if equip_dir.is_dir() else []
             if not manifests:
                 raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
-            for relative in (f"plugins/{tag}.nro", f"arc/frontier/{tag}.arc",
-                             f"GUI/frontier_{tag}/icon.tex", *manifests):
+            for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
+                             f"GUI/{namespace}_{tag}/icon.tex", *manifests):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
-                equipment_files.append((src, Path(WEAPONS_FOLDER) / "romfs/nativeNX" / relative))
+                equipment_files.append((src, Path(folder) / "romfs/nativeNX" / relative))
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():
@@ -214,6 +220,7 @@ def package(
             shutil.copy2(source, dst)
         native = Path("romfs/nativeNX")
         monsters_nx = release / MONSTERS_FOLDER / native
+        registered_items = set()
         for enabled, plugin, manifest in (
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre"),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu"),
@@ -225,8 +232,19 @@ def package(
             for required in (nro, f"table/quest/{manifest}.json"):
                 if not (source / required).is_file():
                     raise ValueError(f"Build {plugin} before assembling the release (missing {required})")
-            if plugin == HOWLING_ZINOGRE and (source / "loc/arc/stage/map_com/m70.arc").is_file():
-                raise ValueError(f"Rebuild {plugin} to remove the old bundled m70 map")
+            materials = PLUGINS / plugin / "materials.json"
+            table = source / f"table/item/{manifest}.json"
+            published = table.read_bytes() if table.is_file() else None
+            expected = materials.read_bytes() if materials.is_file() else None
+            if published != expected:
+                raise ValueError(f"Rebuild {plugin} to update its material manifest")
+            if published is not None:
+                for item in json.loads(published)["items"]:
+                    if item["id"] in registered_items:
+                        raise ValueError(f"Conflicting monster material ID {item['id']} in {plugin}")
+                    registered_items.add(item["id"])
+            if any((source / "loc/arc/stage/map_com").glob("*.arc")):
+                raise ValueError(f"Rebuild {plugin} to remove bundled map resources")
             for file in source.rglob("*"):
                 if not file.is_file() or file.name == ".DS_Store" or file.name.startswith("._"):
                     continue
@@ -238,7 +256,7 @@ def package(
                     continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file, dst)
-        if include_frontier_maps or include_howling_zinogre:
+        if include_frontier_maps:
             source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
             for required in ("plugins/frontier_maps.nro", "loc/arc/stage/map_com/m70.arc"):
                 if not (source / required).is_file():
@@ -291,12 +309,14 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true",
                         help="include the Magnet Spike transaction test plugin")
     parser.add_argument("--include-tonfa", action="store_true")
+    parser.add_argument("--include-accel-axe", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true",
-                        help="include Howling Zinogre and its three Sanctuary quests")
+                        help="include Howling Zinogre and its three Hub quests "
+                             "(add --include-frontier-maps to bundle the map)")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
                         help="include Supremacy Doragyurosu and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
-                        help="include the Frontier map pack, automatically included with Howling Zinogre")
+                        help="include the independent Frontier map pack")
     parser.add_argument(
         "--7z", nargs="?", const="", default=None, dest="archive", metavar="PATH",
         help="also compress the release into a .7z archive (defaults to dist/mhgu边境-YYYYMMDDHHMM.7z)",
@@ -305,6 +325,7 @@ if __name__ == "__main__":
     release = package(
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
+        include_accel_axe=args.include_accel_axe,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_frontier_maps=args.include_frontier_maps,

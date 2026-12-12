@@ -148,7 +148,7 @@ def replay(*, counter_only=False):
         g.put(session + 48, 0)
         local = roster[0]
         set_action = setup_controller(g, local)
-        controls, inputs = g.get(descriptor + 20), g.alloc(40)
+        controls, inputs = g.style_update(descriptor), g.alloc(40)
         clock = g.alloc(128)
         g.put(0x2126764, clock)
         number(clock + 104, 2.)
@@ -171,7 +171,7 @@ def replay(*, counter_only=False):
 
             def start():
                 if actor == local:
-                    g.run(controls, 0, 0)
+                    g.exit_controller(controls, 0)
                     set_action(16, 0x8000 + 81)
                 else:
                     receive(actor, 81)

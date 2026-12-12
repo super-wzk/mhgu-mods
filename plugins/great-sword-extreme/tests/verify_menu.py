@@ -6,8 +6,7 @@ import struct
 
 from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_S0
 
-from gu_replay import Game
-from verify_style import MANAGER, SAVE, api_for, character_save, save_character, select_character, MENU_OPEN, MENU_UPDATE, REPO, boot, hunters, load_registered_style, service, style_descriptor
+from verify_style import Game, MANAGER, SAVE, api_for, character_save, save_character, select_character, MENU_OPEN, MENU_UPDATE, REPO, boot, hunters, load_registered_style, service, style_descriptor
 from verify_style import CHANGE_ACTION, COMMAND_BIND, DISPATCH, INIT_HUNTER
 
 MANUAL_HINT = "详见猎人笔记的武器操作指南。"
@@ -25,9 +24,9 @@ def equip_id(weapon_id: int) -> int:
 
 
 def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0,
-                    weapon_name="Custom weapon", icon=13, controller=0, request=0, actions=0, max_slots=0,
+                    weapon_name="Custom weapon", icon=13, controller=0, on_exit=0, request=0, actions=0, max_slots=0,
                     price=0, price_change_level=0, limit_level=0):
-    api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+    api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
     register = g.get(api)
     descriptor, name, type_name = g.alloc(8), g.alloc(16), g.alloc(48)
     g.cpu.mem_write(type_name, weapon_name.encode() + b"\0")
@@ -35,7 +34,8 @@ def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0
     g.cpu.mem_write(name, b"Custom weapon\0")
     style = style_descriptor(g, style, 0x10000 | ident, art_slots=art_slots)
     g.cpu.mem_write(style + 16, b"\1")
-    g.put(style + 20, controller)
+    if controller:
+        g.bind_controller(style, controller, on_exit)
     g.put(style + 24, request)
     g.put(style + 28, actions)
     assert g.run(register, descriptor, style, type_name, name, 0) == 0
@@ -125,12 +125,13 @@ def verify_expansion_controls(g):
     assert quest_arts(scratch) == ((11, 1), 3)
     assert quest_arts(equipment) == ((11, 1), 3)
 
-    received, controller, request = [], g.alloc(4), g.alloc(4)
+    received, controller, on_exit, request = [], g.alloc(4), g.alloc(4), g.alloc(4)
     g.stub(controller, lambda _actor, inp, *_:
-           received.append(g.get(inp + 16) if inp else None))
+           received.append(g.get(inp + 16)))
+    g.stub(on_exit, lambda *_: received.append(None))
     # Even an explicit native opt-in must not reach the fallback weapon.
     g.stub(request, lambda *_: 0xfffffffe)
-    register_weapon(g, controller=controller, request=request, actions=1, art_slots=3)
+    register_weapon(g, controller=controller, on_exit=on_exit, request=request, actions=1, art_slots=3)
     saved = json.loads(character_save({}))
     saved["data"]["inventory"] = {
         "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
@@ -661,7 +662,7 @@ def verify_set_styles(g):
     data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}}
     g.files[SAVE] = json.dumps(data).encode()
     select_character(g, 0)
-    equipped = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8") + 4)
+    equipped = g.get(api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9") + 4)
     g.cpu.mem_write(worn + 1236, b"\x01")
     g.cpu.mem_write(worn + 28, struct.pack("<HH", 8, 9))
     g.cpu.mem_write(my_set + 42, struct.pack("<H", 9))
@@ -1525,7 +1526,7 @@ def verify():
 
     without_mod = boot(elf, g.files[SAVE])
     hunters(without_mod)
-    api = api_for(without_mod, b"mhgu::WeaponRegistryV8", b"WPN8")
+    api = api_for(without_mod, b"mhgu::WeaponRegistryV9", b"WPN9")
     assert without_mod.run(without_mod.get(api + 4)) == 0
     standalone_record = without_mod.alloc(44)
     without_mod.put(standalone_record + 4, (5 << 16) | 7)
@@ -1557,7 +1558,7 @@ def verify_status_sharpness_and_pages(elf):
 
     save = json.loads(character_save({0: STYLE_IDS["great-sword-extreme"]}))
     m = boot(elf, json.dumps(save).encode())
-    api = api_for(m, b"mhgu::WeaponRegistryV8", b"WPN8")
+    api = api_for(m, b"mhgu::WeaponRegistryV9", b"WPN9")
     desc, type_name, wname = m.alloc(8), m.alloc(16), m.alloc(16)
     m.cpu.mem_write(desc, struct.pack("<H?B", 18, False, 13))
     m.cpu.mem_write(type_name, b"TestWeapon\0")

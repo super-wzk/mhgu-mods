@@ -41,7 +41,7 @@ def setup_jewel_tables(g):
 
 def register_derivation_weapons(g):
     """Register WeaponId 18 with three custom weapons and forward derivations."""
-    wpn_api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+    wpn_api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
     trd_api = api_for(g, b"mhgu::WeaponTradeV3", b"WTR3")
     reg_weapon = g.get(wpn_api + 0)
     equip_fn = g.get(wpn_api + 4)
@@ -67,7 +67,7 @@ def register_derivation_weapons(g):
     g.put(style + 8, nop)
     g.put(style + 12, nop)
     g.cpu.mem_write(style + 16, bytes([1, 3, 0, 0]))
-    g.put(style + 20, nop)
+    g.bind_controller(style, nop)
     g.put(style + 28, g.alloc(64))
 
     wdesc = g.alloc(8)

@@ -1,6 +1,7 @@
 """Replay Vita's reaction selector and kill the actor in each packaged Sanctuary quest."""
 
 import argparse
+import math
 import struct
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import arm_const as arm
+from verify_resistances import AILMENT_HOOKS, verify_resistances
 from verify_identity import (
     ENEMY,
     MOD,
@@ -19,6 +21,8 @@ from verify_identity import (
     boot,
     create,
     decode,
+    initialize_ailments,
+    load_attack_shapes,
     member,
     verify_defense,
 )
@@ -80,6 +84,21 @@ def vita(emd):
         ret(0)
 
     hook(read(table + 2620) & ~1, request)
+    # Supply the EMD duration at the common setter. Run the actual variant branch
+    # for both the ordinary and in-pitfall action requests.
+    row = struct.unpack_from("<I", emd, struct.unpack_from("<I", emd, 16)[0] + 7 * 4)[0] + 146 * 80
+    for reason, setter, time, ground, trapped, expected in (
+        (6, 0x8168A2A4, 20, 3, 13, 150),
+        (8, 0x8168A3DC, 40, 4, 12, 300),
+        (17, 0x8168A332, 30, 2, 14, 150),
+    ):
+        base = struct.unpack_from("<h", emd, row + time)[0]
+        hook(setter, lambda: (write(actor + 8, struct.pack("<I", base)), ret(0)))
+        for pose, slot in ((0, ground), (5, trapped)):
+            write(actor + 3195, bytes([pose]))
+            run(0x81B40C86)
+            assert requests.pop() == (4, slot) and read(actor + 8) == expected
+    write(actor + 3195, bytes(1))
     reason = 12
     for part in range(8):
         for count in (1, 2, 15, 99):
@@ -98,7 +117,6 @@ def vita(emd):
         species=146,
         variant=11,
         actor_byte=["3268=3", "3269=100"],
-        allow_partial=False,
     )
     chains = {0: [100], 1: [101], 8: [104, 117, 107], 9: [103, 118, 108]}
     for slot, expected in chains.items():
@@ -195,7 +213,7 @@ def vita(emd):
         )
 
 
-def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
+def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, resistances=False):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     g.grid_hooks = g.grid_hooks | {
         0x6FB14,
@@ -204,7 +222,9 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
         0x3A3930,
         0x99DB8,
         0xADB3C,
+        0xC0528,
     }
+    g.grid_hooks |= AILMENT_HOOKS
     g.inline_hooks = g.inline_hooks | g.grid_hooks
     parent = 0x18533F8
     name = g.alloc(16)
@@ -214,7 +234,11 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     boot(g, sdk, 0x9000000)
     howling = (11 << 8) | 57
     assert 0x6FB14 not in g.hooks and g.run(0x50B64, howling) == 0xFFFFFFFF
+    assert AILMENT_HOOKS.isdisjoint(g.hooks)
+    assert 0xC0528 not in g.hooks
     boot(g, plugin, 0x5000000)
+    assert 0xC0528 in g.hooks
+    assert AILMENT_HOOKS <= g.hooks.keys()
     assert g.run(0x50B64, howling) == 137, g.logs
     key = f"{number:07d}"
     ext = member(
@@ -281,6 +305,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.put(status + 23864, 0xFFFFFFFF)
     gather, point = g.alloc(192), g.alloc(160)
     g.put(0x1889EC0, gather)
+    g.put(gather + 36, g.alloc(128 * 128))  # 31AA6C's pitfall ground markers
     g.put(point + 76, 7)
     g.stub(0x31B6E0, lambda *_: point)
     g.stub(0x69BFC, lambda *_: 0)
@@ -325,7 +350,6 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     put_byte(actor + 29728, 1)
     put_byte(actor + 5170, 255)
     g.cpu.mem_write(status + 23856, struct.pack("<h", -1))
-    g.cpu.mem_write(status + 23976, struct.pack("<2H", 100, 100))
     g.cpu.mem_write(status + 24228, b"\xff\xff")
     g.put(actor + 5164, 0x3F800000)
 
@@ -343,21 +367,35 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.put(roster + 9596, resource)
     ranks = bytes(g.cpu.mem_read(desc + 105, 3))
     g.cpu.mem_write(status + 924, ranks)
-    assert all(g.run(0xBAAAC, actor, i) == data + 32 * r for i, r in enumerate(ranks))
+    for category, rank in enumerate(ranks):
+        row = g.run(0xBAAAC, actor, category)
+        raw = bytearray(nan[16 + 32 * rank : 48 + 32 * rank])
+        if category == 2:
+            for off in (20, 28):
+                struct.pack_into("<f", raw, off, 1.0)
+        assert bytes(g.cpu.mem_read(row, 32)) == raw
+        assert bytes(g.cpu.mem_read(data + 32 * rank, 32)) == nan[16 + 32 * rank : 48 + 32 * rank]
+    initialize_ailments(g, actor)
     g.run(0xC04D8, actor, 1)
     max_hp = g.get(status + 884)
     assert max_hp == {11000001: 5904, 11000002: 10872, 11000003: 18000}[number], (number, max_hp)
     g.put(status + 880, max_hp)
-    g.run(0xC0528, actor)
+
+    def attack_rate():
+        g.run(0xC0528, actor)
+        return struct.unpack("<f", g.cpu.mem_read(status + 900, 4))[0]
+
+    g.put(status + 912, 0x3F800000)  # C0528 multiplies the NAN row by this scale
+    baseline = attack_rate()
+    assert baseline > 0
     g.run(0x9CE0C, actor)
-    assert g.get(status + 936) == 2
+    assert g.get(status + 936) == 0x22
     for part_index in range(8):
         g.run(0x99DB8, actor, part_index, 0)
 
     # The shared harness stubs the ancillary supply and HR work. Supply scene,
     # camera, player-list, renderer, damage statistics and post-clear save services.
     for pc in (
-        0xAAB9C,
         0xBCC04,
         0x8172C,
         0x9DD40,
@@ -443,6 +481,32 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     def action():
         return tuple(g.cpu.mem_read(actor + 29664, 2))
 
+    # Native spawn normally sets the active status word in A4C4C.
+    g.put(status + 424, 1)
+    tick()
+    assert byte(status + 1285) == 2 and action() == (0, 0), (byte(status + 1285), action())
+    assert math.isclose(attack_rate(), baseline * 1.2, rel_tol=1e-6), (attack_rate(), baseline)
+    g.put(status + 1292, 0x40000000)
+    tick()
+    assert struct.unpack("<f", g.cpu.mem_read(status + 1292, 4))[0] == 5400.
+    assert math.isclose(attack_rate(), baseline * 1.2, rel_tol=1e-6)
+    if resistances:
+        # The roar after waking or paralysis runs through GU's real HDE and HTS.
+        for pc in (0x7AF3A0, 0x7AF37C):
+            stub(pc, g.alloc)
+        data = member(arc, r"enemy\hit_data\em057_11_attackdata")
+        res, raw = g.alloc(128), g.alloc(len(data))
+        g.cpu.mem_write(raw, data)
+        g.put(res + 100, raw)
+        g.put(res + 104, raw + 16)
+        g.put(actor + 30164, res)
+        g.put(actor + 30172, load_attack_shapes(g, member(arc, r"enemy\hit_data\em057_11_hitsize")))
+        stub(0x13EFDC4, lambda dest, n, *_: g.cpu.mem_write(dest, bytes(n)) or dest)
+        for offset in (2456, 2640):
+            g.run(0x1687A8, status + offset)
+        g.put(g.get(0x2126764) + 104, 0x40000000)  # one Vita tick per sample
+        verify_resistances(g, actor, tick, animation)
+        return
     # Apply a nonlethal hit, then enough damage to exhaust each selected part.
     hit(0, 1)
     assert action() == (0, 0) and not credits and g.half(QUEST + 242) == 1
@@ -476,6 +540,13 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
             break
         tick(ended=True)
         assert action() == (0, 0) and not credits and not byte(QUEST + 92)
+    if pitfall:
+        put_byte(status + 1092, 1)
+        assert g.run(0x8208C, actor, 8)
+        g.run(0x9A828, actor)
+        tick()
+        tick()
+        assert action() == (10, 96) and animation[-1] == (114, 0)
     # Settle one damage frame in the chosen pose. Each GU part accumulator is i16.
     scale = struct.unpack("<f", g.cpu.mem_read(status + 904, 4))[0]
     power = int(g.get(status + 880) / scale) + 3
@@ -487,7 +558,8 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     g.run(0x97DDC, actor)
     assert g.get(status + 880) == 0
     g.run(0x9D67C, actor)
-    assert action() == (11, 0) and g.half(status + 942) == 1
+    slain = (11, 7 if pitfall else 0)
+    assert action() == slain and g.half(status + 942) == 1, (action(), g.half(status + 942), credits)
     assert credits == [(QUEST, howling, 0)]
     assert (g.half(QUEST + 242), g.get(QUEST + 236) & 0x60, byte(QUEST + 92)) == (
         0,
@@ -497,19 +569,16 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
     assert g.run(0x3A3930, QUEST, howling) == 1 and byte(scene + 161) == 1
     start = len(animation)
     assert not carve_calls and not g.get(gather + 92)
+    g.put(g.get(0x2126764) + 104, 0x40000000)
     tick()
+    assert g.run(0x89079C, actor, 4) == 1  # closed eyelid
     checkpoint = len(audio)
-    g.put(
-        actor + 1280, 0x41A00000
-    )  # jump across the first three timeline cues to frame 20
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 24. if pitfall else 20.))
     tick()
     tick()
-    assert [cue for res, cue in audio[checkpoint:] if res == banks["base"]] == [
-        40,
-        1,
-        6,
-    ]
-    assert audio[checkpoint:].count((banks["plus"], 9)) == 1  # clip callback at frame 4
+    if not pitfall:
+        assert [cue for res, cue in audio[checkpoint:] if res == banks["base"]] == [40, 1, 6]
+    assert audio[checkpoint:].count((banks["plus"], 9)) == 1  # 113 at frame 4, 115 at frame 24
     assert not carve_calls
     tick(ended=True)
     tick(ended=True)
@@ -521,14 +590,15 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False):
         hex(g.get(status + 23864)),
     )
     assert g.get(gather + 92) == point and g.half(point + 78) == 3
-    assert animation[start:] == [(113, 0)] and action() == (11, 0) and len(credits) == 1
+    death = 115 if pitfall else 113
+    assert animation[start:] == [(death, 0)] and action() == slain and len(credits) == 1
     g.put(status + 23864, 0xFFFFFFFF)  # scene retired the point after use
     tick(ended=True)
     assert carve_calls == [actor]
     g.run(0x3A027C, QUEST)
     assert (byte(QUEST + 80), byte(QUEST + 81), g.get(QUEST + 208)) == (3, 4, 1800)
     print(
-        f"{key} part {part} {'down' if down else 'recovered'}: HP {max_hp} -> 0, native slain 1, death 113, one corpse point, quest clear 3/4, return 1800 ticks"
+        f"{key} part {part} {'down' if down else 'recovered'}: HP {max_hp} -> 0, native slain 1, death {death}, one corpse point, quest clear 3/4, return 1800 ticks"
     )
 
 
@@ -542,6 +612,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     vita(args.emd.read_bytes())
     for quest, part in ((11000001, 0), (11000002, 3), (11000003, 4)):
+        hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part, resistances=True)
         hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part)
+        if part == 0:
+            hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part, pitfall=True)
         if part in (3, 4):
             hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part, down=True)

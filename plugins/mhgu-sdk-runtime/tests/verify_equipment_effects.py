@@ -837,20 +837,20 @@ def test_plugin_template_presets_and_state_provider(elf: bytes) -> None:
     g, _ = make_booted_game(elf, romfs)
     env = make_quest_actor_and_tables(g)
     eef1 = eef1_fns(g)
-    wpn_api = find_service(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+    wpn_api = find_service(g, b"mhgu::WeaponRegistryV9", b"WPN9")
 
     # Register WeaponId 18 first (template "test:custom_fx" still not registered -> binding stays queued).
     select_stub = g.alloc(4)
     g.stub(select_stub, lambda *_: 0)
     w18_weapon = g.alloc(8)
-    w18_style = g.alloc(64)
+    w18_style = g.alloc(68)
     g.cpu.mem_write(w18_weapon, struct.pack("<HBB", 18, 0, 140))
     g.put(w18_style, 18)
     g.put(w18_style + 4, 0x10012)
     g.put(w18_style + 8, select_stub)
     g.put(w18_style + 12, select_stub)
     g.cpu.mem_write(w18_style + 16, bytes([1, 3, 0, 0]))
-    g.put(w18_style + 20, select_stub)
+    g.bind_controller(w18_style, select_stub)
     g.put(w18_style + 28, g.alloc(64))
     assert g.run(g.get(wpn_api), w18_weapon, w18_style, cstr(g, "W18"), cstr(g, "S18"), cstr(g, "Desc")) == 0
 

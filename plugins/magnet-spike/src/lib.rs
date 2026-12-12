@@ -17,10 +17,11 @@ mod program;
 mod shock;
 mod sound;
 
+use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, hud, manual, part_motion, remote, rules, world_contact},
+    style::{RegisterError, Style, hud, part_motion, remote, rules, world_contact},
 };
 
 const MAGNET_SPIKE: WeaponId = WeaponId::new(16).unwrap();
@@ -32,14 +33,22 @@ static WEAPON: Weapon = Weapon {
     icon: MAGNET_SPIKE_ICON,
 };
 
+const STYLE_ID: u32 = 16;
+static CONTROLS: HunterController = HunterController {
+    filter_input: Some(controls::poll),
+    camera_yaw: Some(bind::camera_yaw),
+    camera_lens: Some(bind::camera_lens),
+    ..mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)
+};
+
 static STYLE: Style = Style {
-    id: 16,
+    id: STYLE_ID,
     weapon: MAGNET_SPIKE.style_key(),
     encode: Some(motion::encode),
     decode: Some(motion::decode),
     independent: true,
     art_slots: 3,
-    controller: Some(battle::dispatch),
+    controls: Some(&CONTROLS),
     request: None,
     actions: program::ACTIONS,
     guard: Some(battle::guard_policy),
@@ -67,11 +76,8 @@ static RULES: rules::Rules = rules::Rules {
     // FZ 81813350 reads w13's 90-degree half-angle at mhfdat[0x65c].
     ground_motion: Some(motion::finish_ground_motion),
     guard_half_angle: 0x4000,
-    deflection: Some(mhfz_sdk::combat::deflection),
-    camera_yaw: Some(bind::camera_yaw),
-    camera_lens: Some(bind::camera_lens),
     skill_applicable: Some(skill_applicable),
-    ..rules::Rules::EMPTY
+    ..mhfz_sdk::weapon::RULES
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -104,14 +110,18 @@ fn register_weapon() -> Result<(), RegisterError> {
         c"极之型磁斩锤",
         c"磁斩锤专属极之型。",
     )?;
-    if !unsafe { mhgu_sdk::weapon::style::preload::bind(STYLE.id, motion::preload) } {
+    let components = mhfz_sdk::weapon::Components {
+        rules: &RULES,
+        preload: motion::preload,
+        playback: &peer::PLAYBACK,
+        sheathe: None,
+        manual: include_str!("manual.txt"),
+    };
+    if !unsafe { components.bind(&STYLE) } {
         return Err(RegisterError::Invalid);
     }
     if !part_motion::bind(STYLE.id, &motion::PARTS)
-        || !rules::bind(STYLE.id, &RULES)
         || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, combat::hitstop)
-        || !mhgu_sdk::weapon::style::input::bind_filter(STYLE.id, controls::poll)
-        || !unsafe { remote::bind_playback(STYLE.id, &peer::PLAYBACK) }
         || !remote::bind_position_state(STYLE.id, &peer::POSITION)
         || !remote::bind_position_events(STYLE.id, magnet::network::receive)
         || !remote::bind_target_events(STYLE.id, magnet::network::receive_target)
@@ -125,10 +135,8 @@ fn register_weapon() -> Result<(), RegisterError> {
             STYLE.id,
             magnet::strike_contact,
         )
-        || !manual::bind(STYLE.id, include_str!("manual.txt"))
     {
         return Err(RegisterError::Invalid);
     }
-    mhfz_sdk::effects::model::install();
     Ok(())
 }

@@ -39,6 +39,12 @@ const ATTACHED_SERVICE: service::Endpoint<AttachedService> =
 #[repr(transparent)]
 struct AttachedService(unsafe extern "C" fn(u32, u16, f32) -> bool);
 
+// MAA1 returns a bool. Keep its signature and publish a separate handle entry.
+const ATTACHED_HANDLE_SERVICE: service::Endpoint<AttachedHandleService> =
+    service::Endpoint::new(c"mhgu::MonsterAttachedAttack::Handle", *b"MAA2");
+#[repr(transparent)]
+struct AttachedHandleService(unsafe extern "C" fn(u32, u16, f32) -> u32);
+
 // Separate creation entry keeps the original world-contact ABI intact.
 const PITCHED_SERVICE: service::Endpoint<PitchedService> =
     service::Endpoint::new(c"mhgu::MonsterPitchedWorldAttack", *b"MPW1");
@@ -111,6 +117,16 @@ impl MonsterContext<'_> {
         unsafe { ATTACHED_SERVICE.find_on_game_thread() }
             .is_some_and(|s| unsafe { (s.0)(self.actor_address(), row, elapsed) })
     }
+    /// Spawn a joint-bound contact whose lifetime the caller may shorten with
+    /// cancel_world_attack. Returns None without spawning if MAA2 is unavailable.
+    pub fn spawn_attached_attack_with_handle(&mut self, row: u16, elapsed: f32) -> Option<u32> {
+        if !self.locally_owned() || !elapsed.is_finite() || elapsed < 0. {
+            return None;
+        }
+        let service = unsafe { ATTACHED_HANDLE_SERVICE.find_on_game_thread() }?;
+        let id = unsafe { (service.0)(self.actor_address(), row, elapsed) };
+        (id != 0).then_some(id)
+    }
     /// Move a retained contact and renew its lifetime without changing its hit serial or delay.
     pub fn sustain_world_attack(&self, id: u32, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite())
@@ -131,7 +147,7 @@ impl MonsterContext<'_> {
             && unsafe { SWEEP_HDE_SERVICE.find_on_game_thread() }
                 .is_some_and(|s| unsafe { (s.0)(self.actor_address(), id, &position) })
     }
-    pub fn cancel_world_attack(&mut self, id: u32) {
+    pub fn cancel_world_attack(&self, id: u32) {
         if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
             unsafe { (s.cancel)(self.actor_address(), id) }
         }
@@ -194,12 +210,14 @@ static SERVICE_API: Service = Service {
 #[doc(hidden)]
 pub unsafe fn publish() {
     static ATTACHED: AttachedService = AttachedService(create_attached);
+    static ATTACHED_HANDLE: AttachedHandleService = AttachedHandleService(create_attached_handle);
     static PITCHED: PitchedService = PitchedService(create_pitched);
     static SWEEP_HDE: SweepHdeService = SweepHdeService(keep_swept);
     unsafe {
         PITCHED_SERVICE.publish(&PITCHED);
         SERVICE.publish(&SERVICE_API);
         ATTACHED_SERVICE.publish(&ATTACHED);
+        ATTACHED_HANDLE_SERVICE.publish(&ATTACHED_HANDLE);
         SWEEP_HDE_SERVICE.publish(&SWEEP_HDE);
         sweep::publish();
     }
@@ -378,6 +396,10 @@ unsafe extern "C" fn create_pitched(actor: u32, attack: &WorldAttack, pitch: u16
 
 unsafe extern "C" fn create_attached(actor: u32, row: u16, elapsed: f32) -> bool {
     spawn_contact(actor, row, elapsed, None) != 0
+}
+
+unsafe extern "C" fn create_attached_handle(actor: u32, row: u16, elapsed: f32) -> u32 {
+    spawn_contact(actor, row, elapsed, None)
 }
 
 fn spawn_contact(actor: u32, row: u16, elapsed: f32, world: Option<(&WorldAttack, u16)>) -> u32 {

@@ -4,14 +4,16 @@ import hashlib
 import importlib.util
 import json
 import re
-import shutil
+import subprocess
+import zlib
 import struct
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins/em019-03-yama-tsukami"
-SDK = "a728e39978f145809a3e0b619b2ea269cefd115b"
+SDK = "0f44c0a79360ea3d912150a7b3a06829c887182c"
+SDK_NRO = ROOT / "plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro"
 SPECIES, STAGE, AREAS, QUEST, ICON = 0x0313, 90, 8, 10011581, 6002
 OLD_QUEST = 11581
 ITEMS = dict(zip(range(3910, 3919), range(6016, 6025)))
@@ -196,13 +198,95 @@ def sdk_particle_bank(data):
     return data[:12] + struct.pack("<I", 2) + data[20:] + bytes(4)
 
 
-def monster(overlay):
+HOST_TUNE = r"enemy\action_tune\em019_00_actiontune"
+PRIVATE_TUNE = r"enemy\action_tune\em019_03_actiontune"
+FUP = 0x496F8F22
+TUNE_SHA256 = "7f7b39e8a7315a4cba48db29c7a6bdd8e1cacf8c2ae15cadc4f89b6e3ac23169"
+
+
+def host_tuning(overlay, game):
+    path = game / "romfs/nativeNX/arc/enemy/em019_00.arc"
+    rows = overlay.arcpack.read(overlay.read(path))[1]
+    (kind, data), = [(k, d) for n, k, d in rows if n == HOST_TUNE]
+    if (kind != FUP or len(data) != 304 or not data.startswith(b"FUP\0")
+            or digest(data) != TUNE_SHA256):
+        raise ValueError(f"Unexpected GU 1.4 action tuning in {path}")
+    return data
+
+
+def audit_files_row(overlay, game, rel, tuning):
+    # Same GU 1.4 FILES directory and file-ID lookup used by the water port.
+    import nso
+    image = nso.flat(overlay.read(game / "exefs/main"))[0]
+    if digest(image) != "24c208c395c65727b21b5fa91af8381396e70cf421b0fcfee0345d8743298110":
+        raise ValueError("Unexpected GU 1.4 main image")
+    retail = dict(struct.iter_unpack("<II", image[0x1597EA4:0x1597EA4 + 137*8]))
+    row = u32(image, u32(image, 0x1839618) + 4 * retail[0x0013])
+    file_ids = 0x152984 + u32(image, 0x1529A0)
+    enum = (ROOT / "crates/mhgu-sdk/src/monster/species/resources.rs").read_text("utf8")
+    slots = {}
+    index = 0
+    for variant in enum.split("pub enum ResourceSlot {", 1)[1].split("}", 1)[0].split(","):
+        name, _, value = variant.strip().partition("=")
+        if name:
+            index = int(value) if value else index
+            slots[name.strip()] = index
+            index += 1
+    runtime = (ROOT / "plugins/mhgu-sdk-runtime/src/species/custom.rs").read_text("utf8")
+    types = runtime.split("const TYPES:", 1)[1].split("= [", 1)[1].split("];", 1)[0]
+    kinds = [int(v, 0) for v in types.split(",") if v.strip()]
+    source = (PLUGIN / "src/resources.rs").read_text("utf8")
+    overrides = {slots[slot]: path.replace("\\\\", "\\") for slot, path in re.findall(
+        r'slot: ResourceSlot::(\w+), path: c"([^"]+)"', source)}
+    if len(kinds) != 51 or len(overrides) != 36 or 35 in overrides:
+        raise ValueError("Unexpected SDK layout or Yama overrides")
+
+    def key(path, kind):
+        return zlib.crc32(path.encode("ascii")) ^ 0xffffffff, kind
+
+    rows = overlay.arcpack.read((overlay.romfs / rel).read_bytes())[1]
+    actual = {key(n, k): (n, d) for n, k, d in rows}
+    if len(actual) != len(rows) or [n for n, _, _ in rows if n in (HOST_TUNE, PRIVATE_TUNE)] != [HOST_TUNE]:
+        raise ValueError("Duplicate ARC keys or unexpected action tuning name")
+    result = []
+    for slot, kind in enumerate(kinds):
+        file_id = u32(image, row + 4 * slot)
+        if slot in overrides:
+            lookup = key(overrides[slot], kind)
+            origin = "override"
+        elif file_id == 0xffffffff:
+            result.append(dict(slot=slot, source="empty"))
+            continue
+        else:
+            lookup = struct.unpack_from("<II", image, file_ids + 8 * file_id)
+            origin = "inherited"
+        if lookup not in actual or lookup[1] != kind:
+            raise ValueError(f"Unresolved FILES slot {slot} in {rel}: {lookup}")
+        path, data = actual[lookup]
+        result.append(dict(slot=slot, source=origin, path=path, type=kind, carrier=rel,
+                           host_file_id=file_id, size=len(data), sha256=digest(data)))
+    if result[35].get("path") != HOST_TUNE or actual[key(HOST_TUNE, FUP)][1] != tuning:
+        raise ValueError("FILES slot 35 failed the GU host FUP comparison")
+    return result
+
+
+def monster(overlay, game):
     rel = "arc/enemy/em019_03.arc"
     source = overlay.source_arc(rel)
-    assert len(source) == 506
+    tuning = host_tuning(overlay, game)
+    entries = [(k, d) for n, k, d in source if n in (HOST_TUNE, PRIVATE_TUNE)]
+    if not entries or any(k != FUP or data != tuning for k, data in entries):
+        raise ValueError("Yama and Daimyo action tuning differ or are missing")
+    assert len(source) - len(entries) == 505
     rename = lambda name: name.replace("em019_00", "em019_03")
     rows = []
+    emitted_tune = False
     for name, kind, data in source:
+        if name in (HOST_TUNE, PRIVATE_TUNE):
+            if not emitted_tune:
+                rows.append((HOST_TUNE, FUP, tuning))
+                emitted_tune = True
+            continue
         if kind == 0x33A84E14 and "em019_00" in name:
             assert len(data) == 346
             data = bytearray(data)
@@ -233,18 +317,8 @@ def monster(overlay):
             assert len(data) == asset[1], name
             rows.append((fr"enemy\hit_data\yama_bug_{asset[0]}", kind, data))
     assert sum("yama_bug_" in name for name, _, _ in rows) == 2
-    keys = {name for name, _, _ in rows}
-    source = (PLUGIN / "src/resources.rs").read_text(encoding="utf8")
-    declared = {name.replace(r"\\", "\\") for name in re.findall(r'path: c"([^"]+)"', source)}
-    assert not declared - keys, declared - keys
-    # GU 4B554 includes FILES slot 35 in its resource-ready result.
-    # An inherited em019_00 key stays unresolved when only em019_03.arc is loaded.
-    action_tune = re.search(r'ResourceSlot::ActionTuning, path: c"([^"]+)"', source)
-    assert action_tune, "GU FILES slot 35 requires a private action tuning resource"
-    action_key = action_tune[1].replace(r"\\", "\\")
-    assert any(name == action_key and kind == 0x496F8F22 and data.startswith(b"FUP\0")
-               for name, kind, data in rows), action_key
     overlay.arc(rel, rows)
+    return audit_files_row(overlay, game, rel, tuning)
 
 
 def load_formats(path):
@@ -282,6 +356,8 @@ def items(overlay, formats):
 
 
 def equipment(overlay, formats, tools):
+    import armor
+
     sections = dict(formats.sections(overlay.read(overlay.source / CARRIER)))
     layouts = formats.layouts(tools / "weapons4u.py")
     tables = {name: (base, rows) for name, base, rows in formats.tables(sections["TBLA"])}
@@ -379,18 +455,20 @@ def equipment(overlay, formats, tools):
             result.append(entry)
         overlay.json(f"table/equipment/yama-tsukami/w{tag}.json", dict(weapon=kind, equipments=result))
         assigned[tag] = dict(ids=list(ids.values()), model=302, source_model=old_model)
-    return assigned
+    return assigned, armor.assemble(overlay)
 
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("native", "legacy-tools", "format-tool", "icon-tex", "nro", "sdk", "output"):
+    for name in ("native", "legacy-tools", "format-tool", "icon-tex", "nro", "game", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     sys.path.insert(0, str(args.legacy_tools))
     import arcpack
 
+    subprocess.run(["git", "diff", "--quiet", SDK, "--", "crates", "plugins/mhgu-sdk-runtime"],
+                   cwd=ROOT, check=True)
     args.output.mkdir(parents=True, exist_ok=False)
     overlay = Overlay(args.native, args.output, arcpack)
     formats = load_formats(args.format_tool)
@@ -398,9 +476,9 @@ def main():
     assert tex.startswith(b"TEX\0")
     overlay.emit("GUI/yama/species/em019_03.tex", tex)
     items(overlay, formats)
-    weapons = equipment(overlay, formats, args.legacy_tools)
+    weapons, armor_models = equipment(overlay, formats, args.legacy_tools)
     quests(overlay)
-    monster(overlay)
+    files_row = monster(overlay, args.game)
     stage(overlay)
     for group in ("mod", "efl", "pel"):
         for asset in sorted((args.native / f"effect/{group}/yama").iterdir()):
@@ -414,14 +492,14 @@ def main():
         rel = f"sound/bgm/map/m01d/wav/fu_mt_{track}.opus"
         overlay.emit(rel.replace("m01d", "m90d"), overlay.read(args.native / rel))
     overlay.emit("plugins/em019_03_yama_tsukami.nro", overlay.read(args.nro))
-    sdk_data = overlay.read(args.sdk)
+    sdk_data = overlay.read(SDK_NRO)
     sdk_path = args.output / "sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
     sdk_path.parent.mkdir(parents=True)
     sdk_path.write_bytes(sdk_data)
     manifest = dict(
         sdk_commit=SDK, sdk_sha256=digest(sdk_data), species=SPECIES, host=0x13,
         map=STAGE, stage_carrier=2, areas=AREAS, quest=QUEST, item_ids=ITEMS, icon=ICON,
-        weapons=weapons, sources=overlay.inputs, files=overlay.files,
+        species_files_row=files_row, weapons=weapons, armor_models=armor_models, sources=overlay.inputs, files=overlay.files,
     )
     (args.output / "assembly.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
     print(f"Assembled {len(overlay.files)} content files and one SDK NRO")

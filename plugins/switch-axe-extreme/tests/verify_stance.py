@@ -197,7 +197,7 @@ def replay(repo, root):
     g.cpu.mem_write(actor + 5088, struct.pack("<f", 900))
     g.cpu.mem_write(actor + 1284, struct.pack("<f", 180))
     inputs = g.alloc(40)
-    controller = g.get(desc + 20)
+    controller = g.style_update(desc)
 
     def frame(value):
         g.cpu.mem_write(actor + 1280, struct.pack("<f", value))
@@ -326,7 +326,7 @@ def replay(repo, root):
         frame(39)
         assert g.half(actor + 9482) == 0x8000 + expected, (held, g.half(actor + 9482))
     # A locked, partial meter cannot turn the special input into a stock attack.
-    g.run(controller, actor, 0)
+    g.exit_controller(controller, actor)
     set_action(1, 0)
     press(0x1000, "plcmd_w08_0x0010_003a", (1, 0))
 
@@ -405,7 +405,7 @@ def replay(repo, root):
         g.run(DISPATCH, actor)
         return g.half(actor + 9478), g.half(actor + 9482)
 
-    g.run(controller, actor, 0)
+    g.exit_controller(controller, actor)
     assert draw((2, 1)) == (2, 1)  # Locked and below full.
     for _ in range(2):
         enter(90)

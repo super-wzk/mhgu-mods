@@ -381,6 +381,20 @@ impl<'a> MonsterContext<'a> {
         crate::geometry::Angle::from_units(self.status.get(Field::at(1158)))
     }
 
+    /// Initial duration loaded by C4194, in GU frames. Absent before the
+    /// base resource is bound or when its recognition section is empty.
+    pub fn hunter_recognition_frames(&self) -> Option<i16> {
+        if self.actor.get::<u32>(Field::at(30184)) == 0 {
+            return None;
+        }
+        let row = unsafe {
+            let recognition: unsafe extern "C" fn(u32) -> u32 =
+                core::mem::transmute(entry(0x71304));
+            Object::at(recognition(self.actor_address()))
+        }?;
+        Some(row.get(Field::at(0)))
+    }
+
     /// Recognize an active same-area hunter and enter GU's battle phase.
     /// Call with a validated roster slot. The base parameters supply the recognition duration.
     pub fn engage_hunter(&mut self, slot: u8) {
@@ -388,22 +402,17 @@ impl<'a> MonsterContext<'a> {
             || !self.locally_owned()
             || self.health().0 == 0
             || self.status.get::<u32>(Field::at(424)) & 1 == 0
-            || self.actor.get::<u32>(Field::at(30184)) == 0
+            || self.hunter_recognition_frames().is_none()
         {
             return;
         }
         unsafe {
-            let recognition: unsafe extern "C" fn(u32) -> u32 =
-                core::mem::transmute(entry(0x71304));
             let actor = self.actor_address();
-            if recognition(actor) != 0 {
-                let detect: unsafe extern "C" fn(u32, u32) -> u32 =
-                    core::mem::transmute(entry(0xc4194));
-                let phase: unsafe extern "C" fn(u32, u32) -> u32 =
-                    core::mem::transmute(entry(0xbcb9c));
-                detect(actor, u32::from(slot));
-                phase(actor, 1);
-            }
+            let detect: unsafe extern "C" fn(u32, u32) -> u32 =
+                core::mem::transmute(entry(0xc4194));
+            let phase: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(entry(0xbcb9c));
+            detect(actor, u32::from(slot));
+            phase(actor, 1);
         }
     }
 
@@ -494,6 +503,55 @@ impl<'a> MonsterContext<'a> {
         self.actor.get(Field::at(1280))
     }
 
+    /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
+    pub fn ailment_frames(&self) -> f32 {
+        self.status.get(Field::at(24076))
+    }
+
+    pub fn set_ailment_frames(&mut self, frames: f32) {
+        self.status.set(Field::at(24076), frames.max(0.));
+    }
+
+    /// Finish a custom action's timed control via the same cleanup as GU 76154.
+    /// CommonLarge's EMC resume can bypass that dispatcher on return to idle.
+    pub fn finish_timed_ailment(&mut self) {
+        for (bit, address) in [(1u8, 0xa29d0), (4, 0xa2c94), (16, 0xa2f80)] {
+            if self.status.get::<u8>(Field::at(24072)) & bit != 0 {
+                let finish: unsafe extern "C" fn(u32) -> u32 =
+                    unsafe { core::mem::transmute(entry(address)) };
+                unsafe { finish(self.actor_address()) };
+            }
+        }
+    }
+
+    /// Remaining GU trap frames, initialized by C0654.
+    pub fn trap_frames(&self) -> f32 {
+        self.status.get(Field::at(23996))
+    }
+
+    /// C0654's pitfall row before GU's minimum duration and successive-use penalty.
+    /// The use counter already includes the pitfall that started this reaction.
+    pub fn pitfall_tuning(&self) -> Option<(u8, i16)> {
+        let tune = unsafe { Object::at(self.actor.get(Field::at(30188))) }?;
+        let items = unsafe { Object::at(tune.get(Field::at(188))) }?;
+        let row = unsafe { Object::at(items.get(Field::at(0))) }?;
+        let offset = if matches!(self.status.get(FATIGUED_STATE), 1 | 2) {
+            2
+        } else if matches!(self.status.get(ENRAGED_STATE), 2 | 3) {
+            4
+        } else {
+            0
+        };
+        Some((
+            self.status.get::<u8>(Field::at(23908)).saturating_sub(1),
+            row.get(Field::at(offset)),
+        ))
+    }
+
+    pub fn set_trap_frames(&mut self, frames: f32) {
+        self.status.set(Field::at(23996), frames.max(0.));
+    }
+
     /// Drive a registered single-clip action from its per-frame behavior hook.
     /// GU resets the action phase on entry. Only the owner resumes EMC on completion.
     pub fn tick_motion_action(&mut self, clip: u16, first_frame: u32) {
@@ -565,8 +623,7 @@ impl<'a> MonsterContext<'a> {
             unsafe { core::mem::transmute(entry(0x7dc2c)) };
         unsafe {
             if open(self.actor.addr(), channel as u32, row.into(), a4) != 0 {
-                let hit = self.status.embedded(2456 + 184 * channel as usize);
-                if hit.get::<u8>(Field::at(5)) != 0 {
+                if let Some(hit) = self.live_attack_channel(channel) {
                     if elapsed.is_finite() && elapsed > 0.0 {
                         let delay: f32 = hit.get(Field::at(92));
                         let dur: f32 = hit.get(Field::at(96));
@@ -586,6 +643,35 @@ impl<'a> MonsterContext<'a> {
                     super::direction::record_channel(self, row, hit.addr());
                 }
             }
+        }
+    }
+
+    fn live_attack_channel(&self, channel: AttackChannel) -> Option<Object<'_>> {
+        if !self.locally_owned() {
+            return None;
+        }
+        // AttackChannel only indexes GU's two embedded status contacts.
+        let hit = unsafe { self.status.embedded(2456 + 184 * channel as usize) };
+        (hit.get::<u8>(Field::at(5)) != 0).then_some(hit)
+    }
+
+    /// Change a live channel's HDE power and hunter reaction without restarting
+    /// its timing, resetting its hit serial or changing the shared HDE resource.
+    pub fn set_attack_channel_hit(&mut self, channel: AttackChannel, power: u16, reaction: u8) {
+        if let Some(hit) = self.live_attack_channel(channel) {
+            hit.set(Field::at(56), power);
+            hit.set(Field::at(58), reaction);
+        }
+    }
+
+    /// Raise an active channel's remaining duration without changing its delay or serial.
+    pub fn extend_attack_channel(&mut self, channel: AttackChannel, frames: f32) {
+        if let Some(hit) = self.live_attack_channel(channel)
+            && frames.is_finite()
+            && frames > 0.
+            && frames > hit.get::<f32>(Field::at(96))
+        {
+            hit.set(Field::at(96), frames);
         }
     }
 
@@ -827,6 +913,33 @@ impl<'a> MonsterContext<'a> {
     /// Whether the monster is currently enraged (`sub_816F0` for EMC 0x24).
     pub fn is_enraged(&self) -> bool {
         self.status.get(FATIGUED_STATE) != 1 && matches!(self.status.get(ENRAGED_STATE), 1..=3)
+    }
+
+    /// Attack coefficient currently used by GU contacts. In an attack-rate
+    /// bonus callback this is C0528's freshly calculated value.
+    pub fn attack_rate(&self) -> f32 {
+        self.status.get(Field::at(900))
+    }
+
+    /// Explicitly enter GU's active rage state via BD184 and set its duration.
+    /// 711E8 requires a loaded tune object. BD184 also checks the actor flags.
+    pub fn start_enrage(&mut self, frames: f32) -> bool {
+        if !self.locally_owned()
+            || self.health().0 == 0
+            || !frames.is_finite()
+            || frames <= 0.
+            || self.actor.get::<u32>(Field::at(30188)) == 0
+            || self.status.get::<u32>(Field::at(424)) & 0x80001 != 1
+        {
+            return false;
+        }
+        let start: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0xbd184)) };
+        unsafe { start(self.actor_address(), 2) };
+        if self.status.get(ENRAGED_STATE) != 2 {
+            return false;
+        }
+        self.status.set(ENRAGED_FRAMES, frames);
+        true
     }
 
     /// Extend the active native rage timer initialized by BD184. Pending and

@@ -1,15 +1,26 @@
 //! Declarative registration helper for ported Frontier monsters.
 
-use mhgu_sdk::{
-    monster::{
-        MonsterSelector,
-        behavior::{BehaviorHooks, BehaviorRegistry, RegisterError as BehaviorError},
-        direction::{self, AttackDirection},
-        emc::EmcOverlay,
-        hit::{self, HunterHitFn},
-        policy::BehaviorProfile,
-        species::{self, Error as SpeciesError, SpeciesDefinition, SpeciesManager},
-    },
+use mhgu_sdk::monster::{
+    MonsterSelector,
+    ailments::{self, AilmentRules},
+    behavior::{BehaviorHooks, BehaviorRegistry, RegisterError as BehaviorError},
+    direction::{self, AttackDirection},
+    emc::EmcOverlay,
+    hit::{self, HunterHitFn},
+    policy::BehaviorProfile,
+    species::{self, Error as SpeciesError, SpeciesDefinition, SpeciesManager},
+};
+
+/// Frontier EMD thresholds are already selected by source quest rank. Poison
+/// first ticks once after onset and advances its resistance tier on expiry.
+pub const EMD_AILMENTS: AilmentRules = AilmentRules {
+    buildup: None,
+    base_thresholds: true,
+    allow_ground_hold: true,
+    allow_capture: true,
+    first_poison_tick: 2,
+    hold_poison_threshold: true,
+    on_reaction_enter: None,
 };
 
 /// Complete Frontier monster definition registered during [`when_ready`].
@@ -20,6 +31,7 @@ pub struct MonsterPort {
     pub emc: Option<&'static EmcOverlay>,
     pub directions: Option<&'static [AttackDirection]>,
     pub on_hunter_hit: Option<HunterHitFn>,
+    pub ailments: Option<&'static AilmentRules>,
 }
 
 impl MonsterPort {
@@ -32,6 +44,7 @@ impl MonsterPort {
             emc: None,
             directions: None,
             on_hunter_hit: None,
+            ailments: None,
         }
     }
 }
@@ -44,6 +57,7 @@ pub enum RegisterError {
     Behavior(BehaviorError),
     DirectionUnavailable,
     HitUnavailable,
+    AilmentsUnavailable,
 }
 
 /// Defer monster registration until `mhgu-sdk-runtime` is ready.
@@ -91,6 +105,11 @@ pub fn register(port: &MonsterPort) -> Result<(), RegisterError> {
         return Err(RegisterError::HitUnavailable);
     }
 
+    if let Some(rules) = port.ailments
+        && !ailments::register(id, rules)
+    {
+        return Err(RegisterError::AilmentsUnavailable);
+    }
     crate::effects::model::install();
     Ok(())
 }

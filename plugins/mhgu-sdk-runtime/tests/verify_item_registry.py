@@ -419,9 +419,17 @@ def main():
 
 def test_runtime_example_item_manifests_load_cleanly(elf: bytes) -> None:
     examples_dir = ROOT / "plugins/mhgu-sdk-runtime/examples/item"
-    json_files = sorted(examples_dir.rglob("*.json"))
-    assert len(json_files) >= 2, f"expected >= 2 example item manifests, found {len(json_files)}"
+    assert len(list(examples_dir.rglob("*.json"))) >= 2
+    names = verify_item_manifests(elf, examples_dir)
+    assert names[3001] == "极吼重壳"
+    assert names[3100] == "试作讨伐之证"
+    assert names[5001] == "深渊苍玉"
 
+
+def verify_item_manifests(elf: bytes, directory: Path) -> dict[int, str]:
+    """Mount a table/item directory and check every declared translation in GU."""
+    json_files = sorted(directory.rglob("*.json"))
+    assert json_files, directory
     g = Game(elf)
     g.inline_hooks |= {
         0x19355C, 0x19222C, 0x1943D4, 0x194408, 0x19443C, 0x194460,
@@ -444,24 +452,27 @@ def test_runtime_example_item_manifests_load_cleanly(elf: bytes) -> None:
     g.put(s_item + 28, r_item)
     gmd_handle = g.alloc(32)
     g.put(s_item + 56, gmd_handle)
-    g.put(0x18583A8, s_item)
-    g.put(0x18583AC, gmd_handle)
     empty_tbl = g.alloc(128)
     g.put(empty_tbl + 100, 0)
 
-    expected_ids = []
+    expected = {}
     for path in json_files:
-        rel = path.relative_to(examples_dir).as_posix()
+        rel = path.relative_to(directory).as_posix()
         raw = path.read_bytes()
         g.files[f"app:/nativeNX/table/item/{rel}"] = raw
         doc = json.loads(raw.decode("utf-8"))
         entries = doc["items"] if isinstance(doc, dict) else doc
         for entry in entries:
-            expected_ids.append(entry["id"])
+            assert entry["id"] not in expected
+            expected[entry["id"]] = entry
 
     ex = g.load(SDK_NRO, 0x9000000)
     g.run(ex["forge_onLoad"], MANAGER)
+    # Forge loads plugins before GU creates sItemData. The native init then
+    # extends the retail table once for all manifests registered at startup.
     g.run(ex["forge_onInit"], MANAGER)
+    g.put(0x18583A8, s_item)
+    g.put(0x18583AC, gmd_handle)
 
     g.stub(0x152960, lambda _m, key, *_: r_item if key == 56790 else (empty_tbl if key == 56791 else gmd_handle))
     g.stub(0x1937C4, lambda *_: 0)
@@ -470,18 +481,23 @@ def test_runtime_example_item_manifests_load_cleanly(elf: bytes) -> None:
 
     svc = find_service(g, b"mhgu::ItemRegistry", b"ITM1")
     fn_is_registered = g.get(svc + 8)
-    for item_id in expected_ids:
-        assert g.run(fn_is_registered, item_id) == 1, f"example item {item_id} not registered"
+    names = {}
+    languages = ("jpn", "eng", "fre", "spa", "ger", "ita", "kor", "chT", "chS")
+    for item_id, entry in expected.items():
+        assert g.run(fn_is_registered, item_id) == 1, f"item {item_id} not registered"
         row = g.run(0x192530, r_item, item_id)
         assert row != 0 and g.get(row + 8) == item_id
-        name = g.string(g.run(0xB84114, gmd_handle, item_id * 2))
-        desc = g.string(g.run(0xB84114, gmd_handle, item_id * 2 + 1))
-        assert name and desc
-
-    assert g.string(g.run(0xB84114, gmd_handle, 3001 * 2)) == "极吼重壳"
-    assert g.string(g.run(0xB84114, gmd_handle, 3100 * 2)) == "试作讨伐之证"
-    assert g.string(g.run(0xB84114, gmd_handle, 5001 * 2)) == "深渊苍玉"
-    print(f"verified {len(json_files)} example item manifests ({len(expected_ids)} items) in ARM32 replay")
+        for index, lang in enumerate(languages):
+            g.cpu.mem_write(scene + 165, bytes([index]))
+            for offset, field in enumerate(("name", "description")):
+                text = entry[field]
+                value = text.get(lang) if isinstance(text, dict) else text
+                actual = g.string(g.run(0xB84114, gmd_handle, item_id * 2 + offset))
+                assert actual and (value is None or value == actual), (item_id, lang, field)
+                if lang == "chS" and field == "name":
+                    names[item_id] = actual
+    print(f"verified {len(json_files)} item manifests ({len(expected)} items) in ARM32 replay")
+    return names
 
 
 if __name__ == "__main__":

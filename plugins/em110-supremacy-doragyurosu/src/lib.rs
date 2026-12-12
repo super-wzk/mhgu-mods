@@ -3,10 +3,10 @@ extern crate alloc;
 
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhfz_sdk::monster::{self, MonsterPort};
-use mhfz_sdk::sound::{MonsterAudio, play_monster_events};
+use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
-    geometry::Angle,
+    geometry::{Angle, Bearing},
     monster::{
         ActionId, BehaviorEvent, MonsterSelector, TransitionMode,
         behavior::BehaviorHooks,
@@ -22,12 +22,18 @@ use mhgu_sdk::{
 };
 
 mod actions;
+mod appearance;
 mod aura;
 mod ball;
 mod combat;
+mod control;
+mod discharge;
 mod flight;
+mod lightning;
+mod particle;
 #[path = "../target/assets/bindings.rs"]
 mod port;
+mod storm;
 mod tail;
 mod target;
 
@@ -71,7 +77,15 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
     on_event: Some(event),
     ..BehaviorHooks::EMPTY
 };
+// 8169FD78 rejects capture for the source quest's variant 9.
+static AILMENTS: mhgu_sdk::monster::ailments::AilmentRules =
+    mhgu_sdk::monster::ailments::AilmentRules {
+        allow_capture: false,
+        on_reaction_enter: Some(control::enter),
+        ..monster::EMD_AILMENTS
+    };
 static PORT: MonsterPort = MonsterPort {
+    ailments: Some(&AILMENTS),
     hooks: Some((&SELECTOR, &HOOKS)),
     directions: Some(&port::ATTACK_DIRECTIONS),
     ..MonsterPort::new(&SPECIES)
@@ -98,18 +112,34 @@ struct State {
     reaction: &'static [MotionSegment<'static>],
     reaction_hold: f32,
     audio: MonsterAudio,
+    motion: actions::Motion,
+    control: control::Control,
+    effects: discharge::Effects,
+    rage_damage: u16,
     requests: &'static [(u8, u8)],
     targeting: target::Tracking,
     turn_target: Option<Angle>,
     turn_clip: u16,
-    turn_sample: f32,
+    turn_elapsed: f32,
     ground_bolts: Vec<combat::GroundBolt>,
     balls: Vec<ball::Ball>,
-    storm_column: Option<u32>,
-    storm_head: Option<(u32, f32)>,
+    attached: Vec<u32>,
+    orb: Option<storm::Orb>,
+    debris: Vec<storm::Shard>,
+    beam: Option<lightning::Beam>,
     flight: flight::Flight,
     air_death: bool,
     air_flinch: bool,
+}
+
+impl State {
+    fn awaken(&mut self) {
+        if !self.awake {
+            self.awake = true;
+            self.charge = 120;
+            self.charge_frames = 0.;
+        }
+    }
 }
 
 static STATES: Shared<BTreeMap<u32, State>> = Shared::new(BTreeMap::new());
@@ -129,12 +159,12 @@ fn with_state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> R
     })
 }
 
-fn action_for(group: u8, slot: u8) -> ActionId {
+fn action_for(ctx: &MonsterContext<'_>, group: u8, slot: u8) -> ActionId {
     match (group, slot) {
         (0, 5) => PAUSE,
         (1, 2) => TURN,
-        (2, 1) => AIR_LAND,
-        (3, _) => ActionId::new(3, 131 + slot),
+        port::AIR_REQUEST => AIR_LAND,
+        (3, _) => actions::request(ctx, slot),
         _ => IDLE,
     }
 }
@@ -143,9 +173,9 @@ fn advance(ctx: &mut MonsterContext<'_>) {
     let next = with_state(ctx, |state| {
         let (&(group, slot), rest) = state.requests.split_first()?;
         state.requests = rest;
-        Some(action_for(group, slot))
+        Some((group, slot))
     });
-    match next {
+    match next.map(|(group, slot)| action_for(ctx, group, slot)) {
         Some(next) if next != ctx.current_action() => {
             ctx.request_action(next, TransitionMode::Force);
         }
@@ -154,34 +184,51 @@ fn advance(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-fn choose(ctx: &mut MonsterContext<'_>) {
+fn interrupt(ctx: &mut MonsterContext<'_>) -> bool {
     let (hp, max) = ctx.health();
     if with_state(ctx, |s| !s.awake)
         && hp > 0
         && max > 0
         && u64::from(hp) * 100 / u64::from(max) <= 40
     {
-        ctx.request_action(COLLAPSE, TransitionMode::Force);
-        return;
+        with_state(ctx, |s| {
+            s.requests = &[];
+            s.rage_damage = 0;
+        });
+        return ctx.request_action(COLLAPSE, TransitionMode::Force);
     }
-    let Some(bearing) = target::choose(ctx) else {
+    // 81D4E4DE gives collapse priority over the pending rage entry (3:64).
+    if with_state(ctx, |s| s.rage_damage >= port::RAGE_THRESHOLD)
+        && ctx.start_enrage(port::RAGE_FRAMES)
+    {
+        with_state(ctx, |s| {
+            s.rage_damage = 0;
+            s.requests = &[];
+        });
+        return ctx.request_action(actions::request(ctx, 64), TransitionMode::Force);
+    }
+    false
+}
+
+fn choose(ctx: &mut MonsterContext<'_>) {
+    let Some((bearing, height)) = target::choose(ctx) else {
         return;
     };
-    let distance = bearing.distance;
+    // 816ABB2E reads 8169C81C's 3D distance at actor +2740.
+    let distance_sq = bearing.distance * bearing.distance + height * height;
     let phase = if with_state(ctx, |s| s.awake) {
         2
     } else {
         usize::from(ctx.is_enraged())
     };
-    let band = port::DISTANCE_LIMITS.partition_point(|&limit| distance > limit);
+    let band = port::DISTANCE_LIMITS.partition_point(|&limit| distance_sq > limit * limit);
     let roll = unsafe { random_u32() } as usize & 31;
     let slot = port::SELECTOR[phase][band][roll];
     let requests = port::requests(
         slot,
         Angle::from_units(ctx.yaw())
             .delta_to(bearing.yaw)
-            .unsigned_abs()
-            >= 0x4000,
+            .unsigned_abs(),
     );
     with_state(ctx, |state| state.requests = requests);
     advance(ctx);
@@ -193,44 +240,73 @@ fn effect(ctx: &MonsterContext<'_>, route: usize) {
     }
 }
 
-fn motion_speed(ctx: &mut MonsterContext<'_>, action: ActionId, clip: u16) {
+fn motion_speed(ctx: &MonsterContext<'_>, action: ActionId, clip: u16) -> f32 {
     // 81D4DC3A. All species-95 EMD base speeds are 1.0 and the quest-rank row is 1.2.
     let reacting = action.group == 10 || [COLLAPSE, WAKE_WAIT, WAKE].contains(&action);
-    let speed = if reacting || matches!(clip, 143 | 166..=168) || ctx.health().0 == 0 {
+    if reacting || matches!(clip, 143 | 166..=168) || ctx.health().0 == 0 {
         1.
     } else {
-        1.2 + if ctx.is_enraged() { 0.2 } else { 0. }
+        port::BASE_SPEED
+            + if ctx.is_enraged() { 0.2 } else { 0. }
             + if with_state(ctx, |s| s.awake) {
                 0.1
             } else {
                 0.
             }
-    };
-    ctx.set_motion_speed(speed);
+    }
 }
 
-fn begin_clip(ctx: &MonsterContext<'_>, clip: u16, blend: f32) -> f32 {
-    with_state(ctx, |s| {
-        s.audio.begin(clip, port::motion_sounds(clip), 0, None)
+fn begin_clip(ctx: &MonsterContext<'_>, clip: u16) -> f32 {
+    combat::clear_attached(ctx);
+    // Even another pass of the same clip (163) owns a new beam.
+    if let Some(beam) = with_state(ctx, |s| s.beam.take()) {
+        beam.cancel(ctx);
+    }
+    let previous = with_state(ctx, |s| {
+        s.effects = discharge::Effects::default();
+        let previous = s.audio.clip;
+        s.audio.begin(clip, port::motion_sounds(clip), 0, None);
+        previous
     });
     play_clip_audio(ctx, 0.);
-    blend
+    actions::begin(ctx, previous, clip)
+}
+
+fn carries_attack_heading(clip: u16) -> bool {
+    matches!(clip, 121 | 124 | 145..=154)
 }
 
 fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
-    let events = with_state(ctx, |s| {
-        s.audio.sample(port::motion_sounds(s.audio.clip), sample)
+    let (clip, first, awake, due) = with_state(ctx, |s| {
+        let clip = s.audio.clip;
+        let first = s.audio.next_index();
+        (
+            clip,
+            first,
+            s.awake,
+            s.audio.sample(port::motion_sounds(clip), sample),
+        )
     });
-    play_monster_events(ctx, events, &BASE, &PLUS);
+    for (offset, &(frame, extra, request, joint)) in due.iter().enumerate() {
+        // 81D961DC replaces the plus-program request when +0xCC7 is set and row +12 is positive.
+        let parameter = port::motion_sound_parameter(clip, first + offset);
+        let cue = if awake && extra && parameter > 0 {
+            let Ok(cue) = u8::try_from(parameter) else {
+                continue;
+            };
+            cue
+        } else {
+            request
+        };
+        play_monster_event(ctx, (frame, extra, cue, joint), &BASE, &PLUS);
+    }
 }
 
 fn wake_wait(ctx: &mut MonsterContext<'_>) {
     let (first, previous, remaining) = with_state(ctx, |state| {
         let first = state.wake_frames.is_none();
         if first {
-            state.awake = true;
-            state.charge = 120;
-            state.charge_frames = 0.;
+            state.awaken();
         }
         let previous = state.wake_frames.unwrap_or(120.);
         let remaining = (previous - scene_frames()).max(0.);
@@ -251,7 +327,7 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-fn turn(ctx: &mut MonsterContext<'_>) {
+fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
     let heading = Angle::from_units(ctx.yaw());
     let entering = ctx.entering_action();
     let locked_yaw = entering
@@ -264,63 +340,77 @@ fn turn(ctx: &mut MonsterContext<'_>) {
     };
     // 816A35A6 snapshots the target once. 816A36CA can start another turn
     // clip at the boundary, including clip 4 for the last few degrees.
-    let (clip, target, step) = with_state(ctx, |s| {
+    let (clip, target, step, segment_complete) = with_state(ctx, |s| {
         if entering {
             s.turn_target = locked_yaw;
             s.turn_clip = s
                 .turn_target
                 .map_or(4, |target| clip_for(heading.delta_to(target)));
-            s.turn_sample = 0.;
+            s.turn_elapsed = 0.;
         }
-        let sample = if entering { 0. } else { ctx.motion_sample() };
         // The converted clips end at samples 58 / 68 (59 / 69 LMT frames).
         let end = if s.turn_clip == 4 { 58. } else { 68. };
-        let sample = if !entering && ctx.motion_ended() {
-            end
-        } else {
-            sample.clamp(0., end)
-        };
-        let units = |sample: f32| (sample * (16384. / end)) as u16;
-        let step = units(sample).saturating_sub(units(s.turn_sample));
-        s.turn_sample = sample;
-        (s.turn_clip, s.turn_target, step)
+        // Advance yaw using elapsed time. GU can expose the previous clip's
+        // final sample or report completion before this turn has finished.
+        let previous = s.turn_elapsed;
+        if !entering {
+            s.turn_elapsed = (previous + elapsed_samples).min(end);
+        }
+        let units = |sample: f32| (sample / end * 16384.) as u16;
+        let step = units(s.turn_elapsed) - units(previous);
+        (s.turn_clip, s.turn_target, step, s.turn_elapsed >= end)
     });
     let facing = target.map_or(heading, |target| heading.step_toward(target, step));
     if ctx.locally_owned() && facing != heading {
         ctx.set_yaw(facing);
+    }
+    if !entering && !segment_complete && target.is_some_and(|target| facing != target) {
+        return;
     }
     let sequence = [MotionSegment {
         clip,
         markers: &[],
         transition: MotionSegment::ON_END,
     }];
-    ctx.tick_motion_sequence_with(
-        0,
-        &sequence,
-        |ctx, clip| begin_clip(ctx, clip, 4.),
-        combat::tick,
-        |ctx| {
-            if let Some(target) = target
-                && target != facing
-            {
-                let next = clip_for(facing.delta_to(target));
-                with_state(ctx, |s| {
-                    s.turn_sample = 0.;
-                    s.turn_clip = next;
-                });
-                let blend = begin_clip(ctx, next, 4.);
-                ctx.play_clip_blended(next, 0, blend);
-            } else {
-                advance(ctx);
-            }
-        },
-    );
+    ctx.tick_motion_sequence_with(0, &sequence, begin_clip, combat::tick, |ctx| {
+        if let Some(target) = target
+            && target != facing
+        {
+            let next = clip_for(facing.delta_to(target));
+            with_state(ctx, |s| {
+                s.turn_elapsed = 0.;
+                s.turn_clip = next;
+            });
+            let blend = begin_clip(ctx, next);
+            ctx.play_clip_blended(next, 0, blend);
+        } else {
+            advance(ctx);
+        }
+    });
 }
 
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    let previous = with_state(ctx, |s| s.audio.clip);
+    // The legacy 8168D562 handoff reads the world pose of joint 1.
+    let attack_heading = if ctx.locally_owned() && carries_attack_heading(previous) {
+        ctx.joint_transform(1).and_then(|m| {
+            let (x, z) = (m[8], m[10]);
+            (x.is_finite() && z.is_finite() && (x * x + z * z) > f32::EPSILON)
+                .then(|| Bearing::between_xz((0., 0.), (x, z)).yaw)
+        })
+    } else {
+        None
+    };
     tick_action(ctx, action);
     let clip = with_state(ctx, |s| s.audio.clip);
-    motion_speed(ctx, action, clip);
+    if clip != previous
+        && let Some(heading) = attack_heading
+    {
+        ctx.set_yaw(heading);
+    }
+    combat::update_charge(ctx, previous, clip);
+    appearance::update(ctx, action);
+    ctx.set_motion_speed(motion_speed(ctx, action, clip));
 }
 
 fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
@@ -328,35 +418,42 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if ctx.locally_owned() && ctx.health().0 > 0 {
         target::update(ctx, frames);
     }
+    if ctx.entering_action() {
+        // A new action may wait before playing its first motion.
+        combat::clear_attached(ctx);
+        with_state(ctx, |s| {
+            s.motion = actions::Motion::default();
+            if action != TURN {
+                s.requests = &[];
+            }
+        });
+    }
     let clip = with_state(ctx, |s| s.audio.clip);
     tail::update(ctx);
-    let (mut bolts, mut balls) = with_state(ctx, |s| {
+    let (mut bolts, mut balls, mut debris) = with_state(ctx, |s| {
         (
             core::mem::take(&mut s.ground_bolts),
             core::mem::take(&mut s.balls),
+            core::mem::take(&mut s.debris),
         )
     });
     if ctx.health().0 != 0 && ctx.in_active_area() {
         bolts.retain_mut(|bolt| bolt.update(ctx, frames));
+        debris.retain_mut(|shard| shard.update(ctx, frames));
         balls.retain_mut(|ball| ball.update(ctx, frames));
     } else {
         bolts.clear(); // The world service retires contacts on ownership loss, exit and death.
         balls.clear();
+        debris.clear();
     }
     with_state(ctx, |s| {
         s.ground_bolts = bolts;
         s.balls = balls;
+        s.debris = debris;
     });
-    if let Some((head, end)) = with_state(ctx, |s| s.storm_head) {
-        if action == STORM && !ctx.entering_action() && ctx.motion_sample() < end {
-            if let Some(position) = ctx.joint_position(port::JOINT_51 as u16) {
-                ctx.sustain_world_attack(head, position);
-            }
-        } else {
-            with_state(ctx, |s| s.storm_head = None);
-            ctx.cancel_world_attack(head);
-        }
-    }
+    storm::Orb::update(ctx, action == STORM);
+    lightning::update(ctx, clip, frames);
+    discharge::update(ctx, clip, frames);
     if action.group == 11 {
         let first = with_state(ctx, |s| {
             let first = !s.death_started;
@@ -375,25 +472,42 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
             return;
         }
         play_clip_audio(ctx, ctx.motion_sample());
-        ctx.tick_motion_sequence_with(
-            0,
-            actions::DEATH,
-            |ctx, clip| begin_clip(ctx, clip, 0.),
-            combat::tick,
-            |ctx| ctx.finish_slain_motion(),
-        );
+        ctx.tick_motion_sequence_with(0, actions::DEATH, begin_clip, combat::tick, |ctx| {
+            ctx.finish_slain_motion()
+        });
         return;
     }
-    if !ctx.entering_action() && action != WAKE_WAIT {
+    if !ctx.entering_action() && action != WAKE_WAIT && !control::handles(action) {
         play_clip_audio(ctx, ctx.motion_sample());
+    }
+    // 81D61ACE invokes 8169B0D6 for 4:28 even if collapse began calm.
+    if matches!(action, WAKE_WAIT | WAKE) && !with_state(ctx, |s| s.awake) {
+        ctx.start_enrage(port::RAGE_FRAMES);
     }
     let enraged = ctx.is_enraged();
     aura::tick(ctx, frames, enraged);
-    if action == ActionId::new(3, 131 + 40) {
+    if action == ActionId::new(3, 131 + 40) || action == ActionId::new(3, 131 + 26) {
         combat::attack_arc(ctx, clip, frames);
+    }
+    if action == ActionId::new(3, 131 + 40) {
+        if ctx.entering_action() {
+            BASE.play_monster_at(ctx, 56, ctx.position());
+            BASE.play_monster_at(ctx, 62, ctx.position());
+        } else {
+            let elapsed = with_state(ctx, |s| s.motion.charge_elapsed);
+            for (stamp, cue) in [(84., 62), (128., 65)] {
+                if elapsed < stamp && elapsed + frames >= stamp {
+                    BASE.play_monster_at(ctx, cue, ctx.position());
+                }
+            }
+            with_state(ctx, |s| s.motion.charge_elapsed += frames);
+        }
     }
     let (changed, phase) = with_state(ctx, |s| {
         let changed = s.rage_zones != enraged;
+        if enraged {
+            s.rage_damage = 0;
+        }
         s.rage_zones = enraged;
         for timer in &mut s.flash_frames {
             *timer = (*timer - frames).max(0.);
@@ -477,19 +591,24 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
             }
         }
     }
+    if control::tick(ctx, action) {
+        return;
+    }
     if action == ActionId::new(10, 7) {
         // 81D4E4DE case 12: ordinary ground flinch, or one of the two
         // topple chains for the third stagger on part four (EMD 60 +32).
+        const TOPPLE_INTERVAL: i16 = port::EMD[60].shorts[0];
+        const _: () = assert!(TOPPLE_INTERVAL > 0 && TOPPLE_INTERVAL <= u8::MAX as i16);
         let yaw = ctx.yaw();
         let track = with_state(ctx, |s| {
             if ctx.entering_action() {
                 s.requests = &[];
                 s.air_flinch = s.flight.airborne;
-                s.reaction_hold = 2. * f32::from(port::PARAM_TOPPLE_HOLD);
+                s.reaction_hold = 2. * f32::from(port::EMD[70].shorts[0]);
                 let part = ctx.break_reaction_part();
                 s.reaction = if part == 4
                     && s.part_hits[4] != 0
-                    && s.part_hits[4] % port::PARAM_PART_FOUR_TOPPLE as u8 == 0
+                    && s.part_hits[4] % TOPPLE_INTERVAL as u8 == 0
                 {
                     // 8168D35A compares the incoming direction to the actor's heading.
                     let delta = s.part_four_hit_yaw.wrapping_sub(yaw).wrapping_add(0x4000);
@@ -524,13 +643,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         } else {
             track
         };
-        ctx.tick_motion_sequence_with(
-            0,
-            segments,
-            |ctx, clip| begin_clip(ctx, clip, 4.),
-            combat::tick,
-            advance,
-        );
+        ctx.tick_motion_sequence_with(0, segments, begin_clip, combat::tick, advance);
         return;
     }
     if action == WAKE_WAIT {
@@ -538,10 +651,12 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         return;
     }
     if action == WAKE {
+        // A peer can receive the rise without having simulated the preceding wait.
+        with_state(ctx, State::awaken);
         ctx.tick_motion_sequence_with(
             0,
             actions::REAR_UP,
-            |ctx, clip| begin_clip(ctx, clip, 6.),
+            begin_clip,
             |ctx, clip, stamp, frame| {
                 combat::tick(ctx, clip, stamp, frame);
                 if let Some(cue) = match stamp {
@@ -558,9 +673,17 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         );
         return;
     }
+    if matches!(action, IDLE | TURN | PAUSE)
+        && ctx.locally_owned()
+        && ctx.health().0 > 0
+        && !with_state(ctx, |s| s.flight.airborne)
+        && interrupt(ctx)
+    {
+        return;
+    }
     if action == IDLE && ctx.locally_owned() {
         if with_state(ctx, |s| s.flight.airborne) {
-            with_state(ctx, |s| s.requests = &[(2, 1)]);
+            with_state(ctx, |s| s.requests = &[port::AIR_REQUEST]);
             advance(ctx);
             return;
         }
@@ -570,7 +693,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         }
     }
     if action == TURN {
-        turn(ctx);
+        turn(ctx, frames * motion_speed(ctx, action, clip));
         return;
     }
     if action == FLIGHT {
@@ -581,40 +704,65 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         flight::land(ctx, frames);
         return;
     }
-    if action == ActionId::new(3, 131 + 37)
-        && !ctx.entering_action()
-        && clip == 140
-        && ctx.motion_sample() < 20.
-        && ctx.locally_owned()
-        && let Some(target) = target::current(ctx)
-    {
-        // 81D55AD0 tracks its hunter by at most 0x400 units per native tick.
-        ctx.set_yaw(Angle::from_units(ctx.yaw()).step_toward(target.yaw, (512. * frames) as u16));
-    }
+    let variants;
+    let single;
     let segments = if action == COLLAPSE {
         actions::DEATH
     } else if action == IDLE {
         actions::WAIT
     } else if action == PAUSE {
-        actions::sequence(0, 5)
-    } else if action.group == 3 && (131..211).contains(&action.slot) {
-        actions::sequence(3, action.slot - 131)
+        actions::PAUSE
+    } else if let Some((slot, index)) = actions::decode(action) {
+        if !ctx.entering_action() {
+            let speed = motion_speed(ctx, action, clip);
+            actions::steer(ctx, clip, frames, speed);
+            if clip == 51
+                && matches!(slot, 15 | 19)
+                && ctx.motion_sample() >= if slot == 15 { 30. } else { 10. }
+            {
+                advance(ctx);
+                return;
+            }
+            if matches!(clip, 119 | 143)
+                && ctx.motion_ended()
+                && with_state(ctx, |s| {
+                    s.motion.hold = (s.motion.hold - frames).max(0.);
+                    s.motion.hold > 0.
+                })
+            {
+                return;
+            }
+        }
+        if slot == 38 {
+            single = [16, 141, 145 + index, 22].map(actions::clip);
+            &single[..]
+        } else if slot == 67 {
+            variants = actions::pivots(index);
+            &variants[..]
+        } else {
+            actions::sequence(slot)
+        }
     } else {
         return;
     };
-    ctx.tick_motion_sequence_with(
-        0,
-        segments,
-        |ctx, clip| begin_clip(ctx, clip, 4.),
-        combat::tick,
-        |ctx| {
-            if action == COLLAPSE {
-                ctx.request_action(WAKE_WAIT, TransitionMode::Force);
-            } else {
-                advance(ctx);
-            }
-        },
-    );
+    if !ctx.entering_action()
+        && clip == 17
+        && actions::decode(action) == Some((15, 0))
+        && !with_state(ctx, |s| s.motion.approach_ready)
+    {
+        if ctx.motion_ended() {
+            begin_clip(ctx, 17);
+            ctx.play_clip(17, 0);
+        }
+        return;
+    }
+    ctx.tick_motion_sequence_with(0, segments, begin_clip, combat::tick, |ctx| {
+        if action == COLLAPSE {
+            ctx.request_action(WAKE_WAIT, TransitionMode::Force);
+        } else {
+            advance(ctx);
+        }
+    });
 }
 
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
@@ -636,10 +784,16 @@ unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent) {
     }
 }
 
-extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, _amount: i32) {
+extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
+    let (hp, max) = ctx.health();
     with_state(ctx, |s| {
         if s.awake {
             s.charge = s.charge.saturating_sub(2);
+        } else if !ctx.is_enraged() && hp > 0 && max > 0 && amount > 0 {
+            // 8168A67C -> 81699828: truncate each hit independently.
+            let band = 10 - (10 * u64::from(hp.min(max)) / u64::from(max)) as usize;
+            let gain = (amount as f32 * port::RAGE_GAINS[band]) as u16;
+            s.rage_damage = s.rage_damage.saturating_add(gain).min(port::RAGE_THRESHOLD);
         }
     });
 }
@@ -666,10 +820,16 @@ extern "C" fn credit_damage(ctx: &MonsterContext<'_>, slot: u8) {
 }
 
 extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
-    with_state(ctx, |s| 2. * f32::from(s.charge) / 120.)
+    let rage = if ctx.is_enraged() {
+        ctx.attack_rate() * (port::RAGE_ATTACK - 1.)
+    } else {
+        0.
+    };
+    rage + with_state(ctx, |s| 2. * f32::from(s.charge) / 120.)
 }
 
-extern "C" fn created(_ctx: &mut MonsterContext<'_>) {
+extern "C" fn created(ctx: &mut MonsterContext<'_>) {
+    appearance::apply(ctx, 1, 0);
     unsafe { port::EFFECTS.preload() };
 }
 

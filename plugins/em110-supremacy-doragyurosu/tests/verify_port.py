@@ -1,19 +1,29 @@
 """Replay the packaged quest and Supremacy state transitions with the local GU ELF."""
 
 import argparse
+from collections import Counter
 import json
 import math
 import struct
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from verify_vita import orb_position
 from target_and_fx import check_target, particle_fixture
+from appearance import BodyDraws
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
 REPO = Path(__file__).resolve().parents[3]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
-from verify_identity import Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense, member
+from verify_identity import (
+    Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense,
+    member, verify_contact_and_recognition, verify_rewards, initialize_ailments,
+)
+
+from monster_effect_routes import effect_routes
+from verify_resistances import AILMENT_HOOKS
 
 TAG = "em110_09"
 KIND = 2414
@@ -25,7 +35,97 @@ TIERS = (
 )
 
 
-def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sdk=SDK_NRO):
+def verify_thunder_draws(native, sdk):
+    sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
+    from verify_native_fx import SUBMIT_MODEL, emit_model_layer, model_renderer
+    from verify_thunderbugs import quest_game
+
+    game = quest_game()
+    game.inline_hooks.add(SUBMIT_MODEL)
+    boot(game, native / "plugins/em110_supremacy_doragyurosu.nro", 0xA000000)
+    boot(game, sdk, 0x9000000)
+    game.originals = {SUBMIT_MODEL: game.trampolines[SUBMIT_MODEL]}
+    arc = native / f"arc/enemy/{TAG}.arc"
+    namespace = rf"effect\frontier_{TAG}"
+    selectors = []
+
+    def observe(cpu, *_):
+        stack = cpu.reg_read(arm.UC_ARM_REG_SP)
+        selectors.append(game.half(game.get(stack + 8)) >> 5)
+
+    submit = game.originals[SUBMIT_MODEL]
+    game.cpu.hook_add(UC_HOOK_CODE, observe, begin=submit, end=submit)
+    # The FZ draw subtracts the arc and trail colors from the framebuffer.
+    # Alpha-blended clouds and projectiles take the normal model shader gain.
+    arena_rgb = (88, 83, 76)
+    routes = effect_routes((ROOT / "target/assets/bindings.rs").read_text())
+    shells = {key.removeprefix("COMMON_"): ids for key, ids in routes.items() if key.startswith("COMMON_")}
+    cases = [
+        ("BLAST_38", 1, 2, 6, (150, 0, 0, 80)),
+        ("BLAST_39", 2, 2, 6, (255, 0, 0, 64)),
+        ("BLAST_35", 27, 2, 6, (50, 200, 255, 255)),
+        ("BLAST_21", 9, 2, 6, (150, 255, 255, 255)),
+        ("2", 2, 2, 6, (0, 255, 255, 38)),
+        *((str(mesh), mesh, 2, 1, (0, 0, 0, 255)) for mesh in range(13, 16)),
+        ("41", 0x8000 | 41, 2, 1, (*arena_rgb, 255)),
+        ("74", 0x8000 | 74, 5, 1, (*arena_rgb, 255)),
+        ("74", 0x8000 | 74, 10, 1, (*arena_rgb, 180)),
+        ("139", 0x8000 | 139, 2, 1, (*arena_rgb, 255)),
+        *((f"ARC_{mesh}", mesh, 2, 6, (50, 200, 255, 255)) for mesh in range(13, 18)),
+        ("ARC_GLOW", 2, 2, 6, (64, 128, 128, 20)),
+        ("BALL_LAUNCH", 10, 2, 6, (126, 118, 109, 191)),
+        ("BOLT_CORE", 5, 1, 6, (64, 64, 32, 255)),
+        ("BOLT_GLOW", 2, 1, 6, (0, 255, 255, 128)),
+        *((f"BOLT_ARC_{mesh}", mesh, 1, 1, (0, 0, 0, 255)) for mesh in (17, 16)),
+    ]
+    assert len(shells["BOLT_ARC_16"]) == len(shells["BOLT_ARC_17"]) == 6
+    # PAC member 3 has the species geometry and member 4 has its 128x128 atlas.
+    # The same mesh numbers in effect.bin select unrelated sprites.
+    vertices = {2: 25, 5: 88, 10: 33, 13: 94, 14: 154, 15: 90, 16: 141, 17: 214}
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        load, _, draw = model_renderer(game, root, depth_scene=True)
+        for name, mesh, frames, blend, rgba in cases:
+            rel = rf"{namespace}\m{mesh}"
+            path = root / f"effect/frontier_{TAG}/m{mesh}.mod"
+            if not path.is_file():
+                model = member(arc, rel, 0x58A15856)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(model)
+                if mesh in vertices:
+                    assert struct.unpack_from("<I", model, 12)[0] == vertices[mesh], mesh
+                    mrl = member(arc, rel, 0x2749C8A8)
+                    table = struct.unpack_from("<I", mrl, 20)[0]
+                    assert mrl[table+12:table+76].split(b"\0")[0].decode() == rf"{namespace}\t0"
+            for phase, layer in enumerate(shells[name]):
+                efl = member(arc, rf"{namespace}\e{layer}", 0x6D5AE854)
+                desc = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+                assert efl[desc+80:desc+144].split(b"\0")[0].decode() == rel, layer
+                facing = (struct.unpack_from("<I", efl, desc+256)[0] >> 8) & 15
+                expected = 3 if name == "BLAST_21" else int(name in (
+                    "2", "74", "ARC_GLOW", "BOLT_CORE", "BOLT_GLOW", "BLAST_38", "BLAST_39"))
+                assert facing == expected, (layer, facing)
+                packet, = draw(emit_model_layer(game, load, efl, frames))
+                assert selectors == [blend] and (*packet.rgb, packet.alpha) == rgba, (layer, selectors, packet)
+                selectors.clear()
+                if name == "BLAST_39":
+                    assert math.dist(packet.position, (0., 0., 300.)) < 0.01, packet
+                if name == "BLAST_35":
+                    assert math.dist(packet.uv, (0., -0.2)) < 1e-5, packet
+                if 13 <= mesh <= 17 and not name.startswith("BOLT_"):
+                    assert math.dist(packet.uv, (0., 0.23 * frames / 12)) < 1e-5
+                if name.startswith("BOLT_"):
+                    size = {"BOLT_CORE": 1.04, "BOLT_GLOW": 1.95}.get(name, 0.52)
+                    assert math.isclose(math.hypot(*packet.basis_x), size, abs_tol=1e-5)
+                    if phase:
+                        assert math.dist(packet.uv, (0., 0.23 * phase / 6)) < 1e-5
+                    assert not draw(emit_model_layer(game, load, efl, 2)), layer
+        atlas = member(arc, rf"{namespace}\t0", 0x241F5DEB)
+        assert struct.unpack_from("<I", atlas, 8)[0] == (128 << 19 | 128 << 6 | 1)
+    print("GU species meshes, atlas, UV travel, facing, bolt layers and ball/impact colors verified")
+
+
+def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sdk=SDK_NRO, paths=None):
     arc = native / f"arc/enemy/{TAG}.arc"
     quest = native / f"loc/arc/quest/q{number:07d}.arc"
     material_ids = {
@@ -42,20 +142,18 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert entry["group"] == [0, 0, int(number == G_RANK)] and not entry["prowler"]
     assert entry["unlock"] == {"kind": "mirror", "quest_id": template}
     links = member(quest, rf"loc\quest\questLink\questLink_{number}")
-    key = f"rem_7{number % 100000:05d}"
-    assert key.encode() in links and b"b_m16em110_09" in links
+    assert b"b_m16em110_09" in links
     assert links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
-    reward = member(quest, rf"quest\rem\{key}")
-    assert reward[8:10] == b"\x01\x06"
-    assert list(struct.iter_unpack("<HBB", reward[24:52])) == [
+    verify_rewards(quest, number, links, [
         (26114, 1, 22), (25423, 1, 20), (21338, 1, 18),
-        (21339, 1, 11), (21314, 1, 18), (21315, 1, 11), (0, 0, 255),
-    ]
+        (21339, 1, 11), (21314, 1, 18), (21315, 1, 11),
+    ])
     game = Game((REPO / "mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }
     classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
+    game.grid_hooks |= AILMENT_HOOKS
     game.grid_hooks |= {0x3D7E90, 0x3C47A0}
     game.inline_hooks |= game.grid_hooks | set(classify.values()) | {0x16B15C}
     cpu = game.cpu
@@ -134,7 +232,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert member(quest, rf"{lang}\quest\questData\{msg}") == (native / lang / f"quest/questData/{msg}.gmd").read_bytes()
     species = decode(game, ext, number, map_id=16, species=KIND, native=native, position=None)
     actor = create(game, species, common_large=True)
+    model_path = rf"enemy\em110\{TAG}\mod\{TAG}"
+    skin = BodyDraws(member(arc, model_path, 0x58A15856), member(arc, model_path, 0x2749C8A8))
+    skin.check(game, actor, 0)
     load_defense(game, actor, arc, TAG, KIND)
+    verify_contact_and_recognition(game, actor)
     status = game.get(actor + 5160)
     desc = game.get(QUEST + 164)
     for address, size in (
@@ -182,9 +284,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     game.put(actor + 30172, hts)
 
     clips = []
+    blend_frames = []
 
     def play(_, clip, *_args):
         clips.append(clip)
+        blend_frames.append(cpu.reg_read(arm.UC_ARM_REG_S0))
         game.put(actor + 1280, cpu.reg_read(arm.UC_ARM_REG_S1))
         write(actor + 1206, "B", 0)
 
@@ -213,49 +317,295 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         game.run(0xC0528, actor)
         return struct.unpack("<f", cpu.mem_read(status + 900, 4))[0]
 
+    for offset in (2456, 2640):
+        game.run(0x1687A8, status + offset)
     baseline = rate()
     game.put(status + 884, 1000)
     game.put(status + 880, 410)
     check_target(game, native, actor, status, patch, tick, clips)
-    print("GU sight and height limits, damage threat, rear turn, lost hover target and 2:1 landing verified")
+    print("GU sustained sight, rear proximity, DTB recognition expiry, damage threat, bounded rear turn and lost hover target verified")
+    skin.check(game, actor, 0)
+
+    # The model turns independently of status yaw during these attacks.
+    joint_map, joint_matrix, joint_lookup = game.alloc(256), game.alloc(64), game.alloc(4)
+    joint_slot = game.get(actor) + 208
+    previous_lookup = game.get(joint_slot)
+    previous_model = game.get(actor + 1172), game.get(actor + 1176)
+    patch(joint_lookup, lambda _, joint, *_args: joint_matrix if joint == 1 else 0)
+    game.put(joint_slot, joint_lookup)
+    game.put(actor + 1172, 1)
+    game.put(actor + 1176, joint_map)
+
+    def face(x, z):
+        write(joint_matrix, "16f", z, 0., -x, 0., 0., 1., 0., 0., x, 0., z, 0., 0., 0., 0., 1.)
+
+    for slot, lead, pivot, next_clip in (
+        (15, 17, 121, 51),
+        (19, None, 124, 51),
+        (38, 141, 145, 22),
+        (67, 141, 145, 101),
+    ):
+        face(0., 1.)
+        game.put(status + 84, 0)
+        write(status + 417, "B", 0)
+        write(actor + 29664, "2B", 3, 131 + slot)
+        tick()
+        if lead == 17:
+            assert clips[-1] == 17
+            hit = status + 2456
+            assert struct.unpack("<2f", cpu.mem_read(hit + 92, 8)) == (16., 198.)
+            game.run(0x16919C, hit)
+            assert struct.unpack("<f", cpu.mem_read(hit + 92, 4))[0] == 15.
+            write(hit + 96, "f", 2.)
+            write(actor + 1280, "f", 40.)
+            tick()
+            assert struct.unpack("<2f", cpu.mem_read(hit + 92, 8)) == (15., 198.)
+        elif lead == 141:
+            assert clips[-1] == 16
+            tick(True)
+            assert clips[-1] == 141
+            tick(True)
+        assert clips[-1] == pivot
+        if pivot in (121, 124):
+            hit = status + 2456
+            if pivot == 124:
+                # 81D55CD8 changes a reaction flag at 140. The motion continues.
+                face(1., 0.)
+                write(actor + 1280, "f", 140.)
+                tick()
+                assert clips[-1] == 124 and game.get(status + 84) == 0
+            serial = game.half(hit + 52)
+            assert cpu.mem_read(hit + 5, 1)[0] and game.half(hit + 56) == 50, bytes(cpu.mem_read(hit, 100)).hex()
+            gate, power = (60, 25) if pivot == 121 else (156, 35)
+            for frame in (gate - 1, gate, gate + 1):
+                write(actor + 1280, "f", float(frame))
+                tick()
+                assert game.half(hit + 52) == serial
+                assert game.half(hit + 56) == (50 if frame < gate else power)
+                assert cpu.mem_read(hit + 58, 1)[0] == (2 if frame < gate else 1)
+            if pivot == 121:
+                write(actor + 1280, "f", 110.)
+                tick()
+                assert not cpu.mem_read(hit + 5, 1)[0]
+        face(0., -1.)
+        tick(True)
+        expected = 0x8000
+        if pivot in (121, 124):
+            assert not cpu.mem_read(hit + 5, 1)[0]
+        actual = clips[-1], blend_frames[-1], game.get(status + 84)
+        assert actual == (next_clip, 0, expected), (slot, actual)
+        tick()
+        assert game.get(status + 84) == expected
+        if slot == 67:
+            tick(True)
+            assert clips[-1] == 149
+            face(1., 0.)
+            tick(True)
+            assert clips[-1] == 22 and game.get(status + 84) == 0x4000
+    game.put(status + 84, 0)
+    game.put(joint_slot, previous_lookup)
+    game.put(actor + 1172, previous_model[0])
+    game.put(actor + 1176, previous_model[1])
+    clips.clear()
+    print("GU pursuit and tackle retain hit serial through power changes, exit at the right pose and retire their channels")
 
     pel = member(arc, r"effect\frontier_em110_09\particles")
-    emitted, fx_parent = particle_fixture(game, actor, patch, pel)
-    game.put(actor + 1172, 1)
-    game.put(actor + 1176, 1)
+    routes = effect_routes((ROOT / "target/assets/bindings.rs").read_text())
+    def shell(name, phase=0):
+        return routes[f"COMMON_{name}"][phase]
+
+    arc_meshes = {shell(f"ARC_{mesh}") for mesh in range(13, 18)}
+    glow_layer = shell("ARC_GLOW")
+    arc_layers = arc_meshes | {glow_layer}
+    resources, requests = {}, {}
+    for bank in ("base", "plus"):
+        path = rf"sound\se\em\{TAG}\{bank}"
+        srqr = member(arc, path, 0x1BCC4966)
+        resource = game.alloc(128)
+        game.put(resource + 80, 1)
+        resources[0x2125BEC, path] = resource
+        requests[resource] = {struct.unpack_from("<H", srqr, 52 + 132 * i)[0]
+                              for i in range(struct.unpack_from("<I", srqr, 8)[0])}
+    plus = resources[0x2125BEC, rf"sound\se\em\{TAG}\plus"]
+    assert requests[plus] == set(range(4096, 4096 + 21))
+    patch(0xB68280, lambda res, cue, *_: int(cue in requests[res]))
+    patch(0x4DF890, lambda engine, area, *_: int(area == cpu.mem_read(actor + 4180, 1)[0]))
+    emitted, fx_parent = particle_fixture(game, actor, patch, pel, resources)
+    mapping, bones = game.alloc(256), game.alloc(160 * 64)
+    cpu.mem_write(mapping, bytes(range(64)) + b"\xFF" * 192)
+    game.put(actor + 1176, mapping)
+    game.put(actor + 1172, bones)
+    for joint in range(64):
+        write(bones + 160 * joint + 16, "12f", 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.)
+        write(bones + 160 * joint + 64, "3f", float(joint) * 10., 120., 0.)
+    terrain = game.alloc(64)
+    game.put(0x21270E0, terrain)
+    floor_y = 0.
+
+    def floor(*_):
+        sp = cpu.reg_read(arm.UC_ARM_REG_SP)
+        write(game.get(sp + 4), "f", floor_y)
+        return 1
+
+    patch(0x18192C, floor)
+
+    def sample(frame):
+        write(actor + 1280, "f", frame)
+        tick()
+
+    stopped = []
+    patch(0x32A400, lambda unit, *_: stopped.append(unit) or 0)
+
+    def fx_position(unit):
+        return struct.unpack("<3f", cpu.mem_read(unit + 128 + 176, 12))
+
+    def layers(name):
+        return [unit for sel, _, _, unit in emitted if sel in routes[name]]
+
+    def emitted_times(name):
+        count = Counter(sel for sel, *_ in emitted if sel in routes[name])
+        times, = {count[sel] for sel in routes[name]}
+        return times
+
+    def check_clip_120_audio(expected):
+        sample(43)
+        previous = game.get(0x1896F5C)
+        engine = game.alloc(8192)
+        game.put(0x1896F5C, engine)
+        cpu.hook_del(game.traps.pop(0x4EEAA4))
+        sample(44)
+        sample(44)
+        queue = range(engine + 236, engine + 236 + 64 * 36, 36)
+        heard = [game.get(row + 16) - 4096 for row in queue if game.get(row + 32) == plus
+                 and bytes(cpu.mem_read(row, 4)) == bytes((1, 0, 8, 1)) and game.get(row + 20) == actor]
+        assert heard == expected, heard
+        patch(0x4EEAA4, lambda *_: 0)
+        game.put(0x1896F5C, previous)
+
+    # Before rage or awakening, both layers follow the same selected joint.
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 171)
+    tick()
+    assert clips[-1] == 119
+    assert math.isclose(struct.unpack("<f", cpu.mem_read(status + 920, 4))[0], 1.2, abs_tol=0.0001)
+    for clip in (119, 120):
+        emitted.clear()
+        for frame in range(1, 9):
+            sample(float(frame))
+        arcs = [(sel, joint) for sel, joint, parent, _ in emitted
+                if parent == fx_parent and sel in arc_layers]
+        assert len(arcs) == 2, (clip, arcs)
+        assert arcs[0][0] in arc_meshes and arcs[1][0] == glow_layer, arcs
+        assert arcs[0][1] == arcs[1][1]
+        if clip == 119:
+            for _ in range(3):
+                tick(True)
+                assert clips[-1] == 119
+            tick(True)
+            assert clips[-1] == 120
+    check_clip_120_audio([4])
+    emitted.clear()
+    for frame in range(46, 54):
+        sample(float(frame))
+    assert not any(parent == fx_parent and sel in arc_layers for sel, _, parent, _ in emitted)
+    assert len(layers("COMMON_BLAST_87")) == 16
+    for _ in range(11):
+        tick()
+    blast = {int(k.split("_")[-1]): len(layers(k)) for k in routes if k.startswith("COMMON_BLAST_")}
+    assert blast == {n: {42: 20, 87: 40, 89: 3}.get(n, 1) for n in
+                     (14, 18, 19, 20, 21, 22, 35, 36, 37, 38, 39, 40, 41, 42, 43, 87, 89, 90, 93)}, blast
+    assert sum(blast.values()) == 79
+    assert fx_position(layers("COMMON_BLAST_38")[0]) == (240., 120., 0.)
+    assert fx_position(layers("COMMON_BLAST_89")[0]) == (240., floor_y, 0.)
+    print("GU normal discharge, 19 selectors, 79 emissions in ten ticks verified")
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 157)
+    tick()
+    assert clips[-1] == 122
+    for start, pairs in ((162, 0), (164, 2), (216, 2), (218, 0)):
+        emitted.clear()
+        sample(float(start))
+        sample(float(start + 1))
+        arcs = [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent and sel in arc_layers]
+        assert len(arcs) == 2 * pairs, (start, arcs)
+        for (sel, joint), glow in zip(arcs[::2], arcs[1::2]):
+            assert sel in arc_meshes and glow == (glow_layer, joint)
+    skin.check(game, actor, 0)
+    clips.clear()
+    emitted.clear()
+    write(status + 417, "B", 0)
+    print("GU calm clips 119, 120 and 122 arc/glow timing and attachments verified")
+
+    heap = game.run(0x7AA47C, 0)
+    allocate = game.alloc(4)
+    game.put(game.get(heap) + 28, allocate)
+    patch(allocate, lambda _heap, size, *_: game.alloc(size))
+    tune = load(rf"enemy\data\{TAG}_dttune", 296, 0x57740)
+    game.put(actor + 30188, tune)
+    # The plugin's DTT has no native rage tier. Feed the original GU damage
+    # queue while the fixture keeps HP fixed, isolating the FZ rage boundary.
+    assert game.get(tune + 148) == 0
+    write(status + 904, "f", 1.)
+    game.put(status + 880, 1000)
+    write(actor + 29664, "2B", 3, 128)
+    assert game.run(0x9D6F8, actor, 0, 1599, 0) == 1599
+    tick()
+    assert action() == (3, 128) and not cpu.mem_read(status + 1285, 1)[0]
+    assert game.run(0x9D6F8, actor, 0, 1, 0) == 1
+    write(status + 1160, "H", 0)
+    tick()
+    assert action() == (3, 195) and clips == [1], (action(), clips)
+    assert cpu.mem_read(status + 1285, 1)[0] == 2
+    assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 5400.
+    for _ in range(2):  # no compounding on repeated native refresh
+        assert math.isclose(rate(), baseline * 1.5, abs_tol=0.0001)
+    write(actor + 46576, "H", 1)
+    assert math.isclose(rate(), baseline, abs_tol=0.0001)
+    write(actor + 46576, "H", KIND)
+    clips.clear()
+    print("GU accepted damage 1599 / 1600, native BD184, rage entry and multiplier verified")
+
     # Every 20 GU samples before awakening, even without an attack contact.
     patch(0x27C8F8, lambda *_: 9)
-    write(status + 1285, "B", 2)
     write(clock + 104, "f", 20.)
-    write(actor + 29664, "2B", 3, 128)
     tick()
-    assert action() == (3, 128) and clips == [1], (action(), clips)
+    assert clips == [165]
+    skin.check(game, actor, 1)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, j) for j in (38, 60) for sel in range(91, 100)]
+        (sel, j) for j in (38, 60) for sel in routes["164_0"]]
     emitted.clear()
     write(status + 948, "H", 1)
     tick()
+    skin.check(game, actor, 1, severed=True)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, 38) for sel in range(91, 100)]
+        (sel, 38) for sel in routes["164_0"]]
     write(status + 948, "H", 0)
     write(status + 1285, "B", 0)
     write(clock + 104, "f", 1.)
     game.put(actor + 1172, 0)
     game.put(actor + 1176, 0)
+    assert clips == [165], clips
     game.put(status + 880, 409)
+    tick()
+    assert action() == (3, 195)  # A running attack blocks collapse.
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 129)
     tick()
     assert action() == (3, 240), action()
     tick()
-    assert clips == [1, 68], clips
+    assert clips == [165, 68], clips
+    skin.check(game, actor, 0)
     tick(True)
     assert action() == (3, 241), action()
     for _ in range(119):
         tick()
+    skin.check(game, actor, 0)
     assert action() == (3, 241), action()
     tick()
     assert action() == (3, 242), action()
     tick()
     assert clips[-1] == 54, clips
+    skin.check(game, actor, 2)
 
     manager = game.get(0x1857830)
     game.run(game.hooks[0x16ABAC], manager)
@@ -268,36 +618,35 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert shape[0] == 1 and math.isclose(shape[1], 1100., abs_tol=0.001), shape
     write(contact + 5, "B", 0)  # Retire the inspected contact while the collision tick is stubbed.
 
-    assert math.isclose(rate(), baseline + 2., abs_tol=0.0001)
+    assert cpu.mem_read(status + 1285, 1)[0] == 2
+    assert math.isclose(rate(), baseline * 1.5 + 2., abs_tol=0.0001)
     for _ in range(2):
         assert game.run(0x9D6F8, actor, 0, 10, 0) > 0
-    assert math.isclose(rate(), baseline + 2. * 116 / 120, abs_tol=0.0001)
+    assert math.isclose(rate(), baseline * 1.5 + 2. * 116 / 120, abs_tol=0.0001)
     for _ in range(30):
         tick()
-    assert math.isclose(rate(), baseline + 2. * 117 / 120, abs_tol=0.0001)
+    assert math.isclose(rate(), baseline * 1.5 + 2. * 117 / 120, abs_tol=0.0001)
     for source in (0, 0, 1):
         game.run(0x9DD40, actor, 0, source, 10, 0)
-    flash = [(selector, parent) for selector, _, parent, _ in emitted if selector == 129]
-    assert len(flash) == 2, flash
+    flash = routes["164_23"]
+    assert Counter(sel for sel, *_ in emitted if sel in flash) == {sel: 2 for sel in flash}
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
-    print("GU quest, rewards, CommonLarge actor, 40% boundary, rise contact and per-hit suppression verified")
+    print("GU quest, rewards, CommonLarge actor, 40% boundary, forced rage, rise contact and per-hit suppression verified")
+    # Disable aura emissions for isolated motion and particle tests below.
+    write(status + 1285, "B", 0)
 
-    mapping, bones = game.alloc(256), game.alloc(160 * 64)
-    cpu.mem_write(mapping, bytes(range(64)) + b"\xFF" * 192)
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 171)
+    tick()
+    assert clips[-1] == 119
+    for _ in range(4):
+        tick(True)
+    assert clips[-1] == 120
+    check_clip_120_audio([5, 2])
+    print("GU clip 120 frame 44 selected the packed plus voices before and after awakening")
+
     game.put(actor + 1176, mapping)
     game.put(actor + 1172, bones)
-    for joint in range(64):
-        write(bones + 160 * joint + 64, "3f", float(joint) * 10., 120., 0.)
-    terrain = game.alloc(64)
-    game.put(0x21270E0, terrain)
-    floor_y = 0.
-
-    def floor(*_):
-        sp = cpu.reg_read(arm.UC_ARM_REG_SP)
-        write(game.get(sp + 4), "f", floor_y)
-        return 1
-
-    patch(0x18192C, floor)
     patch(0x27C8F8, lambda *_: 0)
     collect_world = 0x16abac
 
@@ -319,9 +668,215 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     def positions(power, radius, kind=1):
         return [start for start, _ in world_shapes(power, radius, kind).values()]
 
-    def sample(frame):
-        write(actor + 1280, "f", frame)
+    def enter(slot):
+        write(status + 417, "B", 0)
+        write(actor + 29664, "2B", 3, slot)
         tick()
+
+    def contacts():
+        game.put(manager + 8224, 0)
+        game.run(game.hooks[collect_world], manager)
+        hit = game.get(manager + 8224)
+        result = []
+        while hit:
+            result.append(hit)
+            hit = game.get(hit + 44)
+        return result
+
+    def drain():
+        found = contacts()
+        for hit in found:
+            write(hit + 5, "B", 0)
+        return sorted(game.half(hit + 56) for hit in found)
+
+    drain()
+    # 38 and 67 select different direction indices for the same random word.
+    for index in range(10):
+        for double in (False, True):
+            enter((198 if double else 169) if index == 0 else (219 if double else 210) + index)
+            assert clips[-1] == 16
+            tick(True)
+            assert clips[-1] == 141
+            tick(True)
+            assert clips[-1] == 145 + index
+            sample(96.)
+            sample(106.)
+            sample(106.)
+            assert len(positions(160, 1760.)) == 1
+            assert drain() == [160]
+            tick(True)
+            if double:
+                assert clips[-1] == 101
+                tick(True)
+                assert clips[-1] == 145 + (index + 4) % 10
+                sample(106.)
+                assert len(positions(60, 3520.)) == 1
+                assert drain() == [60]
+                tick(True)
+            assert clips[-1] == 22
+
+    for slot, clip in ((4, 111), (5, 112)):
+        enter(131 + slot)
+        tick(True)
+        assert clips[-1] == clip
+        sample(82.)
+        assert drain() == [20, 90]
+    enter(169)
+    tick(True)
+    sample(70.)
+    assert len(contacts()) == 1
+    tick(True)
+    assert clips[-1] == 145 and not contacts()
+    # All six PAC motion rows are independent of the damage marker cursor.
+    enter(163)
+    assert clips[-1] == 137
+    emitted.clear()
+    sample(152.)
+    bursts = [emitted_times(f"142_{n}") for n in (11, 12, 13, 14)]
+    assert bursts == [12, 6, 8, 0], (bursts, clips[-1])
+    sample(164.)
+    sample(164.)
+    assert [emitted_times(f"142_{n}") for n in (11, 12, 13, 14)] == [12, 8, 8, 12]
+    assert {fx_position(u) for u in layers("142_14")} == {(130., floor_y, 0.), (230., floor_y, 0.)}
+    enter(167)
+    tick(True)
+    tick(True)
+    assert clips[-1] == 143
+    emitted.clear()
+    sample(30.)
+    assert emitted_times("142_23") == 1
+    enter(191)
+    assert clips[-1] == 165
+    emitted.clear()
+    sample(176.)
+    assert emitted_times("164_2") == 1
+    drain()
+    # The first pair remains active when the short third contact opens.
+    # Interrupt before their durations elapse and check the next GU scan.
+    enter(193)
+    emitted.clear()
+    sample(108.)
+    assert emitted_times("164_7") == emitted_times("164_9") == 1
+    pair = set(contacts())
+    assert len(pair) == 2
+    sample(110.)
+    overlapping = set(contacts())
+    assert len(overlapping) == 3 and pair < overlapping
+    sample(116.)
+    assert emitted_times("164_8") == 1
+    enter(128)
+    assert not contacts()
+    enter(193)
+    for stamp, powers in ((108, [35, 85]), (110, [10]), (270, [35, 85]), (446, [35, 100])):
+        emitted.clear()
+        sample(stamp)
+        sample(stamp)
+        assert drain() == powers
+        if stamp != 110:
+            assert sum(sel == glow_layer for sel, *_ in emitted) == 10
+
+    enter(192)
+    emitted.clear()
+    sample(289.)
+    assert emitted_times("164_7") == emitted_times("164_9") == emitted_times("164_6") == 1
+    drain()
+    for stamp in range(290, 400, 2):
+        sample(stamp)
+        sample(stamp)
+        count = int((stamp - 290) % 6 != 4)
+        points = positions(80, 300.)
+        assert len(points) == count, (stamp, points)
+        if count:
+            assert math.isclose(math.hypot(points[0][0], points[0][2]),
+                                500 + 4500 * (stamp - 290) / 110, abs_tol=0.01)
+        if stamp == 290:
+            assert len(positions(70, 1100.)) == 1
+        drain()
+    sample(400.)
+    assert not drain()
+    assert sum(emitted_times(f"164_{n}") for n in (3, 4, 5)) == 37
+    assert emitted_times("164_6") == 2
+    assert {fx_position(u) for u in layers("164_6")} == {(10., floor_y, 700.), (10., floor_y, 500.)}
+
+    # The head ray has two dynamic endpoints and keeps a single hit serial.
+    enter(170)
+    for i in range(3):
+        assert clips[-1] == 163
+        emitted.clear()
+        sample(70.)
+        assert [emitted_times(f"164_{n}") for n in (20, 21, 22)] == [1, 1, 0]
+        rays = world_shapes(100, 500., 2)
+        assert len(rays) == 1, rays
+        hit, (start, end) = next(iter(rays.items()))
+        assert math.isclose(math.dist(start, end), 4000., abs_tol=0.1)
+        serial = game.half(hit + 52)
+        sample(71.)
+        assert list(world_shapes(100, 500., 2)) == [hit]
+        assert game.half(hit + 52) == serial
+        write(bones + 160 * 51 + 64, "3f", 510., 220., 0.)
+        sample(72.)
+        assert [emitted_times(f"164_{n}") for n in (20, 21, 22)] == [1, 2, 0]
+        assert all(fx_position(unit) == (510., 220., 0.) for unit in layers("164_20"))
+        write(bones + 160 * 51 + 64, "3f", 510., 120., 0.)
+        for frame in range(73, 100):
+            sample(frame)
+        assert [emitted_times(f"164_{n}") for n in (20, 21, 22)] == [1, 2, 13]
+        write(clock + 104, "f", 11.)
+        sample(130.)
+        assert set(layers("164_20")).issubset(stopped)
+        write(clock + 104, "f", 1.)
+        assert not contacts()
+        tick(True)
+    assert clips[-1] == 51
+    enter(194)
+    emitted.clear()
+    sample(116.)
+    sample(210.)
+    assert len(contacts()) == 2
+    enter(131)
+    assert not contacts()
+    assert layers("164_10")[0] in stopped and not layers("164_11")
+    patch(0x49C68, lambda *_: 0)
+    write(status + 84, "I", 0)
+    enter(165)
+    tick(True)
+    sample(48.)
+    assert clips[-1] == 156
+    origin = struct.unpack("<3f", cpu.mem_read(status + 64, 12))
+    sample(24.)
+    write(clock + 104, "f", 10.)
+    sample(37.)
+    write(clock + 104, "f", 1.)
+    ray, = world_shapes(80, 150., 2).values()
+    assert math.isclose(math.dist(*ray), 2000., abs_tol=0.1)
+    assert math.isclose(struct.unpack("<f", cpu.mem_read(status + 72, 4))[0] - origin[2], 165., abs_tol=0.1)
+    enter(131)
+    assert not contacts()
+    write(status + 64, "3f", *origin)
+    print("GU all pivot indices, mirrored hits, third wing strike, 37 spread bolts, rays and interruption verified")
+
+    if paths:
+        # Cross-check the actual primary clip list, including handoffs made
+        # outside the motion table. No attacks are implied by a forced end.
+        for slot, expected in paths.items():
+            if slot == 65:
+                continue  # compared at the flight fixture below
+            start = len(clips)
+            enter(131 + slot)
+            for _ in range(16):
+                if cpu.mem_read(status + 417, 1)[0] == 255 or action() != (3, 131 + slot):
+                    break
+                frame = {17: 40, 117: 90, 118: 90, 155: 48}.get(clips[-1], 0)
+                if frame and (clips[-1] not in (117, 118) or len(clips) == start + 1):
+                    sample(float(frame))
+                else:
+                    tick(True)
+            else:
+                raise AssertionError(("stuck", slot, clips[start:]))
+            assert clips[start:] == expected, (slot, clips[start:], expected)
+            drain()
+        write(status + 64, "3f", *origin)
+        print(f"GU matches {len(paths) - 1} Vita attack and rage paths, including return to EMC")
 
     # Part 4 uses the third threshold and the hit direction captured before
     # GU clears its damage scratch fields. The target stays in front.
@@ -364,27 +919,17 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         tick(True)
     assert clips[-1] == 22
 
-    write(status + 417, "B", 0)
-    write(actor + 29664, "2B", 3, 171)
-    tick()
-    assert clips[-1] == 119
-    for clip in (119, 120):
-        emitted.clear()
-        for frame in range(1, 9):
-            sample(float(frame))
-        arcs = [(sel, joint) for sel, joint, parent, _ in emitted
-                if parent == fx_parent and sel >= 138]
-        assert len(arcs) == 2, (clip, arcs)
-        assert arcs[0][1] == arcs[1][1]
-        if clip == 119:
-            tick(True)
-            assert clips[-1] == 120
-    emitted.clear()
-    for frame in range(46, 54):
-        sample(float(frame))
-    assert not any(parent == fx_parent and sel >= 138 for sel, _, parent, _ in emitted)
     assert math.isclose(struct.unpack("<f", cpu.mem_read(status + 920, 4))[0], 1.3, abs_tol=0.0001)
-    print("GU native hit direction, third stagger, three full clip 140 passes and 3:40 arcs verified")
+    print("GU native hit direction, third stagger, three full clip 140 passes verified")
+
+    def check_ball_launch():
+        balls = [unit + 128 for sel, _, _, unit in emitted if sel == shell(41)]
+        assert [struct.unpack("<3f", cpu.mem_read(p + 48, 12)) for p in balls] == [
+            (scale,) * 3 for scale in (11., 11., 8., 8., 10., 10.)]
+        assert all(game.get(p + 4) & (1 << 30) for p in balls)
+        flashes = [struct.unpack("<3f", cpu.mem_read(unit + 128 + 176, 12))
+                   for sel, _, _, unit in emitted if sel == shell("BALL_LAUNCH")]
+        assert len(set(flashes)) == len(flashes) == 2 and all(p[1] == floor_y for p in flashes)
 
     # Legacy macro 3:2 enters 16, then clip 110. Frame 70 emits six independent shots.
     write(status + 417, "B", 0)
@@ -401,7 +946,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert len(launches) == 6 and len(set(launches.values())) == 6, launches
     serials = {hit: game.half(hit + 52) for hit in launches}
     write(status + 84, "I", (spawn_yaw + 0x4000) & 0xFFFF)
-    assert sum(sel == 134 for sel, *_ in emitted) == 6
+    check_ball_launch()
     sample(71.)
     sample(72.)
     moved = world_shapes(65, 150., 2)
@@ -441,19 +986,28 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick(True)
     emitted.clear()
     sample(70.)
-    assert sum(sel == 134 for sel, *_ in emitted) == 6 and not positions(65, 150.)
+    check_ball_launch()
+    assert not positions(65, 150.)
     floor_y = 1000.
     sample(71.)
     sample(72.)
-    assert sum(sel == 136 for sel, *_ in emitted) == 6
-    assert sum(sel == 137 for sel, *_ in emitted) == 6
+    assert sum(sel == shell(74) for sel, *_ in emitted) == 6
+    assert sum(sel == shell(139) for sel, *_ in emitted) == 6
     floor_y = 0.
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 162)
     tick()
     emitted.clear()
     sample(88.)
-    assert sum(sel == 130 for sel, *_ in emitted) == 6 and not positions(65, 330.)
+    assert not positions(65, 330.)
+    assert [emitted_times(f"142_{n}") for n in (11, 12, 13)] == [7, 7, 6]
+    for selector in (shell(2), shell("BOLT_CORE"), shell("BOLT_GLOW"), shell("BOLT_ARC_17", 2)):
+        assert sum(sel == selector for sel, *_ in emitted) == 6, (selector, emitted)
+    emitted.clear()
+    sample(89.)
+    assert not emitted
+    sample(90.)
+    assert sum(sel in (shell("BOLT_ARC_17", 4), shell("BOLT_ARC_16", 4)) for sel, *_ in emitted) == 6
     write(actor + 29728, "B", 1)
     print("GU rage joint effects, severed tail, guest ball, impact and ground-bolt presentation verified")
 
@@ -472,17 +1026,61 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert all(math.isclose(math.dist(a, b), 125., abs_tol=0.001) for a, b in zip(start, end)), (start, end)
     print("GU six radius-150 HDE sweeps, retained serials and spawn yaw, terrain termination and moving floor bolt verified")
 
+    # A height discontinuity retires the current bolts, including their head layers.
+    # Exercise all three short zigzag pairs independently of the six straight bolts above.
+    for slot, clip, marker in ((138, 113, 86), (139, 114, 86), (140, 115, 76)):
+        floor_y = 1000.
+        tick()
+        tick()
+        floor_y = 0.
+        write(actor + 29728, "B", 0)
+        write(actor + 29664, "2B", 3, slot)
+        write(status + 417, "B", 0)
+        tick()
+        tick(True)
+        assert clips[-1] == clip
+        emitted.clear()
+        sample(float(marker))
+        assert sum(sel == shell("BOLT_CORE") for sel, *_ in emitted) == 2
+        assert sum(sel == shell("BOLT_GLOW") for sel, *_ in emitted) == 2
+        assert sum(sel in (shell("BOLT_ARC_17", 1), shell("BOLT_ARC_16", 1)) for sel, *_ in emitted) == 2
+        for sel, _, _, unit in emitted:
+            if sel == shell(2):
+                assert struct.unpack("<3f", cpu.mem_read(unit + 128 + 48, 12)) == (1.,) * 3
+    write(actor + 29728, "B", 1)
+
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 194)
     tick()
     assert clips[-1] == 168
-    sample(116.)
-    assert len(positions(80, 700.)) == 1
-    sample(210.)
-    assert len(positions(100, 500.)) == 1
+    write(status + 84, "I", 0)
+    emitted.clear()
+    sample(92.)
+    chips = layers("COMMON_73")
+    assert len(chips) == 20
+    assert math.dist(fx_position(chips[0]), (120. - 40.96, 200./3, -40.96)) < 0.01
+    assert math.dist(fx_position(chips[5]), (120. - 81.92, 200./3, -81.92)) < 0.01
+    for frame in range(93, 116):
+        sample(frame)
+    assert len(layers("COMMON_73")) == 40
+    for frame in range(116, 230):
+        sample(frame)
+        pos, = positions(80, 700.)
+        expected = (170., *orb_position(frame)[1:])
+        assert math.dist(pos, expected) < 0.1, (frame, pos, expected)
+        assert math.dist(fx_position(layers("164_10")[0]), expected) < 0.1
+        if frame == 210:
+            assert len(positions(100, 500., kind=2)) == 1
+    assert set(layers("COMMON_73")).issubset(stopped)
+    assert emitted_times("164_10") == 1 and not layers("164_11")
     sample(230.)
     assert not positions(80, 700.)
+    assert layers("164_10")[0] in stopped and emitted_times("164_11") == 1
+    assert all(math.dist(fx_position(u), expected) < 0.1 for u in layers("164_11"))
+    print("GU PAC motion effects, moving breath, 40 fragments and 57 airborne orb poses verified")
+    write(clock + 104, "f", 35.)
     sample(246.)
+    write(clock + 104, "f", 1.)
     assert not positions(100, 500.)
     sample(280.)
     assert len(positions(10, 1400., kind=2)) == 1
@@ -492,7 +1090,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     write(clock + 104, "f", 6.)
     sample(281.)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
-        (sel, j) for j in (2, 57) for sel in range(91, 100)]
+        (sel, j) for j in (2, 57) for sel in routes["164_0"]]
     write(clock + 104, "f", 1.)
     assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 2000.
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
@@ -507,13 +1105,20 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         write(actor + 29664, "2B", 3, 196)
         tick()
         assert clips[-1] == 106
+        sample(29.)
+        assert elevation() == 0.
+        write(clock + 104, "f", 24.)
         sample(60.)
-        assert 200. < elevation() < 400., elevation()
+        write(clock + 104, "f", 1.)
+        assert math.isclose(elevation(), 1000. / 67 * (12 + 12 * 11 / 30), abs_tol=0.01)
 
+    start = len(clips)
     begin_flight()
+    write(clock + 104, "f", 80.)
     sample(164.)
+    write(clock + 104, "f", 1.)
     peak = elevation()
-    assert math.isclose(peak, 3200., abs_tol=0.01), peak
+    assert math.isclose(peak, 1000. / 67 * (52 + 52 * 51 / 30), abs_tol=0.01), peak
     tick(True)
     assert clips[-1] == 107
     for _ in range(5):
@@ -522,11 +1127,16 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick(True)
     assert clips[-1] == 108 and elevation() == peak
     patch(0x49C68, lambda *_: 0)
-    for frame in range(44, 64):
+    sample(44.)
+    assert elevation() == peak
+    for frame in range(45, 65):
         sample(float(frame))
     assert clips[-1] == 109 and elevation() == 0., (clips, elevation())
     tick(True)
     assert clips[-1] == 51
+    if paths:
+        assert clips[start:] == paths[65]
+    tick(True)
 
     begin_flight()
     write(actor + 29664, "2B", 10, 7)
@@ -544,6 +1154,16 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert clips[-1] == 71
     print("GU ascent, hover, dive and air stagger verified")
 
+    for part in (2, 3):
+        for count in range(1, 5):
+            game.run(0x99DB8, actor, part, 1)
+            tick()
+            visible = skin.check(game, actor, 2, wing_a=part == 3 or count >= 2, wing_b=part == 3 and count >= 2)
+            tips = {42, 43} if part == 2 else {36, 37}
+            intact = {40, 41} if part == 2 else {34, 35}
+            assert visible.keys() & (tips | intact) == (tips if count >= 4 else intact)
+    print("GU normal, rage, collapse, wait and awakened body draws, wing membranes and both tip breaks verified")
+
     # Supply the scene services around native damage settlement and corpse creation.
     for address in (
         0xAAB9C, 0xBCC04, 0x8172C, 0x9DD40, 0x49858, 0x274CE4, 0x19384,
@@ -554,14 +1174,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     patch(0x13EFDAC, lambda dest, count, *_: cpu.mem_write(dest, bytes(count)))
     game.put(0x18570D0, game.alloc(8192))
     game.put(0x1896F5C, game.alloc(8192))
-    heap = game.run(0x7AA47C, 0)
-    allocate = game.alloc(4)
-    game.put(game.get(heap) + 28, allocate)
-    patch(allocate, lambda _heap, size, *_: game.alloc(size))
     parts = load(rf"enemy\dt_base\{TAG}_dtbparts", 216, 0x5575C, 0x1733020)
     game.run(0x70A4C, actor, parts)
-    tune = load(rf"enemy\data\{TAG}_dttune", 296, 0x57740)
-    game.put(actor + 30188, tune)
+    # EMD rank 3, species 95. No Howling duration override for this variant.
+    for off, initial, frames in ((156, 200, 2400), (160, 300, 600), (164, 200, 600)):
+        row = game.get(tune + off)
+        assert (game.half(row), game.half(row + 6)) == (initial, frames)
+    assert game.half(game.get(tune + 152)) == 200 and game.half(game.get(tune + 184)) == 300
     banks = game.alloc(20)
     corpse = [
         (21, 1, 21337), (18, 1, 21338), (14, 1, 21339), (20, 1, 21313),
@@ -581,22 +1200,40 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         game.put(banks + i * 4, load(path, 456, 0x39AD9C))
     game.run(0x70D20, actor, banks)
 
-    model_path = rf"enemy\em110\{TAG}\mod\{TAG}"
-    model = member(arc, model_path, 0x58A15856)
-    draws = struct.unpack_from("<H", model, 8)[0]
-    draw_offset = struct.unpack_from("<I", model, 48)[0]
-    tail_slots = []
-    for i in range(draws):
-        binding = struct.unpack_from("<I", model, draw_offset + 48 * i + 4)[0]
-        if binding & 0xFFF == 11:
-            tail_slots.append(binding >> 12 & 0xFFF)
-    assert tail_slots == [14, 15, 53], tail_slots
     assert struct.unpack_from("<H", member(arc, model_path + "_tail", 0x58A15856), 6)[0] == 0
 
     gather, point = game.alloc(192), game.alloc(160)
     game.put(0x1889EC0, gather)
     game.put(point + 76, 7)
     patch(0x31B6E0, lambda *_: point)
+    # GU reaction initialization supplies the three native countdowns.
+    initialize_ailments(game, actor)
+    for slot, duration, expected in (
+        (29, 2400., [38, 34, 37, 62]),
+        (31, 600., [76, 62]),
+        (32, 600., [69, 70, 71, 62]),
+    ):
+        start = len(clips)
+        game.run(0x76AFC, actor, 10, slot)
+        assert struct.unpack("<f", cpu.mem_read(status + 24076, 4))[0] == duration
+        tick()
+        tick(True)
+        tick()
+        if slot == 29:
+            assert action() == (10, 30)
+            assert game.run(0x81C6C, actor, 1) == 1
+        write(status + 24076, "f", 0.)
+        tick()
+        if slot == 29:
+            assert action() == (10, 69)
+            tick()
+        tick(True)
+        if slot != 31:
+            tick(True)
+        assert clips[start:] == expected, (slot, clips[start:])
+        assert action() == (0, 0), action()
+    print("GU sleep, paralysis, KO and return to the interpreter verified")
+
     write(status + 23856, "h", -1)
     write(status + 23864, "i", -1)
     write(status + 23976, "2H", 100, 100)
@@ -644,10 +1281,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     part_hit(2, threshold + 1)
     tick()
     assert game.half(status + 1044) == threshold
-    assert game.half(status + 948) & 1 == 0 and game.get(actor + 272) & (1 << 11)
+    assert game.half(status + 948) & 1 == 0
+    skin.check(game, actor, 2, wing_a=True, wing_b=True)
     part_hit(1, threshold)
     tick()
-    assert game.half(status + 948) & 1 == 1 and game.get(actor + 272) & (1 << 11) == 0
+    assert game.half(status + 948) & 1 == 1
+    skin.check(game, actor, 2, wing_a=True, wing_b=True, severed=True)
     assert cpu.mem_read(child + 5239, 1) == b"\x3b"
 
     option = member(arc, rf"enemy\em_option\mot\{TAG}_option")
@@ -727,6 +1366,12 @@ if __name__ == "__main__":
     parser.add_argument("romfs", type=Path)
     parser.add_argument("--native", type=Path, default=ROOT / "dist" / ROOT.name / "romfs/nativeNX")
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
+    parser.add_argument("--emd", type=Path, help="compare against the Vita handlers using decoded mhfemd.bin")
     args = parser.parse_args()
+    paths = None
+    if args.emd:
+        from verify_vita import verify as verify_vita
+        paths = verify_vita(args.emd.read_bytes())
     for tier in TIERS:
-        verify(args.native, args.romfs, *tier, sdk=args.sdk)
+        verify(args.native, args.romfs, *tier, sdk=args.sdk, paths=paths)
+    verify_thunder_draws(args.native, args.sdk)

@@ -95,8 +95,27 @@ def api_for(g, identifier, magic):
 
 
 def service(g):
-    api = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     return g.get(api), g.get(api + 4)
+
+
+def pause_and_resume(g, actor):
+    """Run an independent local mode between two real equipment frames."""
+    api = api_for(g, b"mhgu::ControllerManagerV1", b"HCM1")
+    register, start, release = struct.unpack("<3I", g.cpu.mem_read(api, 12))
+    calls = []
+    update, stop = g.alloc(4), g.alloc(4)
+    g.stub(update, lambda who, *_: calls.append(("update", who)))
+    g.stub(stop, lambda who, *_: calls.append(("exit", who)))
+    group = g.controller_group(20, 1)
+    mode = g.hunter_controller(group, 1, update, stop, slot=0x8101)
+    assert g.run(register, mode)
+    assert g.run(start, mode, actor, 0)
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x8101)
+    g.run(WEAPON_DISPATCH, actor)
+    g.run(release, mode, actor)
+    assert calls == [("update", actor), ("exit", actor)]
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
 
 
 def load_registered_style(g, nro, *, base=0x9200000):
@@ -309,6 +328,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             0x27EBBC,  # Style input ownership before GU resolves common commands.
             DISPATCH,
             INIT_HUNTER,
+            0x2B2928,  # Retire temporary actions before GU releases the hunter.
             0x275A68,  # Neutral Guild Great Sword cPlayer base for expanded weapons.
             0x26FD90, 0x27A858,  # Bind and destroy quest-owned native equipment.
             0x26E600, 0x27697C,  # Copy back and recreate using the original equipment.
@@ -1601,9 +1621,28 @@ def verify_battle(g, p, remote, resources):
             tick(frame + 2)
         assert all(g.get(child + 12) & 7 == 3 for child in children)
         assert all(g.cpu.mem_read(proof + 48, 1) == b"\x02" for proof in proofs)
-    # Charge during the loop; releasing a long hold uses a different SDT row.
+    # Use real area IDs here. The sound test's 0xff is always audible in GU.
     from weapon_feedback import Feedback
+    saved_area = bytes(g.cpu.mem_read(p + 4180, 1))
+    g.cpu.mem_write(p + 4180, b"\x01")
     feedback = Feedback(g, p)
+    aura = list(routes[9])
+    assert len(aura) == 4 and len(routes[10]) == 2
+
+    # An off-screen charge must stay pending and attach once on returning.
+    units.clear()
+    neutral()
+    g.cpu.mem_write(p + 4180, b"\x02")
+    tick(0, held=32, pressed=32)
+    tick(34, held=32)
+    assert not units
+    feedback.follow_area()
+    tick(35, held=32)
+    tick(36, held=32)
+    assert [g.get(u + 68) for u in units] == aura
+    tick(58)
+
+    # Charge during the loop; releasing a long hold uses a different SDT row.
     units.clear()
     charge_rises.clear()
     neutral()
@@ -1611,8 +1650,12 @@ def verify_battle(g, p, remote, resources):
     for elapsed in range(2, 202, 2):
         frame = elapsed if elapsed <= 34 else 34 + (elapsed - 34) // 2
         tick(frame if frame < 106 else 56 + (frame - 106) % 50, held=32)
+        if elapsed == 32:
+            assert not units
+        if elapsed == 34:
+            assert [g.get(u + 68) for u in units] == aura
         if elapsed == 100:
-            assert len(units) >= 4
+            assert [g.get(u + 68) for u in units] == aura + list(routes[10])
             assert all(g.cpu.mem_read(u + 344, 1)[0] == 0 for u in units)
     assert charge_rises == [128, 129, 130]
     assert not feedback.waves
@@ -1626,6 +1669,8 @@ def verify_battle(g, p, remote, resources):
     assert feedback.waves == [(100, .375)]
     feedback.check_pad_lifetime(100, 60)
     feedback.close()
+    g.cpu.mem_write(p + 4180, saved_area)
+    print("GU great sword charge: area filtering, retry, frame 34 aura, first flash and release passed")
     # X+A has a separate charge and release program.
     neutral()
     tick(held=0x120, pressed=0x120)
@@ -2186,6 +2231,9 @@ def verify_battle(g, p, remote, resources):
         assert all(g.get(u + 132) == 0x28 and g.half(u + 194) == 12 for u in aura)
         if block == 1:
             verify_guard_body(g, p, units, routes[33])
+        if block == 2:
+            # Two stored blocks survive suspension. The third still emits the aura.
+            pause_and_resume(g, p)
     f(28, 2.)
 
     def ready_pulse():
@@ -2351,20 +2399,24 @@ def verify_battle(g, p, remote, resources):
     g.cpu.hook_del(g.traps.pop(0x2831E0))
     verify_dash_climb(g, p, tick, phase)
     verify_dash_drop(g, p, tick, action, neutral)
-    # A normal B roll has no run to resume. The landing buffers its own flick.
-    for landing in ((4, 3), (1, 138)):
+    # A normal B roll has no run to resume. Landing can buffer a fresh
+    # double flick. GU handles the drawn climb (1:138) without a style tick.
+    for drop, recovery in ((14, (4, 3)), (23, (4, 3)), (14, (1, 138))):
         neutral()
         tick(0)
         action(1, 6)
         tick(0)
-        action(4, 14)
+        action(4, drop)
         tick(0)
-        action(*landing)
+        action(*recovery)
         double_flick(g, p, tick, 0)
-        assert (g.half(p + 9478), g.half(p + 9482)) == landing
+        assert (g.half(p + 9478), g.half(p + 9482)) == recovery
         neutral()
         tick(0)
-        assert clip() == 30 and g.half(p + 9482) == 0x8000 + 200
+        if recovery == (1, 138):
+            assert (g.half(p + 9478), g.half(p + 9482)) == (1, 0)
+        else:
+            assert clip() == 30 and g.half(p + 9482) == 0x8000 + 200
     g.run(CHANGE_ACTION, p, 16, 0x8000 + 64, 0)
     tick(0)
     # Switching to another weapon retires an owned action before GU dispatch.

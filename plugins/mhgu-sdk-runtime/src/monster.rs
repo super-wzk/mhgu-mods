@@ -1236,6 +1236,7 @@ static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
 };
 
 pub(super) fn install(base: u32) {
+    crate::monster_ailments::publish();
     let _ = unsafe { publish(&SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
     let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };

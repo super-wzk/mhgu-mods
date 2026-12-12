@@ -8,13 +8,13 @@ use core::{
     num::NonZeroU32,
 };
 
-const SERVICE: service::Endpoint<ServiceV3> =
-    service::Endpoint::new(c"mhgu::StyleRegistryV3", *b"SRG3");
+const SERVICE: service::Endpoint<ServiceV4> =
+    service::Endpoint::new(c"mhgu::StyleRegistryV4", *b"SRG4");
 
 /// The process-lifetime style registry ABI.
 #[doc(hidden)]
 #[repr(C)]
-pub struct ServiceV3 {
+pub struct ServiceV4 {
     pub register: unsafe extern "C" fn(*const Style, *const c_char, *const c_char) -> u32,
     pub selected: extern "C" fn(u32) -> u32,
     pub attack: unsafe extern "C" fn(u32, *const Attack) -> u32,
@@ -24,7 +24,7 @@ pub struct ServiceV3 {
 /// # Safety
 /// Provider only, on the serialized Forge init thread. NROs must remain loaded.
 #[doc(hidden)]
-pub unsafe fn publish(api: &'static ServiceV3) -> bool {
+pub unsafe fn publish(api: &'static ServiceV4) -> bool {
     unsafe { SERVICE.publish(api) }
 }
 
@@ -32,14 +32,14 @@ pub unsafe fn publish(api: &'static ServiceV3) -> bool {
 // the process-wide queue and owns its allocation until startup completes.
 service::startup_queue!(
     SERVICE,
-    c"mhgu::StyleStartupV3",
-    b"SSI3",
+    c"mhgu::StyleStartupV4",
+    b"SSI4",
     "Run a content NRO's complete setup once the registry and its hooks are ready.\nCall once from the weapon's serialized Forge entry point.",
     "# Safety\nProvider only. Call after installing every runtime service on the init thread."
 );
 
 /// A handle to the published registry, restricted to GU's initialized game thread.
-pub struct StyleRegistry(&'static ServiceV3, PhantomData<*const ()>);
+pub struct StyleRegistry(&'static ServiceV4, PhantomData<*const ()>);
 
 impl StyleRegistry {
     pub fn current() -> Option<Self> {

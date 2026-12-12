@@ -117,7 +117,7 @@ extern "C" fn begin_hunt() {
 }
 
 extern "C" fn contact(actor: u32, spawn: &MonsterSpawn, power: StrikePower, affinity: f32) {
-    if spawn.accepts_paralysis_in(unsafe { hunter::area(actor) }) {
+    if spawn.accepts_ground_hold_in(unsafe { hunter::area(actor) }) {
         METERS.with(|meters| meters.hit(*spawn, power.adjusted(affinity)));
     }
 }
@@ -126,7 +126,7 @@ extern "C" fn receive_state(state: &MonsterState) {
     if state.value & !0x00ff_7fff == 0
         && state
             .spawn
-            .accepts_paralysis_in(unsafe { hunter::area(state.actor) })
+            .accepts_ground_hold_in(unsafe { hunter::area(state.actor) })
     {
         METERS.with(|meters| meters.receive_state(state));
     }
@@ -723,7 +723,7 @@ impl Meters {
             else {
                 continue;
             };
-            if !monster.accepts_paralysis() {
+            if !monster.accepts_ground_hold() {
                 continue;
             }
             let local = monster.locally_owned();

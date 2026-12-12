@@ -77,7 +77,7 @@ def replay(elf, plugin, weapon, vtable, case, elapsed):
         g.stub(load, lambda _, kind, *__: resource if kind == 0x2125210 else 0)
         g.stub(0x957400, lambda model, asset, index, _: g.put(model + 3844 + index * 4, asset))
 
-    controller = g.get(descriptor + 20)
+    controller = g.style_update(descriptor)
     inputs = g.alloc(40)
     strength = 0
     g.cpu.hook_del(g.traps.pop(0x27E608))

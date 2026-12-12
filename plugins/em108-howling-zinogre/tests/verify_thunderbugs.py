@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member
+from monster_effect_routes import effect_routes
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
 
@@ -138,6 +139,34 @@ class ElfImage:
         return bytes(image)
 
 
+def observe_particles(g):
+    emitted, stopped = [], []
+    cache, methods, load, pel, handle = (g.alloc(256) for _ in range(5))
+    g.put(0x188A0D4, g.alloc(128))
+    g.put(0x2126F48, g.alloc(128))
+    g.put(0x2126A64, cache)
+    g.put(cache, methods)
+    g.put(methods + 48, load)
+    g.put(pel + 80, 1)
+    g.stub(load, lambda *_: pel)
+    g.stub(0x3268D8, lambda *_: handle)
+    pool = 0xD000000
+    g.cpu.mem_map(pool, 0x400000)
+    units = count(pool, 416)
+    g.stub(0x3288C4, lambda n, *_: next(units) if n == 416 else 0)
+    for addr in (0x32A104, 0x328900, 0x326C78):
+        g.stub(addr, lambda *_: 0)
+    g.stub(0x32A400, lambda unit, mode, *_: stopped.append(unit) if mode == 1 else 0)
+
+    def emit(_, unit, *unused):
+        selector = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
+        pos = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+        emitted.append((unit, selector, pos))
+        return 1
+    g.stub(0x3267D0, emit)
+    return emitted, stopped
+
+
 def check(plugin, arc, sdk, bindings):
     g = quest_game()
     bind_atan2(g)
@@ -206,13 +235,10 @@ def check(plugin, arc, sdk, bindings):
     # Capture the concrete PEL selectors and the position written into each
     # native proof. The effect allocator and renderer are game-owned in a quest.
     binding = bindings.read_text()
-    encoded = re.search(r"particle::Bank::new\(.*?,&\[([0-9, ]+)\]", binding)[1]
-    routes = bytes(map(int, encoded.split(",")))
+    routes = effect_routes(binding)
 
     def selectors(bank, index):
-        route = int(re.search(rf"FX_{bank}_{index}:usize=(\d+);", binding)[1])
-        first, n = struct.unpack_from("<2H", routes, 4 * route)
-        return range(first, first + n)
+        return routes[f"{bank}_{index}"]
 
     def layers(bank, selector):
         result = []
@@ -230,6 +256,15 @@ def check(plugin, arc, sdk, bindings):
     assert [m for m, _, _ in layers(1230, 4)] == [
         f"tile{children.start}", 13, 32768 + 284, 32768 + 284
     ]
+    # Moving controllers repeat in GU. World-space bursts must remain one-shot.
+    for bank, selector, period in ((1230, 4, 8), (1231, 16, 8), (1233, 12, 10),
+                                   (1230, 23, None), (1231, 14, None)):
+        for layer in selectors(bank, selector):
+            data = member(arc, rf"effect\frontier_em057_11\e{layer}")[48:]
+            common = struct.unpack_from("<I", data)[0] >> 8
+            loops, _, wait = struct.unpack_from("<3I", data, common + 76)
+            assert (loops, wait) == ((0, period - 1) if period else (1, 0)), (bank, selector)
+    assert layers(1231, 16)[0][0] == f"tile{selectors(1231, 16).start}"
     ground_children = layers(1231, 14)
     assert [m for m, _, _ in ground_children] == [16, 1, 2, 3, 1, 2, 3]
     assert [delay for _, _, delay in ground_children] == [20, 30, 30, 30, 30, 30, 30]
@@ -243,30 +278,7 @@ def check(plugin, arc, sdk, bindings):
         assert any(m == 33190 and p == (0., -100., 0.) for m, p, _ in route_layers)
         assert any(m == 33191 and p == (0., -100., 0.) for m, p, _ in route_layers)
     assert layers(1231, 31) == [(25, (0., 100., 0.), 0)]
-    emitted, stopped = [], []
-    cache, methods, load, pel, handle = (g.alloc(256) for _ in range(5))
-    g.put(0x188A0D4, g.alloc(128))
-    g.put(0x2126F48, g.alloc(128))
-    g.put(0x2126A64, cache)
-    g.put(cache, methods)
-    g.put(methods + 48, load)
-    g.put(pel + 80, 1)
-    g.stub(load, lambda *_: pel)
-    g.stub(0x3268D8, lambda *_: handle)
-    pool = 0xD000000
-    g.cpu.mem_map(pool, 0x400000)
-    units = count(pool, 416)
-    g.stub(0x3288C4, lambda n, *_: next(units) if n == 416 else 0)
-    for addr in (0x32A104, 0x328900, 0x326C78):
-        g.stub(addr, lambda *_: 0)
-    g.stub(0x32A400, lambda unit, mode, *_: stopped.append(unit) if mode == 1 else 0)
-
-    def emit(_, unit, *unused):
-        selector = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
-        pos = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
-        emitted.append((unit, selector, pos))
-        return 1
-    g.stub(0x3267D0, emit)
+    emitted, stopped = observe_particles(g)
 
     def contacts(swept=False):
         g.put(manager + 8224, 0)

@@ -3,6 +3,8 @@
 import struct
 from pathlib import Path
 
+from unicorn import arm_const as arm
+
 from gu_replay import MANAGER, SDK_NRO, Game
 from verify_equipment_registry import find_service, install_fake_heap
 
@@ -123,6 +125,47 @@ def verify(elf):
     scan()
     assert released == [hts]
     assert g.run(sweep, owner, identity, capsule) == 0
+
+    # With only the SDK loaded, opt in explicitly to a tracked joint hit.
+    # The original boolean API stays available alongside the new handle.
+    simple = g.get(find_service(g, b"mhgu::MonsterAttachedAttack", b"MAA1"))
+    tracked = g.get(find_service(g, b"mhgu::MonsterAttachedAttack::Handle", b"MAA2"))
+    collect = 0x16abac
+    g.stub(collect, lambda *_: 0)
+    g.stub(0x887648, lambda *_: 0)
+    g.stub(0x13EFDC4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
+    # 168BE8 asks the owner for its type before binding the contact area.
+    methods, get_type, descriptor = g.alloc(24), g.alloc(4), g.alloc(20)
+    g.put(owner, methods)
+    g.put(methods + 20, get_type)
+    g.put(descriptor + 4, g.get(0x1898674))
+    g.stub(get_type, lambda *_: descriptor)
+    write(cfg, "<HHH", 2, 24, 40)
+    write(shape, "<H", 0)
+    g.stub(0x70FFC, lambda *_: cfg)
+    g.stub(0x7105C, lambda *_: hts)
+
+    def collect_head():
+        g.put(manager + 8224, 0)
+        g.run(g.hooks[collect], manager)
+        return g.get(manager + 8224)
+
+    assert not collect_head()
+    g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
+    handle = g.run(tracked, owner, 0)
+    native = collect_head()
+    assert handle and native and g.half(native + 56) == 40
+    g.run(cancel, target, handle)
+    assert collect_head() == native
+    g.run(cancel, owner, handle)
+    assert not collect_head()
+    g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
+    assert g.run(simple, owner, 0) == 1
+    g.run(cancel, owner, handle)
+    assert collect_head()
+    write(owner + 29728, "<B", 0)
+    assert not collect_head()
+    print("SDK only: joint hit opt-in, owner-scoped cancellation, stale handle and MAA1 verified")
 
 
 if __name__ == "__main__":

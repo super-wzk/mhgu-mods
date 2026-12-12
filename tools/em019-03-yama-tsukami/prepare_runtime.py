@@ -1,5 +1,6 @@
-"""Copy the verified Frontier/Lucent/Shen profile and add the Yama overlay."""
+"""Build an isolated profile with Forge resources, official SDK and Yama."""
 import argparse
+import package
 import hashlib
 import json
 import re
@@ -22,43 +23,20 @@ def hashes(root):
 
 def prepare(base, save, overlay, output):
     base, save, overlay, output = (p.resolve() for p in (base, save, overlay, output))
-    manifest = json.loads((base / "test-manifest.json").read_text(encoding="utf8"))
     yama = json.loads((overlay / "assembly.json").read_text(encoding="utf8"))
-    assert manifest["sdk_baseline"] == yama["sdk_commit"]
+    assert yama["sdk_commit"] == package.SDK
     assert (save / "save_0/system").is_file()
     assert all(not (p.is_symlink() or p.is_junction()) for p in save.rglob("*"))
     save_hashes = hashes(save)
 
-    sdk = list((base / "mods").glob("*/romfs/nativeNX/plugins/mhgu-sdk.nro"))
-    assert len(sdk) == 1 and digest(sdk[0]) == yama["sdk_sha256"]
+    sdk_rel = "romfs/nativeNX/plugins/mhgu-sdk.nro"
+    sdk = overlay / "sdk" / sdk_rel
+    assert digest(sdk) == yama["sdk_sha256"] == digest(package.SDK_NRO)
     assert hashes(overlay / "romfs/nativeNX") == yama["files"]
-    previous = [mod for mod in manifest["mods"] if mod.endswith("-yama-tsukami")]
-    assert len(previous) <= 1, previous
-    mod_name = previous[0].split("-", 1)[0] + "-em019-03-yama-tsukami" if previous else MOD
-    base_mods = [mod for mod in manifest["mods"] if mod not in previous]
-    for mod in base_mods:
-        nx = base / "mods" / mod / "romfs/nativeNX"
-        collisions = [rel for rel in yama["files"] if (nx / rel).exists()]
-        assert not collisions, (mod, collisions[:5])
-        for path in nx.glob("table/quest/**/*.json"):
-            entries = json.loads(path.read_text(encoding="utf-8-sig"))
-            if isinstance(entries, dict):
-                entries = entries.get("quests", [])
-            assert all(entry["quest_id"] != yama["quest"] for entry in entries), path
-        for path in nx.glob("table/item/**/*.json"):
-            entries = json.loads(path.read_text(encoding="utf-8-sig"))
-            if isinstance(entries, dict):
-                entries = entries.get("items", [])
-            assert set(map(int, yama["item_ids"].values())).isdisjoint(
-                entry["id"] for entry in entries), path
-        for path in nx.glob("table/equipment/**/*.json"):
-            candidate = json.loads(path.read_text(encoding="utf-8-sig"))
-            if not isinstance(candidate, dict) or not isinstance(candidate.get("weapon"), int):
-                continue
-            spec = yama["weapons"].get(f'{candidate["weapon"]:02}')
-            if spec:
-                assert set(spec["ids"]).isdisjoint(row["id"] for row in candidate.get("equipments", [])), path
-                assert all(row.get("model_id") != spec["model"] for row in candidate.get("equipments", [])), path
+    assert yama["species_files_row"][35]["sha256"] == package.TUNE_SHA256
+    for name in ("exefs/main", "romfs/nativeNX/arc/enemy/em019_00.arc"):
+        source = (base / "data" / name).resolve(strict=True)
+        assert digest(source) == yama["sources"][str(source)], source
 
     output.mkdir(parents=True, exist_ok=False)
     for path in base.iterdir():
@@ -79,18 +57,25 @@ def prepare(base, save, overlay, output):
         quote = lambda p: "'" + str(p).replace("'", "''") + "'"
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         f"New-Item -ItemType Junction -Path {quote(target)} -Target {quote(source)} | Out-Null"], check=True)
-    for mod in base_mods:
-        shutil.copytree(base / "mods" / mod, output / "mods" / mod)
-    content = output / "mods" / mod_name
+    order = ["Forge Resources", "0-mhgu-sdk", MOD]
+    mods = output / "mods"
+    shutil.copytree(base / "mods/Forge Resources", mods / "Forge Resources")
+    runtime = mods / "0-mhgu-sdk" / sdk_rel
+    runtime.parent.mkdir(parents=True)
+    shutil.copy2(sdk, runtime)
+    content = mods / MOD
     shutil.copytree(overlay / "romfs", content / "romfs")
     shutil.copy2(overlay / "assembly.json", content / "assembly.json")
+    plugin = content / "romfs/nativeNX/plugins/em019_03_yama_tsukami.nro"
+    assert set(mods.rglob("*.nro")) == {runtime, plugin}
+    assert digest(runtime) == yama["sdk_sha256"]
+    assert hashes(content / "romfs/nativeNX") == yama["files"]
 
-    order = [mod_name if m in previous else m for m in manifest["mods"]] if previous else [*base_mods, mod_name]
     (output / "mods/load_order.txt").write_text("\n".join(order) + "\n", encoding="utf8")
     new_manifest = dict(
-        sdk_baseline=manifest["sdk_baseline"], mods=order, mod_files=hashes(output / "mods"),
+        sdk_baseline=package.SDK, sdk_sha256=digest(runtime), plugin_sha256=digest(plugin), mods=order, mod_files=hashes(output / "mods"),
         source_save=str(save), source_save_hashes=save_hashes,
-        base_profile=str(base), yama={k: yama[k] for k in ("species", "map", "quest", "areas", "item_ids", "weapons")},
+        base_profile=str(base), yama={k: yama[k] for k in ("species", "map", "quest", "areas", "item_ids", "weapons", "armor_models")},
     )
     (output / "test-manifest.json").write_text(json.dumps(new_manifest, indent=2) + "\n", encoding="utf8")
     for name in ("launch.ps1", "launch.cmd"):

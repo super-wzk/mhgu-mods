@@ -7,6 +7,10 @@ use mhgu_sdk::{
     weapon::style::particle::Anchor,
 };
 
+const DROP: port::ActionRow = port::EMD[192];
+pub(super) const DROP_FRAME: u32 = DROP.shorts[0] as u32;
+const FAN: port::ActionRow = port::EMD[199];
+
 #[derive(Clone, Copy)]
 pub(super) struct Fan {
     origin: [f32; 3],
@@ -19,12 +23,10 @@ impl Fan {
     pub(super) fn advance(&mut self, ctx: &mut MonsterContext<'_>, delta: f32) -> bool {
         self.age += delta;
         let fan = *self;
-        let interval = port::PARAM_FAN_INTERVAL.max(1) as u32;
-        let life = if fan.second {
-            port::PARAM_FAN_LIFE_B
-        } else {
-            port::PARAM_FAN_LIFE_A
-        } as u32;
+        let [spacing, first_life, second_life, _] = FAN.floats;
+        let [rays, interval, _, arc] = FAN.shorts;
+        let interval = interval.max(1) as u32;
+        let life = if fan.second { second_life } else { first_life } as u32;
         let effective = life.saturating_sub(1);
         let total = effective / interval;
         let first_age = 2 * (effective % interval);
@@ -34,22 +36,17 @@ impl Fan {
             ((fan.age as u32 - first_age) / (2 * interval) + 1).min(total)
         };
         self.next = end;
-        let rays = port::PARAM_FAN_RAYS.max(2);
-        let arc = port::PARAM_FAN_ARC.max(1);
-        let (row, scale, route, step) = if fan.second {
-            (
-                port::ATTACK_FAN_35,
-                port::SCALE_FAN_35,
-                port::FX_1233_14,
-                2.,
-            )
+        let rays = rays.max(2);
+        // 81E19D50 rounds the half-angle and step independently, then
+        // accumulates the step in the engine's 16-bit angle units.
+        let arc = arc.max(1);
+        let units = |degrees: i16| (i32::from(degrees) * 65536 + 180) / 360;
+        let start = Angle::from_units(fan.yaw).offset(-units(arc / 2));
+        let stride = units(arc / (rays - 1));
+        let (row, route, step) = if fan.second {
+            (port::ATTACK_FAN_35, port::FX_1233_14, 2.)
         } else {
-            (
-                port::ATTACK_FAN_33,
-                port::SCALE_FAN_33,
-                port::FX_1233_13,
-                1.,
-            )
+            (port::ATTACK_FAN_33, port::FX_1233_13, 1.)
         };
         for wave in fan.next..end {
             let fire_age = first_age + 2 * wave * interval;
@@ -58,10 +55,9 @@ impl Fan {
                 continue;
             }
             for ray in 0..rays {
-                let degree = i32::from(ray) * i32::from(arc / (rays - 1)) - i32::from(arc / 2);
-                let angle = Angle::from_units(fan.yaw.wrapping_add((degree * 65536 / 360) as u16));
+                let angle = start.offset(i32::from(ray) * stride);
                 let (sin, cos) = angle.sin_cos();
-                let distance = port::PARAM_FAN_STEP * step * wave as f32;
+                let distance = spacing * step * wave as f32;
                 let mut p = [
                     fan.origin[0] + distance * sin,
                     1000.,
@@ -69,7 +65,7 @@ impl Fan {
                 ];
                 if let Some(floor) = ctx.floor_at(p) {
                     p[1] = floor;
-                    ctx.world_attack_at(row.0, p, scale, 0., late);
+                    ctx.world_attack_at(row.0, p, port::shell_scale(row), 0., late);
                     if late < 2. {
                         fx_yaw(ctx, route, p, 1., fan.yaw);
                         if fan.second {
@@ -108,8 +104,13 @@ fn ground(ctx: &MonsterContext<'_>, mut p: [f32; 3]) -> Option<[f32; 3]> {
 }
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     if clip == 199 && matches!(frame, 110 | 206) {
-        let p = ctx.world_offset([0., 0., port::PARAM_FAN_ORIGIN]);
+        // 81B479A2 uses actor+172, which can be ahead of the displayed root.
         let yaw = ctx.yaw();
+        let p = crate::turn::offset(
+            ctx.simulation_position(),
+            Angle::from_units(yaw),
+            FAN.floats[3],
+        );
         let mut fan = Fan {
             origin: p,
             yaw,
@@ -122,7 +123,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         }
     }
     if clip == 191 && frame == 70 {
-        let [x, _, z] = ctx.position();
+        let [x, _, z] = ctx.simulation_position();
         let Some(center) = ground(ctx, [x, 500., z]) else {
             return;
         };
@@ -133,7 +134,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
                 row: port::ATTACK_WALL.0,
                 yaw,
                 position: center,
-                scale: port::SCALE_WALL,
+                scale: port::shell_scale(port::ATTACK_WALL),
                 delay: 0.,
                 elapsed: late.min(port::DELAY_WALL),
                 damage_flags: 0,
@@ -170,8 +171,8 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             ctx.cancel_world_attack(old);
         }
     }
-    if clip == 192 && frame == port::PARAM_DROP_FRAME as u32 {
-        let origin = ctx.position();
+    if clip == 192 && frame == DROP_FRAME {
+        let origin = ctx.simulation_position();
         let yaw = ctx.yaw();
         let mut drops = Vec::new();
         for (i, (radius, delay)) in port::PLACEMENT_STORM.into_iter().enumerate() {
@@ -187,11 +188,11 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             ) else {
                 continue;
             };
-            position[1] += port::PARAM_DROP_HEIGHT;
+            position[1] += DROP.floats[0];
             let mut drop = FallingBolt {
                 trail: OwnedEffect::default(),
                 position,
-                speed: port::PARAM_DROP_SPEED,
+                speed: DROP.floats[1],
                 wait: delay as u32,
                 remainder: 0.,
                 handle: None,
@@ -201,14 +202,14 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
                     row: port::ATTACK_FALLING.0,
                     yaw: angle,
                     position: drop.position,
-                    scale: port::SCALE_FALLING,
+                    scale: port::shell_scale(port::ATTACK_FALLING),
                     delay: (2. * drop.wait as f32 - drop.remainder).max(0.),
                     elapsed: 0.,
                     damage_flags: 0,
                 });
                 drop.trail = if ctx.in_active_area() {
-                    OwnedEffect::emit(
-                        port::FX_1233_11,
+                    OwnedEffect::emit_routes(
+                        &port::FALLING_PARTICLES,
                         Anchor::ScaledWorld {
                             position: drop.position,
                             angles: [0, angle, 0],
@@ -236,7 +237,7 @@ impl FallingBolt {
                 continue;
             }
             self.position[1] += self.speed;
-            self.speed += port::PARAM_DROP_ACCEL;
+            self.speed += DROP.floats[2];
             let floor = ctx.floor_at(self.position).unwrap_or(ctx.ground_height());
             if self.position[1] <= floor {
                 self.position[1] = floor;
@@ -247,7 +248,7 @@ impl FallingBolt {
                 ctx.world_attack_at(
                     port::ATTACK_IMPACT.0,
                     self.position,
-                    port::SCALE_IMPACT,
+                    port::shell_scale(port::ATTACK_IMPACT),
                     0.,
                     late,
                 );

@@ -1,6 +1,6 @@
 //! Owner-attached SDT strikes from the Vita clip virtuals. Frame is the MOT
-//! crossing passed in s0 to 81D97044; attack.1 is the 30 Hz lifetime at [sp]
-//! on entry to 81E17EEC. See the callback audit in the species README.
+//! crossing passed in s0 to 81D97044. The asset builder subtracts the initial
+//! update from the lifetime passed to 81E17EEC, leaving attack.1 active 30 Hz ticks.
 use crate::port::*;
 use mhgu_sdk::monster::context::AttackChannel;
 

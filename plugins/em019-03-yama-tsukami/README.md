@@ -20,7 +20,13 @@
 
 C 源码与生成头文件取自 V4-SHEN-20261204 浮岳控制器，旧工程提交 `e9b480b321928d18a80a2eca81f3fb261d0c3a64`。正式编译保留 ARM VFP 浮点传参。NRO 入口以 Forge 实际主程序基址连接 C。SDK 初始化物种后把真实 actor 交给控制器，随后在原生动作分派处决定本次继续 GU 或由浮岳推进。吐虫的资源门控只作用于吐虫招式。
 
-SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。接地、报酬、BGM、伤害和吸入沿互不重叠的原生调用路径接回。吸入前置从 `0x16BE98` 重放参数准备，再调用 SDK 已占用的 `0x178B00`。粒子走 SDK 的实际发射、子对象匹配、绘制和释放。喷雾第一段是绑在骨骼上的 13 个原生形体。第二段在发出时保存坐标，经 SDK 的 HDE 世界攻击服务创建半径 2300 的定点球，沿用源动作第 11～20 刻的命中窗口。吸入的胶囊供 GU 接触的前置、pending 和防御链使用。暴风粒子为表现事件，伤害由独立的吸入与喷出判定产生。浮岳原生大雷光虫继续由 GU 小怪管理器生成，其爆炸由虫的独立攻击槽结算。
+SDK 与运行时均来自 [官方 main 0f44c0a](https://github.com/super-wzk/mhgu-mods/commit/0f44c0a79360ea3d912150a7b3a06829c887182c)。接地、报酬、BGM、伤害和吸入沿互不重叠的原生调用路径接回。吸入前置从 `0x16BE98` 重放参数准备，再调用 SDK 已占用的 `0x178B00`。粒子走 SDK 的实际发射、子对象匹配、绘制和释放。喷雾第一段是绑在骨骼上的 13 个原生形体。第二段在发出时保存坐标，经 SDK 的 HDE 世界攻击服务创建半径 2300 的定点球，沿用源动作第 11～20 刻的命中窗口。吸入的胶囊供 GU 接触的前置、pending 和防御链使用。暴风粒子为表现事件，伤害由独立的吸入与喷出判定产生。浮岳原生大雷光虫继续由 GU 小怪管理器生成，其爆炸由虫的独立攻击槽结算。
+
+## Main-001 资源就绪与共存
+
+大名盾蟹宿主 `0x0013` 使用 `ResourceSource::Native`。保留槽 35 的原生文件 ID 31171。装配器核对 GU 1.4 与浮岳输入的解压数据，只将同一份 FUP 合并到 `em019_03.arc` 内的 `enemy\action_tune\em019_00_actiontune`。其余资源继续按浮岳私有名装配。不得用槽 33 代替。装配清单 `species_files_row` 逐槽记录来源，见[就绪与挂钩核对](../../docs/yama-tsukami-ids.md#main-001-资源与挂钩核对)。
+
+本包只加载官方 SDK 和浮岳两个 NRO。砦蟹及冰麒麟的联动验证须在对应插件齐备的组合环境进行。以下 Test 系列为旧包记录。
 
 ## 与其他怪物共用伤害入口
 
@@ -30,7 +36,7 @@ Test-007 的启动日志显示，浮岳校验了砦蟹音乐跳板覆盖的第�
 
 Test-009 修正动作分派和死亡分派的 ARM 返回值。控制器接管时保留 C 返回值，GU 共用更新在 `0xAE12C` 和 `0xAE140` 以 `1` 判断是否继续刷新模型与骨骼。Test-008 的包装在返回前把它恢复成了 actor 地址。古塔任务内屏蔽营地送货猫，私有地图归档移除 10 个宿主可破坏物的场景描述。全图使用原版转换跨度 43860，分区地图沿用图像转换时的区域投影。玩家已确认七区本体显示，武器受击仍有故障。
 
-Test-010 日志确认浮岳实例加载了 38 条 BDD，原生资源就绪标志 `actor+0x7652` 为 0。GU 的 `0x4B554` 读取 FILES 槽 35，旧登记继承大名盾蟹的 `em019_00_actiontune`，浮岳私有 ARC 内的实际键是 `em019_03_actiontune`。查找失败使上层 `0x4A858` 无法完成就绪，碰撞展开和武器遍历均跳过该实例。Test-011 绑定 SDK 运行时已支持的槽 35，并在装配时检查成品的资源名、类型和 FUP 标头。此项只扩展 SDK 源码的枚举，运行时仍使用原 SDK NRO。Test-010 的临时武器诊断挂钩已移除。
+Test-010 日志确认浮岳实例加载了 38 条 BDD，原生资源就绪标志 `actor+0x7652` 为 0。GU 的 `0x4B554` 读取 FILES 槽 35，旧登记继承大名盾蟹的 `em019_00_actiontune`，浮岳私有 ARC 内的实际键是 `em019_03_actiontune`。查找失败使上层 `0x4A858` 无法完成就绪，碰撞展开和武器遍历均跳过该实例。Test-011 曾自行扩展枚举并绑定槽 35。Main-001 已移除该补丁，按宿主键直接解析。Test-010 的临时武器诊断挂钩已移除。
 
 ## Test-012 性能与共存
 
@@ -43,6 +49,10 @@ Test-012 编译与 126 文件装配通过，任务清单补充古塔地图依赖
 
 Test-013 修正砦蟹登背所需的两个 GU 返回地址。浮岳的骨骼和接地包装先判定归属，其余调用携带原 GU 返回地址进入共享入口。候选包沿用 Test-012 的配套模组与 SDK，并复制其存档到独立运行目录。[冲突证据与成品核对](../../docs/yama-tsukami-ids.md#砦蟹登背调用兼容修复)
 
+## G 级真系列防具
+
+工房新增剑士夜叉 真（系列 1434）与射手修罗 真（系列 1435），共十件。男女系列号相同。用浮岳龙素材和勇气之证G制作，每件两孔，四级常规强化与两级突破。原生夜叉和修罗仍为 1008、1009。真系列由 SDK 读取 GU 原生 237／238 模型，本版使用 GU 外观。[逐件编号、男女资源、技能和配方](../../docs/yama-tsukami-ids.md#夜叉-真与修罗-真)
+
 ## 构建和装配
 
 使用 Rust nightly、`rust-src`、Forge CLI、Zig 0.14.1 和 Python 3.12+。从 [build.ps1](../../tools/em019-03-yama-tsukami/build.ps1) 执行构建、PNG 转换、装配和启动器检查。参数如下。
@@ -52,20 +62,20 @@ Test-013 修正砦蟹登背所需的两个 GU 返回地址。浮岳的骨骼和�
 | `-Zig`、`-ForgeBin` | Zig 程序和包含 cargo-forge 的目录 |
 | `-Native` | 002 的 `port-lab/mg006-independent-002/nro_port/package_stage3/10-MHGU-SevenMonsters/romfs/nativeNX`，Test-009 使用该版本的 `nro_port/runtime_stage3/mods/10-MHGU-SevenMonsters/romfs/nativeNX` 副本，所有输入哈希与 Test-008 相同 |
 | `-LegacyTools` | 旧源码 `port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools` |
-| `-FormatTool` | 砦蟹参考提交 `4fcf6ba5578b7f9fb44459ab677a5f40314f6f1b` 内的 `plugins/lucent-nargacuga/package.py` |
+| `-FormatTool` | 含月迅装配工具的参考仓库内的 `plugins/em037-02-lucent-nargacuga/package.py` |
 | `-IconPng`、`-IconTool` | 原浮岳 `项目文档/浮岳龙/icon.png` 和已构建的 `lucent-icon-tool.exe` |
-| `-BaseProfile` | 砦蟹 Test-013 的已装配目录，或此前的浮岳候选目录。Test-011 从 Test-010 复制组合，替换浮岳覆盖层 |
+| `-BaseProfile` | 旧版独立环境，提供启动程序、GU 1.4 的 `data` 和 Forge Resources。SDK 和其他内容插件均不从这里复制 |
 | `-Save` | 要复制到独立运行目录的存档根，含 `save_0/system` |
 | `-Assembly`、`-Runtime` | 全新的装配和运行目录。两者都可使用空间充足的磁盘 |
 
-[package.py](../../tools/em019-03-yama-tsukami/package.py) 生成独立内容和装配清单。现有兼容环境可将装配输出的 `romfs/` 放入独立浮岳模组目录并加入加载顺序。Test-012 使用 `6-yama-tsukami`，装配脚本会保留原顺序号并将目录更新为 `6-em019-03-yama-tsukami`。该模组依赖基础配置中已有的一份 `mhgu-sdk.nro`。恢复时使用原启动入口，也可从加载顺序移除浮岳目录并恢复添加浮岳前的存档副本。
+[build.ps1](../../tools/em019-03-yama-tsukami/build.ps1) 依次在仓库内的 `plugins/mhgu-sdk-runtime` 和本插件目录执行 `cargo forge build --release`。[package.py](../../tools/em019-03-yama-tsukami/package.py) 核对主线源码，从 `--game` 读取 GU 数据，将本次编译的 SDK 放入装配目录的 `sdk/`，将浮岳放入 `romfs/`。[prepare_runtime.py](../../tools/em019-03-yama-tsukami/prepare_runtime.py) 校验基线、运行时哈希和成品文件，加载顺序固定为 Forge Resources、`0-mhgu-sdk`、`5-em019-03-yama-tsukami`。启动器 `launch.ps1 -CheckOnly` 离线检查通过后，使用独立目录的 `launch.cmd` 启动。存档在 `save/save_0/`。
 
 ## 玩家确认
 
 1. G4 接取任务，检查柜台图标和任务文字。营地查看补给与小地图，经六区到七区，确认浮岳正常出现并悬浮。
-2. 等第一次吐虫，确认大雷光虫从口部出现、能受击和爆炸。观察再次召唤及中止后重进。
+2. 确认武器命中本体并实际扣血。等第一次吐虫，确认大雷光虫从口部出现、能受击和爆炸。观察再次召唤及中止后重进。
 3. 检查吸入可防御，成功后可喷出落地并恢复控制。观察两次暴风、喷雾和对应判定。
 4. 打出硬直坠落，检查上浮、麻醉、实际落背、四次采集和贴背爆弹。
-5. 确认讨伐落地五剥和九素材各一。检查五武器在工房可制造，保存重进后确认素材和武器仍在。
+5. 确认讨伐落地五剥和九素材各一。检查五武器在工房可制造，检查夜叉 真和修罗 真，保存重进后确认素材和装备仍在。组合测试另查冰麒麟配方及切换砦蟹任务后的登背和音乐。
 
 普通地图小地图刷新在 `0x61BACC` 重放原生比较，按结果续接 `0x61BBE4` 或 `0x61BAD4`。古塔使用专用图层分支。

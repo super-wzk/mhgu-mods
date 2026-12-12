@@ -78,6 +78,7 @@ class Feedback:
         scene_global = g.get(0x53A03C + g.get(0x53A050))
         self.saved[scene_global] = g.get(scene_global)
         self.scene = g.alloc(128)
+        g.put(self.scene + 28, 5)  # Quest scenes read the displayed area at +73, not +77.
         g.put(scene_global, self.scene)
         self.follow_area()
 

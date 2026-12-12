@@ -1,7 +1,7 @@
 //! Ground reactions selected outside the combat EMC.
 use crate::{lightning, port, sound};
 use mhgu_sdk::monster::{
-    ActionId,
+    ActionId, TransitionMode,
     context::{MonsterContext, MotionSegment},
 };
 
@@ -10,6 +10,158 @@ pub(super) struct Playback {
     thresholds: [u8; 8],
     track: &'static [MotionSegment<'static>],
     slain_started: bool,
+    in_pit: bool,
+    control: Option<Control>,
+}
+
+#[derive(Clone, Copy)]
+struct Control {
+    slot: u8,
+    clip: u16,
+    duration: f32,
+    pitfall: f32,
+    roar_fired: bool,
+}
+
+// 81B40C86 first applies the common EMD control, then changes the timer for
+// variant 11, both on the ground and when the same status occurs in a pitfall.
+pub(super) extern "C" fn enter(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    match action.slot {
+        29 | 99 => ctx.set_ailment_frames(2. * 300.),
+        31 | 32 | 101 | 102 => ctx.set_ailment_frames(2. * 150.),
+        96 => {
+            if let Some((previous, base_frames)) = ctx.pitfall_tuning() {
+                // 816A073E caps the first two uses and divides later ones in Vita ticks.
+                let base = (base_frames / 2).clamp(0, 120);
+                let ticks = if previous < 2 {
+                    base
+                } else {
+                    (base / i16::from(previous)).max(30)
+                };
+                ctx.set_trap_frames(2. * f32::from(ticks));
+            }
+        }
+        _ => {}
+    }
+    lightning::with_reaction(ctx, |s| s.control = None);
+}
+
+// Vita 81B38884..81B38AEC and 81B36B32..81B36C84. Use GU's sleep/awake
+// slots so a hit on a sleeping monster goes through its native wakeup path.
+fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
+    let slot = action.slot;
+    let first = match (action.group, slot) {
+        (10, 29) => 110,
+        (10, 30) => 121,
+        (10, 31) => 109,
+        (10, 32) => 103,
+        (10, 69) => 108,
+        (10, 96 | 97) => 114,
+        (10, 98) => 116,
+        (10, 99..=102) => 115,
+        _ => {
+            lightning::with_reaction(ctx, |s| {
+                s.control = None;
+                if action.group != 11 {
+                    s.in_pit = false;
+                }
+            });
+            return false;
+        }
+    };
+    let Some((entry, mut state)) = lightning::with_reaction(ctx, |s| {
+        let entry = s.control.is_none_or(|c| c.slot != slot);
+        if entry {
+            s.control = Some(Control {
+                slot,
+                clip: first,
+                duration: ctx.ailment_frames(),
+                pitfall: ctx.trap_frames(),
+                roar_fired: false,
+            });
+        }
+        // 81B38B62 sets actor+3195 on the tick after entering 114.
+        // 81B36CB2 clears it on entry to 116, before the escape ends.
+        s.in_pit = match slot {
+            96 => !entry,
+            97 | 99..=102 => true,
+            _ => false,
+        };
+        (entry, s.control.unwrap())
+    }) else {
+        return false;
+    };
+    let play = |ctx: &mut MonsterContext<'_>, clip, start| {
+        sound::begin(ctx, clip, start, None);
+        ctx.play_clip_blended(clip, start, 0.);
+    };
+    if entry {
+        // A sleeping monster inside a pitfall keeps its collapsed pose when
+        // advancing from GU's falling-asleep slot (99) to its sleeping slot (100).
+        if slot != 100 {
+            play(ctx, first, if slot == 97 { 76 } else { 0 });
+        }
+        return true;
+    }
+    sound::sample(ctx, ctx.motion_sample());
+    // The wake-up and paralysis recovery paths play 112 outside the
+    // combat EMC. They still dispatch 81B4386C at sample 66.
+    if state.clip == 112 && !state.roar_fired && ctx.motion_sample() >= 66. {
+        state.roar_fired = true;
+        lightning::with_reaction(ctx, |s| s.control = Some(state));
+        crate::combat::body_marker(ctx, 112, 66, ctx.motion_sample());
+    }
+    let ended = ctx.motion_ended();
+    let change = |ctx: &mut MonsterContext<'_>, next| {
+        ctx.request_action(ActionId::new(10, next), TransitionMode::Interrupt);
+    };
+    if (99..=102).contains(&slot) {
+        // 81B38FE8..81B391C2 pause the pitfall clock through the control reaction.
+        ctx.set_trap_frames(state.pitfall);
+    }
+    let next = match (slot, state.clip) {
+        (29 | 99, _) if ended => {
+            ctx.set_ailment_frames(state.duration);
+            change(ctx, slot + 1);
+            return true;
+        }
+        (30, _) if ctx.ailment_frames() <= 0. => {
+            change(ctx, 69);
+            return true;
+        }
+        (31, 109) if ctx.ailment_frames() <= 0. => {
+            ctx.finish_timed_ailment();
+            112
+        }
+        (32, 103) if ended => {
+            ctx.set_ailment_frames(state.duration);
+            118
+        }
+        (32, 118) if ctx.ailment_frames() <= 0. => {
+            ctx.finish_timed_ailment();
+            108
+        }
+        (69, 108) if ended => 112,
+        (96 | 97, _) if ctx.trap_frames() <= 0. => {
+            change(ctx, 98);
+            return true;
+        }
+        (98, 116) if ended => 119,
+        (98, 119) if ended => 120,
+        (100..=102, _) if ctx.ailment_frames() <= 0. => {
+            change(ctx, 97);
+            return true;
+        }
+        (31 | 69, 112) | (32, 108) | (98, 120) if ended => {
+            ctx.resume_emc();
+            return true;
+        }
+        _ => return true,
+    };
+    state.clip = next;
+    lightning::with_reaction(ctx, |s| s.control = Some(state));
+    play(ctx, next, 0);
+    true
 }
 
 // 97DDC calls 99DB8 with reset=1 when a part actually crosses its threshold.
@@ -45,25 +197,32 @@ const DEATH: &[MotionSegment<'static>] = &[MotionSegment {
     markers: &[4, 180],
     ..motion(113)
 }];
+const PIT_DEATH: &[MotionSegment<'static>] = &[MotionSegment {
+    markers: &[24, 182],
+    ..motion(115)
+}];
 
 pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
+    if control(ctx, action) {
+        return true;
+    }
     let track = match (action.group, action.slot) {
         (11, _) => {
             // GU A134C runs inside 0xADB3C before on_action_tick and flips
-            // phase (status + 417) from 0 to 1 without starting clip 113.
-            let started = lightning::with_reaction(ctx, |s| {
+            // phase (status + 417) from 0 to 1 without starting the death motion.
+            let (started, death) = lightning::with_reaction(ctx, |s| {
                 let first = !s.slain_started;
                 s.slain_started = true;
-                first
+                (first, if s.in_pit { PIT_DEATH } else { DEATH })
             })
-            .unwrap_or(false);
+            .unwrap_or((false, DEATH));
             if started && !ctx.entering_action() {
-                sound::begin(ctx, 113, 0, None);
+                sound::begin(ctx, death[0].clip, 0, None);
                 let blend = lightning::blend_frames(ctx, 6, 0);
-                ctx.play_clip_blended(113, 0, blend);
+                ctx.play_clip_blended(death[0].clip, 0, blend);
                 return true;
             }
-            DEATH
+            death
         }
         (10, 7) => lightning::with_reaction(ctx, |s| {
             s.slain_started = false;
@@ -98,7 +257,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             |ctx, clip| {
                 sound::begin(ctx, clip, first(clip), None);
                 let blend = match clip {
-                    113 => 6,
+                    113 | 115 => 6,
                     100 | 101 | 103 | 104 => 4,
                     _ => 0,
                 };

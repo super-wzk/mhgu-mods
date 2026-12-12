@@ -1,13 +1,13 @@
 # 仓库开发指引
 
-- 修改前查看 [开发指引](docs/development.md) 和对应插件的 README。新增或修改武器风格时参照 [武器风格移植流程](docs/weapon-style-porting.md) 和 [常见故障与排查](docs/weapon-style-troubleshooting.md)。
+- 修改前查看 [开发指引](docs/development.md) 和对应插件的 README。按[文档导航](docs/README.md)选择怪物、地图、任务或装备的移植与验收流程。新增或修改武器风格时参照 [武器风格移植流程](docs/porting/weapons.md) 和 [常见故障与排查](docs/troubleshooting.md)。
 - 调查原版行为时，优先查现有的 `mhfz/out/`、`mhgu/out/` 和转换器解析出的字段。记录武器编号、函数地址、表行、触发条件和实际观察。需要核对反编译推断的参数或跳转时，再看对应指令和虚表。
 - 输入、动作切换、公共移动、碰撞和狩技优先接入现有 SDK 与 GU 入口。风格插件负责自己的动作和派生。共用的原生转接逻辑放在注册器，武器插件在 `lib.rs` 的 Forge 入口用 `registry::when_ready` 登记初始化函数，由该函数注册一次风格。
 - 把文档同步纳入每次开发和修复的完成检查。行为、操作、接口、构建安装、验证入口或已知问题有变化时，在同一改动中更新对应 README、`docs/` 和受影响的游戏内 `src/manual.txt`，清理失效的旧说明、命令和链接。交付前结合最终代码及回归用例核对，说明更新了哪些文档，或为何现有说明仍适用。见[文档同步流程](docs/development.md#文档同步)。
 - 文档和示例用仓库相对路径、参数或环境变量。游戏数据、导出文件、存档、日志、生成资源和安装产物留在本地。
 - 按改动选验证。单参数微调直接构建，按任务要求安装。资源、原生入口或共用逻辑变更时，选对应的离线检查或只复现受影响的动作。汇报时分别说明构建、安装、离线检查和实机结果。
-- 新增极之型武器时，运行[共用武器验收](plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py)，并按[移植验收表](docs/weapon-style-porting.md#5-按功能验收)使用新武器自己的成品逐项确认。
-- 边境内容编号约定：移植地图使用 `m70`–`m89`（`MapId` `70..=89`，保留 GU 原生 `+100` 夜晚编码 `170..=189`）；边境任务 ID 使用 `11xxxxxx`（`11_000_000..=11_999_999`），千万以上自定义任务 ID（`>= 10_000_000`）统一通过 `nativeNX/table/quest/**/*.json` 清单显式声明 `category`/`star`/`prowler`/`group`/`unlock`/`required_species`/`icons`，不再使用十进制位号段区分，千万以下任务 ID（`< 10_000_000`）由 `mhgu-sdk-runtime` 严格保护；边境怪物图标 `code` 从 `10000` 起步（按 `10000 + fz_species_id` 映射，经任务清单 `icons` 槽位绑定）；边境素材/道具 ID 使用 `20000..=39999`（按 `20000 + fz_item_id` 一对一映射 MHF-Z 原版物品 ID，经 `nativeNX/table/item/**/*.json` 注册）；边境原生 14 种武器（`w00`–`w14`，不含 `w05`）使用 `200..=255`、扩展武器（`w16` 磁斩锤、`w17` 穿龙棍）沿用 `(weapon << 8) | seq`（`w16`: `4097..=4351`、`w17`: `4353..=4607`）、边境防具系列使用 `10000..=19999`（按 `10000 + fz_armor_id` 映射，自定义 `model_id` 省略/`null` 由运行时自动分配）。
+- 新增极之型武器时，运行[共用武器验收](plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py)，并按[移植验收表](docs/porting/weapons.md#5-按功能验收)使用新武器自己的成品逐项确认。
+- 分配边境内容编号时必须逐项遵守[编号与清单约定](docs/content-ids.md)，包括地图昼夜编码、任务号段和显式声明、物种与图标、道具映射、原生与扩展武器、防具系列和模型分配。保留 GU 受保护编号和已发布内容的身份。
 
 ## MHGU SDK 硬约束
 

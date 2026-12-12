@@ -2,7 +2,10 @@
 use crate::port::*;
 use mhgu_sdk::{
     geometry::Angle,
-    monster::{context::MonsterContext, world::WorldAttack},
+    monster::{
+        context::{AttackChannel::Primary, MonsterContext},
+        world::WorldAttack,
+    },
     weapon::style::{particle::Anchor, sound::random_u32},
 };
 
@@ -14,14 +17,21 @@ pub struct GroundBolt {
     yaw: Angle,
     age: f32,
     steps: u16,
+    arc_16: bool,
+    arc_yaw: u16,
 }
 
-// 81D5D2CA and 81D5FD8E: FZ group 4 of the arc anchors at 826EEB8C.
 pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
+    let sample = ctx.motion_sample();
+    let (period, pairs) = match clip {
+        119 => (8., 1),
+        120 if sample < 46. => (8., 1),
+        122 if (164.0..218.0).contains(&sample) => (2., 2),
+        _ => return,
+    };
     if !ctx.in_active_area()
         || ctx.entering_action()
-        || !(clip == 119 || clip == 120 && ctx.motion_sample() < 46.)
-        || crate::with_state(ctx, |s| s.body_clock % 8. >= frames)
+        || crate::with_state(ctx, |s| s.body_clock % period >= frames)
     {
         return;
     }
@@ -29,39 +39,42 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
     else {
         return;
     };
-    let points = [
-        (JOINT_2, 200.),
-        (JOINT_3, 200.),
-        (JOINT_24, 200.),
-        (JOINT_45, 100.),
-    ];
-    let arcs = [
-        FX_COMMON_ARC_13,
-        FX_COMMON_ARC_14,
-        FX_COMMON_ARC_15,
-        FX_COMMON_ARC_16,
-        FX_COMMON_ARC_17,
-    ];
-    unsafe {
-        let (joint, height) = points[random_u32() as usize % points.len()];
-        let offset = Some([0., height, 0.]);
-        EFFECTS.emit(
-            arcs[random_u32() as usize % arcs.len()],
-            Anchor::JointAngles {
-                parent,
-                joint,
-                offset,
-                angles: core::array::from_fn(|_| ((random_u32() % 360) * 65536 / 360) as u16),
-            },
-        );
-        EFFECTS.emit(
-            FX_COMMON_ARC_GLOW,
-            Anchor::JointPose {
-                parent,
-                joint,
-                offset,
-            },
-        );
+    for _ in 0..pairs {
+        // 81D5F9F2 draws two independent groups. The other two call sites use group 4.
+        let group = if clip == 122 {
+            (unsafe { random_u32() }) as usize % FX_JOINT_GROUPS.len()
+        } else {
+            4
+        };
+        let mut points = FX_JOINT_GROUPS[group];
+        if group == 3 && ctx.tail_detached() {
+            points = &points
+                [..points.partition_point(|&(joint, _)| !matches!(joint, JOINT_59 | JOINT_60))];
+        }
+        if points.is_empty() {
+            continue;
+        }
+        let (joint, offset) = points[unsafe { random_u32() } as usize % points.len()];
+        let offset = Some(offset);
+        unsafe {
+            EFFECTS.emit(
+                ATTACK_ARCS[random_u32() as usize % ATTACK_ARCS.len()],
+                Anchor::JointAngles {
+                    parent,
+                    joint,
+                    offset,
+                    angles: core::array::from_fn(|_| ((random_u32() % 360) * 65536 / 360) as u16),
+                },
+            );
+            EFFECTS.emit(
+                FX_COMMON_ARC_GLOW,
+                Anchor::JointPose {
+                    parent,
+                    joint,
+                    offset,
+                },
+            );
+        }
     }
 }
 
@@ -72,7 +85,9 @@ impl GroundBolt {
         }
         self.age += frames;
         let wide = self.row == ATTACK_SHELL_58.0;
-        let limit = if wide { 201 } else { 21 };
+        // Row 58 advances the shell's byte counter twice per update. At 201
+        // it retires the shell before the next draw (81E5B48A / 81E5B81C).
+        let limit = if wide { 100 } else { 21 };
         let (sin, cos) = self.yaw.sin_cos();
         let mut live = true;
         while self.age >= 2. * f32::from(self.steps) {
@@ -96,11 +111,12 @@ impl GroundBolt {
                     let fraction = (t - 8.) / 12.;
                     (500. + 500. * fraction, 300. + 1500. * fraction)
                 };
-                let mirror = if self.row == ATTACK_SHELL_5.0 || self.row == ATTACK_SHELL_7.0 {
-                    -1.
-                } else {
-                    1.
-                };
+                let mirror =
+                    if [ATTACK_SHELL_3.0, ATTACK_SHELL_5.0, ATTACK_SHELL_7.0].contains(&self.row) {
+                        -1.
+                    } else {
+                        1.
+                    };
                 (mirror * x, z)
             };
             let mut position = [
@@ -118,24 +134,58 @@ impl GroundBolt {
                 break;
             }
             position[1] = floor;
+            let trail_position = if wide { position } else { self.position };
             self.position = position;
             self.steps += 1;
             if ctx.in_active_area() {
                 let jitter = if wide { 100 } else { 400 };
                 let random = || (unsafe { random_u32() } % jitter) as f32 - jitter as f32 * 0.5;
-                let visual = [position[0] + random(), position[1], position[2] + random()];
-                let anchor = Anchor::World(visual, unsafe { random_u32() } as u16);
-                let mist = [FX_COMMON_13, FX_COMMON_14, FX_COMMON_15]
-                    [unsafe { random_u32() } as usize % 3];
+                let (dx, dz) = (random(), random());
+                let trail = [
+                    trail_position[0] + dx,
+                    trail_position[1],
+                    trail_position[2] + dz,
+                ];
+                let scale = if wide { 0.5 } else { 1. };
+                let mist = BOLT_TRAILS[unsafe { random_u32() } as usize % BOLT_TRAILS.len()];
                 unsafe {
-                    EFFECTS.emit(FX_COMMON_2, Anchor::World(visual, 0));
-                    EFFECTS.emit(mist, anchor);
+                    for (route, yaw) in [(FX_COMMON_2, 0), (mist, random_u32() as u16)] {
+                        EFFECTS.emit(
+                            route,
+                            Anchor::ScaledWorld {
+                                position: trail,
+                                angles: [0, yaw, 0],
+                                scale,
+                            },
+                        );
+                    }
                 }
-                if wide && tick % 30 == 0 {
+                let (counter, mesh_interval) = if wide { (tick * 2 + 1, 3) } else { (tick, 6) };
+                if counter.is_multiple_of(mesh_interval) {
+                    self.arc_16 = unsafe { random_u32() } & 1 != 0;
+                }
+                if !wide && tick.is_multiple_of(6) {
+                    self.arc_yaw = unsafe { random_u32() } as u16;
+                }
+                if self.age < 2. * f32::from(self.steps) {
+                    let visual = [position[0] + dx, floor, position[2] + dz];
+                    let arcs = if self.arc_16 {
+                        FX_COMMON_BOLT_ARC_16
+                    } else {
+                        FX_COMMON_BOLT_ARC_17
+                    };
+                    let arc = arcs[usize::from((counter + 1) % 6)];
+                    unsafe {
+                        EFFECTS.emit(FX_COMMON_BOLT_CORE, Anchor::World(visual, 0));
+                        EFFECTS.emit(FX_COMMON_BOLT_GLOW, Anchor::World(visual, 0));
+                        EFFECTS.emit(arc, Anchor::World(visual, self.arc_yaw));
+                    }
+                }
+                if wide && tick % 15 == 0 {
                     crate::BASE.play_monster_at(
                         ctx,
                         63 + (unsafe { random_u32() } & 3) as u8,
-                        visual,
+                        position,
                     );
                 }
             }
@@ -151,6 +201,19 @@ impl GroundBolt {
     }
 }
 
+// 81D5DB92 skips every third 30 Hz update in [290, 400).
+const FAN_MARKERS: [u32; 39] = {
+    let mut stamps = [0; 39];
+    stamps[0] = 74;
+    stamps[1] = 270;
+    let mut i = 0;
+    while i < 37 {
+        stamps[i + 2] = 290 + 2 * (i + i / 2) as u32;
+        i += 1;
+    }
+    stamps
+};
+
 pub const fn markers(clip: u16) -> &'static [u32] {
     match clip {
         17 => &[0],
@@ -158,15 +221,17 @@ pub const fn markers(clip: u16) -> &'static [u32] {
         54 => &[0],
         55 => &[126],
         105 => &[106],
+        109 => &[12, 22],
         110 => &[70],
-        112 => &[82],
-        114 => &[72, 80, 86],
+        111 | 112 => &[82],
+        113 | 114 => &[72, 80, 86],
         115 => &[72, 76],
         116 => &[60],
-        118 => &[30],
-        120 => &[46],
+        117 | 118 => &[30],
+        120 => &[16, 20, 46, 56],
         123 => &[138],
-        124 => &[70],
+        121 => &[60, 110],
+        124 => &[70, 156],
         128 => &[94, 180],
         129 => &[132, 166],
         130 => &[108],
@@ -176,10 +241,13 @@ pub const fn markers(clip: u16) -> &'static [u32] {
         140 => &[66],
         141 => &[70],
         143 => &[46],
-        158 => &[68],
+        145..=154 => &[96, 106],
+        156 => &[24],
+        158 => &[64, 68],
+        163 => &[70],
         165 => &[184],
-        166 => &[74, 270, 290],
-        167 => &[108, 110, 270],
+        166 => &FAN_MARKERS,
+        167 => &[108, 110, 270, 446],
         168 => &[
             92, 112, 116, 210, 230, 260, 262, 264, 266, 268, 280, 282, 284, 286, 288, 300, 302,
             304, 306, 308,
@@ -188,12 +256,43 @@ pub const fn markers(clip: u16) -> &'static [u32] {
     }
 }
 
+// 81E5A9E0 retires the old clip's body strikes. Independent projectiles
+// have their own lifetime and are deliberately left in flight.
+pub fn clear_attached(ctx: &MonsterContext<'_>) {
+    while let Some(id) = crate::with_state(ctx, |s| s.attached.pop()) {
+        ctx.cancel_world_attack(id);
+    }
+}
+
+fn attached(ctx: &mut MonsterContext<'_>, row: u16, elapsed: f32) {
+    if let Some(id) = ctx.spawn_attached_attack_with_handle(row, elapsed) {
+        crate::with_state(ctx, |s| s.attached.push(id));
+    } else {
+        // Older GU runtimes only expose MAA1 with a fixed lifetime.
+        ctx.spawn_attached_attack(row, elapsed);
+    }
+}
+
+// 81E5A9E0 writes 99 native ticks to shell 47 until the stop gate.
+// The GU channel keeps its original windup and per-hunter hit serial.
+pub fn update_charge(ctx: &mut MonsterContext<'_>, previous: u16, clip: u16) {
+    if clip == 17 || clip == 121 && ctx.motion_sample() < 110. {
+        ctx.extend_attack_channel(Primary, 198.);
+    } else if matches!(previous, 17 | 121 | 124) && previous != clip {
+        ctx.close_attack_channel(Primary);
+    }
+}
+
 pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
-    let elapsed = (frame - stamp as f32).max(0.);
+    let elapsed =
+        (frame - stamp as f32).max(0.) / crate::motion_speed(ctx, ctx.current_action(), clip);
+    let charged = ctx.current_action() == crate::ActionId::new(3, 131 + 40);
     match (clip, stamp) {
-        (17, 0) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_47.0, elapsed);
-        }
+        // 81E5A9E0 modifies +108/+110 in place. Reopening these rows
+        // here would reset GU's per-target hit history.
+        (17, 0) => ctx.open_attack_channel_scene_clock(Primary, ATTACK_SHELL_47.0, 0, elapsed),
+        (121, 60) => ctx.set_attack_channel_hit(Primary, 25, 1),
+        (121, 110) => ctx.close_attack_channel(Primary),
         (22, 50) => {
             world(ctx, ATTACK_SHELL_54.0, -1, 0.0, 0, elapsed);
         }
@@ -201,28 +300,36 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             world(ctx, ATTACK_SHELL_77.0, -1, 0.0, 0, elapsed);
         }
         (55, 126) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_21.0, elapsed);
+            attached(ctx, ATTACK_SHELL_21.0, elapsed);
         }
         (105, 106) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_22.0, elapsed);
+            attached(ctx, ATTACK_SHELL_22.0, elapsed);
         }
         (110, 70) => crate::ball::Ball::launch(ctx, elapsed),
-        (112, 82) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_38.0, elapsed);
-            ctx.spawn_attached_attack(ATTACK_SHELL_53.0, elapsed);
+        (111, 82) => {
+            attached(ctx, ATTACK_SHELL_37.0, elapsed);
+            attached(ctx, ATTACK_SHELL_52.0, elapsed);
         }
-        (114, 72) => {
+        (112, 82) => {
+            attached(ctx, ATTACK_SHELL_38.0, elapsed);
+            attached(ctx, ATTACK_SHELL_53.0, elapsed);
+        }
+        (113 | 114, 72) => {
             world(ctx, ATTACK_SHELL_55.0, -1, 0.0, 0, elapsed);
         }
-        (114, 80) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_42.0, elapsed);
+        (113 | 114, 80) => {
+            attached(ctx, ATTACK_SHELL_42.0, elapsed);
+        }
+        (113, 86) => {
+            world(ctx, ATTACK_SHELL_2.0, JOINT_13, 0., 0, elapsed);
+            world(ctx, ATTACK_SHELL_3.0, JOINT_13, 0., 0, elapsed);
         }
         (114, 86) => {
             world(ctx, ATTACK_SHELL_4.0, JOINT_23, 0.0, 0, elapsed);
             world(ctx, ATTACK_SHELL_5.0, JOINT_23, 0.0, 0, elapsed);
         }
         (115, 72) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_44.0, elapsed);
+            attached(ctx, ATTACK_SHELL_44.0, elapsed);
             world(ctx, ATTACK_SHELL_55.0, -1, 0.0, 0, elapsed);
         }
         (115, 76) => {
@@ -230,29 +337,66 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             world(ctx, ATTACK_SHELL_7.0, JOINT_60, 500.0, 0, elapsed);
         }
         (116, 60) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_29.0, elapsed);
+            attached(ctx, ATTACK_SHELL_29.0, elapsed);
         }
-        (118, 30) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_30.0, elapsed);
+        (117 | 118, 30) => {
+            attached(ctx, ATTACK_SHELL_30.0, elapsed);
         }
-        (120, 46) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_31.0, elapsed);
+        (120, 16) if charged => {
+            crate::BASE.play_monster_at(ctx, 60, ctx.position());
+            if let Some(head) = ctx.joint_position(JOINT_51 as u16) {
+                crate::BASE.play_monster_at(ctx, 67, head);
+            }
         }
+        (120, 20) if charged => crate::BASE.play_monster_at(ctx, 57, ctx.position()),
+        (120, 46) if !charged => {
+            attached(ctx, ATTACK_SHELL_31.0, elapsed);
+        }
+        // 81D57A0E is called from three clip handlers with different s0.
+        (109, 12 | 22) | (145..=154, 96 | 106) | (120, 46 | 56) if clip != 120 || charged => {
+            let (awake, second) = crate::with_state(ctx, |s| (s.awake, s.motion.second_pivot));
+            if matches!(stamp, 12 | 46 | 96) {
+                if !awake {
+                    crate::discharge::begin(ctx, elapsed);
+                } else if ctx.in_active_area() {
+                    let scale = if second { 2. } else { 1. };
+                    unsafe {
+                        EFFECTS.emit(
+                            FX_164_2,
+                            Anchor::ScaledWorld {
+                                position: ctx.simulation_position(),
+                                angles: [0, ctx.yaw(), 0],
+                                scale,
+                            },
+                        )
+                    };
+                }
+            } else {
+                let row = if !awake {
+                    ATTACK_SHELL_27
+                } else if second {
+                    ATTACK_SHELL_88
+                } else {
+                    ATTACK_SHELL_84
+                };
+                world(ctx, row.0, -1, 0., 0, elapsed);
+            }
+        }
+        (156, 24) | (163, 70) | (168, 210) => crate::lightning::Beam::start(ctx, clip, elapsed),
         (123, 138) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_60.0, elapsed);
+            attached(ctx, ATTACK_SHELL_60.0, elapsed);
             world(ctx, ATTACK_SHELL_67.0, -1, 0.0, 0, elapsed);
         }
-        (124, 70) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_61.0, elapsed);
-        }
+        (124, 70) => ctx.open_attack_channel_scene_clock(Primary, ATTACK_SHELL_61.0, 0, elapsed),
+        (124, 156) => ctx.set_attack_channel_hit(Primary, 35, 1),
         (128, 94) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_62.0, elapsed);
+            attached(ctx, ATTACK_SHELL_62.0, elapsed);
         }
         (128, 180) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_63.0, elapsed);
+            attached(ctx, ATTACK_SHELL_63.0, elapsed);
         }
         (129, 132) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_59.0, elapsed);
+            attached(ctx, ATTACK_SHELL_59.0, elapsed);
         }
         (129, 166) => {
             world(ctx, ATTACK_SHELL_58.0, JOINT_13, 0.0, 32768, elapsed);
@@ -263,7 +407,7 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             world(ctx, ATTACK_SHELL_58.0, JOINT_13, 0.0, 56435, elapsed);
         }
         (130, 108) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_72.0, elapsed);
+            attached(ctx, ATTACK_SHELL_72.0, elapsed);
         }
         (136, 88) => {
             world(ctx, ATTACK_SHELL_58.0, JOINT_13, 100.0, 50973, elapsed);
@@ -274,107 +418,71 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             world(ctx, ATTACK_SHELL_58.0, JOINT_23, 100.0, 5461, elapsed);
         }
         (137, 132) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_74.0, elapsed);
+            attached(ctx, ATTACK_SHELL_74.0, elapsed);
         }
         (138, 80) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_75.0, elapsed);
+            attached(ctx, ATTACK_SHELL_75.0, elapsed);
         }
         (138, 130) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_76.0, elapsed);
+            attached(ctx, ATTACK_SHELL_76.0, elapsed);
         }
         (140, 66) => {
             world(ctx, ATTACK_SHELL_28.0, -1, 0.0, 0, elapsed);
             world(ctx, ATTACK_SHELL_57.0, -1, 0.0, 0, elapsed);
         }
         (141, 70) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_24.0, elapsed);
+            attached(ctx, ATTACK_SHELL_24.0, elapsed);
         }
         (143, 46) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_26.0, elapsed);
+            attached(ctx, ATTACK_SHELL_26.0, elapsed);
+        }
+        (158, 64) if ctx.in_active_area() => {
+            if let Some(position) = ctx.joint_position(JOINT_54 as u16) {
+                unsafe { EFFECTS.emit(FX_142_22, Anchor::World(position, ctx.yaw())) };
+            }
         }
         (158, 68) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_35.0, elapsed);
+            attached(ctx, ATTACK_SHELL_35.0, elapsed);
         }
         (165, 184) => {
             world(ctx, ATTACK_SHELL_84.0, -1, 0.0, 0, elapsed);
         }
         (166, 74) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_78.0, elapsed);
+            attached(ctx, ATTACK_SHELL_78.0, elapsed);
         }
         (166, 270) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_80.0, elapsed);
+            attached(ctx, ATTACK_SHELL_80.0, elapsed);
         }
-        (166, 290) => {
-            world(ctx, ATTACK_SHELL_79.0, -1, 0.0, 0, elapsed);
-        }
-        (167, 108) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_81.0, elapsed);
-            ctx.spawn_attached_attack(ATTACK_SHELL_85.0, elapsed);
+        (166, 290..400) => {
+            if stamp == 290 {
+                let position = ctx.world_offset([0., 0., 1000.]);
+                ctx.world_attack_at(ATTACK_SHELL_79.0, position, 1., 0., elapsed);
+            }
+            crate::lightning::fan(ctx, stamp, elapsed);
         }
         (167, 110) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_78.0, elapsed);
+            attached(ctx, ATTACK_SHELL_78.0, elapsed);
         }
-        (167, 270) => {
-            ctx.spawn_attached_attack(ATTACK_SHELL_82.0, elapsed);
-            ctx.spawn_attached_attack(ATTACK_SHELL_86.0, elapsed);
+        (167, 108 | 270 | 446) => {
+            let pair = match stamp {
+                108 => [ATTACK_SHELL_81, ATTACK_SHELL_85],
+                270 => [ATTACK_SHELL_82, ATTACK_SHELL_86],
+                _ => [ATTACK_SHELL_83, ATTACK_SHELL_87],
+            };
+            for (row, _) in pair {
+                attached(ctx, row, elapsed);
+            }
+            wing_arcs(ctx);
         }
         (168, 92 | 112) if ctx.in_active_area() => {
             for joint in [JOINT_12, JOINT_22] {
                 if let Some(position) = ctx.joint_position(joint as u16) {
-                    storm_dust(ctx, at_floor(ctx, position));
+                    crate::storm::dust(ctx, at_floor(ctx, position), elapsed);
                 }
             }
         }
-        (168, 116) => {
-            if let (Some(left), Some(right)) = (
-                ctx.joint_position(JOINT_12 as u16),
-                ctx.joint_position(JOINT_22 as u16),
-            ) {
-                let center = core::array::from_fn(|i| (left[i] + right[i]) * 0.5);
-                let position = at_floor(ctx, center);
-                let contact = ctx.spawn_world_attack(&WorldAttack {
-                    row: ATTACK_STORM_COLUMN.0,
-                    position,
-                    yaw: ctx.yaw(),
-                    scale: 1.,
-                    delay: 0.,
-                    elapsed,
-                    damage_flags: 0,
-                });
-                crate::with_state(ctx, |s| s.storm_column = contact);
-                if ctx.in_active_area() {
-                    unsafe { EFFECTS.emit(FX_164_10, Anchor::World(position, ctx.yaw())) };
-                }
-            }
-        }
-        (168, 210) => {
-            if let Some(position) = ctx.joint_position(JOINT_51 as u16) {
-                let awake = crate::with_state(ctx, |s| s.awake);
-                let (row, route, end) = if awake {
-                    (ATTACK_STORM_HEAD_AWAKE.0, FX_164_20, 246.)
-                } else {
-                    (ATTACK_STORM_HEAD.0, FX_164_14, 250.)
-                };
-                let contact = ctx.spawn_world_attack(&WorldAttack {
-                    row,
-                    position,
-                    yaw: ctx.yaw(),
-                    scale: 1.,
-                    delay: 0.,
-                    elapsed,
-                    damage_flags: 0,
-                });
-                crate::with_state(ctx, |s| s.storm_head = contact.map(|id| (id, end)));
-                if ctx.in_active_area() {
-                    unsafe { EFFECTS.emit(route, Anchor::World(position, ctx.yaw())) };
-                }
-            }
-        }
-        (168, 230) => {
-            if let Some(contact) = crate::with_state(ctx, |s| s.storm_column.take()) {
-                ctx.cancel_world_attack(contact);
-            }
-        }
+        (168, 116) => crate::storm::Orb::launch(ctx, elapsed),
+        (168, 230) => crate::storm::Orb::finish(ctx),
         (168, 260..=308) => {
             if stamp == 280 {
                 ctx.spawn_world_attack(&WorldAttack {
@@ -399,30 +507,33 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
     }
 }
 
-fn at_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> [f32; 3] {
+pub(super) fn at_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> [f32; 3] {
     if let Some(y) = ctx.floor_at([position[0], position[1] + 500., position[2]]) {
         position[1] = y;
     }
     position
 }
 
-fn storm_dust(ctx: &MonsterContext<'_>, position: [f32; 3]) {
-    for _ in 0..10 {
-        let roll = || unsafe { random_u32() };
-        let scale = 3. * (1. + (roll() & 0x3ff) as f32 * 0.001);
+fn wing_arcs(ctx: &MonsterContext<'_>) {
+    if !ctx.in_active_area() {
+        return;
+    }
+    let Some(parent) = (unsafe { mhgu_sdk::weapon::style::particle::parent(ctx.actor_address()) })
+    else {
+        return;
+    };
+    for &(joint, offset) in FX_JOINT_GROUPS[5].iter().chain(FX_JOINT_GROUPS[6]) {
+        let anchor = Anchor::JointPose {
+            parent,
+            joint,
+            offset: Some(offset),
+        };
         unsafe {
             EFFECTS.emit(
-                FX_COMMON_73,
-                Anchor::ScaledWorld {
-                    position,
-                    scale,
-                    angles: [
-                        roll() as u16,
-                        ctx.yaw().wrapping_add(roll() as u16),
-                        roll() as u16,
-                    ],
-                },
+                ATTACK_ARCS[random_u32() as usize % ATTACK_ARCS.len()],
+                anchor,
             );
+            EFFECTS.emit(FX_COMMON_ARC_GLOW, anchor);
         }
     }
 }
@@ -434,7 +545,9 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
         .unwrap_or_else(|| ctx.simulation_position());
     position[1] += height;
     let heading = Angle::from_units(ctx.yaw()).offset(i32::from(yaw));
-    let travel = if row == ATTACK_SHELL_4.0 || row == ATTACK_SHELL_5.0 {
+    let travel = if row == ATTACK_SHELL_2.0 || row == ATTACK_SHELL_3.0 {
+        Some(heading.offset(16384))
+    } else if row == ATTACK_SHELL_4.0 || row == ATTACK_SHELL_5.0 {
         Some(heading.offset(-16384))
     } else if row == ATTACK_SHELL_6.0 || row == ATTACK_SHELL_7.0 {
         Some(heading.offset(32768))
@@ -447,7 +560,7 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
         row,
         yaw: heading.units(),
         position,
-        scale: 1.1,
+        scale: 1.,
         delay: 0.,
         elapsed: if travel.is_some() { 0. } else { elapsed },
         damage_flags: 0,
@@ -463,6 +576,8 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
             yaw,
             age: 0.,
             steps: 0,
+            arc_16: false,
+            arc_yaw: 0,
         };
         if bolt.update(ctx, elapsed) {
             crate::with_state(ctx, |s| s.ground_bolts.push(bolt));

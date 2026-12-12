@@ -149,8 +149,7 @@ pub(super) fn tick(
         ];
         chain.as_slice()
     } else if clip == 156 {
-        let (second, c, prefix) =
-            const { transition(164, 110, &SPIN_156_TRACK, &SPIN_164_TRACK) };
+        let (second, c, prefix) = const { transition(164, 110, &SPIN_156_TRACK, &SPIN_164_TRACK) };
         cut = c;
         chain = [
             MotionSegment {
@@ -222,22 +221,7 @@ pub(super) fn tick(
         |ctx, clip, sample, now| {
             let late = (now - sample as f32) / clip_speed(clip);
             crate::lightning::marker(ctx, clip, sample, late);
-            for swing in SWINGS.iter().filter(|s| s.clip == clip) {
-                let open = swing.frame;
-                let lifetime = (2 * swing.attack.1) as f32;
-                if sample == open && late < lifetime {
-                    if let Some(channel) = swing.channel {
-                        ctx.open_attack_channel_scene_clock(
-                            channel,
-                            swing.attack.0,
-                            swing.flags,
-                            late,
-                        );
-                    } else {
-                        ctx.spawn_attached_attack(swing.attack.0, late);
-                    }
-                }
-            }
+            body_marker(ctx, clip, sample, now);
         },
         |ctx| {
             completed = true;
@@ -257,5 +241,20 @@ pub(super) fn tick(
     }
     if handoff_due && ctx.locally_owned() && ctx.current_action() == action {
         crate::resume(ctx);
+    }
+}
+
+pub(super) fn body_marker(ctx: &mut MonsterContext<'_>, clip: u16, sample: u32, now: f32) {
+    let late = (now - sample as f32) / clip_speed(clip);
+    for swing in SWINGS.iter().filter(|s| s.clip == clip) {
+        let open = swing.frame;
+        let lifetime = (2 * swing.attack.1) as f32;
+        if sample == open && late < lifetime {
+            if let Some(channel) = swing.channel {
+                ctx.open_attack_channel_scene_clock(channel, swing.attack.0, swing.flags, late);
+            } else {
+                ctx.spawn_attached_attack(swing.attack.0, late);
+            }
+        }
     }
 }

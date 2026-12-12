@@ -8,6 +8,8 @@ pub mod policy;
 pub mod program;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod ailments;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod behavior;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod context;
@@ -16,9 +18,9 @@ pub mod direction;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod hit;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub mod world;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod species;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod world;
 
 /// GU packed monster species identifier (`[actor + 46576]`).
 ///

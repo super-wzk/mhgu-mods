@@ -520,10 +520,6 @@ unsafe fn release_unit(unit: u32) -> u32 {
     original!(unit)
 }
 
-unsafe extern "C" fn bind_shell_effect(style: u32, filter: particle::ShellEffectFilter) -> u32 {
-    u32::from(super::bind_shell_effect_filter(style, filter))
-}
-
 // 2D6634 and related hunter actions invoke 282624 -> vtable+336 with `(effect, pos, flag)`.
 #[forge::hook(offset = 0x282624)]
 unsafe fn shell_effect(actor: u32, effect: u32, pos: u32, flag: u32) -> u32 {
@@ -554,9 +550,5 @@ pub(super) fn install(base: u32) {
         static API: particle::ParticleObservers = particle::ParticleObservers(subscribe);
         unsafe { particle::publish_observers(&API) };
     }
-    static SHELL_EFFECTS: particle::ShellEffectService =
-        particle::ShellEffectService(bind_shell_effect);
-    if unsafe { particle::publish_shell_effect(&SHELL_EFFECTS) } {
-        forge::install_hook!(base, shell_effect);
-    }
+    forge::install_hook!(base, shell_effect);
 }

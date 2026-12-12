@@ -1,6 +1,7 @@
 //! Howling's HP gates, delayed strikes and ground-space emitters.
 mod detached;
 mod effects;
+mod motion_fx;
 mod owned_effect;
 mod storm;
 #[path = "thunderbugs.rs"]
@@ -9,6 +10,7 @@ use crate::port;
 use alloc::vec::Vec;
 use effects::{aura, telegraph_marker as effect_telegraph_marker, visual_marker, visuals};
 use mhgu_sdk::monster::world::WorldAttack;
+pub(super) use motion_fx::{advance_lights, begin_lights, sample_lights};
 pub(crate) use owned_effect::OwnedEffect;
 use storm::{Fan, Storm};
 
@@ -31,6 +33,8 @@ struct State {
     pulses: Vec<([f32; 3], f32)>,
     aura_age: f32,
     audio: crate::sound::Cursor,
+    lights: motion_fx::Lights,
+    eyelids: crate::breaks::Eyelids,
     reaction: crate::reaction::Playback,
     active_frames: u8,
     outgoing_blend: u8,
@@ -85,6 +89,8 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
                 pulses: Vec::new(),
                 aura_age: 0.,
                 audio: Default::default(),
+                lights: Default::default(),
+                eyelids: crate::breaks::Eyelids::new(ctx.spawn().set_id),
                 reaction: Default::default(),
                 active_frames: 0,
                 outgoing_blend: 0,
@@ -101,6 +107,7 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
         {
             s.area = ctx.area();
             s.aim.changed_area();
+            s.lights = Default::default();
             s.pulses.clear();
             s.fans.clear();
             s.bugs = Default::default();
@@ -112,6 +119,11 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
         slot.as_mut().map(f)
     })
 }
+pub(super) fn eyelids_closed(ctx: &MonsterContext<'_>, forced: bool) -> bool {
+    let frames = mhgu_sdk::combat::collision::scene_frames();
+    state(ctx, |s| s.eyelids.advance(frames, forced)).unwrap_or(forced)
+}
+
 pub(super) fn with_reaction<R>(
     ctx: &MonsterContext<'_>,
     f: impl FnOnce(&mut crate::reaction::Playback) -> R,
@@ -164,10 +176,7 @@ pub(super) fn log_motion(ctx: &MonsterContext<'_>, clip: u16) {
     }
 }
 // Keep the accepted contacts separate from the animation-entry trace budget.
-pub(super) fn trace_contact(
-    ctx: &MonsterContext<'_>,
-    hit: &mhgu_sdk::monster::hit::HunterHit<'_>,
-) {
+pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hit: &mhgu_sdk::monster::hit::HunterHit<'_>) {
     let Some(Some(clip)) = state(ctx, |s| {
         if s.contacts_logged >= 64 {
             return None;
@@ -190,6 +199,10 @@ pub(super) fn trace_contact(
         hit.hunter_position(),
     );
 }
+// 81B41862 checks EMD 46 in order. Crossing the second gate starts the special phase.
+const HP_GATES: [f32; 4] = port::EMD[46].floats;
+const GUARD_RANGE: f32 = port::EMD[182].floats[1];
+
 pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     if ctx.kind() != port::SPECIES {
         return false;
@@ -198,14 +211,10 @@ pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     if hp == 0 || max == 0 {
         return false;
     }
-    let ratio = hp as f32 / max as f32;
+
     state(ctx, |s| {
-        for (bit, limit) in [
-            (1, port::PARAM_FIRST_HP),
-            (2, port::PARAM_SECOND_HP),
-            (4, port::PARAM_THIRD_HP),
-        ] {
-            if ratio < limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
+        for (bit, &limit) in [1, 2, 4].into_iter().zip(&HP_GATES) {
+            if (hp as f32) < max as f32 * limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
                 s.flags |= bit;
                 return true;
             }
@@ -214,6 +223,34 @@ pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     })
     .unwrap_or(false)
 }
+
+// GU does not transfer the Vita gate bits. Only the first observation of a
+// late-joining guest needs an estimate. Once following the actor, observe the
+// received 3:15 entries and wait for their actual phase marker.
+fn seed_guest_phase(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
+    let (hp, max) = ctx.health();
+    if hp == 0 || max == 0 || port::source_action(ctx.current_action()) == Some((0, 18)) {
+        return;
+    }
+    let below = |limit: f32| (hp as f32) < max as f32 * limit;
+    if !below(HP_GATES[0]) {
+        return;
+    }
+    let charging = clip == Some(177);
+    let special = below(HP_GATES[1]);
+    if !charging || special {
+        state(ctx, |s| s.flags |= 1);
+    }
+    if special && !charging {
+        state(ctx, |s| {
+            s.flags |= 2;
+            s.special = true;
+            s.guard_clocks.push(0.);
+        });
+        ctx.select_alternate_zones(7, true);
+    }
+}
+
 pub const fn telegraph_marker(f: u32) -> bool {
     effect_telegraph_marker(f)
 }
@@ -224,7 +261,7 @@ pub const fn marked(f: u32) -> bool {
         || detached::marked(f)
         || crate::turn::phase_motion_marker(f)
         || (f >= 24 && f <= 44 || f >= 50 && f <= 70) && f % 2 == 0
-        || f == port::PARAM_DROP_FRAME as u32
+        || f == storm::DROP_FRAME
         || matches!(
             f,
             4 | 70 | 20 | 38 | 58 | 76 | 102 | 110 | 122 | 128 | 146 | 154 | 206 | 286 | 314 | 360
@@ -274,43 +311,39 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         crate::sound::pose(ctx, clip, frame, state(ctx, |s| s.special).unwrap_or(false));
     }
     if clip == 177 && frame == 314 {
-        let (hp, max) = ctx.health();
-        let below_second = hp > 0 && max > 0 && (hp as f32 / max as f32) < port::PARAM_SECOND_HP;
+        // 81B45F38 reads the bit accepted by 81B41862, never live HP.
         let enable = state(ctx, |s| {
-            let eligible = s.flags & 2 != 0 || below_second;
-            let enabled = eligible && !s.special;
-            if eligible {
-                s.flags |= 2;
-                s.guard_clocks.push(0.);
+            if s.flags & 2 == 0 {
+                return false;
             }
-            s.special |= enabled;
-            enabled
-        })
-        .unwrap_or(false);
-        if enable {
+            s.guard_clocks.push(0.);
+            !core::mem::replace(&mut s.special, true)
+        });
+        if enable == Some(true) {
             ctx.select_alternate_zones(7, true);
         }
     }
     // Each event owns its serial, clock and world position. A skipped window
     // must not start a fresh hit several frames after the emitter stopped.
-    let emit = |ctx: &mut MonsterContext<'_>, row: (u16, u32), position, scale, delay: f32| {
-        ctx.spawn_world_attack(&WorldAttack {
-            row: row.0,
-            yaw: 0,
-            position,
-            scale,
-            delay,
-            elapsed: late,
-            damage_flags: if matches!(
-                row,
-                port::ATTACK_AFTERSHOCK | port::ATTACK_POUNCE_FLASH | port::ATTACK_GROUND_BURST
-            ) {
-                0x40
-            } else {
-                0
-            },
-        })
-    };
+    let emit =
+        |ctx: &mut MonsterContext<'_>, row: (u16, u32), position, multiplier: f32, delay: f32| {
+            ctx.spawn_world_attack(&WorldAttack {
+                row: row.0,
+                yaw: 0,
+                position,
+                scale: multiplier * port::shell_scale(row),
+                delay,
+                elapsed: late,
+                damage_flags: if matches!(
+                    row,
+                    port::ATTACK_AFTERSHOCK | port::ATTACK_POUNCE_FLASH | port::ATTACK_GROUND_BURST
+                ) {
+                    0x40
+                } else {
+                    0
+                },
+            })
+        };
     let start = match clip {
         173 => Some(50),
         195 => Some(24),
@@ -325,7 +358,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             ctx.world_attack_at(
                 port::ATTACK_STEP_BURST.0,
                 p,
-                port::SCALE_STEP_BURST,
+                port::shell_scale(port::ATTACK_STEP_BURST),
                 0.,
                 late,
             );
@@ -344,7 +377,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                 );
             }
             if late < 2. {
-                fx(ctx, port::FX_1231_23, p, 1.5);
+                fx_yaw(ctx, port::FX_1231_23, p, 1.5, ctx.yaw());
             }
         }
     }
@@ -370,13 +403,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     }
     if matches!((clip, frame), (173, 154) | (195, 128)) {
         if let Some(p) = state(ctx, |s| s.aftershock.take()).flatten() {
-            emit(
-                ctx,
-                port::ATTACK_AFTERSHOCK,
-                p,
-                5.75 * port::SCALE_AFTERSHOCK,
-                0.,
-            );
+            emit(ctx, port::ATTACK_AFTERSHOCK, p, 5.75, 0.);
         }
     }
     // 81B46DD4 dispatches vtable+960 (clip 149). 81B44120 takes the
@@ -385,13 +412,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         && frame == 4
         && let Some(p) = joint_on_owner_ground(ctx, port::JOINT_26)
     {
-        emit(
-            ctx,
-            port::ATTACK_GROUND_BURST,
-            p,
-            10. * port::SCALE_GROUND_BURST,
-            0.,
-        );
+        emit(ctx, port::ATTACK_GROUND_BURST, p, 10., 0.);
         if late < 2. {
             fx(ctx, port::FX_1230_26, p, 1.);
         }
@@ -407,20 +428,8 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         if late < 2. {
             fx(ctx, port::FX_1230_30, p, 1.);
         }
-        emit(
-            ctx,
-            port::ATTACK_POUNCE_FLASH,
-            p,
-            3.4 * port::SCALE_POUNCE_FLASH,
-            0.,
-        );
-        let wave = emit(
-            ctx,
-            port::ATTACK_POUNCE_WAVE,
-            p,
-            port::SCALE_POUNCE_WAVE,
-            0.,
-        );
+        emit(ctx, port::ATTACK_POUNCE_FLASH, p, 3.4, 0.);
+        let wave = emit(ctx, port::ATTACK_POUNCE_WAVE, p, 1., 0.);
         state(ctx, |s| s.landing_wave = wave);
     }
     if matches!(
@@ -449,19 +458,13 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         if let Some(p) = position {
             let special = state(ctx, |s| s.special).unwrap_or(false);
             if special || matches!(clip, 179 | 180 | 190) {
-                emit(
-                    ctx,
-                    port::ATTACK_SPECIAL_BOLT,
-                    p,
-                    port::SCALE_SPECIAL_BOLT,
-                    0.,
-                );
+                emit(ctx, port::ATTACK_SPECIAL_BOLT, p, 1., 0.);
                 if late < 2. {
                     fx(ctx, port::FX_1230_18, p, 1.);
                     fx(ctx, port::FX_1230_19, p, 1.);
                 }
             } else {
-                emit(ctx, port::ATTACK_LIGHTNING, p, port::SCALE_LIGHTNING, 4.);
+                emit(ctx, port::ATTACK_LIGHTNING, p, 1., 4.);
                 if late < 2. {
                     fx(ctx, port::FX_1230_2, p, 1.);
                 }
@@ -473,25 +476,19 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         let mut p = ctx.simulation_position();
         p[1] = 500.;
         p[1] = ctx.floor_at(p).unwrap_or(ctx.ground_height());
-        let (row, scale, effect) = match (clip, frame) {
-            (191, 286) => (port::ATTACK_RING_27, port::SCALE_RING_27, port::FX_1233_6),
-            (191, 360) => (port::ATTACK_RING_28, port::SCALE_RING_28, port::FX_1233_6),
-            _ => (port::ATTACK_RING_29, port::SCALE_RING_29, port::FX_1233_7),
+        let (row, effect) = match (clip, frame) {
+            (191, 286) => (port::ATTACK_RING_27, port::FX_1233_6),
+            (191, 360) => (port::ATTACK_RING_28, port::FX_1233_6),
+            _ => (port::ATTACK_RING_29, port::FX_1233_7),
         };
-        emit(ctx, row, p, scale, 0.);
+        emit(ctx, row, p, 1., 0.);
         if late < 2. {
             fx(ctx, effect, p, 1.);
         }
     }
     if clip == 177 && frame == 314 {
         let p = ctx.simulation_position();
-        emit(
-            ctx,
-            port::ATTACK_PHASE_SHOCK,
-            p,
-            port::SCALE_PHASE_SHOCK,
-            0.,
-        );
+        emit(ctx, port::ATTACK_PHASE_SHOCK, p, 1., 0.);
         if late < 2. {
             fx(ctx, port::FX_1231_26, p, 1.);
         }
@@ -518,27 +515,17 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             ctx.cancel_world_attack(wave);
         }
     }
-    if !ctx.locally_owned() && clip != Some(177) {
-        let (hp, max) = ctx.health();
-        if hp > 0 && max > 0 && (hp as f32 / max as f32) < port::PARAM_SECOND_HP {
-            let enable = state(ctx, |s| {
-                if s.special {
-                    return false;
-                }
-                s.flags |= 2;
-                s.special = true;
-                s.guard_clocks.push(0.);
-                true
-            })
-            .unwrap_or(false);
-            if enable {
-                ctx.select_alternate_zones(7, true);
-            }
-        }
+    let Some(active_frames) = state(ctx, |s| {
+        s.active_frames = s.active_frames.saturating_add(1);
+        s.active_frames
+    }) else {
+        return;
+    };
+    if active_frames == 1 && !ctx.locally_owned() {
+        seed_guest_phase(ctx, clip);
     }
     aura(ctx, clip, delta);
-    let Some((mut storm, mut fans, mut guards, mut pulses, active_frames)) = state(ctx, |s| {
-        s.active_frames = s.active_frames.saturating_add(1);
+    let Some((mut storm, mut fans, mut guards, mut pulses)) = state(ctx, |s| {
         let detected = ctx.detected_hunters();
         if !s.logged_combat_clip && detected != s.detected {
             forge::log::prelude::info!("em108 detected hunters: {detected:#x} area={}", ctx.area());
@@ -556,7 +543,6 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             core::mem::take(&mut s.fans),
             core::mem::take(&mut s.guard_clocks),
             core::mem::take(&mut s.pulses),
-            s.active_frames,
         )
     }) else {
         return;
@@ -595,8 +581,14 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
                 let d: f32 = (0..3)
                     .map(|i| (p[i] - origin[i]) * (p[i] - origin[i]))
                     .sum();
-                if d <= port::PARAM_GUARD_RANGE * port::PARAM_GUARD_RANGE {
-                    ctx.world_attack_at(port::ATTACK_PUNISH.0, p, port::SCALE_PUNISH, 0., 0.);
+                if d <= GUARD_RANGE * GUARD_RANGE {
+                    ctx.world_attack_at(
+                        port::ATTACK_PUNISH.0,
+                        p,
+                        port::shell_scale(port::ATTACK_PUNISH),
+                        0.,
+                        0.,
+                    );
                     fx(ctx, port::FX_1231_7, origin, 1.);
                     *cool = 60.;
                     pulses.push((p, 0.));

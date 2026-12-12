@@ -26,6 +26,7 @@ class Game:
     inline_hooks |= grid_hooks
 
     def __init__(self, elf):
+        self.controller_exits = {}
         self.cpu = c = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         c.ctl_set_cpu_model(arm.UC_CPU_ARM_MAX)
         ph = struct.unpack_from("<I", elf, 28)[0]
@@ -86,6 +87,42 @@ class Game:
 
     def half(self, p):
         return int.from_bytes(self.cpu.mem_read(p, 2), "little")
+
+    def controller_group(self, ident, priority, *, matches=0, select=0, notify=0):
+        group = self.alloc(20)
+        self.cpu.mem_write(group, struct.pack("<5I", ident, priority, matches, select, notify))
+        return group
+
+    def hunter_controller(self, group, ident, update, on_exit, *, slot=0, packet=0,
+                          enter=0, suspend=0, resume=0, keep_native=0, receive=0,
+                          filter_input=0, yaw=0, lens=0, offset=0, physical=0, row=0,
+                          hitstop=0, effect=0):
+        data = struct.pack("<4I2H13I", update, on_exit, group, ident, slot, packet,
+                           enter, suspend, resume, keep_native, receive, filter_input,
+                           yaw, lens, offset, physical, row, hitstop, effect)
+        address = self.alloc(len(data))
+        self.cpu.mem_write(address, data)
+        return address
+
+    def bind_controller(self, style, update, on_exit=0, **callbacks):
+        if not on_exit:
+            on_exit = self.alloc(4)
+            self.stub(on_exit, lambda *_: 0)
+        group = self.controller_group(1, 0)
+        controls = self.hunter_controller(group, self.get(style), update, on_exit, **callbacks)
+        self.put(style + 20, controls)
+        return controls
+
+    def style_update(self, style):
+        controls = self.get(style + 20)
+        assert controls and self.get(controls + 12) == self.get(style)
+        update = self.get(controls)
+        self.controller_exits[update] = self.get(controls + 4)
+        return update
+
+    def exit_controller(self, update, actor):
+        # A zero actor simulates retirement, a live actor means deselection.
+        self.run(self.controller_exits[update], actor, 6 if actor else 5)
 
     def alloc(self, n, *_):
         p = self.next

@@ -2,26 +2,28 @@
 extern crate alloc;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod equipment;
-#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
-mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod gu;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod item;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod monster_rewards;
+mod monster_ailments;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod gu;
+mod monster_native;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod monster_rewards;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod quest;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod save;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod species;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod monster_native;
-#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
-mod quest;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod stage;
-#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
-mod save;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod shortcuts;

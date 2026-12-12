@@ -1,5 +1,5 @@
 //! GU owns the w08 slash gauge. Frontier owns the light gauge used by Demon Riot.
-use super::{Battle, OWNER, with_local};
+use super::{BATTLE, Battle, OWNER};
 use crate::{STYLE_ID, WEAPON_ID, motion, native, program, read, write};
 use core::sync::atomic::Ordering::Relaxed;
 use mhgu_sdk::weapon::style::{self, action, movement};
@@ -69,12 +69,13 @@ fn selected(actor: u32) -> bool {
 }
 
 unsafe fn with_equipped_battle<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Option<T> {
-    with_local(|slot| {
-        slot.as_mut()
-            .filter(|battle| battle.equipment == unsafe { read(actor, 5060) })
-            .map(visit)
-    })
-    .flatten()
+    BATTLE
+        .try_with(|slot| {
+            slot.as_mut()
+                .filter(|battle| battle.equipment == unsafe { read(actor, 5060) })
+                .map(visit)
+        })
+        .flatten()
 }
 
 #[forge::hook(offset = 0x2b4e7c)]

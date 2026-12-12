@@ -88,31 +88,6 @@ pub fn bind_model(renderer: &'static ModelRenderer) -> bool {
     true
 }
 
-const SHELL_EFFECT_SERVICE: service::Endpoint<ShellEffectService> =
-    service::Endpoint::new(c"mhgu::NativeShellEffectV1", *b"NSE1");
-
-/// Predicate deciding whether GU's native hunter shell effect dispatcher may spawn `effect`.
-pub type ShellEffectFilter = unsafe extern "C" fn(actor: u32, effect: u32) -> bool;
-
-#[doc(hidden)]
-#[repr(C)]
-pub struct ShellEffectService(pub unsafe extern "C" fn(u32, ShellEffectFilter) -> u32);
-
-/// # Safety
-/// Publish once from the registry during Forge initialization.
-#[doc(hidden)]
-pub unsafe fn publish_shell_effect(api: &'static ShellEffectService) -> bool {
-    unsafe { SHELL_EFFECT_SERVICE.publish(api) }
-}
-
-/// Bind a process-lifetime native shell effect filter for `style`.
-pub fn bind_shell_effect_filter(style: u32, filter: ShellEffectFilter) -> bool {
-    let Some(api) = (unsafe { SHELL_EFFECT_SERVICE.find_on_game_thread() }) else {
-        return false;
-    };
-    unsafe { (api.0)(style, filter) != 0 }
-}
-
 /// End a live, release-tracked unit on GU's particle thread.
 ///
 /// # Safety
@@ -537,6 +512,22 @@ pub unsafe fn parent(actor: u32) -> Option<u32> {
         let parent = get(actor.addr());
         (parent != 0).then_some(parent)
     }
+}
+
+/// Access the primary weapon's particle parent if its model is ready.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn weapon_parent(actor: u32) -> Option<u32> {
+    unsafe { parent(Object::at(actor)?.get(Field::at(9120))) }
+}
+
+/// Check the model resource path of a GU type-5 generator.
+/// # Safety
+/// Use the live definition supplied to the ModelRenderer callback.
+pub unsafe fn model_path_starts_with(params: u32, prefix: &[u8]) -> bool {
+    params != 0
+        && prefix.len() <= 48
+        && unsafe { core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix }
 }
 
 /// Draw from GU's particle RNG (AECE50), independently of combat rolls.

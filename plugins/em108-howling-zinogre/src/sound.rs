@@ -9,6 +9,7 @@ static PLUS: Bank = Bank::new(port::SOUND_PLUS);
 pub(super) type Cursor = MonsterAudio;
 
 pub(super) fn begin(ctx: &MonsterContext<'_>, clip: u16, first: u32, end: Option<u32>) {
+    crate::lightning::begin_lights(ctx, clip, first, end);
     let events = port::motion_sounds(clip);
     crate::lightning::with_audio(ctx, |cursor| {
         cursor.begin(clip, events, first, end);
@@ -21,6 +22,7 @@ pub(super) fn active_clip(ctx: &MonsterContext<'_>) -> Option<u16> {
 }
 
 pub(super) fn sample(ctx: &MonsterContext<'_>, frame: f32) {
+    crate::lightning::sample_lights(ctx, frame);
     let Some(due) = crate::lightning::with_audio(ctx, |clock| {
         clock.sample(port::motion_sounds(clock.clip), frame)
     }) else {
@@ -45,8 +47,8 @@ pub(super) const fn marked(frame: u32) -> bool {
 pub(super) fn pose(ctx: &MonsterContext<'_>, clip: u16, frame: u32, special: bool) {
     let (cue, joint) = match (clip, frame) {
         (19, 94) => (20, None),
-        (113, 4) => (9, None),
-        (113, 180) => (11, Some(port::JOINT_26)),
+        (113, 4) | (115, 24) => (9, None),
+        (113, 180) | (115, 182) => (11, Some(port::JOINT_26)),
         (130, 58) if special => (3, Some(port::JOINT_16)),
         (165, 58) if special => (3, Some(port::JOINT_9)),
         (155, 84) => (30, Some(port::JOINT_31)),

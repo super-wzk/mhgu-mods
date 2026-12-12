@@ -1,71 +1,12 @@
 //! Independent clip-110 projectile, from Vita 81E59578 / 81E596E0.
 
+use crate::particle::Effect;
 use crate::{BASE, port::*};
-use alloc::collections::BTreeMap;
-use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
-    sync::Shared,
-    weapon::style::{
-        particle::{self, Anchor},
-        sound::random_u32,
-    },
+    weapon::style::{particle::Anchor, sound::random_u32},
 };
-
-static LIVE: Shared<BTreeMap<u32, u32>> = Shared::new(BTreeMap::new());
-static NEXT: AtomicU32 = AtomicU32::new(1);
-
-extern "C" fn release(unit: u32) {
-    LIVE.with(|live| live.remove(&unit));
-}
-
-struct Effect {
-    unit: u32,
-    id: u32,
-}
-
-impl Effect {
-    fn new(position: [f32; 3], angles: [u16; 3]) -> Option<Self> {
-        if !particle::observe_release(release) {
-            return None;
-        }
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let mut unit = None;
-        unsafe {
-            EFFECTS.emit_tracked(
-                FX_COMMON_41,
-                Anchor::RotatedWorld(position, angles),
-                |address| {
-                    LIVE.with(|live| live.insert(address, id));
-                    unit = Some(address);
-                },
-            );
-        }
-        Some(Self { unit: unit?, id })
-    }
-
-    fn move_to(&self, position: [f32; 3], angles: [u16; 3]) {
-        if LIVE.with(|live| live.get(&self.unit).copied()) == Some(self.id) {
-            unsafe { particle::pose_world_unit(self.unit, position, angles) };
-        }
-    }
-}
-
-impl Drop for Effect {
-    fn drop(&mut self) {
-        let owned = LIVE.with(|live| {
-            if live.get(&self.unit) != Some(&self.id) {
-                return false;
-            }
-            live.remove(&self.unit);
-            true
-        });
-        if owned {
-            unsafe { particle::stop_unit(self.unit) };
-        }
-    }
-}
 
 pub struct Ball {
     contact: Option<u32>,
@@ -84,15 +25,20 @@ impl Ball {
             return;
         }
         let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
-        for (joint, turn) in [
-            (JOINT_12, -727),
-            (JOINT_22, 728),
-            (JOINT_12, 182),
-            (JOINT_22, -181),
-            (JOINT_12, -2730),
-            (JOINT_22, 2731),
+        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.joint_position(joint as u16));
+        for position in claws.into_iter().flatten() {
+            let floor = crate::combat::at_floor(ctx, position);
+            unsafe { EFFECTS.emit(FX_COMMON_BALL_LAUNCH, Anchor::World(floor, 0)) };
+        }
+        for (claw, turn, scale) in [
+            (0, -727, 11.),
+            (1, 728, 11.),
+            (0, 182, 8.),
+            (1, -181, 8.),
+            (0, -2730, 10.),
+            (1, 2731, 10.),
         ] {
-            let Some(mut launch) = ctx.joint_position(joint as u16) else {
+            let Some(mut launch) = claws[claw] else {
                 continue;
             };
             launch[0] += 40. * cos;
@@ -115,7 +61,14 @@ impl Ball {
                 13. + 0.1 * (unsafe { random_u32() } % 40) as f32,
                 177.6 + (unsafe { random_u32() } % 10) as f32,
             ];
-            let effect = Effect::new(launch, angles);
+            let effect = Effect::new(
+                FX_COMMON_41,
+                Anchor::ScaledWorld {
+                    position: launch,
+                    angles,
+                    scale,
+                },
+            );
             let mut ball = Self {
                 contact,
                 launch,

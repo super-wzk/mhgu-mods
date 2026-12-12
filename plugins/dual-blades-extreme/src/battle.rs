@@ -9,19 +9,14 @@ use crate::{
     program::{self, AERIAL_DANCE, AERIAL_FINISH, AERIAL_MOUNT_FINISH, BRAKE, SPRINT},
     read, sound, write,
 };
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{
-        AtomicBool, AtomicU32,
-        Ordering::{Acquire, Relaxed, Release},
-    },
-};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use mhfz_sdk::{
     action::{Cursor, Time},
     combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
     sound::Clock,
-    sprint::{self, Flick, Resume},
+    sprint,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::weapon::style::{
     ActionRequest, Input, NATIVE_ACTION, PASS,
     action::{
@@ -181,7 +176,7 @@ struct Battle {
     equipment: u32,
     cursor: Option<Cursor>,
     packed: u16,
-    flick: Flick,
+    sprint: mhfz_sdk::sprint::Sprint,
     elapsed: f32,
     shoulder_used_by_chord: bool,
     chord_pending: bool,
@@ -193,7 +188,6 @@ struct Battle {
     hit: bool,
     deflected: bool,
     evade_yaw: Option<u16>,
-    resume_sprint: Resume,
     keep_poise: bool,
     keep_evade: bool,
     polish: sharpen::Polish,
@@ -238,7 +232,7 @@ impl Battle {
             if input.command(3) && movement::has_evade_stamina(actor, EVADE_STAMINA_COST) {
                 bits |= 1 | 1 << [22, 23, 24, 25][direction];
             }
-            if self.flick.update(input, self.elapsed) && read::<f32>(actor, 5088) > 0. {
+            if self.sprint.update(input, self.elapsed) && read::<f32>(actor, 5088) > 0. {
                 bits |= 1 << CMD_SPRINT;
             }
             let chord = input.weapon_command(X_AND_A)
@@ -329,7 +323,7 @@ impl Battle {
         self.cursor = None;
         self.attack_press = None;
         self.effects.clear_action();
-        self.resume_sprint.set(false);
+        self.sprint.set_resume(false);
         if self.peer_slot == 0 {
             MONSTER_HIT.store(false, Relaxed);
         }
@@ -931,7 +925,7 @@ impl Battle {
                 .cursor
                 .take()
                 .is_some_and(|cursor| cursor.state == SPRINT);
-            self.resume_sprint
+            self.sprint
                 .on_native(actor, current, ground, drawn, was_sprinting);
             // FZ w06 states 76 / 77 use the landed launch direction.
             if let Some(state) = knockback_recovery(actor, current, drawn, input, [77, 76]) {
@@ -973,10 +967,10 @@ impl Battle {
             }
             let has_stamina = read::<f32>(actor, 5088) > 0.;
             let resume_sprint = self
-                .resume_sprint
+                .sprint
                 .ready(native!(0x27e608, actor, 0) > 0, has_stamina);
             if action::activate_hunter_art(actor) {
-                self.resume_sprint.set(false);
+                self.sprint.set_resume(false);
                 return true;
             }
             if mode != 0 && !can_sustain(actor, mode) {
@@ -1100,60 +1094,63 @@ unsafe fn submit_strike(actor: u32, state: u8, strike_id: u16, late: f32, swap_h
     }
 }
 
-struct LocalBattle(UnsafeCell<Option<Battle>>);
-// The registry invokes the local weapon controller on the game thread.
-unsafe impl Sync for LocalBattle {}
-static BATTLE: LocalBattle = LocalBattle(UnsafeCell::new(None));
-static DISPATCHING: AtomicBool = AtomicBool::new(false);
+static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
 
-pub(super) unsafe extern "C" fn dispatch(actor: u32, raw: *const Input) -> u32 {
-    if DISPATCHING.swap(true, Acquire) {
-        return PASS;
-    }
-    let result = unsafe { dispatch_frame(actor, raw) };
-    DISPATCHING.store(false, Release);
-    result
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
+    BATTLE
+        .try_with(|battle| unsafe {
+            let equipment = read(actor, 5060);
+            if battle
+                .as_ref()
+                .is_none_or(|old| old.owner != actor || old.equipment != equipment)
+            {
+                motion::ROLL.clear();
+                reset_local_state();
+                OWNER.store(actor, Relaxed);
+                *battle = Some(Battle {
+                    owner: actor,
+                    equipment,
+                    ..Battle::default()
+                });
+            }
+            if battle.as_mut().unwrap().tick(actor, input) {
+                0
+            } else {
+                PASS
+            }
+        })
+        .unwrap_or(PASS)
 }
 
-unsafe fn dispatch_frame(actor: u32, raw: *const Input) -> u32 {
-    unsafe {
-        let battle = &mut *BATTLE.0.get();
-        let Some(input) = raw.as_ref() else {
-            if actor != 0
-                && let Some(old) = battle.as_mut().filter(|old| old.owner == actor)
-            {
-                old.set_phase(actor, 0);
-                let (group, slot) = action::current(actor);
-                if action::custom(group, slot) {
-                    old.finish(actor);
-                }
-            }
-            *battle = None;
-            motion::ROLL.clear();
-            OWNER.store(0, Relaxed);
-            reset_local_state();
-            return PASS;
-        };
-        let equipment = read(actor, 5060);
-        if battle
-            .as_ref()
-            .is_none_or(|old| old.owner != actor || old.equipment != equipment)
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    BATTLE.try_with(|slot| {
+        if let Some(b) = slot.as_mut().filter(|b| b.owner == actor) {
+            unsafe { b.clear_action(actor) };
+            b.sprint = Default::default();
+            b.shoulder_used_by_chord = false;
+            b.chord_pending = false;
+            b.free_attack_direction = Default::default();
+            b.finish_requested = false;
+            b.finish_window = 0.;
+            b.evade_yaw = None;
+        }
+    });
+    motion::ROLL.clear();
+}
+
+pub(super) unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
+    BATTLE.try_with(|slot| {
+        if let Some(mut old) = slot.take()
+            && reason != ExitReason::Retired
+            && actor != 0
+            && old.owner == actor
         {
-            motion::ROLL.clear();
-            reset_local_state();
-            OWNER.store(actor, Relaxed);
-            *battle = Some(Battle {
-                owner: actor,
-                equipment,
-                ..Battle::default()
-            });
+            unsafe { old.set_phase(actor, 0) };
         }
-        if battle.as_mut().unwrap().tick(actor, input) {
-            0
-        } else {
-            PASS
-        }
-    }
+    });
+    motion::ROLL.clear();
+    OWNER.store(0, Relaxed);
+    reset_local_state();
 }
 
 pub(super) unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
