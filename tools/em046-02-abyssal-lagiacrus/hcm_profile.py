@@ -130,7 +130,7 @@ def audit(dest,gu,source):
             assert not any(re.search(rb'repel|40%',v,re.I) or '击退'.encode() in v for v in messages)
     return results
 
-def build(base,gu,source,ledger,output):
+def build(base,gu,source,ledger,output,lab=None):
     sdk,nro,api=pair()
     print('hook counts',hooks(ledger,None),flush=True)
     water=base/'mods'/ORDER[2]
@@ -162,6 +162,11 @@ def build(base,gu,source,ledger,output):
     reports=audit(dest,gu,source)
     files=hashes(dest)
     assert {k for k,v in files.items() if info['files'].get(k)!=v}=={'plugins/'+NRO,'arc/enemy/em058_04.arc','arc/enemy/em058_05.arc'}
+    import abyssal_armor
+    if lab is None:
+        lab=next(p for p in source.parents if (p/'lucent/tools/arc3u.py').is_file())
+    info['abyssal_armor']=abyssal_armor.build(dest,base/'data/romfs/nativeNX',lab)
+    files=hashes(dest)
     info.update(files=files,sdk_sha256=sha256(installed),commit=MAIN,version=output.name,plugin=NRO,
                 species_files_row=reports.pop('abyssal'),ceadeus_files=reports,services=api)
     write(dest.parent.parent/'assembly.json',info)
@@ -179,4 +184,5 @@ def build(base,gu,source,ledger,output):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('base','gu','source','ledger','output'):parser.add_argument('--'+name,type=Path,required=True)
-    build(**{k:v.resolve() for k,v in vars(parser.parse_args()).items()})
+    parser.add_argument('--lab',type=Path,help='port-lab containing the Cafe and GU converters')
+    build(**{k:v.resolve() if v else None for k,v in vars(parser.parse_args()).items()})

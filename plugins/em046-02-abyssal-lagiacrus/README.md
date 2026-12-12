@@ -16,6 +16,22 @@
 
 三组素材共 18 种，编号 6025–6042。冥海龙十二把武器为装备 225、模型 303。皇海龙 w01、03、04、10、11 为装备 226、模型 304。保留原有地图与战斗曲，装配直接取已增益的资源。
 
+## 冥海龙防具与组合装配
+
+剑士系列 1440、射手系列 1441，各五件、男女独立外观。详见[逐件编号、路径、属性和配方](../../docs/abyssal-lagiacrus-ids.md#アビス系列防具)。ARM1 扫描 `table/equipment/armor/abyssal_lagiacrus.json`，模型号由 SDK 分配。水流技能尚无 GU 接口，仅保留原盘点数。腰用皇海龙 6042，脚用月迅龙 6005。单独加载水战时无法从任务取得月迅龙素材。大地的龙神玉、灵水晶尚未登记，暂用古龙的大宝玉、纯水晶。
+
+防具构建使用 Python 3.14、NumPy、Pillow、项目已有的 `LAB/lucent/tools`（含 gx2）和 `LAB/vendor/MHGU-Definitive-Edition-main/tools`。LAB 指向 port-lab，原盘放在 `LAB/../MH3G/MH3G HD Ver. (JP).wua`。GU 模板取输入包的 `data/romfs/nativeNX`。从 Dev05 重建时，下方 HCM1 装配器会先核对怪物资源差分，再加入防具并重新计算清单。
+
+对已完成装配的全怪物包，使用以下增量入口。COMBINED 指向含 mods、data 和 test-manifest.json 的三海龙组合目录，DELTA 指向尚不存在的输出目录。
+
+~~~powershell
+python tools/em046-02-abyssal-lagiacrus/abyssal_armor.py --lab $env:LAB --combined $env:COMBINED --output $env:DELTA
+~~~
+
+在组合包发布暂存目录上合并 DELTA 的同名相对路径。增量包含 20 个 ARC、1 个 ARM1 清单及重算的水战 assembly.json 和组合 test-manifest.json，只适用于本次输入。若先加入皇海龙等其他防具，请以更新后的组合清单重新生成增量。无需再次执行怪物调参或复制 SDK、NRO 和存档。
+
+进游戏后检查男女头饰与腰饰、射手手甲、染色与水下摆动，再检查跨怪生产、强化突破及保存重载。
+
 ## 装载和挂钩
 
 使用官方 main `0f44c0a79360ea3d912150a7b3a06829c887182c`，SDK 源码无改动。加载顺序为 Forge Resources、0-mhgu-sdk、7-em046-02-abyssal-lagiacrus。只加载以下两份 NRO，禁止并装旧水战或冰麒麟直挂版。
@@ -47,7 +63,7 @@ foreach ($module in @('mhgu-sdk-runtime',$name)) {
     cargo forge build --release
     Pop-Location
 }
-python "tools/$name/hcm_profile.py" --base $env:BASE --gu $env:GU_MAIN --source "$legacy/package/10-MHGU-SevenMonsters/romfs/nativeNX" --ledger $env:LEDGER --output $env:OUT
+python "tools/$name/hcm_profile.py" --base $env:BASE --gu $env:GU_MAIN --source "$legacy/package/10-MHGU-SevenMonsters/romfs/nativeNX" --ledger $env:LEDGER --output $env:OUT --lab $lab
 & "$env:OUT/launch.cmd" -CheckOnly
 ~~~
 
