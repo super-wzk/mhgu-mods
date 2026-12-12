@@ -26,4 +26,4 @@
 
 ## 月迅龙分支
 
-`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。月迅使用 SDK 的 MonsterWorldAttack 扫掠与部位耐久倍率注册。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+`monster-port/em037-02-lucent-nargacuga` 收录月迅龙内容源码与资源装配工具。月迅使用 SDK 的 MonsterWorldAttack 扫掠与部位耐久倍率注册。[插件与安装说明](plugins/em037-02-lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)

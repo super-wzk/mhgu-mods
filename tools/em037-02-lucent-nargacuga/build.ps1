@@ -17,7 +17,7 @@ if (!$Zig -or !(Test-Path -LiteralPath $Zig)) { throw 'Set -Zig to the Zig 0.14.
 $env:LUCENT_ZIG = $Zig
 if ($ToolDirectories.Count) { $env:Path = ($ToolDirectories -join ';') + ';' + $env:Path }
 if ($HostLinker) { $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = $HostLinker }
-$lucentDir = Join-Path $lucentRepo 'plugins/lucent-nargacuga'
+$lucentDir = Join-Path $lucentRepo 'plugins/em037-02-lucent-nargacuga'
 $lucentIconSource = (Resolve-Path -LiteralPath $Icon).Path
 $lucentIconOutput = Join-Path $lucentDir 'generated/lucent.tex'
 Push-Location $lucentRepo
@@ -25,12 +25,12 @@ try {
     cargo run --manifest-path (Join-Path $lucentDir 'icon-tool/Cargo.toml') --release --locked --target x86_64-pc-windows-gnu -- $lucentIconSource $lucentIconOutput
     if ($LASTEXITCODE -ne 0) { throw 'Icon conversion failed.' }
 } finally { Pop-Location }
-$lucentArgs = @((Join-Path $lucentRepo 'plugins/lucent-nargacuga/package.py'),
+$lucentArgs = @((Join-Path $lucentRepo 'plugins/em037-02-lucent-nargacuga/package.py'),
     '--source-repo',$SourceRepo,'--native',$Native,'--romfs',$Romfs,
     '--mt022',$Mt022,'--icon',$Icon,'--output',$Output)
 & $Python @lucentArgs --prepare-only
 if ($LASTEXITCODE -ne 0) { throw 'Registration generation failed.' }
-foreach ($lucentPlugin in @('mhgu-sdk-runtime','lucent-nargacuga')) {
+foreach ($lucentPlugin in @('mhgu-sdk-runtime','em037-02-lucent-nargacuga')) {
     Push-Location (Join-Path $lucentRepo "plugins/$lucentPlugin")
     try {
         cargo forge build --release

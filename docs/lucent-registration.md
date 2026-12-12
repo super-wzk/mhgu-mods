@@ -13,10 +13,10 @@
 
 | 功能 | 当前接入 |
 | --- | --- |
-| 物种与资源 | Forge 入口等待物种服务就绪后通过 SPC7 注册 `0x0225`，沿用原生迅龙构造并覆盖 42 个资源槽。隐身、目标相机与发棘读取实际物种和亚种 `2`。 [注册入口](../plugins/lucent-nargacuga/src/lib.rs) · [资源槽](../plugins/lucent-nargacuga/src/resources.rs) |
+| 物种与资源 | Forge 入口等待物种服务就绪后通过 SPC7 注册 `0x0225`，沿用原生迅龙构造并覆盖 42 个资源槽。隐身、目标相机与发棘读取实际物种和亚种 `2`。 [注册入口](../plugins/em037-02-lucent-nargacuga/src/lib.rs) · [资源槽](../plugins/em037-02-lucent-nargacuga/src/resources.rs) |
 | 地图 | STG2 登记古塔 `60` 与两区。现有 SDK 选用原版载体 `16`，装配器把古塔原图小地图适配到该布局。 |
 | 任务 | QST4 扫描装配生成的 `table/quest/lucent.json`，按清单注册柜台入口，任务内容来自各自的 ARC。 |
-| 战斗 | C/ARM 保留隐身、相机、八组发棘、飞行和异步资源。怪物更新按高难等待修正、隐身前处理、原生更新、隐身后处理、毒棘更新的顺序执行。没有需要恢复的材质时跳过恢复遍历。 [调用桥](../plugins/lucent-nargacuga/src/native_hooks.rs) |
+| 战斗 | C/ARM 保留隐身、相机、八组发棘、飞行和异步资源。怪物更新按高难等待修正、隐身前处理、原生更新、隐身后处理、毒棘更新的顺序执行。没有需要恢复的材质时跳过恢复遍历。 [调用桥](../plugins/em037-02-lucent-nargacuga/src/native_hooks.rs) |
 | 弹体 | C 代码为每根有效毒棘创建一个上游 MWS1 攻击句柄，先读上一次 GU 扫描结果，再提交上一位置到当前位置的胶囊。保留 HDS 行、HTS、攻击数值和 MT023 怪物受击反应。弹体结束或怪物销毁时取消句柄，SDK 在原生列表脱链后释放自身持有的 HTS 引用。 |
 | 特效 | 毒棘通过 SDK 的粒子接口生成。发射时设定朝向，飞行时更新位置。每批发射或飞行更新共用一次显示区域查询，释放回调在没有跟踪对象时直接返回。私有 PEL 的原记录移到 SDK 使用的世界粒子列表，EFL 和模型依赖保持原样。 |
 | 实例 | 每个存活的月迅对象各自保存隐身、目标相机、毒棘与资源引用。怪物销毁时清理其状态。 |
@@ -24,4 +24,4 @@
 | 道具与装备 | SDK 扫描 `table/item/lucent.json` 与 `table/equipment/lucent/wXX.json`。装备等级、派生、配方、数值、模型与各等级的七色累计斩味随包装配。 |
 | 保存 | 素材用稳定物品 ID 经 SDK 角色侧数据保存，武器使用现有原生装备路径。 |
 
-原 C/ARM 来源、构建和本地资源输入见[插件说明](../plugins/lucent-nargacuga/README.md)。
+原 C/ARM 来源、构建和本地资源输入见[插件说明](../plugins/em037-02-lucent-nargacuga/README.md)。

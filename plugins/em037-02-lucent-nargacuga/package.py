@@ -404,7 +404,7 @@ def main():
     if args.prepare_only:
         print(json.dumps(dict(status='PREPARED',source_fingerprint=source_fingerprint())));return
     tag=('LUCENT_SRC_'+source_fingerprint()+'_END').encode()
-    assert tag in (ROOT/'lucent_nargacuga.nro').read_bytes(), 'NRO is stale: prepare, build, then assemble'
+    assert tag in (ROOT/'em037_02_lucent_nargacuga.nro').read_bytes(), 'NRO is stale: prepare, build, then assemble'
     export_items(a,ss);export_equipment(a,ss,lay,arcpack)
     source=args.native/'arc/enemy/em037_02.arc';rows=arcpack.read(a.source(source))[1]
     # Preserve all dynamic em061, lucent flight, hit resources and sounds.
@@ -427,7 +427,7 @@ def main():
     # Icon conversion uses the SDK's own mhgu-resource implementation (see icon-tool).
     icon=ROOT/'generated/lucent.tex';assert icon.exists(),'run icon-tool first with the accepted PNG'
     a.source(args.icon);a.emit('GUI/lucent/species/em037_02.tex',icon.read_bytes(),str(args.icon))
-    for src,name in [(ROOT/'lucent_nargacuga.nro','lucent_nargacuga.nro')]:a.emit('plugins/'+name,a.source(src),str(src))
+    for src,name in [(ROOT/'em037_02_lucent_nargacuga.nro','em037_02_lucent_nargacuga.nro')]:a.emit('plugins/'+name,a.source(src),str(src))
     a.audit.update(status='ASSEMBLED_NOT_VALIDATED',sdk_baseline='13f2b275217b69af12693659b4f3efc3786e2702',sources=a.sources,files=a.files)
     (args.output/'assembly.json').write_text(json.dumps(a.audit,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     print(json.dumps(dict(status=a.audit['status'],files=len(a.files),weapons=len(a.audit['weapons']),materials=6)))
