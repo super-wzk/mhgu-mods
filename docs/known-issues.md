@@ -8,7 +8,6 @@
 
 | 编号 | 现象 | 维护位置 |
 | --- | --- | --- |
-| — | 大剑长按蓄力回放未捕获预期粒子 | [大剑](../plugins/great-sword-extreme/docs/implementation.md#长按蓄力的粒子回放) |
 | 08 | 剑鬼期间能量装填回复 | [斩斧 F](../plugins/switch-axe-extreme/docs/implementation.md#问题记录) |
 | 10 | 解放连击挂点与伤害 | [太刀](../plugins/long-sword-extreme/docs/implementation.md#问题记录) |
 | 12、13 | 磁缚终结与地面受制 | [磁斩锤](../plugins/magnet-spike/docs/troubleshooting.md#问题记录) |

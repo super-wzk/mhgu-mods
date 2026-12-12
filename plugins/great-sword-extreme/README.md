@@ -36,7 +36,8 @@
 python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/great-sword-extreme/tests/verify_assets.py
 python3 plugins/great-sword-extreme/tests/verify_style.py
+python3 plugins/great-sword-extreme/tests/verify_native_fx.py
 python3 plugins/great-sword-extreme/tests/verify_native_material.py
 ```
 
-长按蓄力的战斗回放有[待核对的粒子断言](docs/implementation.md#长按蓄力的粒子回放)。核对蓄力升段、按键松开、精防反击、刃光和冲击波。菜单、装饰品和多人场景另查[共用回放](../../docs/validation.md)。
+战斗回放核对[长按蓄力的光环和升段闪光](docs/implementation.md#长按蓄力的粒子回放)、松手出刀、精防反击、刃光和冲击波。原生特效回放另查粒子曲线和绘制参数。菜单、装饰品和多人场景见[共用回放](../../docs/validation.md)。

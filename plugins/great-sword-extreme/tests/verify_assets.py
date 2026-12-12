@@ -244,20 +244,39 @@ def source(states):
     extension = MEM + 0x24000
     m.trap(0x81818BF8, lambda *_: extension)
     m.trap(0x8114690C, lambda *_: 0)
-    for address in (0x81815D60, 0x81FC8398, 0x81815F30, 0x811D5A2A):
+    for address in (0x81815D60, 0x81815F30, 0x811D5A2A):
         m.trap(address, lambda *_: 0)
-    for state, step, arm_frame in ((19, 0, 34), (20, 1, 56), (48, 0, 54)):
+    # Keep 81FC8398 and its native area check. Stub only the effect allocator.
+    scene, effect = MEM + 0x25000, MEM + 0x26000
+    m.put(0x82C3B320, scene)
+    m.put(scene + 20, 1)
+    allocations = []
+
+    def allocate_effect(pool, *_):
+        allocations.append(pool)
+        return effect
+
+    m.trap(0x81F818E2, allocate_effect)
+    for state, step, arm_frame, area in ((19, 0, 34, 2), (19, 0, 34, 1), (20, 1, 56, 1), (48, 0, 54, 1)):
+        allocations.clear()
+        m.c.mem_write(effect, bytes(128))
         m.c.mem_write(player, bytes(4176))
         m.c.mem_write(extension, bytes(672))
+        m.c.mem_write(player, b"\x01")
+        m.c.mem_write(player + 2040, struct.pack("<H", area))
         m.c.mem_write(player + 20, bytes((state, 1)))
         m.c.mem_write(player + 820, b"\x01")
         m.c.mem_write(player + 3990, struct.pack("<3H", step + 1, 0, 4))
         m.c.mem_write(player + 476, struct.pack("<f", arm_frame))
         for tick in range(1, 41):
             m.call(0x811D84FE, player)
+            assert allocations == ([2] if area == 1 else []), (state, area, tick, allocations)
+            if tick == 1 and area == 1:
+                assert tuple(m.c.mem_read(effect + 2, 2)) == (41, 8)
+                assert pointer(effect + 36) == 0x81FCAD84 | 1 and pointer(effect + 56) == player
             assert struct.unpack("<H", m.c.mem_read(player + 2852, 2))[0] == tick
             assert m.c.mem_read(player + 2856, 1)[0] == int(tick == 40)
-    print("FZ charge event counts as the first tick in standing, draw and uppercut charges")
+    print("FZ standing, draw and uppercut charges: area check and one effect 41:8 on the first tick passed")
     return result
 
 

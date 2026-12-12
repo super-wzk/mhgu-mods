@@ -49,7 +49,7 @@ python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/great-sword-extreme/tests/verify_assets.py
 ```
 
-这一步只检查生成资源。后续还要用本插件的成品，从 GU 入口执行实际动作。可参考[大剑专项回放和待核对项](../../plugins/great-sword-extreme/README.md#构建与验证)。
+后续还要用本插件的成品，从 GU 入口执行实际动作。可参考[大剑专项回放](../../plugins/great-sword-extreme/README.md#构建与验证)。
 
 两种注册方式都从 `src/lib.rs` 的 Forge 入口登记初始化函数，描述符必须常驻。
 

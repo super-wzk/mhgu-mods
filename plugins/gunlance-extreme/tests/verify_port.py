@@ -2338,7 +2338,6 @@ def verify_actions():
     assert sounds.count((weapon_bank, 20)) == 1
     stopped.clear()
     g.cpu.mem_write(a + 4180, b"\x01")
-    g.put(feedback.scene + 28, 5)  # Quest scene uses the displayed area at +73.
     feedback.follow_area()
     tick(61)
     assert sum(unit_selectors[unit] in selector_ids(54) for unit in stopped) == 4, stopped
