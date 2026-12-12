@@ -1,0 +1,118 @@
+typedef struct GuestHook { GuestFn fn; uint32_t target, original, stub, words[2]; } GuestHook;
+#ifdef MHGU_MONSTERS_NRO
+#define GUEST_HOOK_CAPACITY 512u
+#define GUEST_LOOKUP_CAPACITY 1024u
+#else
+#define GUEST_HOOK_CAPACITY 256u
+#define GUEST_LOOKUP_CAPACITY 256u
+#endif
+static GuestHook hooks[GUEST_HOOK_CAPACITY];
+static uint32_t hook_count;
+static uint32_t active_slot;
+extern const uint32_t mhgu_hook_stubs[GUEST_HOOK_CAPACITY];
+static uint32_t lookup_targets[GUEST_LOOKUP_CAPACITY];
+static uint32_t lookup_count;
+extern const uint32_t mhgu_lookup_stubs[GUEST_LOOKUP_CAPACITY];
+
+static void guest_dispatch(Cpu *c) {
+    arm_call_tramp((void *)(uintptr_t)c->pc, c);
+}
+void mhgu_guest_lookup_call(uint32_t idx, Cpu *c) {
+    uint32_t saved_pc = c->pc;
+    c->pc = lookup_targets[idx];
+    guest_dispatch(c);
+    c->pc = saved_pc;
+}
+static GuestFn guest_lookup(uint32_t pc) {
+    if (!pc) return NULL;
+    for (uint32_t i = 0; i < lookup_count; i++)
+        if (lookup_targets[i] == pc) return (GuestFn)((uintptr_t)mhgu_lookup_stubs + mhgu_lookup_stubs[i]);
+    if (lookup_count == GUEST_LOOKUP_CAPACITY) return NULL;
+    uint32_t i = lookup_count++;
+    lookup_targets[i] = pc;
+    return (GuestFn)((uintptr_t)mhgu_lookup_stubs + mhgu_lookup_stubs[i]);
+}
+static uint32_t guest_register(const char *name, GuestFn fn) {
+    (void)name;
+    if (hook_count == GUEST_HOOK_CAPACITY) return 0;
+    uint32_t i = hook_count++;
+    hooks[i].fn = fn;
+    hooks[i].stub = (uintptr_t)mhgu_hook_stubs + mhgu_hook_stubs[i];
+    return hooks[i].stub;
+}
+static uint32_t guest_get(uint32_t target) {
+    if (g_rd32(target) == 0xe51ff004u) return g_rd32(target+4u);
+    return 0;
+}
+static bool guest_set(uint32_t target, uint32_t stub) {
+    for (uint32_t i=0; i<hook_count; i++) {
+        GuestHook *h = &hooks[i];
+        if (h->stub != stub || h->target) continue;
+        if (guest_get(target)) return false;
+        h->words[0]=g_rd32(target); h->words[1]=g_rd32(target+4);
+        void *original=NULL;
+        ForgeHook installed=forge_hook_create((void *)(uintptr_t)target,
+                                              (void *)(uintptr_t)stub, &original);
+        if (!original || !installed.trampoline) return false;
+        h->target=target; h->original=(uint32_t)(uintptr_t)original;
+        return true;
+    }
+    return false;
+}
+static void guest_original(Cpu *c, uint32_t target) {
+    for (uint32_t i=0; i<hook_count; i++) {
+        if (hooks[i].target==target) {
+            arm_call_tramp((void *)(uintptr_t)hooks[i].original,c); return;
+        }
+    }
+    if (target) arm_call_tramp((void *)(uintptr_t)target,c);
+}
+void mhgu_guest_dispatch(uint32_t slot, Cpu *c) {
+    extern uint32_t forge_thread_getCurrentThreadHandle(void);
+    uint32_t saved=active_slot; active_slot=slot;
+    memset(c->pad,0,4);
+    c->thread = (void *)(uintptr_t)forge_thread_getCurrentThreadHandle();
+    c->pc = hooks[slot].stub;
+    hooks[slot].fn(c);
+    active_slot=saved;
+}
+bool mhgu_guest_code_word(uint32_t pc,uint32_t *word) {
+    for(uint32_t i=0;i<hook_count;i++)if(hooks[i].target && pc>=hooks[i].target && pc<hooks[i].target+8u){
+        *word=hooks[i].words[(pc-hooks[i].target)/4u];return true;
+    }
+    return false;
+}
+uint32_t mhgu_guest_register(const char *n,GuestFn f){return guest_register(n,f);}
+bool mhgu_guest_set(uint32_t p,uint32_t f){return guest_set(p,f);}
+uint32_t mhgu_guest_get(uint32_t p){return guest_get(p);}
+GuestFn mhgu_guest_lookup(uint32_t p){return guest_lookup(p);}
+void mhgu_guest_original(Cpu *c,uint32_t p){guest_original(c,p);}
+void mhgu_guest_rt_dispatch(Cpu *c){guest_dispatch(c);}
+bool mhgu_guest_room(uint32_t p,bool outer){(void)p;(void)outer;return true;}
+uint32_t mhgu_guest_alloc(uint32_t n){return (uint32_t)(uintptr_t)malloc(n);}
+
+void mhgu_guest_log(const char *fmt, ...) {
+    char text[512]; va_list ap; va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap); va_end(ap);
+    forge_log(1, "%s", text);
+}
+
+
+/* Only finite game-scale angles are supplied to lroundf by the controllers. */
+long lroundf(float value) {
+    return (long)(value >= 0.0f ? value + 0.5f : value - 0.5f);
+}
+int abs(int value) { return value < 0 ? -value : value; }
+int strncmp(const char *left, const char *right, size_t size) {
+    for (size_t i = 0; i < size; i++) {
+        unsigned a = (unsigned char)left[i], b = (unsigned char)right[i];
+        if (a != b) return (int)a - (int)b;
+        if (!a) break;
+    }
+    return 0;
+}
+
+/* This NRO has abort-only panic handling and no EHABI personality. */
+__attribute__((noreturn, visibility("hidden"))) void __aeabi_unwind_cpp_pr0(void) {
+    __builtin_trap();
+}
