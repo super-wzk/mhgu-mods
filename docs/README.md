@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [插件索引](../plugins/README.md) · [待验证问题](known-issues.md)
 
+[三海龙编号总表](sea-dragons-ids.md) · [冥海龙](abyssal-lagiacrus-ids.md) · [大海龙](ceadeus-ids.md) · [皇海龙](goldbeard-ceadeus-ids.md)
+
 ## 从需求到交付
 
 | 当前要做的事 | 阅读顺序 | 完成时应有 |

@@ -2,13 +2,15 @@
 
 ## 海底遗迹与三海龙
 
-三个编号分支共享一个水战插件和同一套 HCM1 实现。任选一个分支构建即可。见[单机验收与构建说明](plugins/em046-02-abyssal-lagiacrus/README.md)和[怪物动作全流程检查](docs/monster-action-progress.md)。
+[三海龙编号登记总表](docs/sea-dragons-ids.md) · [单机验收与构建说明](plugins/em046-02-abyssal-lagiacrus/README.md) · [怪物动作全流程检查](docs/monster-action-progress.md)
 
-| 任务 | 分支 |
+三个分支共享一个水战插件，任选一个构建即可。点击任务名可查该物种的编号明细。
+
+| 任务与编号登记表 | 分支 |
 | --- | --- |
-| 冥海龙 10011582 | `monster-port/em046-02-abyssal-lagiacrus` |
-| 大海龙 10011586 | `monster-port/em058-04-ceadeus` |
-| 皇海龙 10011583 | `monster-port/em058-05-goldbeard-ceadeus` |
+| [冥海龙 10011582](docs/abyssal-lagiacrus-ids.md) | `monster-port/em046-02-abyssal-lagiacrus` |
+| [大海龙 10011586](docs/ceadeus-ids.md) | `monster-port/em058-04-ceadeus` |
+| [皇海龙 10011583](docs/goldbeard-ceadeus-ids.md) | `monster-port/em058-05-goldbeard-ceadeus` |
 
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。另提供《怪物猎人 探险》的[爆速斧](plugins/accel-axe/README.md)。运行时通过 Forge 加载。
 

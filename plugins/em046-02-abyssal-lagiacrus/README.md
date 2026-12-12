@@ -1,5 +1,7 @@
 # 海底遗迹与三海龙 · 官方 HCM1 单机验收
 
+[三海龙编号登记总表](../../docs/sea-dragons-ids.md) · [冥海龙编号](../../docs/abyssal-lagiacrus-ids.md) · [大海龙编号](../../docs/ceadeus-ids.md) · [皇海龙编号](../../docs/goldbeard-ceadeus-ids.md)
+
 | 集会所任务 | 物种 | 资源 | 图标 | 起点 |
 | --- | --- | --- | --- | --- |
 | G4 冥海龙 10011582 | 558 | em046_02 | 6003 | 三区 |

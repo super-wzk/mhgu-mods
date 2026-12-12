@@ -32,6 +32,7 @@
 
 | 插件 | 原始资源 | GU 登记 | 入口 |
 | --- | --- | --- | --- |
+| [海底遗迹与三海龙](em046-02-abyssal-lagiacrus/README.md) | 3U 水战 | 地图 62，物种 558、1082、1338 | [编号总表](../docs/sea-dragons-ids.md) · [冥海龙](../docs/abyssal-lagiacrus-ids.md) · [大海龙](../docs/ceadeus-ids.md) · [皇海龙](../docs/goldbeard-ceadeus-ids.md) |
 | [极吼雷狼龙](em108-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em108-howling-zinogre/docs/behavior.md) · [攻击](em108-howling-zinogre/docs/combat.md) · [验收](em108-howling-zinogre/docs/validation.md) |
 | [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
 | [边境地图](frontier-maps/README.md) | `st460`、`st461` | `m70` 古迹 | [区域、石柱、碰撞与材质](frontier-maps/docs/ancient-ruins.md) |
