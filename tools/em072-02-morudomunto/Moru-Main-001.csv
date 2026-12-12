@@ -1,0 +1,17 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+moru,0x00072D34,8,函数,hook_uenemy_apply_parts,em072-02-morudomunto/src/native_hooks.rs [4] 0515207676913bfb,返回 6F638 前刷新部位。原指令 0xe92d4bf0 0xe1a08000
+moru,0x0007DC2C,8,函数,hook_attack_ex,em072-02-morudomunto/src/native_hooks.rs [17] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4ff0 0xe24dd004
+moru,0x000AFF40,8,函数,hook_set_motion,em072-02-morudomunto/src/native_hooks.rs [9] 0515207676913bfb,"MOV r2,0 后直接进 AFDA4。原指令 0xe3a02000 0xeaffff96"
+moru,0x000B000C,8,函数,hook_set_sub_motion,em072-02-morudomunto/src/native_hooks.rs [10] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d48f0 0xed2d8b06
+moru,0x000C24D8,8,函数,hook_cam_shake_joint,em072-02-morudomunto/src/native_hooks.rs [19] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4df0 0xe28db018
+moru,0x0012C2B0,8,函数,hook_insect,em072-02-morudomunto/src/native_hooks.rs [22] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d41f0 0xe24dd018
+moru,0x0029C368,8,函数,hook_uplayerquest_latemove,em072-02-morudomunto/src/native_hooks.rs [14] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4bf0 0xed2d8b06
+moru,0x003F97EC,8,函数,hook_shell00_init,em072-02-morudomunto/src/native_hooks.rs [15] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4ff0 0xe28db01c
+moru,0x003FB104,8,函数,hook_ushellem01_init,em072-02-morudomunto/src/native_hooks.rs [11] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4ff0 0xe28db01c
+moru,0x003FBB30,8,函数,hook_ushellem01_move,em072-02-morudomunto/src/native_hooks.rs [12] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4070 0xe1a06000
+moru,0x003FBED0,8,函数,hook_ushellem01_finish,em072-02-morudomunto/src/native_hooks.rs [13] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4df0 0xe28db018
+moru,0x00B839A8,8,函数,hook_text,em072-02-morudomunto/src/native_hooks.rs [23] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d41f0 0xe24dd018
+moru,0x00FB7C00,8,函数,hook_shagaru_mine_cat2,em072-02-morudomunto/src/native_hooks.rs [7] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4bf0 0xe28db018
+moru,0x00FB83DC,8,函数,hook_shagaru_mine_cat3,em072-02-morudomunto/src/native_hooks.rs [8] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d41f0 0xed2d8b02
+moru,0x00FC3764,8,函数,hook_shagaru_mine_plant,em072-02-morudomunto/src/native_hooks.rs [6] 0515207676913bfb,不匹配时调用原函数一次。原指令 0xe92d4bf0 0xe28db018
+moru,0x00FC528C,8,函数,hook_spike_child,em072-02-morudomunto/src/native_hooks.rs [16] 0515207676913bfb,仅黑冠龙 Shell00 命中时抑制天廻子弹体。原指令 0xe92d41f0 0xed2d8b06

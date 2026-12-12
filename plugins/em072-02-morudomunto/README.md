@@ -1,5 +1,7 @@
 # 黑冠龙 em072_02 · Moru-Main-001
 
+[黑冠龙编号登记表](../../docs/morudomunto-ids.md) · [全局挂钩](../../tools/em072-02-morudomunto/Moru-Main-001.csv) · [物种私有槽](../../tools/em072-02-morudomunto/Moru-Main-001-private.csv)
+
 官方 main 0f44c0a79360ea3d912150a7b3a06829c887182c。独立包双击 launch.cmd，在首个角色的集会所 G4 选择《忌讳之狂王》，任务 10011585，极圈 20。存档位于同级 save/save_0。沿用 Test-002 的猎人回血金手指。要判断受击请观察击退、裂伤和减速。
 
 总包只取交付目录里的 9-em072-02-morudomunto 整个文件夹，加入 mods 和加载顺序。使用总包自己的同提交官方运行时。不要叠装旧黑冠龙、私有存档或第二份 SDK。Moru-Main-001.csv 只登记全局指令写入。Moru-Main-001-private.csv 单列物种虚表。resources.csv 按内容目录给出全部文件及 SHA-256，FILES.json 是 GU 第 60 行在成品内的逐槽解析。cross-check.csv 用于比较已有模块，不是总包的最终装载表。

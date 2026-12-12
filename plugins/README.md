@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [移植流程](../docs/README.md) · [构建与安装](../docs/build.md) · [验收记录](../docs/validation.md)
 
+[em072_02 黑冠龙](em072-02-morudomunto/README.md) 的物种、任务、装备及猎虫编号见[黑冠龙编号登记表](../docs/morudomunto-ids.md)。
+
 ## 武器
 
 点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。
