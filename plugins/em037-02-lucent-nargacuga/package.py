@@ -59,6 +59,33 @@ class Assembly:
         b=p.read_bytes();self.sources[str(p)]=dict(bytes=len(b),sha256=SHA(b));return b
     def json(self,path,value):self.emit(path,(json.dumps(value,ensure_ascii=False,indent=2)+'\n').encode())
 
+def lucent_switch_axe(a,rows,arcpack):
+    """Use GU's transforming Narga mesh with Lucent's original MRL and textures."""
+    import mod
+    donor=arcpack.read(a.source(a.args.romfs/'arc/weapon/w08/016.arc'))[1]
+    model_type=0x58a15856
+    native,=(b for n,t,b in donor if t==model_type and n==r'weapon\w08\axe016\axe016')
+    index,=(i for i,(n,t,b) in enumerate(rows) if t==model_type and n==r'weapon\w08\axe162\axe162')
+    name,kind,original=rows[index]
+    gu=mod.parse(native)
+    lucent=mod.parse(original)
+    assert all(gu[k]==lucent[k] for k in ('local','invbind','remap'))
+    # Match the two additive passes by mesh group, not by material table order.
+    names={
+        'XfB__E_m00_axe016_env':'XfB__E_m00_axe162_env_',
+        'XfB__m00_axe016_add_01_':'XfB__m00_axe162_add00_',
+        'XfBA0__m00_axe016_':'XfBA_E0__m00_axe162_enva_',
+        'XfB__m20_axe016_add_02_':'XfB__m20_axe162_add01_',
+    }
+    assert set(gu['material_names'])==names.keys()
+    assert set(lucent['material_names'])==set(names.values())
+    model=bytearray(native)
+    for i,key in enumerate(gu['material_names']):
+        at=gu['offsets']['materials']+128*i
+        model[at:at+128]=names[key].encode().ljust(128,b'\0')
+    rows[index]=(name,kind,bytes(model))
+    return arcpack.build(rows)
+
 def export_equipment(a,ss,lay,arcpack):
     tbl={name:(base,rows) for tag,b in ss if tag=='TBLA' for name,base,rows in tables(b)}
     txt={name:(base,rows) for tag,b in ss if tag=='TXTA' for name,base,rows in texts(b)}
@@ -77,11 +104,14 @@ def export_equipment(a,ss,lay,arcpack):
         assert len({r['mModelID'] for r in bases})==1
         oldmodel=bases[0]['mModelID']
         source=a.args.native/f'arc/weapon/w{kind:02}/{oldmodel:03}.arc'
-        rows=arcpack.read(a.source(source))[1]
+        data=a.source(source)
+        rows=arcpack.read(data)[1]
+        if kind==8:
+            data=lucent_switch_axe(a,rows,arcpack)
         # Keep accepted model names and internal MRL hashes; SDK resolves them by
         # explicit archive/model overrides. Equipment ID and model key are distinct.
         archive=f'arc/weapon/lucent/w{kind:02}/model.arc'
-        a.emit(archive,source.read_bytes(),str(source))
+        a.emit(archive,data,str(source))
         models=[n for n,t,b in rows if t==0x58a15856]
         # Use GU's original primary/offhand naming, not ARC directory order.
         prefixes={0:('two',''),1:('one','sld'),3:('lan','sld'),4:('hbg',''),6:('lbg',''),
