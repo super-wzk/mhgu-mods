@@ -7,6 +7,19 @@ import struct
 from frontier_quest import archive, emit, members
 
 
+def greatsword_display(entry):
+    """Route the two group-1 charge meshes through GU's pl_w00_g01."""
+    if (entry["id"], entry["model_id"], entry["model"]) != (225, 303, r"weapon\w00\two124\two124"):
+        raise ValueError("Unexpected Abyssal greatsword model")
+    pwl = entry["pwl"]
+    if pwl["gmk_mot_no"] != 1 or pwl["disp_type"] not in (0, 1):
+        raise ValueError("Unexpected Abyssal greatsword PWL")
+    # PWLF supplies only the motion number. The unused GU row 124 has
+    # display 0, which never clears group 1. Display 1 hides it on channels
+    # 0/1/2/3/9 and shows it on 10/11/12, leaving group 0 intact.
+    pwl["disp_type"] = 1
+
+
 def greatsword_materials(path):
     """Apply the Dire weapon conversion rule to the pinned Cafe w00_40."""
     def transform(name, kind, unpack):
@@ -192,6 +205,8 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
             entry["offhand_model"] = offhand[0]
         if pwl is not None:
             entry["pwl"] = pwl
+        if kind == 0 and namespace == "abyssal-water":
+            greatsword_display(entry)
         if len(entry["levels"]) != row["mMaxLv"] or not entry["creates"]:
             raise ValueError(f"Incomplete recipe or level data for w{tag}")
         for i, key in enumerate(("name", "details", "final_name", "final_details", "limit_name", "limit_details")):

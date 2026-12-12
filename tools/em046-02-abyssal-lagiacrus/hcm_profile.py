@@ -162,6 +162,12 @@ def build(base,gu,source,ledger,output,lab=None):
     reports=audit(dest,gu,source)
     files=hashes(dest)
     assert {k for k,v in files.items() if info['files'].get(k)!=v}=={'plugins/'+NRO,'arc/enemy/em058_04.arc','arc/enemy/em058_05.arc'}
+    # Dev05 already contains converted equipment, bypassing gear.equipment().
+    gs=dest/'table/equipment/weapon/abyssal-water/w00.json'
+    weapons=read(gs)
+    blade,=weapons['equipments']
+    ce.gear.greatsword_display(blade)
+    write(gs,weapons)
     import abyssal_armor
     if lab is None:
         lab=next(p for p in source.parents if (p/'lucent/tools/arc3u.py').is_file())
