@@ -527,6 +527,12 @@ unsafe extern "C" fn bind_shell_effect(style: u32, filter: particle::ShellEffect
 // 2D6634 and related hunter actions invoke 282624 -> vtable+336 with `(effect, pos, flag)`.
 #[forge::hook(offset = 0x282624)]
 unsafe fn shell_effect(actor: u32, effect: u32, pos: u32, flag: u32) -> u32 {
+    if let Some(result) = unsafe {
+        crate::weapon::style::handoff::shared_call(actor, 0x282624, original_function!() as usize as u32,
+            [actor, effect, pos, flag])
+    } {
+        return result;
+    }
     if let Some(allow) = unsafe { crate::weapon::style::shell_effect_filter(actor) }
         && !unsafe { allow(actor, effect) }
     {

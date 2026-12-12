@@ -41,6 +41,12 @@ unsafe fn update(camera: u32) -> u32 {
 #[forge::hook(offset = 0x26e64)]
 unsafe fn orbit_collision(camera: u32, flags: u32) -> u32 {
     unsafe {
+        if camera != 0 && let Some(result) = crate::weapon::style::handoff::shared_call(
+            ((camera + 2140) as *const u32).read(), 0x26e64,
+            original_function!() as usize as u32, [camera, flags, 0, 0]
+        ) {
+            return result;
+        }
         if flags == 3
             && quest_camera(camera)
             && ((camera + 152) as *const u32).read() == 1
@@ -111,6 +117,12 @@ unsafe fn adjust_lens(camera: u32) {
 #[forge::hook(offset = 0x255cc)]
 unsafe fn orbit_input(camera: u32, configuration: u32) -> u32 {
     unsafe {
+        if camera != 0 && let Some(result) = crate::weapon::style::handoff::shared_call(
+            ((camera + 2140) as *const u32).read(), 0x255cc,
+            original_function!() as usize as u32, [camera, configuration, 0, 0]
+        ) {
+            return result;
+        }
         if quest_camera(camera)
             && ((camera + 2712) as *const u8).read() == 0
             && ((camera + 1082) as *const u8).read() == 0

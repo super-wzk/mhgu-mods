@@ -125,7 +125,7 @@ struct PeerSheathe {
 
 static PEER_SHEATHE: remote::PeerStates<PeerSheathe> = remote::PeerStates::new();
 
-unsafe fn packet_action(packet: u32) -> (u16, u16) {
+pub(super) unsafe fn packet_action(packet: u32) -> (u16, u16) {
     unsafe {
         (
             *((packet + 54) as *const u16),
@@ -152,6 +152,21 @@ pub(super) unsafe fn sheathe_request(actor: u32, entry: &Entry) -> Option<u32> {
 
 #[forge::hook(offset = 0x1fed90)]
 unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
+    if let Some(claim) = crate::weapon::style::handoff::local_claim(actor) {
+        if claim.active {
+            return unsafe { (claim.handler.pack)(packet, actor, flags, original_function!() as usize as u32) };
+        }
+        let result = original!(packet, actor, flags);
+        if packet != 0
+            && unsafe { packet_action(packet) } == (claim.handler.group, claim.handler.slot)
+        {
+            unsafe {
+                ((packet + 54) as *mut u16).write(claim.previous_action.0);
+                ((packet + 56) as *mut u16).write(claim.previous_action.1);
+            }
+        }
+        return result;
+    }
     let result = original!(packet, actor, flags);
     unsafe {
         let Some(entry) = local_entry(actor) else {
@@ -179,6 +194,11 @@ unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
 
 #[forge::hook(offset = 0x1ff308)]
 unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
+    if let Some(result) = unsafe {
+        crate::weapon::style::handoff::unpack(packet, actor, original_function!() as usize as u32)
+    } {
+        return result;
+    }
     let mut repeat = None;
     if packet != 0
         && actor != 0
@@ -260,7 +280,9 @@ unsafe fn peer_binding<T>(actor: u32, binding: impl Fn(&'static Entry) -> Option
     unsafe {
         // World contacts also call here with monster or object owners.
         let index = remote::Roster::current()?.peer_index(actor)?;
-        if !hunter::is_quest(actor) {
+        if !hunter::is_quest(actor)
+            || crate::weapon::style::handoff::claim(actor).is_some_and(|claim| claim.active)
+        {
             return None;
         }
         if let Some(style) =

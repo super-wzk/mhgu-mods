@@ -54,6 +54,7 @@ mod entry {
         equipment::install(base);
         unsafe {
             mhgu_sdk::weapon::style::registry::finish_startup();
+            mhgu_sdk::weapon::style::handoff::finish_startup();
             mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
             mhgu_sdk::item::finish_startup();

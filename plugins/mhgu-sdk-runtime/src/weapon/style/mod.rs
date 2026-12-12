@@ -15,6 +15,7 @@ mod deflection;
 mod effect;
 mod ground_input;
 mod guard;
+pub(crate) mod handoff;
 mod manual;
 mod menu;
 pub(super) use menu::validate_arts;
@@ -263,6 +264,10 @@ pub(super) fn active(weapon: u32) -> Option<&'static Entry> {
 }
 
 extern "C" fn selected(weapon: u32) -> u32 {
+    let actor = unsafe { local_hunter() };
+    if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
+        return 0;
+    }
     inventory::selected()
         .filter(|(_, entry)| entry.style.weapon == weapon)
         .map(|(_, entry)| entry)
@@ -280,6 +285,9 @@ unsafe fn actor_entry(actor: u32) -> Option<&'static Entry> {
 
 pub(super) unsafe fn local_entry(actor: u32) -> Option<&'static Entry> {
     if actor == 0 || unsafe { local_hunter() } != actor || !unsafe { hunter::is_quest(actor) } {
+        return None;
+    }
+    if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
         return None;
     }
     unsafe { actor_entry(actor) }
@@ -398,6 +406,7 @@ unsafe extern "C" fn bind_preload(id: u32, prepare: preload::Prepare) -> bool {
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.
 #[forge::hook(offset = 0x29b7d4)]
 unsafe fn init_hunter(actor: u32) -> u32 {
+    unsafe { handoff::retire(actor) };
     let result = original!(actor);
     if actor != 0 && unsafe { local_hunter() == actor && hunter::is_quest(actor) } {
         attack::begin_hunt();
@@ -453,6 +462,11 @@ unsafe fn playback_style(actor: u32) -> Option<&'static Style> {
 
 unsafe fn motion_style(actor: u32) -> Option<&'static Style> {
     unsafe {
+        if handoff::claim(actor).is_some_and(|claim| {
+            claim.active || action::current(actor) == (claim.handler.group, claim.handler.slot)
+        }) {
+            return None;
+        }
         // Only an advertised profile identifies ordinary walk, guard and item
         // motions. Keep legacy private-action and sheathe selection below.
         if actor != 0 && actor != local_hunter()
@@ -535,6 +549,22 @@ static API: ServiceV3 = ServiceV3 {
 static LAST_ENTRY: AtomicPtr<Entry> = AtomicPtr::new(ptr::null_mut());
 static LAST_ACTOR: AtomicU32 = AtomicU32::new(0);
 
+unsafe fn stop_previous_controller(entry: *mut Entry, owner: u32, actor: u32) {
+    deflection::clear(owner);
+    attack::clear(owner);
+    guard::clear(owner);
+    if let Some(stop) = unsafe { entry.as_ref() }.and_then(|entry| entry.style.controller) {
+        unsafe { stop(actor, ptr::null()) };
+    }
+}
+
+pub(super) unsafe fn suspend_controller(actor: u32) {
+    if LAST_ACTOR.compare_exchange(actor, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        let previous = LAST_ENTRY.swap(ptr::null_mut(), Ordering::Relaxed);
+        unsafe { stop_previous_controller(previous, actor, actor) };
+    }
+}
+
 unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
     unsafe {
         if actor == 0 || actor != local_hunter() {
@@ -543,6 +573,9 @@ unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
         // The lobby also calls 282DA8, but its actors are too small for
         // quest-only weapon state and must use the native dispatcher.
         let in_quest = hunter::is_quest(actor);
+        if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
+            return PASS;
+        }
         let selected = if in_quest { actor_entry(actor) } else { None };
         if let Some(id) = custom_id
             && !selected.is_some_and(|entry| entry.style.actions.contains(id))
@@ -560,16 +593,8 @@ unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
         let prev = LAST_ENTRY.swap(entry, Ordering::Relaxed);
         let owner = LAST_ACTOR.swap(actor, Ordering::Relaxed);
         if prev != entry || actor != owner {
-            deflection::clear(owner);
-            attack::clear(owner);
-            guard::clear(owner);
-            if let Some(stop) = prev.as_ref().and_then(|e| e.style.controller) {
-                // A previous scene's actor may already have been destroyed.
-                stop(
-                    if owner == actor && in_quest { owner } else { 0 },
-                    ptr::null(),
-                );
-            }
+            // A previous scene's actor may already have been destroyed.
+            stop_previous_controller(prev, owner, if owner == actor && in_quest { owner } else { 0 });
         }
         let Some((entry, tick)) = controller else {
             return PASS;
@@ -622,6 +647,17 @@ unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
 #[forge::hook(offset = 0x282da8)]
 unsafe fn dispatch(actor: u32) -> u32 {
     unsafe { multiplayer::observe_peers(actor) };
+    unsafe { handoff::poll(actor) };
+    if let Some(claim) = unsafe { handoff::claim(actor) } {
+        if !claim.active {
+            return original!(actor);
+        }
+        let result = unsafe { (claim.handler.dispatch)(actor, original_function!() as usize as u32) };
+        if result != PASS {
+            return result;
+        }
+        return original!(actor);
+    }
     let (group, slot) = unsafe { action::current(actor) };
     if routes::climbing(group, slot) && unsafe { hunter::is_quest(actor) } {
         return original!(actor);
@@ -654,6 +690,18 @@ extern "C" fn finish_peer_sheathe(slot: u16, phase: u8, motion: u32) -> bool {
 #[forge::hook(offset = 0x2b8178)]
 unsafe fn weapon_dispatch(actor: u32) -> u32 {
     let (group, slot) = unsafe { action::current(actor) };
+    if let Some(claim) = unsafe { handoff::claim(actor) }
+        && claim.active
+    {
+        let result =
+            unsafe { (claim.handler.weapon_dispatch)(actor, original_function!() as usize as u32) };
+        if result != PASS {
+            return result;
+        }
+    }
+    if handoff::reserved(group, slot) {
+        return 0;
+    }
     let Some(id) = action::custom_id(group, slot) else {
         return original!(actor);
     };
@@ -673,6 +721,21 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     // movement, guarding, damage and interactions remain available, but stock
     // weapon requests must not change state before the new style consumes GU's
     // resolved command buffer. Custom slots use the same native lifecycle.
+    if handoff::reserved(group as u16, slot as u16) {
+        return if unsafe { handoff::claim(actor) }
+            .is_some_and(|claim| (group, slot) == (claim.handler.group.into(), claim.handler.slot.into()))
+        {
+            original!(actor, group, slot, flags)
+        } else {
+            0
+        };
+    }
+    if unsafe { handoff::claim(actor) }.is_some_and(|claim| claim.active) {
+        if action::custom(group as u16, slot as u16) {
+            return 0;
+        }
+        return original!(actor, group, slot, flags);
+    }
     if unsafe { ground_input::blocked(actor, group as u16, slot as u16) } {
         return 0;
     }
@@ -884,5 +947,6 @@ pub(super) fn install(base: u32) -> bool {
     routes::install(base);
     manual::install(base);
     menu::install(base);
+    handoff::install(base);
     true
 }

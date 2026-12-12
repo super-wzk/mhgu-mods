@@ -146,6 +146,12 @@ pub(in crate::weapon::style) unsafe fn record(
 #[forge::hook(offset = 0x16db68)]
 unsafe fn resolve(manager: u32, hit: u32) -> u32 {
     unsafe {
+        if hit != 0 && let Some(result) = crate::weapon::style::handoff::shared_call(
+            read::<u32>(hit, 112), 0x16db68, original_function!() as usize as u32,
+            [manager, hit, 0, 0]
+        ) {
+            return result;
+        }
         let encoded = read::<u8>(hit, STOP);
         let Some(frames) = hitstop::frames(encoded) else {
             return original!(manager, hit);

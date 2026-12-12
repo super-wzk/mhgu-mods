@@ -379,6 +379,12 @@ unsafe fn resolve_affinity(
 
 #[forge::hook(offset = 0x2a8a88)]
 unsafe fn weapon_row(actor: u32, index: u32) -> u32 {
+    if let Some(result) = unsafe {
+        crate::weapon::style::handoff::shared_call(actor, 0x2a8a88, original_function!() as usize as u32,
+            [actor, index, 0, 0])
+    } {
+        return result;
+    }
     if let Some(data) = unsafe { HIT_DATA.load(Ordering::Acquire).as_ref() }
         && (data.actor, data.index) == (actor, index)
     {

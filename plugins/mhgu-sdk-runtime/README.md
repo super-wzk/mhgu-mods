@@ -2,6 +2,8 @@
 
 任务清单可通过 `player_start_area` 指定 STG2 注册地图的首次出生区。运行时按当前任务读取字段，并检查区域编号小于地图的登记区数。省略字段或区域超出范围时沿用地图默认规则。
 
+猎人风格分派提供 `mhgu::HunterActionHandoffV1`。内容为当前猎人预约自己的动作槽，启动播放后提交所有权，退出时释放。参见[临时动作接入](../../docs/weapon-style-porting.md#临时动作接入)。
+
 Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
 
 | 文档 | 适用场景 |

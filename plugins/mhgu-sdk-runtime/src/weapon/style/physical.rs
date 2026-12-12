@@ -42,6 +42,9 @@ unsafe extern "C" {
 unsafe extern "C" fn mhgu_style_melee_factor(hit: u32) -> u64 {
     unsafe {
         let owner = *((hit + 12) as *const u32);
+        if let Some(bits) = super::handoff::shared_call(owner, 0x169548, ORIGINAL as u32, [hit, 0, 0, 0]) {
+            return u64::from(bits) << 32;
+        }
         if *((hit + 16) as *const u8) == 0
             && *((hit + 48) as *const u32) & 0x100020 == 0x20
             && owner != 0
