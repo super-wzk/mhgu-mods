@@ -296,3 +296,21 @@ fn status(value: i32) -> Result<(), Error> {
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
 }
+
+/// Chain an ARM integer entry on the Forge initialization thread.
+/// # Safety
+/// Supply a permanent handler matching GU and retain the returned continuation.
+pub unsafe fn shared_entry(rva:u32,handler:u32)->u32{
+    type Attach=unsafe extern "C" fn(u32,u32)->u32;
+    unsafe{crate::service::find::<Attach>(c"mhgu::MonsterSharedEntries",u32::from_le_bytes(*b"MSE1"))
+        .map_or(0,|f|f(rva,handler))}
+}
+
+/// Observe a matching actor before the GU base destructor.
+/// # Safety
+/// Register on the game thread and keep the callback resident.
+pub unsafe fn observe_retirement(kind:MonsterKind,callback:unsafe extern "C" fn(u32))->bool{
+    type Register=extern "C" fn(u16,unsafe extern "C" fn(u32))->bool;
+    unsafe{crate::service::find::<Register>(c"mhgu::MonsterRetire",u32::from_le_bytes(*b"MRT1"))
+        .is_some_and(|register| register(kind.0,callback))}
+}

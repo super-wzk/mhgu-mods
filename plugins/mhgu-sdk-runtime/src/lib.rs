@@ -16,6 +16,8 @@ mod monster_ailments;
 mod monster_native;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_rewards;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod shared_entries;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod quest;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
@@ -41,6 +43,7 @@ mod entry {
     #[forge::entry]
     fn start() {
         let base = forge::mem::text_addr();
+        crate::shared_entries::install();
         shortcuts::install(base);
         weapon::install(base);
         save::install(base);
