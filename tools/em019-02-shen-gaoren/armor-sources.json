@@ -1,0 +1,661 @@
+{
+  "source": "ULUS-10391",
+  "equipment": [
+    {
+      "series_suggested": 1432,
+      "part": 0,
+      "slot": "helm",
+      "slots": 1,
+      "fu_resist_raw": [
+        -2,
+        3,
+        2,
+        -2,
+        2
+      ],
+      "name": "金刚 真",
+      "skills": [
+        {
+          "gu_tree": 85,
+          "points": 5
+        },
+        {
+          "gu_tree": 102,
+          "points": 1
+        },
+        {
+          "gu_tree": 7,
+          "points": 3
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1559,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 6009,
+          "qty": 1
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 279,
+          "data_bin_index": 2358,
+          "bones": 7,
+          "groups": 3,
+          "textures": 1,
+          "pmo_sha256": "c29926ddae7e1a7c887ce67ca57e6e3deaab6cad6c1f6185f1e3ebfcf187118c"
+        },
+        "female": {
+          "fu_model_id": 278,
+          "data_bin_index": 704,
+          "bones": 10,
+          "groups": 9,
+          "textures": 1,
+          "pmo_sha256": "4424d9f442c36c90b5f388e78017f3139a6a91bc605d94ce0803d5425f11bb49"
+        }
+      }
+    },
+    {
+      "series_suggested": 1432,
+      "part": 1,
+      "slot": "body",
+      "slots": 1,
+      "fu_resist_raw": [
+        -2,
+        3,
+        2,
+        -2,
+        2
+      ],
+      "name": "金刚 真",
+      "skills": [
+        {
+          "gu_tree": 85,
+          "points": 2
+        },
+        {
+          "gu_tree": 102,
+          "points": 1
+        },
+        {
+          "gu_tree": 7,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1538,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 2
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 309,
+          "data_bin_index": 2729,
+          "bones": 10,
+          "groups": 22,
+          "textures": 1,
+          "pmo_sha256": "b87e7119e0fe5ddb6ed439ea85b535d47560e75f237c63ff79486f0ec4741a54"
+        },
+        "female": {
+          "fu_model_id": 307,
+          "data_bin_index": 1073,
+          "bones": 10,
+          "groups": 18,
+          "textures": 1,
+          "pmo_sha256": "29feb7c7da98da75969cee42e9d1f64b9840fb3a912407a0ea52a2ead9081bce"
+        }
+      }
+    },
+    {
+      "series_suggested": 1432,
+      "part": 2,
+      "slot": "arm",
+      "slots": 2,
+      "fu_resist_raw": [
+        -2,
+        3,
+        2,
+        -2,
+        2
+      ],
+      "name": "金刚 真",
+      "skills": [
+        {
+          "gu_tree": 85,
+          "points": 3
+        },
+        {
+          "gu_tree": 102,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6015,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1541,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 3
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 305,
+          "data_bin_index": 3067,
+          "bones": 10,
+          "groups": 12,
+          "textures": 1,
+          "pmo_sha256": "fec8c499c2faf4361bd32b5e0748acd681d0f37d0fda9c406def56a8dad12320"
+        },
+        "female": {
+          "fu_model_id": 300,
+          "data_bin_index": 1406,
+          "bones": 10,
+          "groups": 12,
+          "textures": 1,
+          "pmo_sha256": "72257a4e9dd3d899979e5cd41ecd24308ed24fbcae8caf808add60dd78ae21e5"
+        }
+      }
+    },
+    {
+      "series_suggested": 1432,
+      "part": 3,
+      "slot": "wst",
+      "slots": 3,
+      "fu_resist_raw": [
+        -2,
+        3,
+        2,
+        -2,
+        2
+      ],
+      "name": "金刚 真",
+      "skills": [
+        {
+          "gu_tree": 85,
+          "points": 2
+        },
+        {
+          "gu_tree": 7,
+          "points": 3
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6015,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1538,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 6009,
+          "qty": 1
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 264,
+          "data_bin_index": 3364,
+          "bones": 7,
+          "groups": 7,
+          "textures": 1,
+          "pmo_sha256": "cea02e5f1895d67834fa5dcacafd473a69f5d7bb270e783b8d72b253754dc817"
+        },
+        "female": {
+          "fu_model_id": 263,
+          "data_bin_index": 1702,
+          "bones": 7,
+          "groups": 8,
+          "textures": 1,
+          "pmo_sha256": "1a66bf39186a8169c442ed844eefded758c38a9b8e34250a9bc798a84a1674f3"
+        }
+      }
+    },
+    {
+      "series_suggested": 1432,
+      "part": 4,
+      "slot": "leg",
+      "slots": 2,
+      "fu_resist_raw": [
+        -2,
+        3,
+        2,
+        -2,
+        2
+      ],
+      "name": "金刚 真",
+      "skills": [
+        {
+          "gu_tree": 85,
+          "points": 3
+        },
+        {
+          "gu_tree": 102,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1541,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 2
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 279,
+          "data_bin_index": 2014,
+          "bones": 21,
+          "groups": 19,
+          "textures": 1,
+          "pmo_sha256": "24f7020cecfacf76d026ec56e488068da4ee91d5665aedb403389f31f16d566b"
+        },
+        "female": {
+          "fu_model_id": 279,
+          "data_bin_index": 361,
+          "bones": 21,
+          "groups": 22,
+          "textures": 1,
+          "pmo_sha256": "97b6f38dff06464c1c3306bce85a1af6e67b5b1d58211f591ab0a0a9571e8730"
+        }
+      }
+    },
+    {
+      "series_suggested": 1433,
+      "part": 0,
+      "slot": "helm",
+      "slots": 1,
+      "fu_resist_raw": [
+        0,
+        5,
+        3,
+        -1,
+        3
+      ],
+      "name": "不动 真",
+      "skills": [
+        {
+          "gu_tree": 46,
+          "points": 5
+        },
+        {
+          "gu_tree": 102,
+          "points": 1
+        },
+        {
+          "gu_tree": 7,
+          "points": 3
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1559,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 6009,
+          "qty": 1
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 280,
+          "data_bin_index": 2359,
+          "bones": 4,
+          "groups": 3,
+          "textures": 1,
+          "pmo_sha256": "5fe4ee77d7f23de9955837b37dad01451871533a03dde5bc3a3540b49daa790c"
+        },
+        "female": {
+          "fu_model_id": 279,
+          "data_bin_index": 705,
+          "bones": 10,
+          "groups": 7,
+          "textures": 1,
+          "pmo_sha256": "370a3c5df4caa7b322b5eb869745d32dec35ee0144e6972112a9202b3b570140"
+        }
+      }
+    },
+    {
+      "series_suggested": 1433,
+      "part": 1,
+      "slot": "body",
+      "slots": 1,
+      "fu_resist_raw": [
+        0,
+        5,
+        3,
+        -1,
+        3
+      ],
+      "name": "不动 真",
+      "skills": [
+        {
+          "gu_tree": 46,
+          "points": 2
+        },
+        {
+          "gu_tree": 102,
+          "points": 1
+        },
+        {
+          "gu_tree": 7,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1538,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 2
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 310,
+          "data_bin_index": 2730,
+          "bones": 10,
+          "groups": 22,
+          "textures": 1,
+          "pmo_sha256": "dd1c6b19447e2370236322f11137f90a323f63c561648dc6ee0b5510e67e70ba"
+        },
+        "female": {
+          "fu_model_id": 308,
+          "data_bin_index": 1074,
+          "bones": 10,
+          "groups": 18,
+          "textures": 1,
+          "pmo_sha256": "8d8ada838c75b5839e16222446f42628db1fdad9cbbc18fc2142afe5e40d803a"
+        }
+      }
+    },
+    {
+      "series_suggested": 1433,
+      "part": 2,
+      "slot": "arm",
+      "slots": 2,
+      "fu_resist_raw": [
+        0,
+        5,
+        3,
+        -1,
+        3
+      ],
+      "name": "不动 真",
+      "skills": [
+        {
+          "gu_tree": 46,
+          "points": 3
+        },
+        {
+          "gu_tree": 102,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6015,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1541,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 3
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 306,
+          "data_bin_index": 3068,
+          "bones": 10,
+          "groups": 12,
+          "textures": 1,
+          "pmo_sha256": "8586373964761db6dcb8441d59a71aba67c06c5bcc79d2a9fef4b8ae885ab45a"
+        },
+        "female": {
+          "fu_model_id": 301,
+          "data_bin_index": 1407,
+          "bones": 10,
+          "groups": 12,
+          "textures": 1,
+          "pmo_sha256": "bc7b16c21bdbe28034daa9502426efdb5bd6e680351d7167ae07227c5ed3a6c3"
+        }
+      }
+    },
+    {
+      "series_suggested": 1433,
+      "part": 3,
+      "slot": "wst",
+      "slots": 3,
+      "fu_resist_raw": [
+        0,
+        5,
+        3,
+        -1,
+        3
+      ],
+      "name": "不动 真",
+      "skills": [
+        {
+          "gu_tree": 46,
+          "points": 2
+        },
+        {
+          "gu_tree": 7,
+          "points": 3
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6015,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1538,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 6009,
+          "qty": 1
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 265,
+          "data_bin_index": 3365,
+          "bones": 7,
+          "groups": 7,
+          "textures": 1,
+          "pmo_sha256": "f0837614a46e88df23411ef3ec06b61674839c292076db528d8e3058fdb8fb5d"
+        },
+        "female": {
+          "fu_model_id": 264,
+          "data_bin_index": 1703,
+          "bones": 7,
+          "groups": 6,
+          "textures": 1,
+          "pmo_sha256": "6aa09dabb958e2bccca174eaad1fa1bc6d4df728297de93f6e8b0fb28c29cbef"
+        }
+      }
+    },
+    {
+      "series_suggested": 1433,
+      "part": 4,
+      "slot": "leg",
+      "slots": 2,
+      "fu_resist_raw": [
+        0,
+        5,
+        3,
+        -1,
+        3
+      ],
+      "name": "不动 真",
+      "skills": [
+        {
+          "gu_tree": 46,
+          "points": 3
+        },
+        {
+          "gu_tree": 102,
+          "points": 4
+        },
+        {
+          "gu_tree": 123,
+          "points": -2
+        }
+      ],
+      "recipe": [
+        {
+          "gu_suggested": 6008,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 6012,
+          "qty": 1
+        },
+        {
+          "gu_suggested": 1541,
+          "qty": 2
+        },
+        {
+          "gu_suggested": 402,
+          "qty": 2
+        }
+      ],
+      "assets": {
+        "male": {
+          "fu_model_id": 280,
+          "data_bin_index": 2015,
+          "bones": 21,
+          "groups": 21,
+          "textures": 1,
+          "pmo_sha256": "4a5fcff2be22719a2fb04fdb1f2f98d947f79efb33064f810a005e31a50c4855"
+        },
+        "female": {
+          "fu_model_id": 280,
+          "data_bin_index": 362,
+          "bones": 21,
+          "groups": 21,
+          "textures": 1,
+          "pmo_sha256": "4cc4a1b485858d5bb69bd54fc23d9081b068fc00f938490a5a3c221e1053341b"
+        }
+      }
+    }
+  ]
+}

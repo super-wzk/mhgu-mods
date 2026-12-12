@@ -1,0 +1,9 @@
+/em019_02_shen_gaoren.nro
+/target/
+!/native/stage-m4/build/
+!/native/stage-m4/build/projectile-ground/
+!/native/stage-m4/build/projectile-ground/stage12_height.h
+!/native/stage-m4/build/projectile-timeline/
+!/native/stage-m4/build/projectile-timeline/fu_*.h
+!/native/stage-m4/build/projectile-effect-source/
+!/native/stage-m4/build/projectile-effect-source/fu_*.h
