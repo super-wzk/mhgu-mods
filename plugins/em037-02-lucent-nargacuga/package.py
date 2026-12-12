@@ -204,6 +204,9 @@ def quests(a,arcpack):
             elif leaf=='supp_0011400':renames[leaf]=f'supp_{new}'
             elif kind==0x2553701d and leaf=='b_lb001_037':renames[leaf]='b_m60em037_02'
             elif kind==0x5b3c302d and leaf!='rem_000000':renames[leaf]=f'rem_l{new%100000:05}{len([v for v in renames.values() if v.startswith("rem_")])}'
+        # Both quests use the same six-item guarantee. Keep its QDL slot
+        # and resource name, using the empty REM already in this archive.
+        empty_rem=next(b for name,kind,b in rows if kind==0x5b3c302d and name==r'quest\rem\rem_000000')
         newrows=[]
         for name,kind,data in rows:
             leaf=name.rsplit('\\',1)[-1];name=name.rsplit('\\',1)[0]+'\\'+renames.get(leaf,leaf)
@@ -229,7 +232,8 @@ def quests(a,arcpack):
                 assert count==7 and len(b)==start+length
                 label=f'questData_{new}'.encode();b=bytearray(b[:40])+label+b'\0'+data[start:]
                 struct.pack_into('<I',b,36,len(label))
-            elif kind==0x5b3c302d:b=bytearray(patch_rewards(b))
+            elif kind==0x5b3c302d:
+                b=empty_rem if leaf=='rem_lb051_fixed' else patch_rewards(b)
             newrows.append((name,kind,bytes(b)))
             extension={0x1bbfd18e:'ext',0x00e0bb1c:'qdl',0x242bb29a:'gmd'}.get(kind)
             if extension:a.emit(name.replace('\\','/')+'.'+extension,b,str(src))
@@ -256,6 +260,19 @@ def hide_highlight(gui, size):
     out[i:i+16] = bytes(16)
     out[i+28:i+32] = bytes(4)
     return bytes(out)
+
+
+def night_patrol(data):
+    # STG2 uses m16 as the physical map for the two-area night tower.
+    # Only the archive name uses the registered ID 60 (GU 69E6F0).
+    import xfs
+    obj=xfs.parse(data)
+    routes=[r for r in xfs.walk(obj) if 'mMapNo' in r]
+    assert [(r['mMapNo'],r['mAreaNo'],r['mIndex']) for r in routes]==[(17,1,i) for i in (0,1,51)]
+    for r in routes:r['mMapNo']=16
+    out=xfs.build(data,obj)
+    assert len(out)==len(data) and [(i,j) for i,j in zip(data,out) if i!=j]==[(17,16)]*3
+    return out
 
 
 def stage(a, arcpack):
@@ -289,6 +306,9 @@ def stage(a, arcpack):
         out=[]
         for name,kind,data in rows:
             data = map_payload(data)
+            if kind==0x0947f3c8 and name==r'enemy\area_patrol\_map17':
+                data=night_patrol(data)
+                a.audit['patrol_map_area_index'] = [[16,1,i] for i in (0,1,51)]
             if kind == 0x6ff78212:
                 assert len(data) == 48 and U(data,4) == 2
                 data = bytearray(data)
@@ -424,6 +444,8 @@ def main():
         out.append((n,t,patch_hagi(b) if t==0x33a84e14 else b))
     a.emit('arc/enemy/em037_02.arc',arcpack.build(out),str(source))
     stage(a,arcpack);quests(a,arcpack)
+    import armor
+    armor.assemble(a,arcpack)
     # Icon conversion uses the SDK's own mhgu-resource implementation (see icon-tool).
     icon=ROOT/'generated/lucent.tex';assert icon.exists(),'run icon-tool first with the accepted PNG'
     a.source(args.icon);a.emit('GUI/lucent/species/em037_02.tex',icon.read_bytes(),str(args.icon))

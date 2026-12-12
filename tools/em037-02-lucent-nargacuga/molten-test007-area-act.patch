@@ -1,0 +1,45 @@
+diff --git a/plugins/molten-tigrex/native/mt_native.c b/plugins/molten-tigrex/native/mt_native.c
+--- a/plugins/molten-tigrex/native/mt_native.c
++++ b/plugins/molten-tigrex/native/mt_native.c
+@@ -346,16 +346,21 @@
+     uint32_t original=mt_originals[site];
+     if (site==5) {
+-        /* GU 70C88 calls 69C258(area_act_tbl, dense row). Only this lookup
+-         * borrows Tigrex's row, as in the old em_record_c. Resolve the SDK
+-         * row on demand since it depends on which plugins registered first.
+-         * GU itself publishes the result at +7628 and the type at +7630. */
++        /* One owner for 70C88 -> 69C258. Only area_act borrows the
++         * retail templates. Resolve dynamic rows after registration, never
++         * use plugin load order as a species identifier. */
+         uint32_t row=r[R1];
+-        if (row>=137 && row<255 &&
+-            row==FN(uint32_t (*)(uint32_t),0x50b64)(MOLTEN_TIGREX_EM_ID)) {
+-            uint32_t count=FIELD(uint32_t,self,0x68);
+-            r[R1]=27;
+-            molten_boundary_call(r,original);
+-            mt_note(5,row,count,r[R0]!=0,r[R0] ? FIELD(uint8_t,r[R0],0x15) : 0);
+-            return;
++        if (row>=137 && row<255) {
++            uint32_t (*index)(uint32_t)=FN(uint32_t (*)(uint32_t),0x50b64);
++            uint32_t donor=0;
++            if (row==index(MOLTEN_TIGREX_EM_ID)) donor=27;
++            else if (row==index(0x225)) donor=31;
++            if (donor) {
++                uint32_t count=FIELD(uint32_t,self,0x68);
++                r[R1]=donor;
++                molten_boundary_call(r,original);
++                mt_note(donor==27 ? 5 : 7,row,count,r[R0]!=0,
++                        r[R0] ? FIELD(uint8_t,r[R0],0x15) : 0);
++                return;
++            }
+         }
+     } else if (site==2) {
+diff --git a/plugins/molten-tigrex/src/lib.rs b/plugins/molten-tigrex/src/lib.rs
+--- a/plugins/molten-tigrex/src/lib.rs
++++ b/plugins/molten-tigrex/src/lib.rs
+@@ -21,4 +21,5 @@
+         5 => forge::log::prelude::info!("Molten area_act row={a} donor=27 count={b} bound={c} move1={d}"),
+         6 => forge::log::prelude::info!("Molten patrol route={a} point={b} mode={c} alert={d}"),
++        7 => forge::log::prelude::info!("Lucent area_act row={a} donor=31 count={b} bound={c} move1={d}"),
+         _ => (),
+     }
