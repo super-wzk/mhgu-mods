@@ -1,7 +1,7 @@
 //! Independent style actions on GU's shared hunter state lifecycle.
 //!
-//! The weapon group remains native (16); the upper half of its slot namespace
-//! belongs to the selected custom style, rather than to a stock weapon handler.
+//! GU weapon group 16 uses 0x8000..=0x80ff for the selected style.
+//! Independent controller groups register their own slots starting at 0x8100.
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod attack;

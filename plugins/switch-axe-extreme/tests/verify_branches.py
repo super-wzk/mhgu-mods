@@ -237,7 +237,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
                     num(actor + 28, 0)
                     if sword:
                         # Each independent charge case needs its own light reserve.
-                        g.run(tick, 0, 0)
+                        g.exit_controller(tick, 0)
                         enter(110)  # Complete the light-sword transformation first.
                     enter(162 if sword else 111)
                     walking = branch == 212
@@ -290,7 +290,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     from weapon_feedback import Feedback
     feedback = Feedback(g, actor)
     for ratio, kind in ((.44, 8), (.45, 0)):
-        g.run(tick, 0, 0)
+        g.exit_controller(tick, 0)
         enter(0)
         frame(56)
         num(factor, ratio)
@@ -314,7 +314,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     for hits in (0, 2, 4, 1):
         for yaw in (0, 0x1FFF, 0x2000, 0x6000, 0x6001, -0x2000, -0x6000, -0x6001):
             clear_input()
-            g.run(tick, 0, 0)  # Fresh quest gauges for each independent release.
+            g.exit_controller(tick, 0)  # Fresh quest gauges for each independent release.
             enter(70)
             frame(70)
             assert strikes and strikes[-1][0] == actor
@@ -438,7 +438,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
         local_eq = g.get(actor + 5060)
         g.cpu.mem_write(local_eq + 1236, bytes([8]))
         g.put(actor, 0x174D838)
-        g.run(tick, 0, 0)
+        g.exit_controller(tick, 0)
         num(actor + 28, 0)
         clear_input()
         enter(94)

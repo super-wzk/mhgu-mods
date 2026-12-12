@@ -6,6 +6,8 @@
 
 点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。
 
+这八个插件共用[边境装备控制器组](../crates/mhfz-sdk/src/weapon.rs)，一次只启用当前武器的成员。更新时请一并替换 [SDK 运行时](mhgu-sdk-runtime/README.md)和使用的武器 NRO。风格、装备和存档编号保持不变。
+
 | 插件 | FZ 编号与动作文件 | GU 类型 | 风格 ID | 开发与排查 |
 | --- | --- | ---: | ---: | --- |
 | [大剑](great-sword-extreme/README.md) | 0 · `w00.mot` | 0 | 10 | [蓄力、精防、辉烈剑](great-sword-extreme/docs/implementation.md) |

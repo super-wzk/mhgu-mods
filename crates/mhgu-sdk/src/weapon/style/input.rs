@@ -231,20 +231,3 @@ pub struct Buttons {
 }
 
 pub type Filter = unsafe extern "C" fn(actor: u32, buttons: &mut Buttons);
-const FILTER_SERVICE: crate::service::Endpoint<FilterService> =
-    crate::service::Endpoint::new(c"mhgu::StyleInputFilter", *b"SPAD");
-
-#[doc(hidden)]
-#[repr(C)]
-pub struct FilterService(pub unsafe extern "C" fn(u32, Filter) -> bool);
-
-/// # Safety
-/// Publish a resident service during registry initialization.
-#[doc(hidden)]
-pub unsafe fn publish_filter(api: &'static FilterService) -> bool {
-    unsafe { FILTER_SERVICE.publish(api) }
-}
-
-pub fn bind_filter(id: u32, filter: Filter) -> bool {
-    unsafe { FILTER_SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, filter) })
-}

@@ -11,7 +11,10 @@ use mhgu_sdk::{
     },
 };
 
-use crate::weapon::{read, set, style::deflection::contact_serial};
+use crate::weapon::{
+    read, set,
+    style::{controller, deflection::contact_serial},
+};
 
 const STOP: u32 = 108;
 const FULL: u32 = 10156;
@@ -146,17 +149,16 @@ pub(in crate::weapon::style) unsafe fn record(
 #[forge::hook(offset = 0x16db68)]
 unsafe fn resolve(manager: u32, hit: u32) -> u32 {
     unsafe {
-        if hit != 0 && let Some(result) = crate::weapon::style::handoff::shared_call(
-            read::<u32>(hit, 112), 0x16db68, original_function!() as usize as u32,
-            [manager, hit, 0, 0]
-        ) {
-            return result;
+        let actor = read::<u32>(hit, 112);
+        if let Some(allow) = controller::active(actor).and_then(|action| action.allow_hitstop)
+            && !allow(actor, hit)
+        {
+            return 0;
         }
         let encoded = read::<u8>(hit, STOP);
         let Some(frames) = hitstop::frames(encoded) else {
             return original!(manager, hit);
         };
-        let actor = read::<u32>(hit, 112);
         let eligible = actor != 0
             && read::<u8>(hit, 110) == 0
             && read::<u8>(hit, 48) & 8 != 0

@@ -23,7 +23,7 @@ from verify_ranges import vita_contact_clock, verify_contact_clock, verify_range
 from verify_style import (
     BLOCK, CHANGE_ACTION, COLLISION_PASS, DECODE, DISPATCH, ENCODE, INIT_HUNTER, MANAGER,
     QUEST_CAMERA, QUEST_CAMERA_ORBIT, QUEST_CAMERA_TERRAIN, QUEST_CAMERA_UPDATE, SAVE, SETTLE_GUARD,
-    WEAPON_DISPATCH, api_for, boot, character_save, quest_arc, select_character, setup_controller,
+    WEAPON_DISPATCH, api_for, boot, character_save, pause_and_resume, quest_arc, select_character, setup_controller,
 )
 
 sys.path.insert(0, str(REPO / "tools/tests"))
@@ -855,6 +855,10 @@ def verify_magnetic_steps(g, actor, set_action, tick, meter, sounds, confirm_wor
             assert at(64) == end and at(68) == 3.
             assert g.cpu.mem_read(actor + 4112, 12) == velocity
             g.cpu.mem_write(actor + 64, saved_position)
+        if impact:
+            before = meter()[0]
+            pause_and_resume(g, actor)
+            assert meter()[0] == before == [16.] * 4 + [0.]
         reset()
         if impact:
             tick(SPECIAL, native_pad=True)

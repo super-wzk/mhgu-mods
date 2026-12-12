@@ -11,8 +11,6 @@ pub mod hud;
 pub mod hunter;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub mod handoff;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod input;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod movement;
@@ -67,11 +65,6 @@ impl Input {
     }
 }
 
-/// Return PASS to run GU's shared action. A null input ends this hunter's session;
-/// the actor is zero if the previous scene's hunter is no longer safe to access.
-/// Controllers own weapon selection and use `action::enter` for their moves.
-pub type Controller = unsafe extern "C" fn(u32, *const Input) -> u32;
-
 /// An action route already accepted by GU's input and movement controllers.
 #[repr(C)]
 pub struct ActionRequest {
@@ -97,7 +90,9 @@ pub struct Style {
     /// evade input even when GU routes it through the common action group.
     pub independent: bool,
     pub art_slots: u8,
-    pub controller: Option<Controller>,
+    /// Equipment-selected member of a controller group. Passive styles may omit it.
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
+    pub controls: Option<&'static super::controller::HunterController>,
     pub request: Option<Request>,
     pub actions: action::Actions,
     pub guard: Option<guard::Policy>,
@@ -116,6 +111,6 @@ pub mod registry;
 pub mod manual;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]
-pub use registry::{ServiceV3, publish};
+pub use registry::{ServiceV4, publish};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub use registry::{StyleRegistry, selected};

@@ -6,6 +6,7 @@ use mhfz_sdk::{
     action::{Cursor, Time, blend_ticks},
     effects::MotionClock,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     sync::Shared,
     weapon::style::{
@@ -43,8 +44,7 @@ struct Battle {
     flight: crate::flight::Flight,
     recovery: crate::recovery::Recovery,
     airborne: bool,
-    flick: mhfz_sdk::sprint::Flick,
-    resume: mhfz_sdk::sprint::Resume,
+    sprint: mhfz_sdk::sprint::Sprint,
 }
 static LOCAL: Shared<Option<Battle>> = Shared::new(None);
 static PEERS: PeerStates<Battle> = PeerStates::new();
@@ -936,14 +936,8 @@ impl Battle {
     }
 }
 
-pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
-    LOCAL.with(|slot| {
-        let Some(input) = (unsafe { input.as_ref() }) else {
-            *slot = None;
-            crate::controls::reset();
-            crate::gauge::reset(0);
-            return PASS;
-        };
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
+    let result = LOCAL.try_with(|slot| {
         if slot.as_ref().is_none_or(|b| b.actor != actor) {
             crate::gauge::reset(actor);
             *slot = Some(Battle::new(actor));
@@ -972,9 +966,17 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 || state.is_some_and(|id| program::hop_clip(id).is_some()),
             dance.then(|| crate::dragon::dance_hits(actor)),
         );
-        let dash = b.flick.update(input, elapsed);
-        let resumed = unsafe { b.resume.after_terrain(actor, current,
-            b.cursor.as_ref().is_some_and(|cursor| cursor.state == program::SPRINT), input.stick_strength) };
+        let dash = b.sprint.update(input, elapsed);
+        let resumed = unsafe {
+            b.sprint.after_terrain(
+                actor,
+                current,
+                b.cursor
+                    .as_ref()
+                    .is_some_and(|cursor| cursor.state == program::SPRINT),
+                input.stick_strength,
+            )
+        };
         let stroke = crate::controls::take(actor);
         let keys = commands(actor, input.command(8), dash || resumed, stroke);
         if let Some(id) = state {
@@ -1145,7 +1147,7 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
                 (keys & (1 << key) != 0
                     && !(guarding && key == 1)
                     && (!matches!(key, 18 | 19) || crate::gauge::ready()))
-                    .then_some(id)
+                .then_some(id)
             })
         };
         if next.is_some_and(|id| unsafe { b.enter(actor, id) }) {
@@ -1160,7 +1162,27 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
             return 0;
         }
         PASS
-    })
+    });
+    result.unwrap_or(PASS)
+}
+
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    LOCAL.try_with(|slot| {
+        if let Some(b) = slot {
+            b.charge_fx.clear();
+            *b = Battle {
+                form: b.form,
+                ..Battle::new(actor)
+            };
+        }
+    });
+    crate::controls::reset();
+}
+
+pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
+    LOCAL.try_with(|slot| *slot = None);
+    crate::controls::reset();
+    crate::gauge::reset(0);
 }
 
 unsafe extern "C" fn peer(actor: u32, id: u8) {

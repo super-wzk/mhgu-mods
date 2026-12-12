@@ -53,18 +53,19 @@ unsafe fn write<T>(address: u32, offset: u32, value: T) {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::*;
-    use mhgu_sdk::weapon::style::{Style, StyleRegistry, preload, remote, rules, world_contact};
+    use mhgu_sdk::weapon::controller::HunterController;
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules, world_contact};
     static RULES: rules::Rules = rules::Rules {
-        deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(finish_ground),
-        ..rules::Rules::EMPTY
+        ..mhfz_sdk::weapon::RULES
     };
     extern "C" fn finish_ground(slot: u16, phase: u8, motion: u32) -> bool {
-        matches!(
-            (slot, phase, motion),
-            (1, 1, 5002) | (2, 1, 5003) | (6, 2, 28 | 5012 | 5013)
-        )
+        mhfz_sdk::weapon::draw_sheathe_roll(slot, phase, motion)
+            || (slot, phase, motion) == (6, 2, 28)
     }
+    static CONTROLS: HunterController =
+        mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit);
+
     static STYLE: Style = Style {
         id: STYLE_ID,
         weapon: WEAPON as u32,
@@ -72,7 +73,7 @@ mod entry {
         decode: Some(motion::decode),
         independent: true,
         art_slots: 3,
-        controller: Some(battle::dispatch),
+        controls: Some(&CONTROLS),
         request: Some(battle::request),
         actions: program::ACTIONS,
         guard: None,
@@ -99,19 +100,24 @@ mod entry {
             forge::log::prelude::warn!("Extreme SnS registration failed: {err:?}");
             return;
         }
-        mhgu_sdk::weapon::style::manual::bind(STYLE_ID, include_str!("manual.txt"));
-        unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
-        rules::bind(STYLE_ID, &RULES);
-        if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
-            forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
+        let components = mhfz_sdk::weapon::Components {
+            rules: &RULES,
+            preload: motion::preload,
+            playback: &battle::PLAYBACK,
+            sheathe: Some(&motion::SHEATHE_MOTIONS),
+            manual: include_str!("manual.txt"),
+        };
+        if !unsafe { components.bind(&STYLE) } {
+            forge::log::prelude::warn!(
+                "Style {}: Frontier component registration failed",
+                STYLE.id
+            );
         }
         battle::install_round_force();
         motion::install();
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_sns", c"arc\\frontier\\sns");
-        mhfz_sdk::effects::model::install();
         trail::install();
         unsafe {
-            preload::bind(STYLE_ID, motion::preload);
             if !world_contact::bind(STYLE_ID, collision::expand)
                 || !world_contact::bind_pass(STYLE_ID, collision::submit_waves)
             {

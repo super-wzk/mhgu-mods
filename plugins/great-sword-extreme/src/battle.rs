@@ -6,17 +6,15 @@ use crate::{
     guard_body::Hold,
     motion, program, sound,
 };
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
-};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use mhfz_sdk::{
     action::{Cursor, Step},
     combat::{GuardSuccessProtection, PRECISE_GUARD_IMPACT},
     effects::MotionClock,
     sound::Clock,
-    sprint::{self, Flick},
+    sprint,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::weapon::style::{
     ActionRequest, Input, NATIVE_ACTION, PASS, action,
     action::{
@@ -246,8 +244,7 @@ struct Battle {
     radiance_yaw: u16,
     radiance_contact: Option<([f32; 3], u32)>,
     aura_time: f32,
-    flick: Flick,
-    resume_sprint: sprint::Resume,
+    sprint: mhfz_sdk::sprint::Sprint,
     guard_dash: bool,
     jump_finisher: Option<f32>,
     poise: f32,
@@ -317,8 +314,7 @@ impl Battle {
             radiance_yaw: 0,
             radiance_contact: None,
             aura_time: 0.,
-            flick: Default::default(),
-            resume_sprint: sprint::Resume::default(),
+            sprint: Default::default(),
             guard_dash: false,
             jump_finisher: None,
             poise: 0.,
@@ -429,7 +425,7 @@ impl Battle {
             if !requested && !action::enter(p, state) {
                 return false;
             }
-            self.resume_sprint.set(false);
+            self.sprint.set_resume(false);
             self.charge_effect = None;
             self.radiance_contact = None;
             self.cursor = cursor;
@@ -1017,7 +1013,7 @@ impl Battle {
                 self.aura_time += read::<f32>(p, 28).max(0.);
             }
             sound::update(&mut self.audio, p, clip, read(p, 1280), None);
-            let dash_input = self.flick.update(input, read::<f32>(p, 28).max(0.));
+            let dash_input = self.sprint.update(input, read::<f32>(p, 28).max(0.));
             let was_sprinting = self.cursor.state == DASH;
             if self.cursor.state != IDLE {
                 if current == (action::GROUP, action::slot(self.cursor.state))
@@ -1033,7 +1029,7 @@ impl Battle {
             if !jump_slash {
                 self.jump_finisher = None;
                 let drawn = native!(0x2a2444, p) != 0;
-                self.resume_sprint
+                self.sprint
                     .on_native(p, current, ground_movement, drawn, was_sprinting);
                 // A normal roll off a ledge can buffer a fresh run on landing.
                 if drawn
@@ -1041,7 +1037,7 @@ impl Battle {
                     && matches!(current, (4, 3) | (1, 138))
                     && matches!(action::previous(p), (4, 14 | 23))
                 {
-                    self.resume_sprint.set(true);
+                    self.sprint.set_resume(true);
                 }
             }
             if let Some(id) = action::custom_id(group, act) {
@@ -1121,10 +1117,8 @@ impl Battle {
                 return self.begin(p, state);
             }
             let has_stamina = read::<f32>(p, 5088) > 0.;
-            let terrain_dash_ready = ground_movement
-                && self
-                    .resume_sprint
-                    .ready(native!(0x27e608, p, 0) > 0, has_stamina);
+            let terrain_dash_ready =
+                ground_movement && self.sprint.ready(native!(0x27e608, p, 0) > 0, has_stamina);
             let accepts_ground_input = terrain_dash_ready
                 || (phase != 0
                     && matches!(group, 1 | 2)
@@ -1132,7 +1126,7 @@ impl Battle {
             if !accepts_ground_input {
                 return false;
             }
-            self.resume_sprint.set(false);
+            self.sprint.set_resume(false);
             if action::activate_hunter_art(p) {
                 return true;
             }
@@ -1164,37 +1158,29 @@ impl Battle {
 
 // The game can re-enter its action dispatcher while changing state. Only the
 // outer call borrows the controller; contact callbacks publish through atomics.
-struct Controller(AtomicBool, UnsafeCell<Option<Battle>>);
-unsafe impl Sync for Controller {}
-static CONTROL: Controller = Controller(AtomicBool::new(false), UnsafeCell::new(None));
+static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
 
 pub(super) fn edit_local_guard_hold(actor: u32, edit: impl FnOnce(&mut Option<Hold>)) {
-    if CONTROL.0.swap(true, Ordering::Acquire) {
-        return;
-    }
-    if let Some(battle) = unsafe { &mut *CONTROL.1.get() }
-        && battle.owner == actor
-    {
-        edit(&mut battle.guard_hold);
-    }
-    CONTROL.0.store(false, Ordering::Release);
+    BATTLE.try_with(|slot| {
+        if let Some(battle) = slot.as_mut().filter(|b| b.owner == actor) {
+            edit(&mut battle.guard_hold);
+        }
+    });
 }
 
 pub(super) fn radiance_origin(owner: u32, shapes: u32) -> Option<[f32; 3]> {
     if let Some(origin) = unsafe { peer::radiance_origin(owner, shapes) } {
         return Some(origin);
     }
-    if CONTROL.0.swap(true, Ordering::Acquire) {
-        return None;
-    }
-    let origin = unsafe { &*CONTROL.1.get() }
-        .as_ref()
-        .filter(|battle| battle.owner == owner)
-        .and_then(|battle| battle.radiance_contact)
-        .filter(|&(_, resource)| resource == shapes)
-        .map(|(origin, _)| origin);
-    CONTROL.0.store(false, Ordering::Release);
-    origin
+    BATTLE
+        .try_with(|slot| {
+            slot.as_ref()
+                .filter(|battle| battle.owner == owner)
+                .and_then(|battle| battle.radiance_contact)
+                .filter(|&(_, resource)| resource == shapes)
+                .map(|(origin, _)| origin)
+        })
+        .flatten()
 }
 
 // A stock guard command can enter the roll before the style controller runs.
@@ -1244,13 +1230,9 @@ pub(super) unsafe extern "C" fn request(p: u32, raw: *const ActionRequest) -> u3
         }
     }
 }
-pub(super) unsafe extern "C" fn dispatch(p: u32, input: *const Input) -> u32 {
-    if CONTROL.0.swap(true, Ordering::Acquire) {
-        return PASS;
-    }
-    let handled = unsafe {
-        let slot = &mut *CONTROL.1.get();
-        if let Some(input) = input.as_ref() {
+pub(super) unsafe extern "C" fn update(p: u32, input: &Input) -> u32 {
+    let handled = BATTLE
+        .try_with(|slot| unsafe {
             let eq = read::<u32>(p, 5060);
             if slot.as_ref().is_some_and(|b| b.owner != p || b.equip != eq) {
                 *slot = None;
@@ -1259,23 +1241,34 @@ pub(super) unsafe extern "C" fn dispatch(p: u32, input: *const Input) -> u32 {
             let result = battle.tick(p, input);
             peer::publish(p, battle.level);
             result
-        } else {
-            peer::publish(0, 0);
-            if let Some(mut battle) = slot.take()
-                && p != 0
-                && battle.owner == p
-            {
-                let (group, slot) = action::current(p);
-                if action::custom(group, slot) {
-                    battle.finish(p);
-                }
-            }
-            motion::clear_roll(p);
-            false
-        }
-    };
-    CONTROL.0.store(false, Ordering::Release);
+        })
+        .unwrap_or(false);
     if handled { 0 } else { PASS }
+}
+
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    BATTLE.try_with(|slot| {
+        if let Some(b) = slot.as_mut().filter(|b| b.owner == actor) {
+            b.cancel();
+            *b = Battle {
+                guard: b.guard,
+                aura_time: b.aura_time,
+                ..Battle::fresh(actor, b.equip)
+            };
+        }
+    });
+    motion::clear_roll(actor);
+    peer::publish(actor, 0);
+}
+
+pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
+    BATTLE.try_with(|slot| {
+        if let Some(mut battle) = slot.take() {
+            battle.cancel();
+            motion::clear_roll(battle.owner);
+        }
+    });
+    peer::publish(0, 0);
 }
 
 pub(super) unsafe extern "C" fn guard_policy(

@@ -1,8 +1,7 @@
 //! Optional behavior supplied by a registered style.
 use crate::service;
 
-const SERVICE: service::Endpoint<Service> =
-    service::Endpoint::new(c"mhgu::StyleRulesV3", *b"SRL3");
+const SERVICE: service::Endpoint<Service> = service::Endpoint::new(c"mhgu::StyleRulesV4", *b"SRL4");
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,23 +16,6 @@ pub enum Deflection {
 pub type DeflectionPolicy = extern "C" fn(f32) -> Deflection;
 /// Decide whether GU's shared action is waiting for this decoded motion to end.
 pub type GroundMotion = extern "C" fn(slot: u16, phase: u8, motion: u32) -> bool;
-/// Return the vertical displacement to apply to the eye and target.
-pub type CameraOffset = unsafe extern "C" fn(actor: u32, elapsed: f32, eye: *const [f32; 3]) -> f32;
-/// Return the desired horizontal view angle in GU units, or -1 for stock behavior.
-pub type CameraYaw = unsafe extern "C" fn(actor: u32) -> i32;
-/// Ordinary quest orbit before the native collision pass. Heights are relative to the hunter.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CameraLens {
-    /// Field of view in degrees.
-    pub fov: f32,
-    /// Horizontal distance between the camera eye and target.
-    pub radius: f32,
-    pub eye_height: f32,
-    pub target_height: f32,
-}
-/// Adjust the current orbit geometry and lens once per camera update.
-pub type CameraLensUpdate = unsafe extern "C" fn(actor: u32, elapsed: f32, lens: &mut CameraLens);
 /// Override status-screen skill applicability (`4D0788`): `> 0` applicable, `0` inapplicable, `< 0` defer to GU.
 pub type SkillApplicable = extern "C" fn(skill: u32) -> i8;
 
@@ -46,9 +28,6 @@ pub struct Rules {
     pub guard_half_angle: u16,
     pub ground_motion: Option<GroundMotion>,
     pub deflection: Option<DeflectionPolicy>,
-    pub camera_offset: Option<CameraOffset>,
-    pub camera_yaw: Option<CameraYaw>,
-    pub camera_lens: Option<CameraLensUpdate>,
     pub skill_applicable: Option<SkillApplicable>,
 }
 
@@ -57,9 +36,6 @@ impl Rules {
         guard_half_angle: 0,
         ground_motion: None,
         deflection: None,
-        camera_offset: None,
-        camera_yaw: None,
-        camera_lens: None,
         skill_applicable: None,
     };
 }

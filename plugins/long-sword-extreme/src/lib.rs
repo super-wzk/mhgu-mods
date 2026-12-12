@@ -102,18 +102,18 @@ unsafe extern "C" fn expand_world_contact(owner: u32, hit: u32) -> u32 {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::{STYLE_ID, WEAPON, battle, motion};
-    use mhgu_sdk::weapon::style::{
-        Style, StyleRegistry, remote,
-        rules::{self, Rules},
-    };
+    use mhgu_sdk::weapon::controller::HunterController;
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules::Rules};
 
     static RULES: Rules = Rules {
         // FZ weapon row 7 uses 90°. GU 2F2BA0 rejects Guard Up hits for w07.
         guard_half_angle: 0x4000,
-        deflection: Some(mhfz_sdk::combat::deflection),
         ground_motion: Some(motion::finish_sheathe),
-        ..Rules::EMPTY
+        ..mhfz_sdk::weapon::RULES
     };
+
+    static CONTROLS: HunterController =
+        mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit);
 
     static EXTREME: Style = Style {
         id: STYLE_ID,
@@ -122,7 +122,7 @@ mod entry {
         decode: Some(motion::decode),
         independent: true,
         art_slots: 3,
-        controller: Some(battle::dispatch),
+        controls: Some(&CONTROLS),
         request: Some(battle::request),
         actions: super::program::ACTIONS,
         guard: Some(battle::guard_policy),
@@ -151,13 +151,20 @@ mod entry {
             forge::log::prelude::warn!("Extreme LS registration failed: {err:?}");
             return;
         }
-        mhgu_sdk::weapon::style::manual::bind(STYLE_ID, include_str!("manual.txt"));
-        unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
-        if !rules::bind(STYLE_ID, &RULES) {
-            forge::log::prelude::warn!("Style {}: GU rule service unavailable", STYLE_ID);
+        let components = mhfz_sdk::weapon::Components {
+            rules: &RULES,
+            preload: motion::preload,
+            playback: &super::peer::PLAYBACK,
+            sheathe: Some(&motion::SHEATHE_MOTIONS),
+            manual: include_str!("manual.txt"),
+        };
+        if !unsafe { components.bind(&EXTREME) } {
+            forge::log::prelude::warn!(
+                "Style {}: Frontier component registration failed",
+                EXTREME.id
+            );
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_ls", c"arc\\frontier\\ls");
-        mhfz_sdk::effects::model::install();
         let bound = unsafe {
             mhgu_sdk::weapon::style::world_contact::bind(STYLE_ID, super::expand_world_contact)
         };
@@ -165,10 +172,6 @@ mod entry {
         if !bound {
             forge::log::prelude::warn!("Extreme LS: world contact service unavailable");
         }
-        if !unsafe { remote::bind_playback(STYLE_ID, &super::peer::PLAYBACK) } {
-            forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
-        }
-        unsafe { mhgu_sdk::weapon::style::preload::bind(STYLE_ID, motion::preload) };
         battle::install();
         super::hud::install();
     }

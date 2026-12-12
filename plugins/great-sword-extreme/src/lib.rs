@@ -25,25 +25,25 @@ const STYLE_ID: u32 = 10;
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::motion;
-    use mhgu_sdk::weapon::style::{
-        Style, StyleRegistry, remote,
-        rules::{self, Rules},
-    };
+    use mhgu_sdk::weapon::controller::HunterController;
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules::Rules};
 
     static RULES: Rules = Rules {
         // FZ 8174277A exempts w00 state 65 from the stamina gate, with a 90° cone.
         guard_half_angle: 0x4000,
-        deflection: Some(mhfz_sdk::combat::deflection),
-        ground_motion: Some(finish_ground_motion),
-        ..Rules::EMPTY
+        ground_motion: Some(mhfz_sdk::weapon::draw_sheathe_roll),
+        ..mhfz_sdk::weapon::RULES
     };
 
-    extern "C" fn finish_ground_motion(slot: u16, phase: u8, motion: u32) -> bool {
-        matches!(
-            (slot, phase, motion),
-            (1, 1, 5002) | (2, 1, 5003) | (6, 2, 5012 | 5013)
+    static CONTROLS: HunterController = HunterController {
+        filter_input: Some(super::battle::sample_roll),
+        ..mhfz_sdk::weapon::controller(
+            super::STYLE_ID,
+            super::battle::update,
+            super::battle::suspend,
+            super::battle::exit,
         )
-    }
+    };
 
     static EXTREME: Style = Style {
         id: super::STYLE_ID,
@@ -52,7 +52,7 @@ mod entry {
         decode: Some(motion::decode),
         independent: true,
         art_slots: 3,
-        controller: Some(super::battle::dispatch),
+        controls: Some(&CONTROLS),
         request: Some(super::battle::request),
         actions: super::battle::ACTIONS,
         guard: Some(super::battle::guard_policy),
@@ -84,20 +84,22 @@ mod entry {
             );
             return;
         }
-        mhgu_sdk::weapon::style::manual::bind(EXTREME.id, include_str!("manual.txt"));
-        unsafe { remote::bind_sheathe(EXTREME.id, &motion::SHEATHE_MOTIONS) };
-        if !rules::bind(EXTREME.id, &RULES) {
-            forge::log::prelude::warn!("Style {}: GU rule service unavailable", EXTREME.id);
+        let components = mhfz_sdk::weapon::Components {
+            rules: &RULES,
+            preload: motion::preload,
+            playback: &super::battle::PLAYBACK,
+            sheathe: Some(&motion::SHEATHE_MOTIONS),
+            manual: include_str!("manual.txt"),
+        };
+        if !unsafe { components.bind(&EXTREME) } {
+            forge::log::prelude::warn!(
+                "Style {}: Frontier component registration failed",
+                EXTREME.id
+            );
         }
-        mhgu_sdk::weapon::style::input::bind_filter(EXTREME.id, super::battle::sample_roll);
         super::guard_body::install();
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gs", c"arc\\frontier\\gs");
-        mhfz_sdk::effects::model::install();
-        unsafe { mhgu_sdk::weapon::style::preload::bind(EXTREME.id, motion::preload) };
         motion::install();
-        if !unsafe { remote::bind_playback(EXTREME.id, &super::battle::PLAYBACK) } {
-            forge::log::prelude::warn!("Style {}: remote action playback unavailable", EXTREME.id);
-        }
         if !unsafe {
             mhgu_sdk::weapon::style::world_contact::bind(EXTREME.id, super::combat::expand)
         } {

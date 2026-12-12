@@ -10,6 +10,7 @@ mod gu;
 mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_ailments;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
@@ -54,7 +55,6 @@ mod entry {
         equipment::install(base);
         unsafe {
             mhgu_sdk::weapon::style::registry::finish_startup();
-            mhgu_sdk::weapon::style::handoff::finish_startup();
             mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
             mhgu_sdk::item::finish_startup();

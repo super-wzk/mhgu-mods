@@ -1,5 +1,7 @@
 //! Native weapon identity and optional SDK weapon extensions.
 
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod controller;
 pub mod native;
 pub mod style;
 pub mod trade;

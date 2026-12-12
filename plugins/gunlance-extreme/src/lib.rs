@@ -62,7 +62,13 @@ unsafe fn active(actor: u32) -> bool {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::*;
-    use mhgu_sdk::weapon::style::{Style, StyleRegistry, preload, remote, rules};
+    use mhgu_sdk::weapon::controller::HunterController;
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, remote, rules};
+
+    static CONTROLS: HunterController = HunterController {
+        resume: Some(battle::resume),
+        ..mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)
+    };
 
     static STYLE: Style = Style {
         id: STYLE_ID,
@@ -71,7 +77,7 @@ mod entry {
         decode: Some(motion::decode),
         independent: true,
         art_slots: 3,
-        controller: Some(battle::dispatch),
+        controls: Some(&CONTROLS),
         request: Some(battle::request),
         actions: program::ACTIONS,
         guard: Some(battle::guard_policy),
@@ -84,10 +90,9 @@ mod entry {
 
     static RULES: rules::Rules = rules::Rules {
         skill_applicable: Some(skill_applicable),
-        deflection: Some(mhfz_sdk::combat::deflection),
-        ground_motion: Some(motion::finish_ground),
+        ground_motion: Some(mhfz_sdk::weapon::draw_sheathe),
         guard_half_angle: 0x4000,
-        ..rules::Rules::EMPTY
+        ..mhfz_sdk::weapon::RULES
     };
 
     #[forge::entry]
@@ -111,13 +116,22 @@ mod entry {
             forge::log::prelude::warn!("Extreme Gunlance registration failed: {error:?}");
             return;
         }
-        mhgu_sdk::weapon::style::manual::bind(STYLE_ID, include_str!("manual.txt"));
-        unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
-        rules::bind(STYLE_ID, &RULES);
+        let components = mhfz_sdk::weapon::Components {
+            rules: &RULES,
+            preload: motion::preload,
+            playback: &battle::PLAYBACK,
+            sheathe: Some(&motion::SHEATHE_MOTIONS),
+            manual: include_str!("manual.txt"),
+        };
+        if !unsafe { components.bind(&STYLE) } {
+            forge::log::prelude::warn!(
+                "Style {}: Frontier component registration failed",
+                STYLE.id
+            );
+        }
         mhgu_sdk::weapon::style::guard::own_private_guard_entry(STYLE_ID);
         mhgu_sdk::weapon::style::guard::bind_in_place(STYLE_ID, battle::strong_guard);
-        if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) }
-            || !remote::bind_position_state(STYLE_ID, &battle::POSITION)
+        if !remote::bind_position_state(STYLE_ID, &battle::POSITION)
             || !remote::bind_position_events(STYLE_ID, battle::receive_timers)
         {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
@@ -126,13 +140,9 @@ mod entry {
             forge::log::prelude::warn!("Style {}: shell contacts unavailable", STYLE_ID);
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gl", c"arc\\frontier\\gl");
-        mhfz_sdk::effects::model::install();
         heat::install();
         fx::install();
         motion::install();
         shell::install();
-        unsafe {
-            preload::bind(STYLE_ID, motion::preload);
-        }
     }
 }

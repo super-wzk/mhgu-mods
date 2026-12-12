@@ -48,6 +48,8 @@ FZ 单手剑为武器 4（`motion/w04.mot`），在 GU 对应武器 1，自定�
 
 ## 构建与验证
 
+[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除派生输入、刀轨和真空波。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
+
 按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
 
 ```sh

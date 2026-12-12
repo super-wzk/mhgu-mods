@@ -48,17 +48,17 @@ unsafe fn write<T>(address: u32, offset: u32, value: T) {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::{STYLE_ID, WEAPON_ID, battle, motion, program};
-    use mhgu_sdk::weapon::style::{
-        Style, StyleRegistry, remote,
-        rules::{self, Rules},
-    };
+    use mhgu_sdk::weapon::controller::HunterController;
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules::Rules};
 
     static RULES: Rules = Rules {
-        deflection: Some(mhfz_sdk::combat::deflection),
         // FZ 8181353A reads 90° from mhfdat +0x65C, weapon row 12.
         guard_half_angle: 0x4000,
-        ..Rules::EMPTY
+        ..mhfz_sdk::weapon::RULES
     };
+    static CONTROLS: HunterController =
+        mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit);
+
     static EXTREME: Style = Style {
         id: STYLE_ID,
         weapon: WEAPON_ID as u32,
@@ -66,7 +66,7 @@ mod entry {
         art_slots: 3,
         encode: Some(motion::encode),
         decode: Some(motion::decode),
-        controller: Some(battle::dispatch),
+        controls: Some(&CONTROLS),
         request: Some(battle::request),
         guard: Some(battle::guard_policy),
         actions: program::ACTIONS,
@@ -94,17 +94,20 @@ mod entry {
             forge::log::prelude::warn!("Extreme Switch Axe registration failed: {error:?}");
             return;
         }
-        mhgu_sdk::weapon::style::manual::bind(STYLE_ID, include_str!("manual.txt"));
-        unsafe { remote::bind_sheathe(STYLE_ID, &motion::SHEATHE_MOTIONS) };
-        if !rules::bind(STYLE_ID, &RULES) {
-            forge::log::prelude::warn!("Style {}: GU rule service unavailable", STYLE_ID);
+        let components = mhfz_sdk::weapon::Components {
+            rules: &RULES,
+            preload: motion::preload,
+            playback: &battle::PLAYBACK,
+            sheathe: Some(&motion::SHEATHE_MOTIONS),
+            manual: include_str!("manual.txt"),
+        };
+        if !unsafe { components.bind(&EXTREME) } {
+            forge::log::prelude::warn!(
+                "Style {}: Frontier component registration failed",
+                EXTREME.id
+            );
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_sa", c"arc\\frontier\\sa");
-        mhfz_sdk::effects::model::install();
-        if !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) } {
-            forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
-        }
         battle::install();
-        unsafe { mhgu_sdk::weapon::style::preload::bind(STYLE_ID, motion::preload) };
     }
 }

@@ -11,11 +11,11 @@ pub(crate) mod archive;
 mod attack;
 mod camera;
 mod commands;
+pub(super) mod controller;
 mod deflection;
 mod effect;
 mod ground_input;
 mod guard;
-pub(crate) mod handoff;
 mod manual;
 mod menu;
 pub(super) use menu::validate_arts;
@@ -24,8 +24,8 @@ mod physical;
 mod routes;
 mod world_contact;
 use mhgu_sdk::weapon::style::{
-    ActionRequest, Input, PASS, Style, action, hunter, input, movement, part_motion, preload,
-    registry::{self, ServiceV3},
+    ActionRequest, PASS, Style, action, hunter, input, part_motion, preload,
+    registry::{self, ServiceV4},
     remote::Sheathe,
     rules,
 };
@@ -40,7 +40,6 @@ pub(super) struct Entry {
     pub(super) details: CString,
     next: Option<&'static Entry>,
     multiplayer: multiplayer::Bindings,
-    input_filter: AtomicPtr<()>,
     native_command_filter: AtomicPtr<()>,
     private_guard_entry: AtomicBool,
     stance_angle: AtomicU32,
@@ -63,7 +62,6 @@ pub(super) struct Entry {
     monster_strikes: AtomicPtr<action::melee::MonsterStrikes>,
     world_strike_power: AtomicPtr<()>,
     particle_release: AtomicPtr<()>,
-    shell_effect_filter: AtomicPtr<()>,
     prepare: AtomicPtr<()>,
     pub(super) part_motion: AtomicPtr<part_motion::Motions>,
     pub(super) meter: AtomicPtr<()>,
@@ -97,6 +95,7 @@ pub(super) unsafe fn register_entry(
         return 1;
     }
     let mut head = HEAD.load(Ordering::Acquire);
+    let mut registered = false;
     loop {
         let mut entries = unsafe { entries_from(head) };
         if let Some(entry) = entries.find(|entry| {
@@ -110,6 +109,12 @@ pub(super) unsafe fn register_entry(
             } else {
                 2
             };
+        }
+        if !registered && let Some(member) = style.controls {
+            if !controller::register_equipment(member, style.id) {
+                return 1;
+            }
+            registered = true;
         }
         let name = if name.is_null() {
             CString::new(format!("Style {}", style.id)).unwrap()
@@ -130,7 +135,6 @@ pub(super) unsafe fn register_entry(
             details,
             next: unsafe { head.as_ref() },
             multiplayer: multiplayer::Bindings::new(),
-            input_filter: AtomicPtr::new(ptr::null_mut()),
             native_command_filter: AtomicPtr::new(ptr::null_mut()),
             private_guard_entry: AtomicBool::new(false),
             stance_angle: AtomicU32::new(0),
@@ -153,7 +157,6 @@ pub(super) unsafe fn register_entry(
             monster_strikes: AtomicPtr::new(ptr::null_mut()),
             world_strike_power: AtomicPtr::new(ptr::null_mut()),
             particle_release: AtomicPtr::new(ptr::null_mut()),
-            shell_effect_filter: AtomicPtr::new(ptr::null_mut()),
             prepare: AtomicPtr::new(ptr::null_mut()),
             part_motion: AtomicPtr::new(ptr::null_mut()),
             meter: AtomicPtr::new(ptr::null_mut()),
@@ -264,8 +267,7 @@ pub(super) fn active(weapon: u32) -> Option<&'static Entry> {
 }
 
 extern "C" fn selected(weapon: u32) -> u32 {
-    let actor = unsafe { local_hunter() };
-    if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
+    if controller::local_active() {
         return 0;
     }
     inventory::selected()
@@ -283,38 +285,32 @@ unsafe fn actor_entry(actor: u32) -> Option<&'static Entry> {
     unsafe { active_equipment(equipment) }
 }
 
-pub(super) unsafe fn local_entry(actor: u32) -> Option<&'static Entry> {
+unsafe fn equipped_entry(actor: u32) -> Option<&'static Entry> {
     if actor == 0 || unsafe { local_hunter() } != actor || !unsafe { hunter::is_quest(actor) } {
         return None;
     }
-    if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
+    unsafe { actor_entry(actor) }
+}
+
+pub(super) unsafe fn local_entry(actor: u32) -> Option<&'static Entry> {
+    if controller::mode_active(actor) {
         return None;
     }
-    unsafe { actor_entry(actor) }
+    unsafe { equipped_entry(actor) }
 }
 
 unsafe fn local_style(actor: u32) -> Option<&'static Style> {
     Some(unsafe { local_entry(actor) }?.style)
 }
 
-pub(super) fn bind_shell_effect_filter(
-    style: u32,
-    filter: mhgu_sdk::weapon::style::particle::ShellEffectFilter,
-) -> bool {
-    let Some(entry) = registered_entry(style) else {
-        return false;
-    };
-    entry
-        .shell_effect_filter
-        .store(filter as *mut (), Ordering::Release);
-    true
-}
-
 pub(super) unsafe fn shell_effect_filter(
     actor: u32,
-) -> Option<mhgu_sdk::weapon::style::particle::ShellEffectFilter> {
+) -> Option<mhgu_sdk::weapon::controller::ShellEffectFilter> {
     if actor == 0 || !unsafe { hunter::is_quest(actor) } {
         return None;
+    }
+    if let Some(action) = controller::active_mode(actor) {
+        return action.allow_effect;
     }
     let entry = unsafe {
         if actor == local_hunter() {
@@ -323,8 +319,7 @@ pub(super) unsafe fn shell_effect_filter(
             multiplayer::advertised_entry(actor).or_else(|| actor_entry(actor))
         }
     }?;
-    let ptr = entry.shell_effect_filter.load(Ordering::Acquire);
-    (!ptr.is_null()).then(|| unsafe { core::mem::transmute(ptr) })
+    entry.style.controls?.allow_effect
 }
 
 impl Entry {
@@ -338,40 +333,31 @@ impl Entry {
     }
 }
 
-unsafe extern "C" fn bind_input_filter(id: u32, filter: input::Filter) -> bool {
-    let Some(entry) = registered_entry(id) else {
-        return false;
-    };
-    entry
-        .input_filter
-        .store(filter as *mut (), Ordering::Release);
-    true
-}
-
 // 27ECCC has already suppressed gameplay input for menus and disabled hunters.
 // The virtual weapon mapper, buffered ground transitions and 282DA8 run later.
 #[forge::hook(offset = 0x27ebbc)]
 unsafe fn filter_pad(actor: u32) -> u32 {
     unsafe {
         ground_input::clear(actor);
+        let Some(owner) = controller::local(actor) else {
+            return original!(actor);
+        };
         let (group, slot) = action::current(actor);
-        if !action::custom(group, slot) && hunter::is_restrained(actor) {
+        if *((actor + 9493) as *const u8) & 4 != 0
+            || (!action::custom(group, slot) && hunter::is_restrained(actor))
+        {
             return original!(actor);
         }
-        if let Some(entry) = local_entry(actor) {
-            let pad = &mut *((actor + 5108) as *mut input::Buttons);
-            let before = pad.held | pad.pressed | pad.released;
-            if entry.style.controller.is_some() && before & 0x1b0 != 0 {
-                // GU 27CA28 promotes queued touch command 79 to Special Attack.
-                // Give this sample to the physical face buttons instead.
-                *((actor + 5180) as *mut u32) &= !(1 << (79 - 64));
-            }
-            let filter = entry.input_filter.load(Ordering::Acquire);
-            if !filter.is_null() {
-                let filter: input::Filter = core::mem::transmute(filter);
-                filter(actor, pad);
-                ground_input::claim(actor, before, pad);
-            }
+        let pad = &mut *((actor + 5108) as *mut input::Buttons);
+        let before = pad.held | pad.pressed | pad.released;
+        if owner.slot == 0 && before & 0x1b0 != 0 {
+            // GU 27CA28 promotes queued touch command 79 to Special Attack.
+            // Give this sample to the physical face buttons instead.
+            *((actor + 5180) as *mut u32) &= !(1 << (79 - 64));
+        }
+        if let Some(filter) = owner.filter_input {
+            filter(actor, pad);
+            ground_input::claim(actor, before, pad);
         }
     }
     original!(actor)
@@ -406,7 +392,7 @@ unsafe extern "C" fn bind_preload(id: u32, prepare: preload::Prepare) -> bool {
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.
 #[forge::hook(offset = 0x29b7d4)]
 unsafe fn init_hunter(actor: u32) -> u32 {
-    unsafe { handoff::retire(actor) };
+    unsafe { controller::retire(actor) };
     let result = original!(actor);
     if actor != 0 && unsafe { local_hunter() == actor && hunter::is_quest(actor) } {
         attack::begin_hunt();
@@ -462,14 +448,13 @@ unsafe fn playback_style(actor: u32) -> Option<&'static Style> {
 
 unsafe fn motion_style(actor: u32) -> Option<&'static Style> {
     unsafe {
-        if handoff::claim(actor).is_some_and(|claim| {
-            claim.active || action::current(actor) == (claim.handler.group, claim.handler.slot)
-        }) {
+        if controller::owns_motion(actor) {
             return None;
         }
         // Only an advertised profile identifies ordinary walk, guard and item
-        // motions. Keep legacy private-action and sheathe selection below.
-        if actor != 0 && actor != local_hunter()
+        // motions. Private actions and sheathing also support an unambiguous peer.
+        if actor != 0
+            && actor != local_hunter()
             && let Some(entry) = multiplayer::advertised_entry(actor)
         {
             return entry.multiplayer.playback().map(|_| entry.style);
@@ -503,7 +488,9 @@ unsafe fn encode(actor: u32, request: u32) -> u32 {
             (motion_style(actor), request)
         }
     };
-    if let Some(style) = style && let Some(f) = style.encode {
+    if let Some(style) = style
+        && let Some(f) = style.encode
+    {
         let out = unsafe { f(actor, selected) };
         if out != PASS {
             return out;
@@ -540,130 +527,31 @@ unsafe fn decode(actor: u32, packed: u32) -> u32 {
     original!(actor, packed)
 }
 
-static API: ServiceV3 = ServiceV3 {
+static API: ServiceV4 = ServiceV4 {
     register,
     selected,
     attack: attack::submit,
     take_guard: guard::take,
 };
-static LAST_ENTRY: AtomicPtr<Entry> = AtomicPtr::new(ptr::null_mut());
-static LAST_ACTOR: AtomicU32 = AtomicU32::new(0);
 
-unsafe fn stop_previous_controller(entry: *mut Entry, owner: u32, actor: u32) {
-    deflection::clear(owner);
-    attack::clear(owner);
-    guard::clear(owner);
-    if let Some(stop) = unsafe { entry.as_ref() }.and_then(|entry| entry.style.controller) {
-        unsafe { stop(actor, ptr::null()) };
-    }
-}
-
-pub(super) unsafe fn suspend_controller(actor: u32) {
-    if LAST_ACTOR.compare_exchange(actor, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-        let previous = LAST_ENTRY.swap(ptr::null_mut(), Ordering::Relaxed);
-        unsafe { stop_previous_controller(previous, actor, actor) };
-    }
-}
-
-unsafe fn controller_frame(actor: u32, custom_id: Option<u8>) -> u32 {
-    unsafe {
-        if actor == 0 || actor != local_hunter() {
-            return PASS;
-        }
-        // The lobby also calls 282DA8, but its actors are too small for
-        // quest-only weapon state and must use the native dispatcher.
-        let in_quest = hunter::is_quest(actor);
-        if handoff::local_claim(actor).is_some_and(|claim| claim.active) {
-            return PASS;
-        }
-        let selected = if in_quest { actor_entry(actor) } else { None };
-        if let Some(id) = custom_id
-            && !selected.is_some_and(|entry| entry.style.actions.contains(id))
-        {
-            return PASS;
-        }
-        let controller =
-            selected.and_then(|entry| entry.style.controller.map(|tick| (entry, tick)));
-        if controller.is_none() && LAST_ENTRY.load(Ordering::Relaxed).is_null() {
-            return PASS;
-        }
-        let entry = controller.map_or(ptr::null_mut(), |(entry, _)| {
-            ptr::from_ref(entry).cast_mut()
-        });
-        let prev = LAST_ENTRY.swap(entry, Ordering::Relaxed);
-        let owner = LAST_ACTOR.swap(actor, Ordering::Relaxed);
-        if prev != entry || actor != owner {
-            // A previous scene's actor may already have been destroyed.
-            stop_previous_controller(prev, owner, if owner == actor && in_quest { owner } else { 0 });
-        }
-        let Some((entry, tick)) = controller else {
-            return PASS;
-        };
-        let (group, slot) = action::current(actor);
-        if action::custom(group, slot) != custom_id.is_some() {
-            return PASS;
-        }
-        // Keep the native dispatch prologue, including priority for a forced
-        // action (damage, scene transitions) or status restraint (2A98AC/2F1900),
-        // before handing control to a style.
-        if *((actor + 9493) as *const u8) & 4 != 0
-            || (custom_id.is_none() && hunter::is_restrained(actor))
-        {
-            return PASS;
-        }
-        if group == 1
-            && let Some(finish) = entry.rules().and_then(|rules| rules.ground_motion)
-        {
-            routes::finish_ground_motion(actor, entry.style, slot, finish);
-        }
-        *((actor + 9472) as *mut u32) &= !1;
-        let pressed = if movement::sheathed_movement((group, slot))
-            && *((actor + 10057) as *const u8) & 1 == 0
-        {
-            // 2A79CC saves the press in +5124 before its sprint filter
-            // reduces +5112 to the dash shoulder. Recover only the extra key.
-            *((actor + 5124) as *const u32)
-        } else {
-            u32::from(*((actor + 5112) as *const u16))
-        };
-        let input = Input {
-            common: *((actor + 5140) as *const [u32; 4]),
-            weapon: *((actor + 5156) as *const [u32; 4]),
-            stick_angle: *((actor + 5132) as *const u16),
-            stick_strength: *((actor + 5136) as *const i16),
-            auxiliary_pressed: pressed & input::auxiliary_shoulder_mask(),
-        };
-        let result = ground_input::during_controller(actor, || tick(actor, &input));
-        if result == PASS {
-            let (group, slot) = action::current(actor);
-            if action::custom(group, slot) {
-                // Keep nested dispatch away from the stock weapon tables.
-                return 0;
-            }
-        }
-        result
-    }
-}
 #[forge::hook(offset = 0x282da8)]
 unsafe fn dispatch(actor: u32) -> u32 {
     unsafe { multiplayer::observe_peers(actor) };
-    unsafe { handoff::poll(actor) };
-    if let Some(claim) = unsafe { handoff::claim(actor) } {
-        if !claim.active {
-            return original!(actor);
-        }
-        let result = unsafe { (claim.handler.dispatch)(actor, original_function!() as usize as u32) };
-        if result != PASS {
-            return result;
-        }
-        return original!(actor);
-    }
+    unsafe { controller::before_dispatch(actor) };
     let (group, slot) = unsafe { action::current(actor) };
     if routes::climbing(group, slot) && unsafe { hunter::is_quest(actor) } {
         return original!(actor);
     }
-    let result = unsafe { crate::weapon::style::controller_frame(actor, None) };
-    if result != mhgu_sdk::weapon::style::PASS {
+    if controller::mode_active(actor) {
+        let result = unsafe { controller::update_mode(actor, false) };
+        return if result == PASS {
+            original!(actor)
+        } else {
+            result
+        };
+    }
+    let result = unsafe { controller::update_equipment(actor, None) };
+    if result != PASS {
         return result;
     }
     if let Some((style, _)) = unsafe { peer_sheathe(actor) } {
@@ -690,16 +578,8 @@ extern "C" fn finish_peer_sheathe(slot: u16, phase: u8, motion: u32) -> bool {
 #[forge::hook(offset = 0x2b8178)]
 unsafe fn weapon_dispatch(actor: u32) -> u32 {
     let (group, slot) = unsafe { action::current(actor) };
-    if let Some(claim) = unsafe { handoff::claim(actor) }
-        && claim.active
-    {
-        let result =
-            unsafe { (claim.handler.weapon_dispatch)(actor, original_function!() as usize as u32) };
-        if result != PASS {
-            return result;
-        }
-    }
-    if handoff::reserved(group, slot) {
+    if controller::reserved(group, slot) {
+        unsafe { controller::update_mode(actor, true) };
         return 0;
     }
     let Some(id) = action::custom_id(group, slot) else {
@@ -708,7 +588,7 @@ unsafe fn weapon_dispatch(actor: u32) -> u32 {
     if unsafe { multiplayer::dispatch_peer(actor, id) } {
         return 0;
     }
-    match unsafe { controller_frame(actor, Some(id)) } {
+    match unsafe { controller::update_equipment(actor, Some(id)) } {
         // Custom IDs have no entry in the retail weapon tables.
         PASS => 0,
         result => result,
@@ -721,23 +601,23 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     // movement, guarding, damage and interactions remain available, but stock
     // weapon requests must not change state before the new style consumes GU's
     // resolved command buffer. Custom slots use the same native lifecycle.
-    if handoff::reserved(group as u16, slot as u16) {
-        return if unsafe { handoff::claim(actor) }
-            .is_some_and(|claim| (group, slot) == (claim.handler.group.into(), claim.handler.slot.into()))
-        {
+    if controller::reserved(group as u16, slot as u16) {
+        return if controller::owns(actor, group as u16, slot as u16) {
             original!(actor, group, slot, flags)
         } else {
             0
         };
     }
-    if unsafe { handoff::claim(actor) }.is_some_and(|claim| claim.active) {
+    if unsafe { ground_input::blocked(actor, group as u16, slot as u16) } {
+        return 0;
+    }
+    if controller::mode_active(actor) {
         if action::custom(group as u16, slot as u16) {
             return 0;
         }
-        return original!(actor, group, slot, flags);
-    }
-    if unsafe { ground_input::blocked(actor, group as u16, slot as u16) } {
-        return 0;
+        let result = original!(actor, group, slot, flags);
+        unsafe { controller::after_change(actor) };
+        return result;
     }
     let entry = unsafe { local_entry(actor) };
     let slot = if group == u32::from(action::GROUP) {
@@ -750,7 +630,11 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
             .or_else(|| unsafe { multiplayer::advertised_entry(actor) })
             .is_some_and(|entry| {
                 !routes::allows_filtered_shared_action(
-                    entry, actor, group as u16, slot as u16, ground_input::in_controller(actor),
+                    entry,
+                    actor,
+                    group as u16,
+                    slot as u16,
+                    ground_input::in_controller(actor),
                 )
             })
     {
@@ -782,7 +666,7 @@ unsafe fn resolve_weapon_slot(
             .contains(id)
             .then_some(slot);
     }
-    let Some(entry) = entry.filter(|e| e.kind.is_some() || e.style.controller.is_some()) else {
+    let Some(entry) = entry.filter(|e| e.kind.is_some() || e.style.controls.is_some()) else {
         // A bare native weapon ID does not establish that a peer uses a style.
         // Only an advertised expansion owns all non-shared weapon slots.
         if unsafe { multiplayer::advertised_entry(actor) }
@@ -917,10 +801,7 @@ pub(super) fn install(base: u32) -> bool {
     }
     static RULES: rules::Service = rules::Service(bind_rules);
     unsafe { rules::publish(&RULES) };
-    static INPUT_FILTER: input::FilterService = input::FilterService(bind_input_filter);
-    if unsafe { input::publish_filter(&INPUT_FILTER) } {
-        forge::install_hook!(base, filter_pad);
-    }
+    forge::install_hook!(base, filter_pad);
     archive::install(base);
     forge::install_hook!(base, encode);
     forge::install_hook!(base, decode);
@@ -947,6 +828,6 @@ pub(super) fn install(base: u32) -> bool {
     routes::install(base);
     manual::install(base);
     menu::install(base);
-    handoff::install(base);
+    controller::install(base);
     true
 }
