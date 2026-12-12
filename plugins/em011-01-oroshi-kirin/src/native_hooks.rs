@@ -1,6 +1,5 @@
 //! GU 1.4. Indices are shared with native_hooks.S and oroshi_boundary_dispatch.
 use core::{ffi::c_void, sync::atomic::{AtomicU32, Ordering}};
-use mhgu_sdk::monster::{MonsterKind, species::SpeciesManager};
 
 unsafe extern "C" {
     static oroshi_boundary_entries: [u32; 9];
@@ -37,32 +36,25 @@ macro_rules! destructor {
 destructor!(destroy, 0);
 destructor!(delete, 1);
 
-// The two shell functions are shared in larger packs. Install only on the
-// first actual spawn in the audited five-species subset, after registration.
+// Validate only the code that this NRO writes on first creation.
 // Tuple: bridge index, GU RVA and the two original instructions.
-const DIRECT: [(usize, u32, u32, u32); 7] = [
+const DIRECT: [(usize, u32, u32, u32); 6] = [
     (0, 0x48c388, 0xe92d4010, 0xe1a0e000),
     (1, 0x48c4f0, 0xe92d41f0, 0xe24dd008),
     (2, 0xd707ec, 0xe92d4ff0, 0xe28db01c),
     (4, 0xd71e54, 0xe92d4070, 0xe1a04000),
     (5, 0xd748d4, 0xe92d41f0, 0xed2d8b02),
     (6, 0xd7049c, 0xe92d4830, 0xe1a04000),
-    (8, 0x3fbcb4, 0xe92d4010, 0xe1a04000),
 ];
-
-fn supported_profile() -> bool {
-    let Some(manager) = SpeciesManager::current() else { return false };
-    (1..=0x0fff).all(|kind| {
-        matches!(kind, 0x010b | 0x0213 | 0x0313 | 0x0220 | 0x0225)
-            || !manager.is_registered(MonsterKind(kind))
-    })
-}
 
 pub(super) unsafe fn bind_actor(actor: u32) -> bool {
     let base = forge::mem::text_addr();
     let address = unsafe { (actor as *const u32).read() };
     let host = base + 0x17a6810;
-    if address == 0 || address == host { return false; }
+    if address == 0 || address == host {
+        forge::log::prelude::error!("Oroshi: missing private actor table");
+        return false;
+    }
     let table = address as *mut u32;
     let targets = unsafe { [
         destroy as *const () as u32, delete as *const () as u32,
@@ -71,15 +63,28 @@ pub(super) unsafe fn bind_actor(actor: u32) -> bool {
     let slots = [0usize, 1, 75, 78];
     let current = slots.map(|slot| unsafe { table.add(slot).read() });
     let bound = PRIVATE.load(Ordering::Acquire);
-    if bound != 0 { return address == bound && current == targets; }
     let expected = [0xd70170, 0xd70174, 0x70028, 0x6fe48].map(|rva| base + rva);
-    if current != expected || unsafe { table.add(5).read() } == base + 0xd76fc4 {
+    if current != (if bound == 0 { expected } else { targets }) {
+        forge::log::prelude::error!("Oroshi: actor slots 0/1/75/78 mismatch");
+        return false;
+    }
+    if (bound != 0 && address != bound) || unsafe { table.add(5).read() } == base + 0xd76fc4 {
+        forge::log::prelude::error!("Oroshi: private actor table mismatch");
         return false;
     }
     // spawn.rs inserts its private Descriptor pointer before the ABI prefix.
     let descriptor = unsafe { table.sub(3).read() } as *const u32;
     if descriptor.is_null() || unsafe { descriptor.add(8).read() != address
-        || descriptor.add(9).read() != host } || !supported_profile() {
+        || descriptor.add(9).read() != host } {
+        forge::log::prelude::error!("Oroshi: descriptor or host mismatch");
+        return false;
+    }
+    if bound != 0 { return true; }
+    // Shell01 retains the GU method table. Only the returned pillar receives a copy.
+    let shell = (base + 0x17a7418) as *const u32;
+    let step = unsafe { shell.add(84).read() };
+    if step != base + 0xd77980 {
+        forge::log::prelude::error!("Oroshi: Shell01 slot 84 mismatch");
         return false;
     }
     for (_, rva, first, second) in DIRECT {
@@ -94,13 +99,17 @@ pub(super) unsafe fn bind_actor(actor: u32) -> bool {
             forge::sys::hook::forge_hook_create(
                 (base + rva) as *const c_void,
                 oroshi_boundary_entries[i] as *const c_void, &mut original);
-            if original.is_null() { return false; }
+            if original.is_null() {
+                forge::log::prelude::error!("Oroshi: no trampoline for {rva:x}");
+                return false;
+            }
             oroshi_originals[i] = original as u32;
         }
     }
     DTOR[0].store(current[0], Ordering::Release);
     DTOR[1].store(current[1], Ordering::Release);
     unsafe {
+        oroshi_originals[8] = step;
         oroshi_originals[7] = current[2];
         oroshi_originals[3] = current[3];
         for (slot, target) in slots.into_iter().zip(targets) {

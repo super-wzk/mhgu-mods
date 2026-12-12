@@ -11,10 +11,12 @@ unsafe extern "C" {
     fn oroshi_created(actor: u32, stamp: u32, slot: i32) -> bool;
 }
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
-    if ctx.kind() != KIND || ctx.base_kind() != 11 || ctx.sub_kind() != 1 { return; }
+    if ctx.kind() != KIND || ctx.base_kind() != 11 || ctx.sub_kind() != 1 {
+        forge::log::prelude::error!("Oroshi: rejected actor identity");
+        return;
+    }
     let actor = ctx.actor_address();
     if !unsafe { native_hooks::bind_actor(actor) } {
-        forge::log::prelude::error!("Oroshi: incompatible GU table or plugin set");
         return;
     }
     let slot = ctx.roster_slot().map_or(-1, |i| i as i32);

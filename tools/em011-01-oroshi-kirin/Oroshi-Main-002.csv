@@ -1,0 +1,7 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+oroshi_kirin,0x0048C388,8,函数,hook_shell_load,em011-01-oroshi-kirin/src/native_hooks.rs [0] 7ef5d9f79b3bb02f,首次有效出生时安装，原指令 0xe92d4010 / 0xe1a0e000。其他对象沿原入口执行。
+oroshi_kirin,0x0048C4F0,8,函数,hook_shell_post,em011-01-oroshi-kirin/src/native_hooks.rs [1] 7ef5d9f79b3bb02f,同步替换并恢复本种 0x7E 定义。首次有效出生时安装，原指令 0xe92d41f0 / 0xe24dd008。其他对象沿原入口执行。
+oroshi_kirin,0x00D7049C,8,函数,hook_em011_action_chg,em011-01-oroshi-kirin/src/native_hooks.rs [6] 7ef5d9f79b3bb02f,首次有效出生时安装，原指令 0xe92d4830 / 0xe1a04000。其他对象沿原入口执行。
+oroshi_kirin,0x00D707EC,8,函数,hook_em011_emitter,em011-01-oroshi-kirin/src/native_hooks.rs [2] 7ef5d9f79b3bb02f,首次有效出生时安装，原指令 0xe92d4ff0 / 0xe28db01c。其他对象沿原入口执行。
+oroshi_kirin,0x00D71E54,8,函数,hook_em011_charge,em011-01-oroshi-kirin/src/native_hooks.rs [4] 7ef5d9f79b3bb02f,首次有效出生时安装，原指令 0xe92d4070 / 0xe1a04000。其他对象沿原入口执行。
+oroshi_kirin,0x00D748D4,8,函数,hook_em011_frost_atk,em011-01-oroshi-kirin/src/native_hooks.rs [5] 7ef5d9f79b3bb02f,首次有效出生时安装，原指令 0xe92d41f0 / 0xed2d8b02。其他对象沿原入口执行。

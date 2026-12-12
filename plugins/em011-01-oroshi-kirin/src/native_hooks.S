@@ -163,9 +163,10 @@ ldr lr,[sp,#56]
 add sp,sp,#208
 bx lr
 .align 2
-.global oroshi_boundary_8
-.hidden oroshi_boundary_8
-oroshi_boundary_8:
+@ Bridge 8 is entered only from the private Shell01 virtual slot 84.
+.global oroshi_boundary_8_pillar
+.hidden oroshi_boundary_8_pillar
+oroshi_boundary_8_pillar:
 sub sp,sp,#208
 stmia sp,{r0-r12}
 str lr,[sp,#56]
@@ -225,4 +226,4 @@ oroshi_boundary_entries:
 .word oroshi_boundary_5
 .word oroshi_boundary_6
 .word oroshi_boundary_7
-.word oroshi_boundary_8
+.word oroshi_boundary_8_pillar
