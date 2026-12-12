@@ -344,6 +344,54 @@ pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
     Ok(result)
 }
 
+/// Read one non-looping short controller whose child selector varies over time.
+/// Keep the parent route in the catalogue, just like fixed-period controllers.
+pub fn monster_child_keys(data: &[u8], selector: u16) -> Result<Vec<(u32, u16)>> {
+    let [emitters, _, _, keys, short, _] = bank_tables(data)?;
+    let mut result = Vec::new();
+    for row in emitters.chunks_exact(112) {
+        if half(row, 80)? != selector || word(row, 84) & 1 != 0 {
+            continue;
+        }
+        let definition = half(row, 76)?;
+        for def in short.chunks_exact(56) {
+            let track = half(def, 36)?;
+            if half(def, 4)? != definition || track == 0 {
+                continue;
+            }
+            let rate = f32::from_bits(word(row, 92));
+            ensure!(
+                half(row, 88)? == 1 && (rate == 1. || rate < 0.01),
+                "unsupported child rate"
+            );
+            let delay = u32::from(half(row, 78)?);
+            let life = u32::from(half(def, 12)?);
+            let mut last = None;
+            for k in keys.chunks_exact(16) {
+                if half(k, 6)? != track {
+                    continue;
+                }
+                let frame = word(k, 0);
+                ensure!(
+                    last.is_none_or(|t| frame > t) && half(k, 4)? == 1,
+                    "unsupported child key"
+                );
+                last = Some(frame);
+                if frame < life {
+                    result.push((delay + frame, u16::try_from(word(k, 8) & !0x8000)?));
+                }
+            }
+            ensure!(
+                last.is_some_and(|t| t >= life),
+                "missing or looping child track {track}"
+            );
+        }
+    }
+    ensure!(!result.is_empty(), "missing child keys for {selector}");
+    result.sort_by_key(|k| k.0);
+    Ok(result)
+}
+
 // 81F4B76E tests key time against age modulo the last key's time. Only
 // collapse the track when a fixed interval reproduces every emission.
 fn child_loop(row: &[u8], def: &[u8], keys: &[u8]) -> Result<Option<ChildLoop>> {
@@ -2498,6 +2546,18 @@ impl Compiler {
 
     /// Encode one callback-drawn model as a GU particle and return its route index.
     pub fn model_particle(&mut self, mesh: ModelParticle<'_>) -> Result<usize> {
+        self.model_particle_with_tracks(mesh, &[], &[], false, 0.)
+    }
+
+    /// Callback meshes can rotate locally and finish scrolling before their last draw.
+    pub fn model_particle_with_tracks(
+        &mut self,
+        mesh: ModelParticle<'_>,
+        rotation: &[(u32, [f32; 3])],
+        uv: &[(u32, [f32; 3])],
+        yaw_only: bool,
+        view_depth: f32,
+    ) -> Result<usize> {
         let route = self.routes.len() / 4;
         ensure!(
             mesh.life > 0 && !mesh.scale.is_empty() && !mesh.colors.is_empty(),
@@ -2513,10 +2573,21 @@ impl Compiler {
         if !mesh.motion.is_empty() {
             layer.movement = mesh.motion.to_vec();
         }
-        if mesh.camera_facing {
+        if !rotation.is_empty() {
+            layer.rotation = rotation.to_vec();
+        }
+        if view_depth != 0. {
+            layer.draw_flags |= CAMERA_DEPTH_ALONG_VIEW;
+            layer.camera_depth = vec![(0, [0., 0., view_depth])];
+        }
+        if yaw_only {
+            layer.facing = Facing::CameraYaw;
+        } else if mesh.camera_facing {
             layer.facing = Facing::Camera;
         }
-        if mesh.uv_start == mesh.uv_end {
+        if !uv.is_empty() {
+            layer.uv_keys = uv.to_vec();
+        } else if mesh.uv_start == mesh.uv_end {
             layer.uv_origin = mesh.uv_start;
         } else {
             layer.uv_keys = [(0, mesh.uv_start), (u32::from(mesh.life), mesh.uv_end)]

@@ -58,6 +58,8 @@ pub struct Extensions {
     pub combat: Option<PrepareCombat>,
     pub prepare_particles: Option<PrepareParticles>,
     pub particles: Option<ExtraParticles>,
+    /// Primary MOT clips whose type-2 particle events the plugin consumes.
+    pub motion_effect_clips: &'static [u16],
     /// Native variant selected by the species' sound loader, empty for standard banks.
     pub sound_bank_suffix: &'static str,
     /// Descriptor index in the alternate mhfdat motion-sound directory (81D93642).
@@ -516,6 +518,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
             elf: args.vita.as_deref().context("behavior requires --vita")?,
             emd: &tables.emd,
             species: profile.source_species()?,
+            rank: profile.quest.as_ref().map(|quest| quest.rank),
         })?;
         program.validate_motions(&clips)?;
         // Keep motion-bound commands next to the LMT and standalone scripts last.

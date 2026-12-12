@@ -623,8 +623,7 @@ impl<'a> MonsterContext<'a> {
             unsafe { core::mem::transmute(entry(0x7dc2c)) };
         unsafe {
             if open(self.actor.addr(), channel as u32, row.into(), a4) != 0 {
-                let hit = self.status.embedded(2456 + 184 * channel as usize);
-                if hit.get::<u8>(Field::at(5)) != 0 {
+                if let Some(hit) = self.live_attack_channel(channel) {
                     if elapsed.is_finite() && elapsed > 0.0 {
                         let delay: f32 = hit.get(Field::at(92));
                         let dur: f32 = hit.get(Field::at(96));
@@ -644,6 +643,35 @@ impl<'a> MonsterContext<'a> {
                     super::direction::record_channel(self, row, hit.addr());
                 }
             }
+        }
+    }
+
+    fn live_attack_channel(&self, channel: AttackChannel) -> Option<Object<'_>> {
+        if !self.locally_owned() {
+            return None;
+        }
+        // AttackChannel only indexes GU's two embedded status contacts.
+        let hit = unsafe { self.status.embedded(2456 + 184 * channel as usize) };
+        (hit.get::<u8>(Field::at(5)) != 0).then_some(hit)
+    }
+
+    /// Change a live channel's HDE power and hunter reaction without restarting
+    /// its timing, resetting its hit serial or changing the shared HDE resource.
+    pub fn set_attack_channel_hit(&mut self, channel: AttackChannel, power: u16, reaction: u8) {
+        if let Some(hit) = self.live_attack_channel(channel) {
+            hit.set(Field::at(56), power);
+            hit.set(Field::at(58), reaction);
+        }
+    }
+
+    /// Raise an active channel's remaining duration without changing its delay or serial.
+    pub fn extend_attack_channel(&mut self, channel: AttackChannel, frames: f32) {
+        if let Some(hit) = self.live_attack_channel(channel)
+            && frames.is_finite()
+            && frames > 0.
+            && frames > hit.get::<f32>(Field::at(96))
+        {
+            hit.set(Field::at(96), frames);
         }
     }
 
@@ -885,6 +913,33 @@ impl<'a> MonsterContext<'a> {
     /// Whether the monster is currently enraged (`sub_816F0` for EMC 0x24).
     pub fn is_enraged(&self) -> bool {
         self.status.get(FATIGUED_STATE) != 1 && matches!(self.status.get(ENRAGED_STATE), 1..=3)
+    }
+
+    /// Attack coefficient currently used by GU contacts. In an attack-rate
+    /// bonus callback this is C0528's freshly calculated value.
+    pub fn attack_rate(&self) -> f32 {
+        self.status.get(Field::at(900))
+    }
+
+    /// Explicitly enter GU's active rage state via BD184 and set its duration.
+    /// 711E8 requires a loaded tune object. BD184 also checks the actor flags.
+    pub fn start_enrage(&mut self, frames: f32) -> bool {
+        if !self.locally_owned()
+            || self.health().0 == 0
+            || !frames.is_finite()
+            || frames <= 0.
+            || self.actor.get::<u32>(Field::at(30188)) == 0
+            || self.status.get::<u32>(Field::at(424)) & 0x80001 != 1
+        {
+            return false;
+        }
+        let start: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0xbd184)) };
+        unsafe { start(self.actor_address(), 2) };
+        if self.status.get(ENRAGED_STATE) != 2 {
+            return false;
+        }
+        self.status.set(ENRAGED_FRAMES, frames);
+        true
     }
 
     /// Extend the active native rage timer initialized by BD184. Pending and

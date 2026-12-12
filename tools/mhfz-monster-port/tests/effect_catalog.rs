@@ -33,6 +33,7 @@ fn packed_selectors_match_pac() -> Result<()> {
         assert!(!profile.contains_key("effects"));
         let mut drawable = BTreeMap::<_, BTreeSet<usize>>::new();
         let mut referenced = BTreeSet::new();
+        let mut events = Vec::new();
         for (i, entry) in dir[4..]
             .as_chunks::<4>()
             .0
@@ -64,12 +65,59 @@ fn packed_selectors_match_pac() -> Result<()> {
                     ensure!(rows.len() == 32 * usize::from(half(&data, 4)));
                     for row in rows.as_chunks::<32>().0 {
                         referenced.insert((half(row, 20), half(row, 18) & 0x7fff));
+                        // Scan source records independently of the runtime index.
+                        let motion = half(row, 12);
+                        if tag == "em110_09" && matches!(motion, 1136 | 1137 | 1143 | 1165..=1167) {
+                            events.push((motion - 1000, half(row, 14), row.to_vec()));
+                        }
                     }
                 }
                 _ => {}
             }
         }
         let bindings = fs::read_to_string(root.join("target/assets/bindings.rs"))?;
+        if tag == "em110_09" {
+            events.sort_by_key(|(clip, frame, _)| (*clip, *frame));
+            assert_eq!(events.len(), 69);
+            let mut clip = 0;
+            let mut actual = Vec::new();
+            for line in bindings
+                .split_once("pub fn motion_effects(")
+                .unwrap()
+                .1
+                .lines()
+            {
+                if line.starts_with("_ =>") {
+                    break;
+                }
+                if let Some(key) = line.strip_suffix(" => &[") {
+                    clip = key.parse::<u16>()?;
+                } else if line.starts_with("MotionEffect{") {
+                    actual.push((clip, line.to_owned()));
+                }
+            }
+            assert_eq!(events.len(), actual.len());
+            for ((clip, frame, row), found) in events.into_iter().zip(actual) {
+                let joint = bindings
+                    .split_once(&format!("pub const JOINT_{}:i16=", half(&row, 16)))
+                    .unwrap()
+                    .1
+                    .split_once(';')
+                    .unwrap()
+                    .0;
+                let offset = [0, 4, 8].map(|i| f32::from_bits(word(&row, i) as u32));
+                let (bank, selector, flags) = (half(&row, 20), half(&row, 18), half(&row, 22));
+                assert_eq!(
+                    found,
+                    (
+                        clip,
+                        format!(
+                            "MotionEffect{{frame:{frame},joint:{joint},offset:{offset:?},flags:{flags},route:FX_{bank}_{selector}}},"
+                        )
+                    )
+                );
+            }
+        }
         let archive =
             fs::read(root.join(format!("dist/{plugin}/romfs/nativeNX/arc/enemy/{tag}.arc")))?;
         let mut waits = BTreeMap::new();

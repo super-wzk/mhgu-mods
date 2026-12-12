@@ -7,7 +7,9 @@ use mhgu_sdk::{
 #[derive(Default)]
 pub(super) struct Flight {
     height: f32,
+    rise_elapsed: f32,
     hover_wait: f32,
+    dive_started: bool,
     dive_elapsed: f32,
     dive_height: f32,
     dive_vertical_speed: f32,
@@ -24,7 +26,7 @@ fn segment(clip: u16, transition: u32) -> MotionSegment<'static> {
     MotionSegment {
         clip,
         transition,
-        markers: &[],
+        markers: combat::markers(clip),
     }
 }
 
@@ -63,7 +65,12 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
             106 => {
                 let [start, end, ..] = EMD[106].shorts;
                 let ticks = f32::from((end - start) / 2);
-                let t = ((sample - f32::from(start)) * 0.5).clamp(0., ticks);
+                // 81D50716 checks the start sample, then counts simulation ticks.
+                // Faster playback shortens the ascent before clip 107 takes over.
+                if sample >= f32::from(start) && !ended {
+                    f.rise_elapsed = (f.rise_elapsed + dt).min(ticks - 1.);
+                }
+                let t = f.rise_elapsed;
                 let v = EMD[106].floats[0] / ticks;
                 f.airborne = t > 0.;
                 pose[1] = f.height + t * v + (t * (t - 1.)).max(0.) * v / 30.;
@@ -78,7 +85,9 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
             }
             108 => {
                 pose[1] = f.height;
-                if sample >= f32::from(dive_start) {
+                if !f.dive_started {
+                    f.dive_started = sample >= f32::from(dive_start) || ended;
+                } else {
                     f.dive_elapsed += dt;
                     let t = f.dive_elapsed;
                     pose[1] =
@@ -137,7 +146,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
                     s.flight.dive_yaw = ctx.yaw();
                 });
             }
-            begin_clip(ctx, clip, if clip == 109 { 8. } else { 4. })
+            begin_clip(ctx, clip)
         },
         combat::tick,
         advance,
@@ -194,13 +203,7 @@ pub(super) fn land(ctx: &mut MonsterContext<'_>, frames: f32) {
         segment(15, if landed { 0 } else { u32::MAX - 1 }),
         segment(19, MotionSegment::ON_END),
     ];
-    ctx.tick_motion_sequence_with(
-        0,
-        &segments,
-        |ctx, clip| begin_clip(ctx, clip, 4.),
-        combat::tick,
-        advance,
-    );
+    ctx.tick_motion_sequence_with(0, &segments, begin_clip, combat::tick, advance);
 }
 
 fn fall(ctx: &mut MonsterContext<'_>, frames: f32) -> bool {
@@ -243,7 +246,7 @@ pub(super) fn flinch(ctx: &mut MonsterContext<'_>, frames: f32) {
             if clip == 131 {
                 start_fall(ctx);
             }
-            begin_clip(ctx, clip, if clip == 71 { 4. } else { 0. })
+            begin_clip(ctx, clip)
         },
         combat::tick,
         advance,
@@ -266,7 +269,7 @@ pub(super) fn death(ctx: &mut MonsterContext<'_>, frames: f32) {
             if clip == 132 {
                 start_fall(ctx);
             }
-            begin_clip(ctx, clip, 0.)
+            begin_clip(ctx, clip)
         },
         combat::tick,
         MonsterContext::finish_slain_motion,
