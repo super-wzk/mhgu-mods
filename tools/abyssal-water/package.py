@@ -192,6 +192,20 @@ def build_stage(source, dest):
         emit(dest, rel, archive(source / rel, transform))
 
 
+def water_encounter(data):
+    # JP v96 em069 group 5 slot 1. The longer GU slot calls host-only
+    # subroutines including 1/62 and 1/29. These opcodes need no translation.
+    slot = u32(data, 20 + 5*16) + 16
+    length, start = struct.unpack_from("<II", data, slot)
+    encounter = bytes.fromhex("0c00 0c0102 4200 000513 42ff 000509 0c02 000100 0cff ff")
+    if length != 204 or data[start:start+7] != encounter[:7] or start+length > len(data):
+        raise ValueError("Unexpected Lagiacrus encounter slot 5/1")
+    out = bytearray(data)
+    struct.pack_into("<I", out, slot, len(encounter))
+    out[start:start+length] = encounter.ljust(length, b"\0")
+    return bytes(out)
+
+
 def build_monster(source, dest):
     rel = "arc/enemy/em046_02.arc"
 
@@ -217,7 +231,7 @@ def build_monster(source, dest):
                 raise ValueError("Unexpected Abyssal EMC water root selector")
             out = bytearray(data)
             out[root_offset + 4] = SPECIES >> 8
-            data = bytes(out)
+            data = water_encounter(out)
         elif kind == 0x33A84E14:
             if len(data) != 346:
                 raise ValueError(f"Unexpected carve table: {name}")

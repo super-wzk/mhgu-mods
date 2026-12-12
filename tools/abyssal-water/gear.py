@@ -1,9 +1,33 @@
 """Translate the Abyssal MH4P equipment and material rows into SDK manifests."""
 import importlib.util
+import hashlib
 import json
 import struct
 
-from frontier_quest import emit, members
+from frontier_quest import archive, emit, members
+
+
+def greatsword_materials(path):
+    """Apply the Dire weapon conversion rule to the pinned Cafe w00_40."""
+    def transform(name, kind, unpack):
+        if kind != 0x2749C8A8:
+            return None
+        data = bytearray(unpack())
+        if hashlib.sha256(data).hexdigest() != "9593f6a34cf35f4df929e8c9c1f0afda8836d5725edeb4c367712fdbc19266a9":
+            raise ValueError("Unexpected 002 Abyssal greatsword MRL")
+        # The standard blade has bMaterialStdEnvMap=0. The other three
+        # materials use CBMaterialConstant. None supplies an environment
+        # reflection gain. Preserve the sphere/BC4 bindings and charge tracks.
+        table = struct.unpack_from("<I", data, 24)[0]
+        for i in range(4):
+            words = struct.unpack_from("<15I", data, table + 60*i)
+            block = words[13]
+            params = (struct.unpack_from("<3I", data, block + 12*j)
+                      for j in range(words[6] & 4095))
+            cb, = (value for tag, value, key in params if tag & 15 == 1 and key == 0x6C801214)
+            struct.pack_into("<3f", data, block + cb + 16, 0., 0., 0.)
+        return name, bytes(data)
+    return archive(path, transform)
 
 WEAPONS = {
     0: (218, "two"), 1: (215, "one", "sld"), 2: (215, "ham"),
@@ -119,7 +143,8 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
             raise ValueError(f"Unexpected source weapon row for w{tag}")
         row = layout.base_layout(kind).dec(rows[0])
         model = row["mModelID"]
-        model_arc = (source / f"arc/weapon/w{tag}/{model:03}.arc").read_bytes()
+        model_path = source / f"arc/weapon/w{tag}/{model:03}.arc"
+        model_arc = greatsword_materials(model_path) if kind == 0 else model_path.read_bytes()
         models = {name.rsplit("\\", 1)[-1]: name for name, kind, *_ in members(model_arc)
                   if kind == 0x58A15856}
         primary, *offhand = [models[f"{prefix}{model:03}"] for prefix in prefixes]

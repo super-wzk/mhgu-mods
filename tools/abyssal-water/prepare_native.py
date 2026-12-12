@@ -96,6 +96,92 @@ static bool enter_water(void){return enter_water_state(true);}""")
     })
 
 
+def discharge_sequence(source):
+    # Subtypes 4/5 don't consume the fixed 32-angle table. Share the
+    # existing shell clock, motion check, transform and native collision.
+    source = edit(source, "uint16_t owner_motion;", "uint16_t seed, owner_motion;")
+    start = source.index("/* Source request 7/7")
+    end = source.index("    s->generated = 0;", start)
+    source = source[:start] + '''#include "abyssal_discharge.h"
+
+static inline int ab_area208_init(ABArea208 *s, unsigned subtype,
+        uint16_t serial, uint16_t decoded_motion, const float origin[3],
+        int32_t cached_yaw) {
+    unsigned i;
+    unsigned max_generated = subtype == 4 ? 20 : subtype == 5 ? 60 : 30;
+    s->used = 0; s->seed = s->serial = serial; s->owner_motion = decoded_motion;
+''' + source[end:]
+    start = source.index("static inline int ab_area208_position(")
+    end = source.index("    e->source_row = 0;", start)
+    source = source[:start] + '''static inline int ab_area208_position(ABArea208 *s, ABArea208Emission *e) {
+    float p, y, radius, z;
+    unsigned i;
+    e->generated = s->generated + 1u;
+    if (s->subtype >= 4) {
+        e->slot = UINT32_MAX;
+        radius = ab_discharge_scatter(s, e);
+    } else {
+        int slot = ab_area208_next_slot(s->serial, s->generated, s->used);
+        if (slot < 0) return AB_AREA208_INVALID;
+        s->used |= UINT32_C(1) << (unsigned)slot;
+        e->slot = (unsigned)slot;
+        e->pitch = ab_area208_angles[slot][0];
+        e->yaw = (int32_t)((uint32_t)s->cached_yaw + (uint32_t)ab_area208_angles[slot][1]);
+        e->interval = e->generated == 2u * (s->max_generated / 5u) ? 30.0f : 3.0f;
+        radius = s->subtype == 1u ? 1000.0f : 500.0f;
+    }
+''' + source[end:]
+    source = edit(source, "\n    radius = s->subtype == 1u ? 1000.0f : 500.0f;\n", "\n")
+    source = edit(source, "    int slot;\n", "")
+    start = source.index("\n    slot = ab_area208_next_slot")
+    end = source.index("    ++s->generated;", start)
+    return source[:start] + '''
+    if (ab_area208_position(s, e) != AB_AREA208_EMIT) return AB_AREA208_INVALID;
+''' + source[end:]
+
+
+def discharge_controller(source):
+    source = edit(source, "static struct { uint32_t object,owner,ref,vtable; ABArea208 sequence; } area208;",
+                  """typedef struct { uint32_t object,owner,ref,vtable; ABArea208 sequence; } Area208Carrier;
+static Area208Carrier discharges[2];""")
+    # Each wave has its own GU object and lifetime. Only a quest/actor
+    # cleanup may retire both, even if the two updates overlap.
+    source = edit(source, "static bool area208_owned(void) {", "static bool area208_owned(const Area208Carrier *area) {")
+    source = edit(source, "static void area208_stop(void) {", "static void area208_retire(Area208Carrier *area) {")
+    source = edit(source, "static bool source_area208_shell(unsigned parameter) {", """static void area208_stop(void) {
+    area208_retire(&discharges[0]);
+    area208_retire(&discharges[1]);
+}
+static bool source_area208_shell(unsigned subtype) {
+    Area208Carrier *area=&discharges[subtype==5];""")
+    source = edit(source, "    if(object==area208.object && !area208_owned())",
+                  """    Area208Carrier *area=&discharges[object==discharges[1].object];
+    if(object==area208.object && !area208_owned())""")
+    source = source.replace("area208_owned()", "area208_owned(area)")
+    source = source.replace("memset(&area208,0,sizeof area208)", "memset(area,0,sizeof *area)")
+    source = re.sub(r"\barea208\.", "area->", source)
+    source = source.replace("area208_stop();return false;", "area208_retire(area);return false;")
+    source = source.replace("area208_stop();active_cpu=old;", "area208_retire(area);active_cpu=old;")
+    source = edit(source, "&area->sequence,parameter,serial", "&area->sequence,subtype,serial")
+    source = edit(source, "origin,(int32_t)u32(ab.record+84),30)", "origin,(int32_t)u32(ab.record+84))")
+    source = edit(source, r'single_object=1 max=30\n",object,serial);',
+                  r'subtype=%u max=%u\n",object,serial,subtype,area->sequence.max_generated);')
+    source = edit(source, "static void source_area208_attack(void) {", "static void source_area208_attack(int parameter) {")
+    return edit(source, '''    if(!frame_crossed(220,&crossed) ||
+       (crossed && !source_area208_shell(u8(a+0x73e1)==15?1:0)) ||
+       !frame_crossed(230,&crossed) ||''', '''    /* JP 24252C4 skips emission for fatigue. 24257A4/24257D4
+     * submit two waves in rage. All four variants continue to body and end. */
+    if(parameter!=2) {
+        if(!frame_crossed(220,&crossed)){block("source208 launch gate unavailable");return;}
+        if(crossed && !source_area208_shell(parameter==3?4:1-parameter))block("source208 shell emission failed");
+    }
+    if(parameter==3) {
+        if(!frame_crossed(330,&crossed)){block("source208 second gate unavailable");return;}
+        if(crossed && !source_area208_shell(5))block("source208 second emission failed");
+    }
+    if(!frame_crossed(230,&crossed) ||''')
+
+
 def monster_progress(source):
     # Keep failed calls local to the executing step. The next update may
     # already be a reaction, a death request, or a new interpreter decision.
@@ -126,11 +212,7 @@ def monster_progress(source):
         else if(!source_mouth_shell(clip==94?0x48:0x47))block("mouth shell emission failed");''')
     source = edit(source, 'if(!source_close_shell(strong?8:3)){block("native close electrical shell creation failed");return;}',
                   'if(!source_close_shell(strong?8:3))block("native close electrical shell creation failed");')
-    source = edit(source, '''    if(!frame_crossed(220,&crossed) ||
-       (crossed && !source_area208_shell(u8(a+0x73e1)==15?1:0)) ||
-       !frame_crossed(230,&crossed) ||''', '''    if(!frame_crossed(220,&crossed)){block("source208 launch gate unavailable");return;}
-    if(crossed && !source_area208_shell(u8(a+0x73e1)==15?1:0))block("source208 shell emission failed");
-    if(!frame_crossed(230,&crossed) ||''')
+    source = discharge_controller(source)
     source = edit(source, 'if(!created){block("source220 triple native submission unavailable; source900 retained");return;}',
                   'if(!created)block("source220 triple native submission unavailable; source900 retained");')
     source = edit(source, "    if(!arc && !boot.requested) {\n        boot.requested=true;\n"
@@ -214,6 +296,64 @@ def mouth_controller(source):
     return source
 
 
+def action_routes(source):
+    start = source.index("static bool source_pair(uint32_t a) {")
+    end = source.index("static bool clear_attack(void)", start)
+    source = source[:start] + source[end:]
+    source = edit(source, "static void dispatch_hook_inner(Cpu *c) {",
+                  '#include "abyssal_actions.h"\nstatic void dispatch_hook_inner(Cpu *c) {')
+    start = source.index("    if(!source_pair(a)) {")
+    end = source.index("    bool changed=ab.state!=requested", start)
+    source = source[:start] + '''    uint32_t parameter=0;
+    enum WaterRoute route=water_route(category,action,&parameter);
+    if(route==WATER_UNKNOWN) {
+        block("unmapped water action");
+        c->r[0]=0;active_cpu=old;return;
+    }
+#if WATER_ABYSSAL_TURN_DEVELOPMENT
+    unsigned requested=route==WATER_REST?AB_SOURCE_REST:
+        (category==7 || action==3)?AB_MELEE:route==WATER_TURN?AB_TURN:
+        route==WATER_APPROACH?AB_APPROACH:AB_IDLE;
+''' + source[end:]
+    start = source.index("#if WATER_ABYSSAL_ATTACK_EXPANSION", source.index("    if(changed) {", start))
+    end = source.index("    if(ab.phase==0) {", start)
+    source = source[:start] + '''    if(route!=WATER_IDLE && route!=WATER_MELEE) {
+        water_execute(route,parameter);
+        observe_hp();c->r[0]=0;active_cpu=old;return;
+    }
+#endif
+''' + source[end:]
+    # JP 2423E20/2423E2C set the second approach parameter (motion 48).
+    source = edit(source, "if(action==10 || action==31 || action==32)offset=0;",
+                  "if(action==10 || action==14 || action==31 || action==32)offset=0;")
+    source = edit(source, "play(action==32?48:55,1,20)",
+                  "play((action==13 || action==14 || action==32)?48:55,1,20)")
+    source = edit(source, "if(action==10 || ((action==31 || action==32)",
+                  "if(action==10 || action==14 || ((action==31 || action==32)")
+    # 2428E30, 2429258, 242AB5C: dry attacks still aim and complete.
+    source = edit(source, "unsigned clip=action==67?93:action==73?221:94;",
+                  "unsigned clip=action<=67?93:action>=72?221:94;")
+    source = edit(source, "if(crossed && !ab.followup_armed) {",
+                  "if(crossed && (action&1u) && !ab.followup_armed) {")
+    source = edit(source, "if(action==69) {", "if(action==68 || action==69) {")
+    # 2424DC0 parameter 1 bypasses the row 5 body contact.
+    source = edit(source, "ab.phase=1;bool first=(ab.action_seen&(1u<<17))==0;",
+                  "ab.phase=u8(a+0x73e1)==23?3:1;bool first=(ab.action_seen&(1u<<17))==0;")
+    source = edit(source, '        if(log_line && (first || ab.events<96))log_line(\n            "[WaterAbyssal] electrical entered=7/6',
+                  '        if(ab.phase==3)return;\n        if(log_line && (first || ab.events<96))log_line(\n            "[WaterAbyssal] electrical entered=7/6')
+    source = edit(source, "if(valid && clip==206 && f32(a+0x1c)>0 &&",
+                  "if(valid && clip==206 && u8(a+0x73e1)!=23 && f32(a+0x1c)>0 &&")
+    source = edit(source, "bool source_body=clip==67 || clip==206;",
+                  "bool source_body=clip==67 || (clip==206 && u8(a+0x73e1)!=23);")
+    start = source.index("static void ab_nando_hook(Cpu *c) {")
+    end = source.index("static void ab_tally_hook", start)
+    source = source[:start] + '#include "abyssal_variants.h"\n' + source[end:]
+    return edit(source, '    {0x68310,0,"mg001_abyssal_nando_141",ab_nando_hook},',
+                '''    {0xea28dc,0,"abyssal_fatigue_variant",ab_variant_hook},
+    {0x58a60,0,"abyssal_difficulty_load",ab_difficulty_load},
+    {0x68310,0,"abyssal_difficulty_select",ab_nando_hook},''')
+
+
 def monster(source):
     source = monster_progress(source)
     source = flight_controller(source)
@@ -229,31 +369,14 @@ def monster(source):
 }
 """ + source[end:]
     source = edit(source, "    if(u8(a+0x7652))*(uint8_t*)(GB+a+0xb5f5)=0;\n", "")
-    source = edit(source, "static bool source_pair(uint32_t a) {", """#if WATER_ABYSSAL_TURN_DEVELOPMENT
-static bool source_approach_action(unsigned action) {
-#if WATER_ABYSSAL_NATURAL_ACTIONS
-    if(action==10 || action==24 || action==31 || action==32)return true;
-#endif
-    return action==2;
-}
-#endif
-static bool source_pair(uint32_t a) {""")
-    source = edit(source, " || (na>=30 && na<=32)", " || na==30")
-    source = edit(source, "(na>=5 && na<=10)", "(na>=5 && na<=9)")
-    source = edit(source, "u8(a+0x73e1)==1 || u8(a+0x73e1)==2 ||",
-                  "u8(a+0x73e1)==1 || source_approach_action(u8(a+0x73e1)) ||")
-    source = edit(source, """        (action==2
-#if WATER_ABYSSAL_NATURAL_ACTIONS
-        || action==10 || action==31 || action==32
-#endif
-        )?AB_APPROACH:AB_IDLE;""", """        source_approach_action(action)?AB_APPROACH:AB_IDLE;""")
+    source = action_routes(source)
     source = edit(source, """static void source_approach(void) {
     /* Source24210BC:5/2=(0,0),5/10=(1,0),5/31=(4,0),5/32=(4,1).""",
                   """#if WATER_ABYSSAL_NATURAL_ACTIONS
 static float source_approach_water_plane(void);
 #endif
 static void source_approach(void) {
-    /* Source 24210BC: 5/2=(0,0), 5/10=(1,0), 5/24=(3,0), 5/31=(4,0), 5/32=(4,1).""")
+    /* Source 24210BC: 5/2=(0,0), 5/10=(1,0), 5/13=(0,1), 5/14=(1,1), 5/24=(3,0), 5/31=(4,0), 5/32=(4,1).""")
     source = edit(source, """        /* Source24211D4 parameter1 replaces the distance budget with700.""",
                   """        if(action==24) {
             ab.source_timer=ab.source_timer_previous=200.0f;
@@ -261,7 +384,7 @@ static void source_approach(void) {
         }
         /* Source24211D4 parameter1 replaces the distance budget with700.""")
     source = edit(source, '        ab.phase=1;event("source5,2/10/31/32: native approach budget initialized once");',
-                  '''        ab.phase=1;event("source5,2/10/24/31/32: native approach initialized");''')
+                  '''        ab.phase=1;event("source5,2/10/13/14/24/31/32: native approach initialized");''')
     source = edit(source, """        if(!r)return;
         /* Source25B9780 ->22775B0 waits while blend>0, even after arrival.""",
                   """#if WATER_ABYSSAL_NATURAL_ACTIONS
@@ -438,6 +561,20 @@ def compile_controllers(legacy, output, zig, include):
                       if (path / mouth_name).is_file())
     (output / "abyssal" / mouth_name).write_text(
         mouth_controller(mouth_path.read_text(encoding="utf-8")), encoding="utf-8")
+    area_name = "water_abyssal_area208.h"
+    area_path = next(path / area_name for path in (output / "abyssal", *include)
+                     if (path / area_name).is_file())
+    (output / "abyssal" / area_name).write_text(
+        discharge_sequence(area_path.read_text(encoding="utf-8")), encoding="utf-8")
+    fx_name = "water_abyssal_natural_fx.h"
+    fx_path = next(path / fx_name for path in (output / "abyssal", *include)
+                   if (path / fx_name).is_file())
+    # 24252C4 bypasses the subtype effects. The frame 20 common post
+    # at 2425298 remains before the branch. 2424F5C skips live 206 pulses.
+    fx = edit(fx_path.read_text(encoding="utf-8"), "    if(clip==208) {",
+              "    if(clip==208 && u8(ab.actor+0x73e1)!=24) {")
+    fx = edit(fx, "    if(clip==206) {", "    if(clip==206 && u8(ab.actor+0x73e1)!=23) {")
+    (output / "abyssal" / fx_name).write_text(fx, encoding="utf-8")
     common = [
         str(zig), "cc", "-target", "arm-freestanding-eabi", "-mcpu=cortex_a57",
         "-marm", "-mfpu=neon-fp-armv8", "-mfloat-abi=softfp", "-fPIC",
