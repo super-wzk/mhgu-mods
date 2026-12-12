@@ -1,5 +1,9 @@
 # MHGU 边境移植
 
+## 冰麒麟分支
+
+`monster-port/em011-01-oroshi-kirin` 收录冰麒麟 `em011_01`（267）、古塔之巅 G4★ 任务 `10011587`《逝于冰雾中的幻影》、六把 G 位武器和麒麟 Z 剑士、射手防具。详见[编号登记表](docs/oroshi-kirin-ids.md)和[插件构建与验收](plugins/em011-01-oroshi-kirin/README.md)。
+
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**

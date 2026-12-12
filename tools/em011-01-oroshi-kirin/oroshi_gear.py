@@ -1,0 +1,160 @@
+"""MH4P to SDK manifest conversion, adapted from the Abyssal equipment tool."""
+import json
+import struct
+
+from frontier_quest import emit, members
+
+
+def emit_json(output, path, value):
+    emit(output, path, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+def items(dest, formats, tables, texts, item_ids, *, namespace):
+    base, rows = tables[r"table\itemData"]
+    text_base, localized = texts["itemData"]
+    entries = []
+    for old, new in item_ids.items():
+        row = rows[old - base]
+        if len(row) != 44:
+            raise ValueError("Unexpected item row size")
+        item = dict(
+            id=new,
+            name=formats.localized(localized, 2 * old - text_base),
+            description=formats.localized(localized, 2 * old - text_base + 1),
+            item_type=row[4], rarity=row[5], max_carry=row[6],
+            sort_id=struct.unpack_from("<H", row, 7)[0],
+            icon_type=row[16], icon_color=row[17], se_type=row[18],
+            sell_price=struct.unpack_from("<I", row, 19)[0],
+            buy_price=struct.unpack_from("<I", row, 23)[0],
+            category_value=row[27], category_types=list(struct.unpack_from("<8H", row, 28)),
+        )
+        for i, field in enumerate(("account", "supply", "eatable", "show_window", "appraise",
+                                   "chougou", "infinity"), 9):
+            item[field] = bool(row[i])
+        entries.append(item)
+    emit_json(dest, f"table/item/{namespace}.json", {"items": entries})
+
+
+def indexed(row, key, count):
+    return [row[f"{key}[{i}]"] for i in range(count)]
+
+
+def forge_recipe(row, ids):
+    def materials(key, count):
+        return [ids.get(item, item) for item in indexed(row, key, count)]
+
+    return dict(
+        level=row["mLv"], items=materials("mItem", 4), nums=indexed(row, "mNum", 4),
+        category=row["mCategory"], rank=row["mRank"], pieces=materials("mPiece", 3),
+        piece_nums=indexed(row, "mPieceNum", 3), display_flag=row["mDispFlag"],
+        keys=materials("mKey", 4),
+    )
+
+
+def level_fields(kind, level, sharpness):
+    value = dict(
+        level=level["mLevel"], attack=level["mAttack"], defense=level["mDefense"],
+        affinity=struct.unpack("<b", bytes([level["mAffinity"]]))[0], slots=level["mSlotCount"],
+    )
+    if kind in (4, 6):
+        value.update(deviation=level["mBure"], reload_speed=level["mReloadSpeed"], recoil=level["mRecoil"])
+        for key, field, count in (
+            ("special_shots", "mDownShot" if kind == 4 else "mQuickShot", 5),
+            ("unique_shell", "mUniqueShell", 5),
+            ("unique_have_shell_count", "mUniqueHaveShellCount", 5),
+            ("unique_shell_count", "mUniqueShellCount", 5),
+            ("load_shell_count", "mLoadShellCount", 33),
+            ("load_enable_shell", "mLoadEnableShell", 33),
+        ):
+            value[key] = indexed(level, field, count)
+    elif kind == 10:
+        value.update(
+            element_value=level["mElementValue"], arc_shot=level["mKyoku"],
+            charge_levels=level["mTameDankai"], charge_shots=indexed(level, "mCShotKind", 4),
+            coatings=indexed(level, "mLoadEnableBottle", 12),
+        )
+    else:
+        curve, bounds = sharpness
+        if curve != level["mKireType"]:
+            raise ValueError("Sharpness curve does not match weapon level")
+        value.update(
+            sharpness_type=curve, sharpness_level=level["mKireLevel"], sharpness=bounds,
+            element_value=level.get("mElementValue", level.get("mElementValue1", 0)),
+            element_value2=level.get(
+                "mElementValue2", level.get("mBinElementValue", level.get("mShootLevel", level.get("mFueMusicType", 0))),
+            ),
+        )
+    return value
+
+
+def equipment(source, dest, formats, weapons_tool, resident, sections, tables, texts, item_ids, *, namespace, weapons, equipment_id, model_id):
+    layout = formats.layouts(weapons_tool)
+    sharpness = {(kind, old, level): (curve, bounds[:7]) for kind, old, level, curve, *bounds
+                 in struct.iter_unpack("<4B8H", sections.get("KIRX", b"")[4:])}
+    pwl_rows = {name: unpack() for name, _, _, _, unpack in members(resident.read_bytes())
+                if "\\pwl\\" in name or name==r"table\kireajiData"}
+    pwl_fix = sections.get("PWLF", bytes(4))
+    fixes = {(formats.cstr(pwl_fix, offset), model): (before, after)
+             for offset, model, before, after in struct.iter_unpack(
+                 "<IHBB", pwl_fix[4:4 + 8 * struct.unpack_from("<I", pwl_fix)[0]])}
+    for kind, (old, *prefixes) in weapons.items():
+        tag = f"{kind:02}"
+        base, rows = tables[f"table\\weapon{tag}BaseData"]
+        if (base, len(rows)) != (old, 1):
+            raise ValueError(f"Unexpected source weapon row for w{tag}")
+        row = layout.base_layout(kind).dec(rows[0])
+        model = row["mModelID"]
+        model_path = source / f"arc/weapon/w{tag}/{model:03}.arc"
+        model_arc = model_path.read_bytes()
+        models = {name.rsplit("\\", 1)[-1]: name for name, kind, *_ in members(model_arc)
+                  if kind == 0x58A15856}
+        primary, *offhand = [models[f"{prefix}{model:03}"] for prefix in prefixes]
+        archive = f"arc/weapon/{namespace}/w{tag}/model"
+        emit(dest, archive + ".arc", model_arc)
+        pwl_key = f"weapon\\w{tag}\\pwl\\pl_w{tag}"
+        pwl_data = pwl_rows[pwl_key]
+        pwl_offset = 8 + 16 * model
+        # The source appends no PWL row for models beyond the GU table.
+        # Carry the existing row where present, including the GS motion override.
+        pwl = None
+        if pwl_offset + 16 <= len(pwl_data):
+            motion, display, carry, *params = struct.unpack_from("<3I4B", pwl_data, pwl_offset)
+            pwl = dict(gmk_mot_no=motion, disp_type=display, carry_type=carry, sub_param=params)
+        if (pwl_key, model) in fixes:
+            before, after = fixes[pwl_key, model]
+            if pwl is None or pwl["gmk_mot_no"] not in (before, after):
+                raise ValueError(f"Unexpected weapon-list motion for w{tag}")
+            pwl["gmk_mot_no"] = after
+        text_base, localized = texts[f"weapon{tag}MsgData"]
+        creates = [layout.CREATE.dec(raw) for raw in tables[f"table\\weaponCreateW{tag}"][1]]
+        levels = [layout.level_layout(kind).dec(raw) for raw in tables[f"table\\weapon{tag}LevelData"][1]]
+        if "KIRX" not in sections and kind not in (4,6,10):
+            curves = pwl_rows[r"table\kireajiData"]
+            for level in levels:
+                curve = level["mKireType"]
+                if curve >= struct.unpack_from("<I", curves, 4)[0]:
+                    raise ValueError("missing GU sharpness curve")
+                sharpness[kind,old,level["mLevel"]] = curve,struct.unpack_from("<7H", curves, 8+14*curve)
+        entry = dict(
+            id=equipment_id, model_id=model_id, archive=archive.replace("/", "\\"), model=primary,
+            sound_request=row["mSrqrNo"], sound_material=row["mSndMaterial"],
+            limit_level=row["mMaxLvForLimit"], rarity=row["mRare"],
+            price=row["mPrice"], price_change_level=row["mPriceChangeLv"],
+            element=row.get("mElement",row.get("mElement1",0)),
+            element2=row.get("mElement2", row.get("mBinType", row.get("mShootType",row.get("mInsectType",0)))),
+            color_index=row["mColorIndex"], sort_id=row["mSortID"], named=row["mNamed"],
+            special_skill=row["mSpecialSkill"],
+            derive_level=indexed(row, "mDeriveLv", 5), derive_id=indexed(row, "mDeriveID", 5),
+            creates=[forge_recipe(recipe, item_ids) for recipe in creates if recipe["mNo"] == old],
+            levels=[level_fields(kind, level, sharpness.get((kind, old, level["mLevel"])))
+                    for level in levels if level["mNo"] == old],
+        )
+        if offhand:
+            entry["offhand_model"] = offhand[0]
+        if pwl is not None:
+            entry["pwl"] = pwl
+        if len(entry["levels"]) != row["mMaxLv"] or not entry["creates"]:
+            raise ValueError(f"Incomplete recipe or level data for w{tag}")
+        for i, key in enumerate(("name", "details", "final_name", "final_details", "limit_name", "limit_details")):
+            entry[key] = formats.localized(localized, 6 * old - text_base + i)
+        emit_json(dest, f"table/equipment/weapon/{namespace}/w{tag}.json", {"weapon": kind, "equipments": [entry]})
