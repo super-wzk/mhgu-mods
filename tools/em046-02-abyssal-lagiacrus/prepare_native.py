@@ -545,7 +545,7 @@ def prepare(legacy, output):
 
 
 def compile_controllers(legacy, output, zig, include):
-    bridge = Path(__file__).resolve().parents[2] / "plugins/abyssal-water/native"
+    bridge = Path(__file__).resolve().parents[2] / "plugins/em046-02-abyssal-lagiacrus/native"
     root_name = "water_abyssal_natural_root.h"
     root_path = next(path / root_name for path in (output / "abyssal", *include)
                      if (path / root_name).is_file())

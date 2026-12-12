@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "abyssal-water"
+name = "em046-02-abyssal-lagiacrus"
 version = "0.1.0"
 dependencies = [
  "mhgu-forge",

@@ -1,5 +1,9 @@
 # MHGU 边境移植
 
+## 冥海龙分支
+
+`monster-port/em046-02-abyssal-lagiacrus` 收录冥海龙、水战与海底遗迹。物种 `em046_02`（558），地图 `62`，任务 `10011582`。详见[内容编号与构建说明](plugins/em046-02-abyssal-lagiacrus/README.md)和[逐招核对表](plugins/em046-02-abyssal-lagiacrus/action-audit.md)。
+
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**

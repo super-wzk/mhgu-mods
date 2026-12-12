@@ -303,7 +303,7 @@ def audit_files_row(main, archive_path):
     types = [int(value.strip(), 0) for value in type_source.split(",") if value.strip()]
     if len(types) != 51:
         raise ValueError("Unexpected SDK FILES layout")
-    bindings = (repo / "plugins/abyssal-water/src/resources.rs").read_text(encoding="utf-8")
+    bindings = (repo / "plugins/em046-02-abyssal-lagiacrus/src/resources.rs").read_text(encoding="utf-8")
     overrides = {slots[slot]: path.replace("\\\\", "\\") for slot, path in re.findall(
         r'slot: ResourceSlot::(\w+), path: c"([^"]+)"', bindings)}
     def key(path, kind):
@@ -363,7 +363,7 @@ def main():
     copy_water_audio(args.native, dest)
     build_gear(args.native, dest, args.format_tool, args.weapons_tool, args.resident, ITEMS)
     emit(dest, "GUI/abyssal/species/em046_02.tex", args.icon.read_bytes())
-    emit(dest, "plugins/abyssal_water.nro", args.nro.read_bytes())
+    emit(dest, "plugins/em046_02_abyssal_lagiacrus.nro", args.nro.read_bytes())
     for track in ("MQ_FIGHT13", "MQ_MAPST07", "m07_a00d", "m01_a07d_in1", "m01_a07d_in2"):
         rel = f"sound/bgm/water/{track}.opus"
         emit(dest, rel, (args.native / rel).read_bytes())

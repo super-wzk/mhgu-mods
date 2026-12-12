@@ -10,7 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=link/switch32.ld");
     println!("cargo:rerun-if-env-changed=ABYSSAL_NATIVE_DIR");
     let native = std::path::PathBuf::from(std::env::var("ABYSSAL_NATIVE_DIR")
-        .expect("prepare native controllers with tools/abyssal-water/prepare_native.py"));
+        .expect("prepare native controllers with tools/em046-02-abyssal-lagiacrus/prepare_native.py"));
     for object in ["WaterSwim", "WaterAbyssal", "WaterQuestAccess", "guest_runtime", "arm_cpu_bridge"] {
         let path = native.join(format!("{object}.o"));
         println!("cargo:rerun-if-changed={}", path.display());

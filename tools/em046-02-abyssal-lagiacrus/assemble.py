@@ -58,12 +58,12 @@ def assemble(args):
     mounts = [
         ("Forge Resources", profile / "mods/Forge Resources"),
         *mounts,
-        ("4-lucent-nargacuga", args.lucent.resolve(strict=True)),
-        ("5-shen-gaoren", args.shen.resolve(strict=True)),
-        ("6-yama-tsukami", args.yama.resolve(strict=True)),
+        ("4-em037-02-lucent-nargacuga", args.lucent.resolve(strict=True)),
+        ("5-em019-02-shen-gaoren", args.shen.resolve(strict=True)),
+        ("6-em019-03-yama-tsukami", args.yama.resolve(strict=True)),
     ]
     if args.abyssal:
-        mounts.append(("7-abyssal-water", args.abyssal.resolve(strict=True)))
+        mounts.append(("7-em046-02-abyssal-lagiacrus", args.abyssal.resolve(strict=True)))
     sets = {}
     for name, mount in mounts:
         if not (mount / NATIVE).is_dir():
