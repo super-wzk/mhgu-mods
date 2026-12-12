@@ -1,6 +1,6 @@
 # 浮岳龙编号登记表
 
-SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。编号以 Test-012 成品为准，资源与 NRO 的 SHA-256 见装配输出的 `assembly.json`。[构建与安装](../plugins/yama-tsukami/README.md)
+SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。编号以 Test-012 成品为准，资源与 NRO 的 SHA-256 见装配输出的 `assembly.json`。[构建与安装](../plugins/em019-03-yama-tsukami/README.md)
 
 ## 对外编号
 
@@ -86,8 +86,8 @@ SDK 基线为 `a728e39978f145809a3e0b619b2ea269cefd115b`。编号以 Test-012 �
 | `0xAE224`（原 BL 位于 `0xAE228`） | `after_bones` 先调用 `0xA8138`，再处理浮岳骨骼 | `0xAE22C` | 砦蟹在骨骼更新后调用 `shen_back_after_bones` 的条件失效 |
 | `0x2E859C`（原 BL 位于 `0x2E85A0`） | `m90_ground_collect` 调用 `0x18192C` 后处理浮岳的承载面 | `0x2E85A4` | 砦蟹的 `shen_back_source_ground` 条件失效 |
 
-两个浮岳包装都需要原函数返回后再执行自己的逻辑，进入砦蟹入口时 LR 已指向浮岳 NRO。即使浮岳的业务回调随后早退，砦蟹也已经错过指定原生返回地址。[浮岳调用桥](../plugins/yama-tsukami/src/native.rs#L181)
+两个浮岳包装都需要原函数返回后再执行自己的逻辑，进入砦蟹入口时 LR 已指向浮岳 NRO。即使浮岳的业务回调随后早退，砦蟹也已经错过指定原生返回地址。[浮岳调用桥](../plugins/em019-03-yama-tsukami/src/native.rs#L181)
 
-Test-013 在两个包装内先判定归属。骨骼路径保留已登记浮岳实例的更新和解绑，地面路径只接管有效绑定到浮岳背部的猎人。其余调用在恢复寄存器和栈后，以原 GU 返回地址跳转到共享原生入口，使砦蟹能识别自己的骨骼更新和接地时机。[浮岳调用桥](../plugins/yama-tsukami/src/native.rs#L183)
+Test-013 在两个包装内先判定归属。骨骼路径保留已登记浮岳实例的更新和解绑，地面路径只接管有效绑定到浮岳背部的猎人。其余调用在恢复寄存器和栈后，以原 GU 返回地址跳转到共享原生入口，使砦蟹能识别自己的骨骼更新和接地时机。[浮岳调用桥](../plugins/em019-03-yama-tsukami/src/native.rs#L183)
 
 已核对成品 NRO 的两条转发路径分别把 `LR=GU+0xAE22C` 和 `LR=GU+0x2E85A4` 交给 `0xA8138` 和 `0x18192C`。Test-013 的 126 个内容文件和独立存档校验通过，沿用 Test-012 同一份 SDK、边境、月迅、砦蟹装配。玩家确认项为两种怪物的登背与离背，以及霸种任务的受击觉醒。

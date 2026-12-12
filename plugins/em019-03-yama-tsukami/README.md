@@ -1,5 +1,7 @@
 # 浮岳龙 SDK 插件
 
+分支 `monster-port/em019-03-yama-tsukami` 对应 GU 资源 `em019_03`。插件和装配工具分别位于 [plugins/em019-03-yama-tsukami](../../plugins/em019-03-yama-tsukami/) 和 [tools/em019-03-yama-tsukami](../../tools/em019-03-yama-tsukami/)。更新时请用 `em019_03_yama_tsukami.nro` 替换 `yama_tsukami.nro`，避免重复加载。
+
 集会所 G4 的古塔单怪任务 `10011581` 在营地开始，经六区进入七区。正式配置使用自然选招、原有姿态帧和攻击窗口。接取使用独立测试存档，退出游戏后可复制整个 `save` 目录备份。重新装配时指定一个新的运行目录，并将 `-Save` 指向要复制的存档。
 
 ## 物种与资源
@@ -43,7 +45,7 @@ Test-013 修正砦蟹登背所需的两个 GU 返回地址。浮岳的骨骼和�
 
 ## 构建和装配
 
-使用 Rust nightly、`rust-src`、Forge CLI、Zig 0.14.1 和 Python 3.12+。从 [build.ps1](../../tools/yama-tsukami/build.ps1) 执行构建、PNG 转换、装配和启动器检查。参数如下。
+使用 Rust nightly、`rust-src`、Forge CLI、Zig 0.14.1 和 Python 3.12+。从 [build.ps1](../../tools/em019-03-yama-tsukami/build.ps1) 执行构建、PNG 转换、装配和启动器检查。参数如下。
 
 | 参数 | 输入 |
 | --- | --- |
@@ -56,7 +58,7 @@ Test-013 修正砦蟹登背所需的两个 GU 返回地址。浮岳的骨骼和�
 | `-Save` | 要复制到独立运行目录的存档根，含 `save_0/system` |
 | `-Assembly`、`-Runtime` | 全新的装配和运行目录。两者都可使用空间充足的磁盘 |
 
-[package.py](../../tools/yama-tsukami/package.py) 生成独立内容和装配清单。现有兼容环境可将装配输出的 `romfs/` 放入独立浮岳模组目录并加入加载顺序。Test-012 使用 `6-yama-tsukami`，装配脚本会沿用基准配置中已有的浮岳目录名。该模组依赖基础配置中已有的一份 `mhgu-sdk.nro`。恢复时使用原启动入口，也可从加载顺序移除浮岳目录并恢复添加浮岳前的存档副本。
+[package.py](../../tools/em019-03-yama-tsukami/package.py) 生成独立内容和装配清单。现有兼容环境可将装配输出的 `romfs/` 放入独立浮岳模组目录并加入加载顺序。Test-012 使用 `6-yama-tsukami`，装配脚本会保留原顺序号并将目录更新为 `6-em019-03-yama-tsukami`。该模组依赖基础配置中已有的一份 `mhgu-sdk.nro`。恢复时使用原启动入口，也可从加载顺序移除浮岳目录并恢复添加浮岳前的存档副本。
 
 ## 玩家确认
 

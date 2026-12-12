@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = ROOT / "plugins/yama-tsukami"
+PLUGIN = ROOT / "plugins/em019-03-yama-tsukami"
 SDK = "a728e39978f145809a3e0b619b2ea269cefd115b"
 SPECIES, STAGE, AREAS, QUEST, ICON = 0x0313, 90, 8, 10011581, 6002
 OLD_QUEST = 11581
@@ -413,7 +413,7 @@ def main():
     for track in ("cp121", "intwr", "kaze1", "st122", "st130"):
         rel = f"sound/bgm/map/m01d/wav/fu_mt_{track}.opus"
         overlay.emit(rel.replace("m01d", "m90d"), overlay.read(args.native / rel))
-    overlay.emit("plugins/yama_tsukami.nro", overlay.read(args.nro))
+    overlay.emit("plugins/em019_03_yama_tsukami.nro", overlay.read(args.nro))
     sdk_data = overlay.read(args.sdk)
     sdk_path = args.output / "sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
     sdk_path.parent.mkdir(parents=True)

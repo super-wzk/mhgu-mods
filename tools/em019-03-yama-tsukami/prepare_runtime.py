@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 
-MOD = "5-yama-tsukami"
+MOD = "5-em019-03-yama-tsukami"
 
 
 def digest(path):
@@ -34,8 +34,8 @@ def prepare(base, save, overlay, output):
     assert hashes(overlay / "romfs/nativeNX") == yama["files"]
     previous = [mod for mod in manifest["mods"] if mod.endswith("-yama-tsukami")]
     assert len(previous) <= 1, previous
-    mod_name = previous[0] if previous else MOD
-    base_mods = [mod for mod in manifest["mods"] if mod != mod_name]
+    mod_name = previous[0].split("-", 1)[0] + "-em019-03-yama-tsukami" if previous else MOD
+    base_mods = [mod for mod in manifest["mods"] if mod not in previous]
     for mod in base_mods:
         nx = base / "mods" / mod / "romfs/nativeNX"
         collisions = [rel for rel in yama["files"] if (nx / rel).exists()]
@@ -85,7 +85,7 @@ def prepare(base, save, overlay, output):
     shutil.copytree(overlay / "romfs", content / "romfs")
     shutil.copy2(overlay / "assembly.json", content / "assembly.json")
 
-    order = manifest["mods"] if previous else [*base_mods, mod_name]
+    order = [mod_name if m in previous else m for m in manifest["mods"]] if previous else [*base_mods, mod_name]
     (output / "mods/load_order.txt").write_text("\n".join(order) + "\n", encoding="utf8")
     new_manifest = dict(
         sdk_baseline=manifest["sdk_baseline"], mods=order, mod_files=hashes(output / "mods"),
