@@ -17,22 +17,30 @@ mod program;
 mod recovery;
 mod trail;
 
+use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, archive, manual, part_motion, preload, remote, rules},
+    style::{RegisterError, Style, archive, part_motion, remote, rules},
 };
 
 const TYPE: WeaponId = WeaponId::new(17).unwrap();
 const ARCHIVE: &core::ffi::CStr = cr"arc\frontier\tonfa";
+const STYLE_ID: u32 = 17;
+static CONTROLS: HunterController = HunterController {
+    filter_input: Some(controls::poll),
+    allow_effect: Some(fx::allow_shell_effect),
+    ..mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)
+};
+
 static STYLE: Style = Style {
-    id: 17,
+    id: STYLE_ID,
     weapon: TYPE.style_key(),
     independent: true,
     art_slots: 3,
     encode: Some(motion::encode),
     decode: Some(motion::decode),
-    controller: Some(battle::dispatch),
+    controls: Some(&CONTROLS),
     request: None,
     actions: program::ACTIONS,
     guard: Some(battle::guard),
@@ -56,10 +64,9 @@ extern "C" fn skill_applicable(skill: u32) -> i8 {
 
 static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
-    deflection: Some(mhfz_sdk::combat::deflection),
     guard_half_angle: 20025, // mhfdat +0x65c, row 11: 110 degrees.
     skill_applicable: Some(skill_applicable),
-    ..rules::Rules::EMPTY
+    ..mhfz_sdk::weapon::RULES
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -91,35 +98,34 @@ fn register() -> Result<(), RegisterError> {
         c"双腕操纵的打击武器。",
     )?;
     equipment::register()?;
+    let components = mhfz_sdk::weapon::Components {
+        rules: &RULES,
+        preload: motion::preload,
+        playback: &battle::PLAYBACK,
+        sheathe: Some(&motion::SHEATHE),
+        manual: include_str!("manual.txt"),
+    };
+    if !unsafe { components.bind(&STYLE) } {
+        return Err(RegisterError::Invalid);
+    }
     if !archive::bind(archive::Route {
         namespace: c"frontier_tf",
         archive: ARCHIVE,
         dependency: None,
     }) || !part_motion::bind(STYLE.id, &motion::PRIMARY)
-        || !unsafe { preload::bind(STYLE.id, motion::preload) }
         || !fx::bind_charge(STYLE.id)
-        || !mhgu_sdk::weapon::style::particle::bind_shell_effect_filter(
-            STYLE.id,
-            fx::allow_shell_effect,
-        )
         || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, media::contact_stop)
         || !mhgu_sdk::weapon::style::hud::bind_meter(STYLE.id, gauge::meter)
         || !mhgu_sdk::weapon::style::action::melee::bind_part_impact(STYLE.id, gauge::impact)
-        || !mhgu_sdk::weapon::style::input::bind_filter(STYLE.id, controls::poll)
         || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
         || !mhgu_sdk::weapon::style::action::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
         || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
-        || !rules::bind(STYLE.id, &RULES)
         || !mhgu_sdk::weapon::style::guard::bind_stance(STYLE.id, RULES.guard_half_angle)
-        || !unsafe { remote::bind_sheathe(STYLE.id, &motion::SHEATHE) }
-        || !unsafe { remote::bind_playback(STYLE.id, &battle::PLAYBACK) }
         || !remote::bind_position_state(STYLE.id, &battle::POSITION)
-        || !manual::bind(STYLE.id, include_str!("manual.txt"))
     {
         return Err(RegisterError::Invalid);
     }
-    mhfz_sdk::effects::model::install();
     trail::install();
     Ok(())
 }

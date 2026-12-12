@@ -208,7 +208,7 @@ def verify_ignition_hud():
     assert not (NX / "GUI/frontier_gl/ignition.tex").exists()
     g, a, equipment, peer, desc = scene()
     set_action = setup_controller(g, a)
-    tick_style, inputs = g.get(desc + 20), g.alloc(40)
+    tick_style, inputs = g.style_update(desc), g.alloc(40)
     g.put(a + 240, g.alloc(128))
     g.put(a + 28, real(2))
     g.stub(0x53A058, lambda *_: 5001)
@@ -501,6 +501,16 @@ def verify_ignition_hud():
     assert g.run(sharpness_hook, peer, -70 & 0xFFFFFFFF, 1) == 1
     assert g.get(peer + 10100) == 180
     draw(True)
+    # Suspension gives GU back the actual edge. Ignition remains active on
+    # resume, including its original expiration cost tested below.
+    controls = g.get(desc + 20)
+    g.run(g.get(controls + 24), a)
+    assert g.get(a + 10100) == 240
+    assert g.run(g.get(controls + 28), a, 0, 0)
+    assert g.get(a + 10100) == 350
+    assert g.run(sharpness_hook, a, -10 & 0xFFFFFFFF, 1) == 0
+    assert g.get(a + 10100) == 350
+    draw(True)
     g.put(a + 13096, real(60))
     draw(True, native_heat=True)  # Wyvern Fire's cooldown is independent of ignition.
     g.put(a + 13096, 0)
@@ -547,7 +557,7 @@ def verify_ignition_hud():
     barrel(a, False)
     g.cpu.mem_write(equipment + 1236, b"\x09")
     set_action(1, 0)
-    g.run(tick_style, 0, 0)  # Quest exit or controller deselection.
+    g.exit_controller(tick_style, 0)  # Quest exit or controller deselection.
     tick()
     draw(False)
     g.put(a + 10100, 140)  # The fixture equipped a new weapon during the previous buff.
@@ -577,7 +587,7 @@ def verify_thrust_recovery():
     lmt = (NX / "player/mot/frontier_gl/4.lmt").read_bytes()
     g, actor, _, _, desc = scene()
     set_action = setup_controller(g, actor)
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     inputs = g.alloc(40)
     g.put(actor + 240, g.alloc(128))
     g.put(actor + 1188, 1)
@@ -678,7 +688,7 @@ def verify_wyvern_guard_point():
     set_action = setup_controller(g, actor)
     shield = g.hooks[0x2F2BA0]
     settle = g.hooks[0x2F0670]
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     inputs, damage, special = (g.alloc(size) for size in (40, 4, 4))
     g.put(actor + 5068, 1)
     g.put(actor + 5088, real(900.))
@@ -772,7 +782,7 @@ def verify_sprint_and_strong_guard():
     guard_up = False
     g.cpu.hook_del(g.traps.pop(0x2864C4))
     g.stub(0x2864C4, lambda _, skill, *__: int(guard_up and skill == 171))
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     inputs, damage, special = (g.alloc(size) for size in (40, 4, 4))
     shield, settle = g.hooks[0x2F2BA0], g.hooks[0x2F0670]
     guard = 1 << 27
@@ -1071,7 +1081,7 @@ def verify_actions():
     g.stub(g.originals[0x2AD288], lambda _, amount, fixed, *__:
            shell_costs.append((-struct.unpack("<i", struct.pack("<I", amount))[0], fixed)) or 0)
     attacks = []
-    api = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     g.stub(g.get(api + 8), lambda _, hit, *__: attacks.append(
         struct.unpack("<HHffIII", g.cpu.mem_read(hit, 24))) or 1)
     def dispatch():

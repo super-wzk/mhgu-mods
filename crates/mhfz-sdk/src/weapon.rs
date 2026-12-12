@@ -1,0 +1,56 @@
+//! Frontier weapons share one equipment group. A member composes these
+//! services with its own input, action graph, resources and lifecycle.
+use mhgu_sdk::weapon::{
+    controller::{ControllerGroup, Exit, HunterController, Suspend, Update},
+    style::{Style, manual, preload, remote, rules},
+};
+
+/// Same identity and priority in every independently loaded weapon NRO.
+pub static GROUP: ControllerGroup = ControllerGroup::new(u32::from_le_bytes(*b"MHFZ"), 0);
+
+/// Shared Frontier defaults. Members opt in to the motions their tables replace.
+pub const RULES: rules::Rules = rules::Rules {
+    deflection: Some(crate::combat::deflection),
+    ..rules::Rules::EMPTY
+};
+
+pub extern "C" fn draw_sheathe(slot: u16, phase: u8, motion: u32) -> bool {
+    matches!((slot, phase, motion), (1, 1, 5002) | (2, 1, 5003))
+}
+
+pub extern "C" fn draw_sheathe_roll(slot: u16, phase: u8, motion: u32) -> bool {
+    draw_sheathe(slot, phase, motion) || matches!((slot, phase, motion), (6, 2, 5012 | 5013))
+}
+
+pub const fn controller(id: u32, update: Update, suspend: Suspend, exit: Exit) -> HunterController {
+    HunterController {
+        suspend: Some(suspend),
+        ..HunterController::new(&GROUP, id, update, exit)
+    }
+}
+
+pub struct Components {
+    pub rules: &'static rules::Rules,
+    pub preload: preload::Prepare,
+    pub playback: &'static remote::Playback,
+    pub sheathe: Option<&'static remote::Sheathe>,
+    pub manual: &'static str,
+}
+
+impl Components {
+    /// Bind once, immediately after registering the style or expanded weapon.
+    /// # Safety
+    /// All callbacks and resources must remain resident for the hunt.
+    pub unsafe fn bind(self, style: &'static Style) -> bool {
+        let id = style.id;
+        let manual = manual::bind(id, self.manual);
+        let rules = rules::bind(id, self.rules);
+        let preload = unsafe { preload::bind(id, self.preload) };
+        let sheathe = self
+            .sheathe
+            .is_none_or(|s| unsafe { remote::bind_sheathe(id, s) });
+        let playback = unsafe { remote::bind_playback(id, self.playback) };
+        crate::effects::model::install();
+        manual && rules && preload && sheathe && playback
+    }
+}

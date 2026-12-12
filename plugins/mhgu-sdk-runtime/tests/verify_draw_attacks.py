@@ -112,7 +112,9 @@ class DrawScene(Scene):
 def ground_draws():
     cases = (
         # Weapon, style, name, hunter vtable, draw selector and kind, state, frames, KO and hits.
-        (1, "sword-shield", 0x174A354, SNS_DRAW_ROUTE, 0, 9, (0, 80, 8), 30, 1, [(0, 5)]),
+        # Clip 1437 starts at 8, already inside SDT 179 (shield, 4..18).
+        # SDT 22 (blade) starts later, at frame 28.
+        (1, "sword-shield", 0x174A354, SNS_DRAW_ROUTE, 0, 9, (0, 80, 8, 27, 28), 30, 1, [5]),
         (8, "switch-axe", 0x174D838, SA_DRAW_ROUTE, 0, 10, (0, 80, 38, 40), 30, 1, []),
         # The light-sword draw is selected by the controller after unlock.
         (8, "switch-axe", 0x174D838, None, 0x8004, 4, (0, 46, 38), 30, 1, []),
@@ -125,7 +127,7 @@ def ground_draws():
     # Source SDT ticks by state, including the paired shield/blade opener.
     ticks = {(1, 9): (0, 2), (8, 10): (3,), (8, 4): (1,), (9, 20): (2,), (9, 29): (2,),
              (11, 16): (1, 1), (11, 82): (2,)}
-    for weapon, name, vt, route, kind, state, frames, ko, hits, other in cases:
+    for weapon, name, vt, route, kind, state, frames, ko, hits, shield_stuns in cases:
         s = DrawScene(weapon, name, vt)
         for drawn, skills in ((False, {91}), (False, {92}), (False, {91, 92}), (True, {91, 92})):
             s.skills = skills
@@ -143,11 +145,15 @@ def ground_draws():
             contacts = []
             hitstop = []
             for frame in frames:
-                contacts.extend(s.frame(frame))
+                sampled = s.frame(frame)
+                if weapon == 1:
+                    assert len(sampled) == int(frame in (8, 28)), (name, frame, sampled)
+                contacts.extend(sampled)
                 hitstop.extend(s.g.cpu.mem_read(hit + 108, 1)[0] for hit in s.hits)
             affinity = 100 if 91 in skills and not drawn else 0
             stun = ko if 92 in skills and not drawn else 0
-            expected = other + [(affinity, stun)] * hits
+            # Shield rows use weapon affinity and retain their own KO amount.
+            expected = [(affinity, value) for value in shield_stuns] + [(affinity, stun)] * hits
             assert contacts == expected, (name, drawn, skills, contacts, expected)
             assert tuple(value & 127 for value in hitstop) == ticks[weapon, state], (name, state, hitstop)
 
@@ -176,6 +182,11 @@ def dual_blade_openings():
         scene.idle(True)
         g.put(scene.inputs + 16, 1 << button)
         g.put(scene.field("PHASE"), mode)
+        if mode == 3:
+            flame = scene.field("FLAME")
+            g.put(flame, 40)
+            g.run(scene.suspend, actor)
+            assert g.get(scene.field("PHASE")) == mode and g.get(flame) == 40
         g.put(actor + 28, float_bits(2))
         rows.clear()
         scene.tick()

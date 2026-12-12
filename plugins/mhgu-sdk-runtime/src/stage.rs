@@ -576,6 +576,10 @@ unsafe fn quest_spawn_table(a1: u32, desc: u32) -> u32 {
         if let Some((id, _)) = map_base_and_night(raw)
             && let Some((area_count, _)) = active_stage_info(id)
         {
+            let quest_id = unsafe { *((desc + 8) as *const u32) };
+            if let Some(area) = crate::quest::player_start_area(quest_id, id, area_count) {
+                return u32::from(area);
+            }
             // Spawn in camp (area 0) by default; for secret/arena start (type 2),
             // spawn in area 1 when present.
             let start_type = unsafe { *((desc + 17) as *const i8) };

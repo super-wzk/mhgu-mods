@@ -74,10 +74,6 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
         .map_or(u32::from(clip) + 36000, |&(key, _)| key)
 }
 
-pub extern "C" fn finish_ground(slot: u16, phase: u8, motion: u32) -> bool {
-    matches!((slot, phase, motion), (1, 1, 5002) | (2, 1, 5003))
-}
-
 pub unsafe fn play(actor: u32, clip: u16, start: u16, blend: u16) -> Option<u16> {
     unsafe { mhfz_sdk::motion::play_step(actor, PRIVATE | u32::from(clip), start, blend) }
 }

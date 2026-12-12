@@ -32,7 +32,7 @@ def replay(repo, root):
     g.stub(0x2A4324, lambda *_: 0)  # hunter equipment already supplied
     g.run(0x11A8BBC, actor, 0)  # GU initializes the w08 slash gauge
     inp = g.alloc(40)
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
 
     def number(p, v):
         g.cpu.mem_write(p, struct.pack("<f", v))
@@ -131,7 +131,7 @@ def replay(repo, root):
     # Buffer during recovery, then sample the stick on the actual branch frame.
     for attack, first, execute, sprint in ((0, 40, 80, 103), (5, 30, 56, 148)):
         for yaw, strength in ((0x6000, 100), (0xE000, 100), (0xA000, 100), (0, 49)):
-            g.run(tick, 0, 0)
+            g.exit_controller(tick, 0)
             g.run(0x11A8BBC, actor, 0)
             g.put(actor + 4076, 0x2000)
             g.put(actor + 5280, 0x2000)
@@ -149,7 +149,7 @@ def replay(repo, root):
     half(inp + 34, 0)
     half(actor + 5136, 0)
     stub(0x27E608, lambda *_: 0)
-    g.run(tick, 0, 0)
+    g.exit_controller(tick, 0)
     g.run(0x11A8BBC, actor, 0)
 
     for s in (36, 37, 119, 120):
@@ -241,7 +241,7 @@ def replay(repo, root):
         return g.half(model + 1204)
 
     for opener in (93, 94, 146):
-        g.run(tick, 0, 0)
+        g.exit_controller(tick, 0)
         for _ in range(2):
             enter(90)
             frame(8)
@@ -357,7 +357,7 @@ def replay(repo, root):
     )
     # GU handles the climb and landing. Keep the stick held while native action
     # 1:138 owns the actor, then redispatch sprint in 2:30 without another flick.
-    g.run(tick, 0, 0)
+    g.exit_controller(tick, 0)
     g.run(0x11A8BBC, actor, 0)
     g.cpu.hook_del(g.traps.pop(0x27E608))
     half(inp + 34, 80)
@@ -477,7 +477,7 @@ def replay(repo, root):
     half(actor + 5108, 0)
     half(actor + 5112, 0)
     def begin_jump(slot=56, slash=100, sword=False):
-        g.run(tick, 0, 0)
+        g.exit_controller(tick, 0)
         g.put(actor + 13100, slash)
         if sword:
             for _ in range(2):

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use mhf_resource::{fmod::Fmod, pac};
 use mhfz2mhgu::effects::{
     half, mesh_bank_assets,
-    native::{Compiler, MonsterEmitter, monster_emitters},
+    native::{Compiler, MonsterEmitter, monster_child_keys, monster_emitters},
     particle_proof,
 };
 use mhgu_resource::arc::{self, Asset};
@@ -19,6 +19,20 @@ pub struct ParticleBank {
     pub id: u16,
     pub emitters: BTreeMap<u16, MonsterEmitter>,
     data: Vec<u8>,
+}
+
+impl ParticleBank {
+    /// Original child key times and selectors, for motion-specific controllers.
+    pub fn child_keys(&self, selector: u16) -> Result<Vec<(u32, u16)>> {
+        let keys = monster_child_keys(&self.data, selector)?;
+        ensure!(
+            keys.iter()
+                .all(|(_, child)| self.emitters.contains_key(child)),
+            "unknown child of {}:{selector}",
+            self.id
+        );
+        Ok(keys)
+    }
 }
 
 fn particle_banks(pac_data: &[u8]) -> Result<Vec<ParticleBank>> {
@@ -50,6 +64,113 @@ fn particle_banks(pac_data: &[u8]) -> Result<Vec<ParticleBank>> {
     Ok(particles)
 }
 
+// 81F4A230 relocates the signed motion range, first-row indices and
+// 32-byte records. 81F4A8D2 walks consecutive rows for the selected MOT.
+fn motion_effects(
+    data: &[u8],
+    clips: &[u16],
+    rig: &crate::Rig,
+    banks: &[ParticleBank],
+    names: &mut String,
+) -> Result<()> {
+    let directory = pac::member(data, 0)?;
+    let count = usize::from(half(&directory, 2)?);
+    let directory = directory
+        .get(4..4 + 4 * count)
+        .context("truncated effect directory")?;
+    ensure!(
+        clips.iter().copied().collect::<BTreeSet<_>>().len() == clips.len(),
+        "duplicate motion effect clip"
+    );
+    let mut events = BTreeMap::<u16, Vec<_>>::new();
+    for (i, entry) in directory.as_chunks::<4>().0.iter().enumerate() {
+        if half(entry, 0)? != 2 {
+            continue;
+        }
+        let table = pac::member(data, i + 1)?;
+        let first = i32::from(half(&table, 8)? as i16);
+        let end = i32::from(half(&table, 10)? as i16);
+        let count = usize::from(half(&table, 2)?);
+        ensure!(end - first == count as i32, "invalid motion effect range");
+        let rows = table
+            .get(12 + count * 4..)
+            .context("short motion effect index")?;
+        ensure!(
+            rows.len() == usize::from(half(&table, 4)?) * 32,
+            "invalid motion effect rows"
+        );
+        for &clip in clips {
+            let motion = 1000 + i32::from(clip);
+            if !(first..end).contains(&motion) {
+                continue;
+            }
+            let index = super::vita::word(&table, 12 + 4 * (motion - first) as usize)?;
+            if index == u32::MAX {
+                continue;
+            }
+            let rows = rows.as_chunks::<32>().0;
+            ensure!(
+                (index as usize) < rows.len(),
+                "invalid motion effect index for {clip}"
+            );
+            for row in &rows[index as usize..] {
+                if i32::from(half(row, 12)? as i16) != motion {
+                    break;
+                }
+                let frame = half(row, 14)?;
+                let joint = rig
+                    .by_id
+                    .get(&half(row, 16)?)
+                    .context("unknown motion effect joint")?;
+                let selector = half(row, 18)?;
+                let bank = half(row, 20)?;
+                let flags = half(row, 22)?;
+                ensure!(
+                    matches!(flags, 1 | 2 | 3 | 8 | 9 | 0x29 | 0xc1 | 0xc9),
+                    "unsupported motion effect flags {flags:#x}"
+                );
+                ensure!(
+                    banks
+                        .iter()
+                        .any(|b| b.id == bank && b.emitters.contains_key(&selector)),
+                    "missing motion effect {bank}:{selector}"
+                );
+                let offset =
+                    [0, 4, 8].map(|p| f32::from_le_bytes(row[p..p + 4].try_into().unwrap()));
+                ensure!(
+                    offset.iter().all(|v| v.is_finite()),
+                    "non-finite motion effect offset"
+                );
+                events.entry(clip).or_default().push((
+                    frame,
+                    u16::try_from(*joint)?,
+                    offset,
+                    flags,
+                    bank,
+                    selector,
+                ));
+            }
+        }
+    }
+    names.push_str("#[derive(Clone, Copy)] pub struct MotionEffect {pub frame:u16,pub joint:u16,pub offset:[f32;3],pub flags:u16,pub route:usize}\npub fn motion_effects(clip:u16)->&'static [MotionEffect]{match clip {\n");
+    for &clip in clips {
+        let rows = events
+            .get_mut(&clip)
+            .with_context(|| format!("missing motion effects for {clip}"))?;
+        rows.sort_by_key(|r| r.0);
+        writeln!(names, "{clip} => &[")?;
+        for (frame, joint, offset, flags, bank, selector) in rows {
+            writeln!(
+                names,
+                "MotionEffect{{frame:{frame},joint:{joint},offset:{offset:?},flags:{flags},route:FX_{bank}_{selector}}},"
+            )?;
+        }
+        names.push_str("],\n");
+    }
+    names.push_str("_ => &[],}}\n");
+    Ok(())
+}
+
 pub(super) fn convert(
     extensions: &Extensions,
     tables: &MonsterTables,
@@ -68,6 +189,15 @@ pub(super) fn convert(
             vita.context("particle callback requires --vita")?,
             tables,
         )?);
+    }
+    if !extensions.motion_effect_clips.is_empty() {
+        motion_effects(
+            &pac::member(pac_data, 5)?,
+            extensions.motion_effect_clips,
+            rig,
+            &banks,
+            &mut names,
+        )?;
     }
     if banks.is_empty() && extensions.particles.is_none() {
         return Ok(names);

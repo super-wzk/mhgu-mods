@@ -12,8 +12,9 @@ use mhfz_sdk::{
         GU_EVADE_BASE_FRAMES, GuardSuccessProtection, PRECISE_GUARD_IMPACT, apply_guard_hitstop,
     },
     effects::MotionClock,
-    sprint::{self, Flick, STICK_DEADZONE},
+    sprint::{self, STICK_DEADZONE},
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::collision::attack::AttackScene,
     geometry::Bearing,
@@ -355,8 +356,7 @@ impl StateTimers {
 #[derive(Default)]
 struct Battle {
     roll_pending: u32,
-    flick: Option<Flick>,
-    resume: mhfz_sdk::sprint::Resume,
+    sprint: mhfz_sdk::sprint::Sprint,
     timers: StateTimers,
     mode: program::Mode,
     cursor: Option<Cursor>,
@@ -925,16 +925,22 @@ impl Battle {
     unsafe fn tick(&mut self, actor: u32, input: &Input) -> bool {
         let current = unsafe { action::current(actor) };
         let elapsed = unsafe { ((actor + 28) as *const f32).read() };
-        let sprint = self
-            .flick
-            .get_or_insert_with(Flick::default)
-            .update(input, elapsed);
+        let sprint = self.sprint.update(input, elapsed);
         let state = action::custom_id(current.0, current.1);
         let drawn = unsafe { action::weapon_drawn(actor) };
         let roll = drawn && current == (1, 6);
-        let ground = movement::ground_idle(current) || !drawn && movement::sheathed_movement(current);
-        let resumed = unsafe { self.resume.after_terrain(actor, current,
-            self.cursor.as_ref().is_some_and(|c| matches!(c.state, 40 | 41 | 44 | 45)), input.stick_strength) };
+        let ground =
+            movement::ground_idle(current) || !drawn && movement::sheathed_movement(current);
+        let resumed = unsafe {
+            self.sprint.after_terrain(
+                actor,
+                current,
+                self.cursor
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.state, 40 | 41 | 44 | 45)),
+                input.stick_strength,
+            )
+        };
         let stroke = crate::controls::take(actor);
         // Translating R into a weapon modifier consumes GU commands 0 and 31.
         // Leave those commands with GU during climbing and other public actions.
@@ -1064,8 +1070,7 @@ impl Battle {
 
 static LOCAL: Shared<Battle> = Shared::new(Battle {
     roll_pending: 0,
-    flick: None,
-    resume: mhfz_sdk::sprint::Resume::EMPTY,
+    sprint: sprint::Sprint::EMPTY,
     timers: StateTimers::new(),
     mode: program::Mode::Slash,
     cursor: None,
@@ -1193,25 +1198,40 @@ unsafe extern "C" fn record_guard(actor: u32) {
     }
 }
 
-pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
-    LOCAL.with(|battle| {
-        let Some(input) = (unsafe { input.as_ref() }) else {
-            crate::controls::reset(actor);
-            *battle = Battle::default();
-            magnet::reset();
-            crate::shock::reset(actor);
-            crate::bind::reset_camera();
-            motion::set_mode(0, program::Mode::Slash);
-            return PASS;
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
+    LOCAL
+        .try_with(|battle| {
+            let handled = unsafe { battle.tick(actor, input) };
+            let (group, slot) = unsafe { action::current(actor) };
+            if matches!(
+                action::custom_id(group, slot),
+                Some(106..=108 | 116 | 117 | 158)
+            ) {
+                unsafe { movement::defer_stamina_recovery(actor) };
+            }
+            if handled { 0 } else { PASS }
+        })
+        .unwrap_or(PASS)
+}
+
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    LOCAL.try_with(|battle| {
+        *battle = Battle {
+            mode: battle.mode,
+            ..Battle::default()
         };
-        let handled = unsafe { battle.tick(actor, input) };
-        let (group, slot) = unsafe { action::current(actor) };
-        if matches!(
-            action::custom_id(group, slot),
-            Some(106..=108 | 116 | 117 | 158)
-        ) {
-            unsafe { movement::defer_stamina_recovery(actor) };
-        }
-        if handled { 0 } else { PASS }
-    })
+    });
+    crate::controls::reset(actor);
+    crate::shock::reset(actor);
+    crate::bind::reset_camera();
+    magnet::suspend();
+}
+
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    crate::controls::reset(actor);
+    LOCAL.try_with(|battle| *battle = Battle::default());
+    magnet::reset();
+    crate::shock::reset(actor);
+    crate::bind::reset_camera();
+    motion::set_mode(0, program::Mode::Slash);
 }

@@ -8,7 +8,7 @@ use crate::service;
 use core::ffi::{CStr, c_char};
 
 const SERVICE: service::Endpoint<Service> =
-    service::Endpoint::new(c"mhgu::WeaponRegistryV8", *b"WPN8");
+    service::Endpoint::new(c"mhgu::WeaponRegistryV9", *b"WPN9");
 
 #[doc(hidden)]
 #[repr(C)]

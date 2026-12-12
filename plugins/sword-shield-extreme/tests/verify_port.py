@@ -400,7 +400,7 @@ def replay():
         return 1
 
     s.stub(0x168960, construct)
-    api = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     s.stub(
         g.get(api + 8),
         lambda owner, attack, *_: (
@@ -440,7 +440,7 @@ def replay():
         return g.half(a + 9482)
 
     def start(oil, remaining, item=0, item_remaining=80):
-        g.run(s.controller, 0, 0)
+        g.exit_controller(s.controller, 0)
         s.action(1, 0)
         g.put(a + 13100, oil)
         g.put(a + 13108, float_bits(remaining))
@@ -466,7 +466,7 @@ def replay():
     g.cpu.hook_del(g.traps.pop(deflection))
     feedback.close()
     s.action(1, 0)
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
 
     def apply_mind_eye():
         # GU's item effect 0x61 passes oil kind 4 and its duration to 30305C.

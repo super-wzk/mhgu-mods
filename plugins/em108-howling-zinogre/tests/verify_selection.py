@@ -439,4 +439,7 @@ def check_vita(emd):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("decoded_emd", type=Path)
-    check_vita(p.parse_args().decoded_emd.read_bytes())
+    from verify_callbacks import check_vita as check_callbacks
+    emd = p.parse_args().decoded_emd.read_bytes()
+    check_vita(emd)
+    check_callbacks(emd)

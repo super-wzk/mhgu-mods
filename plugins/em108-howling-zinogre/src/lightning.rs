@@ -1,6 +1,7 @@
 //! Howling's HP gates, delayed strikes and ground-space emitters.
 mod detached;
 mod effects;
+mod motion_fx;
 mod owned_effect;
 mod storm;
 #[path = "thunderbugs.rs"]
@@ -9,6 +10,7 @@ use crate::port;
 use alloc::vec::Vec;
 use effects::{aura, telegraph_marker as effect_telegraph_marker, visual_marker, visuals};
 use mhgu_sdk::monster::world::WorldAttack;
+pub(super) use motion_fx::{advance_lights, begin_lights, sample_lights};
 pub(crate) use owned_effect::OwnedEffect;
 use storm::{Fan, Storm};
 
@@ -31,6 +33,7 @@ struct State {
     pulses: Vec<([f32; 3], f32)>,
     aura_age: f32,
     audio: crate::sound::Cursor,
+    lights: motion_fx::Lights,
     eyelids: crate::breaks::Eyelids,
     reaction: crate::reaction::Playback,
     active_frames: u8,
@@ -86,6 +89,7 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
                 pulses: Vec::new(),
                 aura_age: 0.,
                 audio: Default::default(),
+                lights: Default::default(),
                 eyelids: crate::breaks::Eyelids::new(ctx.spawn().set_id),
                 reaction: Default::default(),
                 active_frames: 0,
@@ -103,6 +107,7 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
         {
             s.area = ctx.area();
             s.aim.changed_area();
+            s.lights = Default::default();
             s.pulses.clear();
             s.fans.clear();
             s.bugs = Default::default();
@@ -206,10 +211,10 @@ pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     if hp == 0 || max == 0 {
         return false;
     }
-    let ratio = hp as f32 / max as f32;
+
     state(ctx, |s| {
         for (bit, &limit) in [1, 2, 4].into_iter().zip(&HP_GATES) {
-            if ratio < limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
+            if (hp as f32) < max as f32 * limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
                 s.flags |= bit;
                 return true;
             }
@@ -218,6 +223,34 @@ pub fn phase(ctx: &MonsterContext<'_>) -> bool {
     })
     .unwrap_or(false)
 }
+
+// GU does not transfer the Vita gate bits. Only the first observation of a
+// late-joining guest needs an estimate. Once following the actor, observe the
+// received 3:15 entries and wait for their actual phase marker.
+fn seed_guest_phase(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
+    let (hp, max) = ctx.health();
+    if hp == 0 || max == 0 || port::source_action(ctx.current_action()) == Some((0, 18)) {
+        return;
+    }
+    let below = |limit: f32| (hp as f32) < max as f32 * limit;
+    if !below(HP_GATES[0]) {
+        return;
+    }
+    let charging = clip == Some(177);
+    let special = below(HP_GATES[1]);
+    if !charging || special {
+        state(ctx, |s| s.flags |= 1);
+    }
+    if special && !charging {
+        state(ctx, |s| {
+            s.flags |= 2;
+            s.special = true;
+            s.guard_clocks.push(0.);
+        });
+        ctx.select_alternate_zones(7, true);
+    }
+}
+
 pub const fn telegraph_marker(f: u32) -> bool {
     effect_telegraph_marker(f)
 }
@@ -278,20 +311,15 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         crate::sound::pose(ctx, clip, frame, state(ctx, |s| s.special).unwrap_or(false));
     }
     if clip == 177 && frame == 314 {
-        let (hp, max) = ctx.health();
-        let below_second = hp > 0 && max > 0 && (hp as f32 / max as f32) < HP_GATES[1];
+        // 81B45F38 reads the bit accepted by 81B41862, never live HP.
         let enable = state(ctx, |s| {
-            let eligible = s.flags & 2 != 0 || below_second;
-            let enabled = eligible && !s.special;
-            if eligible {
-                s.flags |= 2;
-                s.guard_clocks.push(0.);
+            if s.flags & 2 == 0 {
+                return false;
             }
-            s.special |= enabled;
-            enabled
-        })
-        .unwrap_or(false);
-        if enable {
+            s.guard_clocks.push(0.);
+            !core::mem::replace(&mut s.special, true)
+        });
+        if enable == Some(true) {
             ctx.select_alternate_zones(7, true);
         }
     }
@@ -349,7 +377,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                 );
             }
             if late < 2. {
-                fx(ctx, port::FX_1231_23, p, 1.5);
+                fx_yaw(ctx, port::FX_1231_23, p, 1.5, ctx.yaw());
             }
         }
     }
@@ -487,27 +515,17 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             ctx.cancel_world_attack(wave);
         }
     }
-    if !ctx.locally_owned() && clip != Some(177) {
-        let (hp, max) = ctx.health();
-        if hp > 0 && max > 0 && (hp as f32 / max as f32) < HP_GATES[1] {
-            let enable = state(ctx, |s| {
-                if s.special {
-                    return false;
-                }
-                s.flags |= 2;
-                s.special = true;
-                s.guard_clocks.push(0.);
-                true
-            })
-            .unwrap_or(false);
-            if enable {
-                ctx.select_alternate_zones(7, true);
-            }
-        }
+    let Some(active_frames) = state(ctx, |s| {
+        s.active_frames = s.active_frames.saturating_add(1);
+        s.active_frames
+    }) else {
+        return;
+    };
+    if active_frames == 1 && !ctx.locally_owned() {
+        seed_guest_phase(ctx, clip);
     }
     aura(ctx, clip, delta);
-    let Some((mut storm, mut fans, mut guards, mut pulses, active_frames)) = state(ctx, |s| {
-        s.active_frames = s.active_frames.saturating_add(1);
+    let Some((mut storm, mut fans, mut guards, mut pulses)) = state(ctx, |s| {
         let detected = ctx.detected_hunters();
         if !s.logged_combat_clip && detected != s.detected {
             forge::log::prelude::info!("em108 detected hunters: {detected:#x} area={}", ctx.area());
@@ -525,7 +543,6 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             core::mem::take(&mut s.fans),
             core::mem::take(&mut s.guard_clocks),
             core::mem::take(&mut s.pulses),
-            s.active_frames,
         )
     }) else {
         return;

@@ -1,13 +1,13 @@
 # MHGU 边境移植
 
-在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。运行时通过 Forge 加载。
+在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。另提供《怪物猎人 探险》的[爆速斧](plugins/accel-axe/README.md)。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**
 
 ## 使用现有内容
 
 - 安装整合包时，保留压缩包内各模组目录的 `romfs/nativeNX` 层级，只启用一份 SDK。升级和版本核对见[安装和确认](docs/build.md#安装和确认)。
-- 原生武器在装备箱的「切换风格」中选择极之型。游戏内可从「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」查看按键。扩展武器另见[磁斩锤](plugins/magnet-spike/README.md)与[穿龙棍](plugins/tonfa/README.md)。
+- 原生武器在装备箱的「切换风格」中选择极之型。游戏内可从「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」查看按键。扩展武器另见[磁斩锤](plugins/magnet-spike/README.md)、[穿龙棍](plugins/tonfa/README.md)与[爆速斧](plugins/accel-axe/README.md)。
 - [极吼雷狼龙](plugins/em108-howling-zinogre/README.md)的任务需要[古迹地图](plugins/frontier-maps/README.md)。[霸种冥雷龙](plugins/em110-supremacy-doragyurosu/README.md)使用禁足地。两者都在集会所接取。
 
 ## 开发新内容
@@ -26,4 +26,4 @@
 
 ## 月迅龙分支
 
-`monster-port/em037-02-lucent-nargacuga` 收录月迅龙内容源码与资源装配工具。月迅使用 SDK 的 MonsterWorldAttack 扫掠与部位耐久倍率注册。[插件与安装说明](plugins/em037-02-lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+`monster-port/em037-02-lucent-nargacuga` 收录月迅龙内容源码与资源装配工具。月迅使用官方 SDK 的 MonsterWorldAttack 扫掠，部位耐久取 GU 任务难度行。[插件与安装说明](plugins/em037-02-lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md)

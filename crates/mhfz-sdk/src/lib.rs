@@ -22,3 +22,5 @@ pub mod trail;
 pub mod feedback;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod monster;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod weapon;

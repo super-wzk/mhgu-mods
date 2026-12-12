@@ -95,7 +95,7 @@ def main(*, distance_only=False):
     set_action = setup_controller(g,actor)
     g.put(actor+240,g.alloc(128))
     inputs = g.alloc(40)
-    tick = g.get(desc+20)
+    tick = g.style_update(desc)
     def frame(n):
         g.cpu.mem_write(actor+1280, struct.pack("<f",n))
         g.run(tick,actor,inputs)
@@ -158,7 +158,7 @@ def main(*, distance_only=False):
     assert g.run(g.get(desc+60),actor,out)==3
     frame(24)
     assert g.run(g.get(desc+60),actor,out)==1
-    reg=api_for(g,b"mhgu::StyleRegistryV3",b"SRG3")
+    reg=api_for(g,b"mhgu::StyleRegistryV4",b"SRG4")
     # GU 2F0670 settles the in-place GP directly without native recoil or costs.
     g.put(actor + 5068, 1)
     g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, __: set_action(group, slot) or 1)
@@ -287,7 +287,7 @@ def main(*, distance_only=False):
     g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
     print("GU absorption: stock w08 rejection, guard window, facing, axe and sword recoil follow-ups passed.")
     from verify_hud import replay
-    replay(g, actor, lambda: g.run(tick,actor,0))
+    replay(g, actor, lambda: g.exit_controller(tick, actor))
     from verify_branches import replay as branches
     branches(g, REPO, actor, remote, tick, inputs, set_action, reg)
     from verify_routes import replay as routes

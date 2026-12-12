@@ -97,7 +97,7 @@ pub(super) unsafe fn shared_weapon_slot(actor: u32, slot: u16) -> bool {
 }
 
 pub(super) fn owns_weapon_moves(entry: &Entry) -> bool {
-    entry.style.independent && entry.style.controller.is_some()
+    entry.style.independent && entry.style.controls.is_some()
 }
 
 pub(super) fn filtered_shared_slot(group: u16, slot: u16) -> bool {
@@ -153,7 +153,7 @@ unsafe fn keeps_native_slot(actor: u32, style: &Style, slot: u16, flags: u16) ->
 unsafe fn great_sword_change(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     unsafe {
         if let Some(style) =
-            local_style(actor).filter(|s| s.weapon == 0 && s.independent && s.controller.is_some())
+            local_style(actor).filter(|s| s.weapon == 0 && s.independent && s.controls.is_some())
         {
             let (group_id, slot_id, flag_bits) = (group as u16, slot as u16, flags as u16);
             let entering_native = group_id == action::GROUP
@@ -195,7 +195,7 @@ static DRAW_ACTIONS: [[u16; 3]; 256] = {
 unsafe fn draw_route(actor: u32, native: u32, weapon: u32) -> u32 {
     unsafe {
         if let Some(style) =
-            local_style(actor).filter(|s| s.weapon == weapon && s.controller.is_some())
+            local_style(actor).filter(|s| s.weapon == weapon && s.controls.is_some())
             && let Some(&[group, slot, flags]) = (native as *const [u16; 3]).as_ref()
             && let Some(resolved) = resolve_request(
                 actor,

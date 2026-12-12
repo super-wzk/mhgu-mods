@@ -12,14 +12,69 @@ pub const FIRST_SLOT: u8 = 128;
 pub type Action = (u8, u8);
 pub type Band = [u8; 32];
 
+pub struct Rage {
+    pub threshold: u16,
+    pub ticks: u16,
+    pub speed: f32,
+    pub attack: f32,
+    /// 81699694 indexes from full health to below ten percent.
+    pub gains: [f32; 11],
+}
+
 pub struct Source<'a> {
     pub vita: &'a Vita<'a>,
     pub(super) elf: &'a Path,
     pub(super) emd: &'a [u8],
     pub(super) species: u8,
+    pub(super) rank: Option<usize>,
 }
 
 impl<'a> Source<'a> {
+    /// 81D93538 may name a different species explicitly, even in a single-species quest.
+    pub fn action_row(&self, species: u8, row: usize) -> Result<crate::ActionRow> {
+        crate::ActionRow::for_species(self.emd, species, row)
+    }
+
+    /// 81699812 / 81699828 use the rank-specific pointer at descriptor +72.
+    pub fn rage(&self) -> Result<Rage> {
+        let rank = self.rank.context("rage requires a quest rank")?;
+        ensure!(rank < 12, "invalid rage rank");
+        let directory = word(self.emd, 12)? as usize;
+        ensure!(directory != 0, "missing species descriptors");
+        let base = word(
+            self.emd,
+            directory + 192 * usize::from(self.species) + 72 + 4 * rank,
+        )? as usize;
+        ensure!(base != 0, "missing EMD rage row");
+        let row = self
+            .emd
+            .get(base..base + 60)
+            .context("short EMD rage row")?;
+        let threshold = i16::from_le_bytes(row[0..2].try_into()?);
+        let ticks = i16::from_le_bytes(row[2..4].try_into()?);
+        let speed = f32::from_bits(word(row, 4)?);
+        let attack = f32::from_bits(word(row, 8)?);
+        let gains = core::array::from_fn(|i| {
+            let at = 16 + 4 * i;
+            f32::from_le_bytes(row[at..at + 4].try_into().unwrap())
+        });
+        ensure!(
+            threshold > 0
+                && ticks > 0
+                && speed.is_finite()
+                && attack.is_finite()
+                && gains.iter().all(|g| g.is_finite()),
+            "invalid EMD rage parameters"
+        );
+        Ok(Rage {
+            threshold: threshold as u16,
+            ticks: ticks as u16,
+            speed,
+            attack,
+            gains,
+        })
+    }
+
     /// 81693254 resolves a script through EMD root[9].
     pub fn emd_script(&self, slot: u16) -> Result<Script<'a>> {
         let directory = word(self.emd, 36)? as usize;

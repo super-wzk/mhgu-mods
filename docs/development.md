@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 识别原文件的新记录或编码目标资源 | [源格式](../tools/mhfz2mhgu/crates/mhf-resource/src) 与 [GU 格式](../crates/mhgu-resource/src) | 原表字段、边界、空槽、解包后逐项比对 |
 | 将共用表转换成可加载的内容 | [武器](../tools/mhfz2mhgu/README.md)、[怪物](../tools/mhfz-monster-port/README.md)、[场地](../tools/mhfz-stage-port/README.md)工具 | 同格式至少对照一个既有样本，确认旧成品是否变化 |
+| 转换 MHXR 资源、复用探险动作与粒子 | [mhxr2mhgu](../tools/mhxr2mhgu/README.md) 与 [mhxr-sdk](../crates/mhxr-sdk/README.md) | 动作库、发生器遮罩、挂点、私有资源与控制器生命周期 |
 | 复用 MHF-Z 时钟、事件、渲染与物种注册 | [mhfz-sdk](../crates/mhfz-sdk/README.md) | 源逻辑刻、跨帧行为、资源归属与登记条件 |
 | 某个招式的条件、某个变种的专表、实际产出 | [内容插件](../plugins/README.md)的构建入口、配置或运行时 | 原生调用链、实际加载的变种、插件的移植取舍 |
 | 增加 GU 的通用服务 | [mhgu-sdk](../crates/mhgu-sdk/README.md) 和 [mhgu-sdk-runtime](../plugins/mhgu-sdk-runtime/README.md) | 服务版本、默认路径、注册路径、加载顺序 |
@@ -16,9 +17,9 @@
 
 ## SDK 职责边界
 
-依赖方向为内容插件 → `mhfz-sdk` → `mhgu-sdk`。内容可直接使用 GU SDK。`mhgu-sdk` 和 `mhgu-sdk-runtime` 只提供 GU 原生绑定、数据和通用扩展机制。
+边境插件依赖 `mhfz-sdk`，探险插件依赖 `mhxr-sdk`，两者分别依赖 `mhgu-sdk`。内容可直接使用 GU SDK。`mhgu-sdk` 和 `mhgu-sdk-runtime` 只提供 GU 原生绑定、数据和通用扩展机制。
 
-1. **独立构建**。两者不直接或间接依赖边境库、内容插件、移植资源、路径或其他游戏规则。
+1. **独立构建**。两者不直接或间接依赖边境库、探险库、内容插件、移植资源、路径或其他游戏规则。
 2. **原生回退**。未注册、未配置或无匹配对象时，保留 GU 原有输入、动作、伤害、资源与存档行为。
 3. **显式启用**。时钟、倍率、阈值、粒子绘制、命名空间和归档清单由内容方提供。优先用已有服务的注册和提交接口。
 4. **验证两条路径**。改动共用入口后，先单独加载 SDK，再启用匹配内容。复测不匹配的原生对象、两种加载顺序和退出后的清理。见[共用入口验收](validation.md#共用入口验收)。

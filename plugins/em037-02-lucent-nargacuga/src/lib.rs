@@ -11,14 +11,6 @@ mod names;
 const KIND: MonsterKind = MonsterKind(0x225);
 unsafe extern "C" {
     static mut g_main_base: u32;
-    fn lc_part_scale(scale: &mut f32);
-}
-
-extern "C" fn part_scale(ctx: &MonsterContext<'_>, mut native: f32) -> f32 {
-    if ctx.sub_kind() == 2 {
-        unsafe { lc_part_scale(&mut native) };
-    }
-    native
 }
 /// GU 6FB14 initializes +B5F0 packed and +B5F5 sub-kind. Read them; do not
 /// fabricate the native constructor's variant state or compare wrapped vtables.
@@ -48,9 +40,6 @@ extern "C" fn bind() {
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("lucent capture/part rewards unavailable"); return;
-    }
-    if !mhgu_sdk::monster::ailments::register_part_scale(KIND, part_scale) {
-        forge::log::prelude::error!("lucent: SDK part scale registration unavailable");
     }
     if !native_hooks::install() { return; }
     REGISTERED.store(true,Ordering::Release);
@@ -93,7 +82,7 @@ unsafe extern "C" fn lc_world_attack_contact(owner: u32, id: u32) -> i32 {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lc_world_attack_cancel(owner: u32, id: u32) {
-    if let Some(mut ctx) = unsafe { MonsterContext::from_raw(owner) } {
+    if let Some(ctx) = unsafe { MonsterContext::from_raw(owner) } {
         ctx.cancel_world_attack(id);
     }
 }

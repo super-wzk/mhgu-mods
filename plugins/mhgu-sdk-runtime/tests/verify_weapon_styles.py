@@ -1,6 +1,7 @@
 """Replay shared registration, hunt preload and particle routing for every weapon."""
 
 import struct
+from unicorn import UC_HOOK_CODE, arm_const as arm
 import sys
 from pathlib import Path
 
@@ -148,7 +149,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     queued = []
     g.stub(0x4EEAA4, lambda _, __, resource, cue: queued.append((resource, cue)))
     inputs = g.alloc(40)
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     banks = actor + 3844 + 8 * 4
     g.put(banks + 7 * 4, 0x1234)  # An occupied slot stays owned by its original bank.
     before = bytes(g.cpu.mem_read(banks, 8 * 4))
@@ -200,7 +201,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xE00 | (clip % 100)
     assert g.get(banks + 6 * 4) == resources[attack_bank]
     strikes = []
-    attack = g.get(api_for(g, b"mhgu::StyleRegistryV3", b"SRG3") + 8)
+    attack = g.get(api_for(g, b"mhgu::StyleRegistryV4", b"SRG4") + 8)
     g.stub(attack, lambda _, data, *__: strikes.append(g.get(data + 16)) or 1)
     g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
 
@@ -300,24 +301,44 @@ def check_case_coverage(repo):
     )
 
 
-def replay_load_order(repo, elf):
+def replay_load_order(repo, elf, *, include_accel_axe=False):
     config = character_save({weapon: style for _, weapon, style, *_ in CASES})
     modules = [PROVIDER]
-    for name, *_ in CASES:
-        mod = name + "-extreme"
+    names = [name + "-extreme" for name, *_ in CASES] + ["magnet-spike", "tonfa"]
+    if include_accel_axe:
+        names.append("accel-axe")
+    for mod in names:
         modules.append(repo / "plugins" / mod / "dist" / mod / "romfs/nativeNX/plugins" / (mod.replace("-", "_") + ".nro"))
     ordered = sorted(modules, key=lambda p: p.name)
-    for paths in (ordered, [p for p in ordered if p != PROVIDER] + [PROVIDER]):
+    content = [p for p in ordered if p != PROVIDER]
+    probe = boot(elf, None, ("registry",))
+    style_register, _ = service(probe)
+    weapon_register = probe.get(api_for(probe, b"mhgu::WeaponRegistryV9", b"WPN9"))
+    for paths in ([PROVIDER] + content, ordered, list(reversed(content)) + [PROVIDER]):
         g = boot(elf, config, ())
+        registrations = []
+        for register, arg in ((style_register, arm.UC_ARM_REG_R0), (weapon_register, arm.UC_ARM_REG_R1)):
+            g.cpu.hook_add(UC_HOOK_CODE,
+                           lambda cpu, *_, arg=arg: registrations.append(cpu.reg_read(arg)),
+                           begin=register, end=register)
         for i, path in enumerate(paths):
-            exports = g.load(path, 0x9000000 + i * 0x200000)
+            exports = g.load(path, 0x9000000 if path == PROVIDER else 0x9400000 + i * 0x400000)
             for callback in ("forge_onLoad", "forge_onInit"):
                 g.run(exports[callback], MANAGER)
         _, selected = service(g)
         select_character(g, 0)
         found = [name for name, weapon, style, *_ in CASES if g.run(selected, weapon) == style]
         assert len(found) == len(CASES), found
-    print("All six weapon styles registered in filename order and with the registry last.")
+        assert sorted(g.get(style) for style in registrations) == list(range(10, 19 if include_accel_axe else 18))
+        for style in registrations:
+            owner = g.get(style + 20)
+            group = g.get(owner + 8)
+            expected_group = b"MHXR" if g.get(style) == 18 else b"MHFZ"
+            assert bytes(g.cpu.mem_read(group, 4)) == expected_group and g.get(group + 4) == 0
+            assert g.get(owner + 12) == g.get(style) and not g.get(owner + 16)
+            assert all(g.get(owner + offset) for offset in (0, 4, 24))
+        assert not [msg for _, msg in g.logs if "registration failed" in msg.lower()], g.logs
+    print(f"{len(names)} equipment controllers registered once in their equipment groups with the SDK first, middle and last.")
 
 
 def verify_native_status_without_meter(elf):

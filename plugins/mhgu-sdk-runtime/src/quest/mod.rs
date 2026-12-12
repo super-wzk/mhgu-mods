@@ -79,6 +79,16 @@ mod runtime {
             && MANIFEST_QUESTS.with(|map| map.contains_key(&quest_id))
     }
 
+    pub(crate) fn player_start_area(quest_id: u32, map_id: u8, area_count: u8) -> Option<u8> {
+        MANIFEST_QUESTS.with(|map| {
+            let quest = map.get(&quest_id)?;
+            if quest.required_map.is_some_and(|id| id.get() != map_id) {
+                return None;
+            }
+            quest.player_start_area.filter(|&area| area < area_count)
+        })
+    }
+
     fn manifest_map_ready(quest_id: u32) -> Option<bool> {
         if !is_valid_custom_quest_id(quest_id) {
             return None;
@@ -1116,4 +1126,4 @@ mod runtime {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub(crate) use runtime::{install, manifest_icons, scan_romfs};
+pub(crate) use runtime::{install, manifest_icons, player_start_area, scan_romfs};

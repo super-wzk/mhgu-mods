@@ -16,6 +16,8 @@ $lucentMatch = [regex]::Match($lucentIni,'(?m)^SaveLocation\s*=\s*(.+?)\s*$')
 if (!$lucentMatch.Success -or [IO.Path]::GetFullPath($lucentMatch.Groups[1].Value) -ne $lucentSave) { throw 'Private save location mismatch.' }
 if ((Get-Item -LiteralPath $lucentSave).LinkType) { throw 'Save must be a private directory.' }
 if (!(Test-Path -LiteralPath (Join-Path $lucentSave 'save_0/system'))) { throw 'Private character save missing.' }
+$lucentFiles = @(Get-ChildItem -LiteralPath (Join-Path $lucentRoot 'mods') -File -Recurse -Force)
+if ($lucentFiles.Count -ne @($lucentManifest.mod_files.PSObject.Properties).Count) { throw 'Unexpected or missing mod files.' }
 foreach ($lucentEntry in $lucentManifest.mod_files.PSObject.Properties) {
     $lucentPath = Join-Path (Join-Path $lucentRoot 'mods') $lucentEntry.Name
     if ((Get-FileHash -LiteralPath $lucentPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $lucentEntry.Value) { throw "Mod hash mismatch: $($lucentEntry.Name)" }

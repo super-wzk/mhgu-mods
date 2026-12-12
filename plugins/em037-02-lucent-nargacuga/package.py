@@ -218,6 +218,9 @@ def quests(a,arcpack):
                 # The released IPS supplied the subtype separately. SPC7 must
                 # receive the full packed species through the native factory.
                 assert H(b,100)==0x25 and all(H(b,p)==0 for p in (114,128,142,156))
+                # Keep all difficulty selectors. Selector 2 is shared with defense and ailments.
+                assert b[107]==3
+                a.audit.setdefault('quest_selectors',{})[new]=list(b[105:108])
                 struct.pack_into('<H',b,100,0x225)
                 struct.pack_into('<I',b,12,new);b[20]=60;b[214:219]=bytes(5)
                 for i,lang in enumerate(LANGS):
@@ -411,14 +414,19 @@ def source_fingerprint():
             h=((h^b)*0x100000001b3)&0xffffffffffffffff
     return f'{h:016x}'
 
+SDK_BASELINE='0f44c0a79360ea3d912150a7b3a06829c887182c'
+SDK_SHA256='a8256092576715b4c8b27f42c2bf2f7a69c33fdc7207b044fec01da09915fd33'
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for key in ['source-repo','native','romfs','mt022','icon','output']:p.add_argument('--'+key,type=Path,required=True)
+    for key in ['source-repo','native','romfs','mt022','icon','output','sdk']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--prepare-only',action='store_true',help='generate compile-time registrations before building')
     args=p.parse_args();assert args.output.resolve()!=args.native.resolve() and not args.output.exists(), 'use a fresh isolated output directory'
     tools=args.source_repo/'port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools'
     sys.path.insert(0,str(tools));import arcpack
     a=Assembly(args);raw=a.source(args.mt022);assert SHA(raw)==PIN,'MT022 input differs from released pinned artifact'
+    sdk=a.source(args.sdk)
+    if SHA(sdk)!=SDK_SHA256:raise ValueError('Expected the reference runtime built from upstream 0f44c0a')
     ss=sections(raw);lay=layouts(tools/'weapons4u.py')
     rewards_source(a,ss);names_source(ss)
     if args.prepare_only:
@@ -449,8 +457,15 @@ def main():
     # Icon conversion uses the SDK's own mhgu-resource implementation (see icon-tool).
     icon=ROOT/'generated/lucent.tex';assert icon.exists(),'run icon-tool first with the accepted PNG'
     a.source(args.icon);a.emit('GUI/lucent/species/em037_02.tex',icon.read_bytes(),str(args.icon))
-    for src,name in [(ROOT/'em037_02_lucent_nargacuga.nro','em037_02_lucent_nargacuga.nro')]:a.emit('plugins/'+name,a.source(src),str(src))
-    a.audit.update(status='ASSEMBLED_NOT_VALIDATED',sdk_baseline='13f2b275217b69af12693659b4f3efc3786e2702',sources=a.sources,files=a.files)
+    plugin=ROOT/'em037_02_lucent_nargacuga.nro'
+    payload=a.source(plugin)
+    a.emit('plugins/'+plugin.name,payload,str(plugin))
+    runtime=args.output/'sdk/romfs/nativeNX/plugins/mhgu-sdk.nro'
+    runtime.parent.mkdir(parents=True)
+    runtime.write_bytes(sdk)
+    a.audit.update(status='ASSEMBLED_NOT_VALIDATED',sdk_baseline=SDK_BASELINE,
+                   sdk_sha256=SHA(sdk),sdk_source=str(args.sdk),plugin_sha256=SHA(payload),
+                   sources=a.sources,files=a.files)
     (args.output/'assembly.json').write_text(json.dumps(a.audit,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
     print(json.dumps(dict(status=a.audit['status'],files=len(a.files),weapons=len(a.audit['weapons']),materials=6)))
 if __name__=='__main__':main()

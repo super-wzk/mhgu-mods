@@ -8,8 +8,9 @@ use mhfz_sdk::{
     },
     effects::MotionClock,
     sound::Clock,
-    sprint::{self, Flick, Resume},
+    sprint,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     sync::Shared,
     weapon::{
@@ -71,8 +72,7 @@ struct Battle {
     short_recoil: bool,
     motion_fx: MotionClock,
     sound: Clock,
-    flick: Flick,
-    resume: Resume,
+    sprint: mhfz_sdk::sprint::Sprint,
     local: bool,
     fx_owner: usize,
     flame: fx::Flame,
@@ -214,8 +214,8 @@ impl Battle {
         self.release_strong_guard = false;
         self.strong_guard_turn = None;
         self.hop_attack = None;
-        let resumed = state == program::SPRINT && self.resume.pending();
-        self.resume.set(false);
+        let resumed = state == program::SPRINT && self.sprint.resume_pending();
+        self.sprint.set_resume(false);
         self.rounds = 0;
         self.burst = 0;
         self.burst_total = 0;
@@ -1055,7 +1055,7 @@ impl Battle {
                         0.
                     };
                     if movement::step_off_ledge(actor, 0) {
-                        self.resume.set(true);
+                        self.sprint.set_resume(true);
                         return;
                     }
                     if input.command(SHEATHE) && action::transition_to(actor, 1, 2) {
@@ -1370,9 +1370,11 @@ impl Battle {
             self.tick_ignition(dt);
             self.quick_reload = (self.quick_reload - dt).max(0.);
             self.poise = (self.poise - dt).max(0.);
-            let sprint = self.flick.update(input, dt);
+            let sprint = self.sprint.update(input, dt);
             let current = action::current(actor);
-            if current == (32, 0) { motion::finish_guard_raise(actor); }
+            if current == (32, 0) {
+                motion::finish_guard_raise(actor);
+            }
             let (group, slot) = current;
             let state = action::custom_id(group, slot);
             let guarding = matches!(current, (32, 0 | 1 | 6 | 9));
@@ -1440,7 +1442,7 @@ impl Battle {
                 .is_some_and(|c| c.state == program::SPRINT);
             let drawn = native!(0x2a2444, actor) != 0;
             let ground = movement::ground_idle((group, slot));
-            self.resume
+            self.sprint
                 .on_native(actor, (group, slot), ground, drawn, was_sprint);
             let clip = motion::source(actor, read(actor, 1204));
             let sample = MotionFrame::sample(actor);
@@ -1517,7 +1519,7 @@ impl Battle {
             }
             if sprint && read::<f32>(actor, 5088) > 0.
                 || self
-                    .resume
+                    .sprint
                     .ready(yaw.is_some(), read::<f32>(actor, 5088) > 0.)
             {
                 return self.begin(program::SPRINT);
@@ -1773,42 +1775,28 @@ pub(super) unsafe extern "C" fn guard_policy(
     Decision::InPlace
 }
 
-pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
     let handled = LOCAL
         .try_with(|saved| unsafe {
-            let handled = if let Some(input) = input.as_ref() {
-                let equipment = read(actor, 5060);
-                if saved
-                    .as_ref()
-                    .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
-                {
-                    if let Some(old) = saved.as_ref() {
-                        heat::unlock(if old.actor == actor { actor } else { 0 }, false);
-                    }
-                    *saved = Some(Battle {
-                        actor,
-                        equipment,
-                        local: true,
-                        ..Battle::default()
-                    });
+            let equipment = read(actor, 5060);
+            if saved
+                .as_ref()
+                .is_none_or(|b| (b.actor, b.equipment) != (actor, equipment))
+            {
+                if let Some(old) = saved.as_ref() {
+                    heat::unlock(if old.actor == actor { actor } else { 0 }, false);
                 }
-                let battle = saved.as_mut().unwrap();
-                let handled = battle.tick(input);
-                battle.sync_timers(read::<f32>(actor, 28));
-                handled
-            } else if let Some(old) = saved.take() {
-                heat::unlock(actor, false);
-                if old.actor == actor && actor != 0 {
-                    let (group, slot) = action::current(actor);
-                    if action::custom_id(group, slot).is_some() {
-                        native!(0x2b6e5c, actor);
-                    }
-                }
-                false
-            } else {
-                false
-            };
-            let hud = saved.as_ref().map(|battle| IgnitionHud {
+                *saved = Some(Battle {
+                    actor,
+                    equipment,
+                    local: true,
+                    ..Battle::default()
+                });
+            }
+            let battle = saved.as_mut().unwrap();
+            let handled = battle.tick(input);
+            battle.sync_timers(read::<f32>(actor, 28));
+            let hud = Some(IgnitionHud {
                 owner: (battle.actor, battle.equipment),
                 active: battle.heat_blade,
                 cooldown: battle.ignition_cooldown,
@@ -1820,6 +1808,64 @@ pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
         })
         .unwrap_or(false);
     if handled { 0 } else { PASS }
+}
+
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    LOCAL.try_with(|saved| {
+        if let Some(b) = saved {
+            b.flame.stop();
+            b.muzzle.stop();
+            *b = Battle {
+                actor: b.actor,
+                equipment: b.equipment,
+                local: true,
+                area: b.area,
+                heat_blade: b.heat_blade,
+                ignition_cooldown: b.ignition_cooldown,
+                ignition_cooldown_total: b.ignition_cooldown_total,
+                quick_reload: b.quick_reload,
+                rounds: b.rounds,
+                chambered: b.chambered,
+                overchambered: b.overchambered,
+                synced_ammo: b.synced_ammo,
+                timer_sequence: b.timer_sequence,
+                ..Battle::default()
+            };
+        }
+    });
+    DISCHARGE.with(|active| *active = None);
+    unsafe { heat::unlock(actor, false) };
+}
+
+pub(super) unsafe extern "C" fn resume(actor: u32, _peer: bool, _value: u16) -> bool {
+    // A suspended ignition leaves sharpness available to the next owner.
+    // Reacquire it only for the same weapon, using its current edge as the baseline.
+    let equipment = unsafe { read(actor, 5060) };
+    let ignited = LOCAL.try_with(|saved| {
+        saved.as_ref().is_some_and(|b| {
+            b.actor == actor && b.equipment == equipment && b.heat_blade > 0.
+        })
+    });
+    if ignited == Some(true) {
+        unsafe { heat::lock(actor) };
+    }
+    true
+}
+
+pub(super) unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
+    LOCAL.try_with(|saved| *saved = None);
+    unsafe {
+        heat::unlock(
+            if reason == ExitReason::Retired {
+                0
+            } else {
+                actor
+            },
+            false,
+        )
+    };
+    IGNITION_HUD.with(|hud| *hud = None);
+    DISCHARGE.with(|active| *active = None);
 }
 
 pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {

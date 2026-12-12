@@ -27,9 +27,9 @@ core::arch::global_asm!(
     "push {r0,lr}",
     "bl mhgu_style_melee_factor",
     "mov ip,r0",
-    "cmp r1,#0",
+    "cmp ip,#0",
     "pop {r0,lr}",
-    "bxeq ip",
+    "bxne ip",
     "vmov s0,r1",
     "bx lr",
     options(raw),
@@ -42,6 +42,16 @@ unsafe extern "C" {
 unsafe extern "C" fn mhgu_style_melee_factor(hit: u32) -> u64 {
     unsafe {
         let owner = *((hit + 12) as *const u32);
+        // Low word is the native continuation, or zero for a result in r1.
+        // A floating-point result of +0.0 is valid.
+        if let Some(adjust) =
+            super::controller::active(owner).and_then(|action| action.physical_factor)
+        {
+            let factor = adjust(owner, hit);
+            if factor.is_finite() && factor >= 0. {
+                return u64::from(factor.to_bits()) << 32;
+            }
+        }
         if *((hit + 16) as *const u8) == 0
             && *((hit + 48) as *const u32) & 0x100020 == 0x20
             && owner != 0

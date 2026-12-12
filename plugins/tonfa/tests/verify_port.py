@@ -16,6 +16,7 @@ from verify_style import (
     MANAGER,
     PROVIDER,
     api_for,
+    pause_and_resume,
     boot,
     character_save,
     select_character,
@@ -534,7 +535,7 @@ def replay():
                 g.stub(fx_fn, lambda obj, eff, pos_ptr, flag, *_: (eff << 16) | flag)
                 assert g.run(0x282624, stock, 5, stock + 9552, 1) == ((5 << 16) | 1)
                 g.cpu.hook_del(g.traps.pop(fx_fn))
-                register = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8"))
+                register = g.get(api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9"))
                 g.cpu.hook_add(
                     UC_HOOK_CODE,
                     lambda cpu, *_: callbacks.update(
@@ -568,7 +569,7 @@ def replay():
             "registration failed" in message.lower() for _, message in g.logs
         ), g.logs
         select_character(g, 0)
-        api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+        api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
         assert g.half(g.run(g.get(api + 24), 0x1101) + 2) == 17
         if order[0] == PLUGIN:
             verify_guide(g)
@@ -805,6 +806,9 @@ def replay():
     for _ in range(10):
         g.run(callbacks[b"StrikePart"], actor, contact)
     assert charge() == 540, charge()
+    g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
+    pause_and_resume(g, actor)
+    assert charge() == 540, "suspension discarded Tonfa gauge"
     # The FZ update uses integer display targets, once per 30 Hz tick.
     # Actual EX remains available while the HUD approaches it.
     assert sprite(5) is None
@@ -959,7 +963,7 @@ def replay():
     verify_network(g, actor, monster, elapsed, damage)
     verify_guard_points(g, actor, pad, set_action, clock)
     verify_contact_stop(g, callbacks[b"AttackHitstopV1"])
-    tick = g.get(callbacks[b"descriptor"] + 20)
+    tick = g.style_update(callbacks[b"descriptor"])
     verify_movement(g, actor, set_action, tick)
     verify_air_recovery(g, actor, pad, set_action, tick, motions)
     def evade():

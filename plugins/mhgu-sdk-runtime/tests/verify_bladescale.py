@@ -169,8 +169,10 @@ def replay(weapon, name, vtable, states, ordinary, weight):
             dodge(i, phase, plain_b)
             assert g.get(actor + 10600) == g.get(actor + 10592) == 0, (name, phase, i)
             assert g.get(actor + 10596) == float_bits(5400.), (name, phase, i)
-            assert g.get(actor + 10472) == (5 if weapon == 11 and phase != 1
-                                          or plain_b and i < 2 else 4), (name, phase, i)
+            # GU 2A645C removes one unit on a step and two on a roll.
+            # SnS evasive slashes and the first two plain-B backsteps are steps.
+            step = (not plain_b or i < 2) if weapon == 1 else phase != 1
+            assert g.get(actor + 10472) == (5 if step else 4), (name, phase, plain_b, i)
         g.put(actor + 10464, 0)
         g.put(actor + 10472, 0)
         g.put(buffs + 988 + 4 * (167 // 32), 0)

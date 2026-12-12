@@ -22,6 +22,7 @@
 | [quest/example_hub_quests.json](quest/example_hub_quests.json) | `quest/` 顶层数组清单（`[...]`）：集会所下位 ★3 / 上位 ★7 / G★4 自定义任务（`11000001`–`11000003`），涵盖 `category`/`star` 显式路由、`mirror`/`always` 解锁与 `required_species` 单物种/多物种数组门控。 |
 | [quest/example_village_and_special.json](quest/example_village_and_special.json) | `quest/` 对象清单（`{"quests": [...]}`）：村猎喵任务（`category: "village"`, `prowler: true`）与特殊许可锁定占位任务（`category: "special_permit"`, `unlock: {"kind": "locked"}`）。 |
 | [plugins/custom_effect_and_trait.rs](plugins/custom_effect_and_trait.rs) | 第三方内容插件 Rust 代码参考：订阅 `equipment_effect::when_ready` / `equipment_trait::when_ready`，登记自定义 `ParamField` Schema、`bind_state_provider`、`on_part_update`、`on_evade` / `on_art_gauge` / `on_crit_roll` / `on_stats`，以及游戏内绑定防具系列级（`part: None`）词条。 |
+| [plugins/controller.rs](plugins/controller.rs) | 独立 Forge 插件通过 `controller::when_ready` 登记控制器组成员，校验本地和远端入场参数，恢复时重启片段，结束后交回控制。 |
 | [plugins/custom_items.rs](plugins/custom_items.rs) | 第三方内容插件 Rust 代码参考：订阅 `item::when_ready`，使用 `ItemRowData::material` 与完整 `ItemRowData` 配合 `ItemText::Localized` / `ItemText::Single` 通过 `ITM1` 注册扩展素材。 |
 
 ## 使用与规则要点
@@ -31,5 +32,11 @@
 3. [特效与词条](plugins/custom_effect_and_trait.rs)和[物品](plugins/custom_items.rs)是独立插件的源码示例。放在配置了 ARM32 `mhgu-forge` 目标的插件 crate 中使用。运行时本身不编译这些例子。
 
 ## 核对示例
+
+将 [controller.rs](plugins/controller.rs) 作为独立 Forge 插件的 `src/lib.rs`，使用与运行时相同的 ARM32 目标、`mhgu-forge` 和 `mhgu-sdk` 依赖。构建后在仓库根目录运行下列命令。示例在运行时之前和之后加载各一次，回放检查拒绝、起播及退出。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/tests/verify_controllers.py --example "$CONTROLLER_NRO"
+```
 
 宿主机测试 `parses_and_resolves_all_example_manifests`、`parses_all_example_item_manifests` 和 `parses_all_example_quest_manifests` 校验字段、参数范围与类型。加载结果由[装备预设回放](../tests/verify_equipment_traits.py)、[物品回放](../tests/verify_item_registry.py)和[任务回放](../tests/verify_quest_registry.py)检查。

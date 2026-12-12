@@ -326,6 +326,19 @@ pub(super) fn scene_tick() -> u16 {
     LOCAL.with(|state| state.gauge.scene_tick)
 }
 
+// A higher-priority group owns movement and contacts. Preserve the mark,
+// boost charge and gauge, but stop travel, shots and the active bind.
+pub(super) fn suspend() {
+    LOCAL.with(|state| {
+        state.shots.clear();
+        state.shot_aim = None;
+        state.repel = None;
+        state.evade_flash = None;
+        state.range = None;
+    });
+    METERS.with(Meters::end_local);
+}
+
 pub fn reset() {
     LOCAL.with(|state| state.select_owner(0));
 }

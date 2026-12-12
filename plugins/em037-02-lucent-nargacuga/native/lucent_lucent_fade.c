@@ -71,14 +71,6 @@ void lc_challenge_stamina_c(Cpu*c){
 float lc_challenge_spike_scale(uint32_t self){
     return lc_challenge_scope(self)?(8.5f/6.5f):1.f;
 }
-/* 3U q_11824 part endurance, plus the challenge quest adjustment.
- * Pass the float by address across the hard-float C / soft-float Rust boundary. */
-void lc_part_scale(float *scale) {
-    uint32_t id = lc_current_quest();
-    if (LC_QUEST_MATCH(id)) {
-        *scale = id == LC_CHALLENGE_QUEST_ID ? 1.8f * 1.15f : 1.8f;
-    }
-}
 /* Old buffered diagnostic output is excluded from release hot paths. */
 #define m_log 0
 static const struct {unsigned failed;} m_checked={0};

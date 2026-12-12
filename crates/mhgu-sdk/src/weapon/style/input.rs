@@ -45,10 +45,25 @@ pub unsafe fn item_selector_owns_buttons(actor: u32, buttons: &Buttons) -> bool 
     unsafe {
         // 27E970 requests opening in bank 5172. 2F7F38 commits that
         // request to 10096, which 27EBBC reads on the next poll.
-        buttons.held & item_selection_mask() != 0
-            || ((actor + 5172) as *const u32).read() & (1 << 6) != 0
+        buttons.held & item_selection_mask() != 0 || item_selector_active(actor)
+    }
+}
+
+/// Whether the item selector was requested or is already open.
+/// # Safety
+/// Call on the game thread with a live local quest hunter.
+pub unsafe fn item_selector_active(actor: u32) -> bool {
+    unsafe {
+        ((actor + 5172) as *const u32).read() & (1 << 6) != 0
             || ((actor + 10096) as *const u32).read() & 1 != 0
     }
+}
+
+/// Whether GU has enabled gameplay commands for this hunter.
+/// # Safety
+/// Call on the game thread with a live local quest hunter.
+pub unsafe fn commands_enabled(actor: u32) -> bool {
+    unsafe { ((actor + 5068) as *const u32).read() & 1 != 0 }
 }
 
 /// Remove early GU shoulder gestures whose physical key belongs to a drawn style.
@@ -230,21 +245,26 @@ pub struct Buttons {
     pub previous_pressed: u16,
 }
 
+impl Buttons {
+    /// Low halves of the four unfiltered words saved by GU 2A79CC.
+    /// # Safety
+    /// Call on the game thread with a live local quest hunter.
+    pub unsafe fn native(actor: u32) -> Self {
+        let read = |offset: u32| unsafe { ((actor + offset) as *const u16).read() };
+        Self {
+            held: read(NATIVE_HELD),
+            released: read(NATIVE_HELD + 4),
+            pressed: read(NATIVE_PRESSED),
+            previous_pressed: read(NATIVE_PRESSED + 4),
+        }
+    }
+
+    /// Current filtered commands, including GU's suppression for UI interaction.
+    /// # Safety
+    /// Call on the game thread with a live local quest hunter after GU polls input.
+    pub unsafe fn filtered(actor: u32) -> Self {
+        unsafe { ((actor + FILTERED_HELD) as *const Self).read() }
+    }
+}
+
 pub type Filter = unsafe extern "C" fn(actor: u32, buttons: &mut Buttons);
-const FILTER_SERVICE: crate::service::Endpoint<FilterService> =
-    crate::service::Endpoint::new(c"mhgu::StyleInputFilter", *b"SPAD");
-
-#[doc(hidden)]
-#[repr(C)]
-pub struct FilterService(pub unsafe extern "C" fn(u32, Filter) -> bool);
-
-/// # Safety
-/// Publish a resident service during registry initialization.
-#[doc(hidden)]
-pub unsafe fn publish_filter(api: &'static FilterService) -> bool {
-    unsafe { FILTER_SERVICE.publish(api) }
-}
-
-pub fn bind_filter(id: u32, filter: Filter) -> bool {
-    unsafe { FILTER_SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, filter) })
-}

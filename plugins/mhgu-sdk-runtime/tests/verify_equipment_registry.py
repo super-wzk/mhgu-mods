@@ -959,7 +959,7 @@ def main() -> None:
     g.run(ex["forge_onLoad"], MANAGER)
     g.run(ex["forge_onInit"], MANAGER)
 
-    wpn_api = find_service(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+    wpn_api = find_service(g, b"mhgu::WeaponRegistryV9", b"WPN9")
     woft_api = find_service(g, b"mhgu::WeaponOffhandTemplate", b"WOFT")
     nwp_api = find_service(g, b"mhgu::NativeWeaponRegistry", b"NWP1")
     arm_api = find_service(g, b"mhgu::ArmorRegistry", b"ARM1")
@@ -970,7 +970,7 @@ def main() -> None:
     # 2. Native weapon type protection check via C ABI & JSON logs.
     fn_reg_weapon = g.get(wpn_api + 0)
     fn_reg_equip = g.get(wpn_api + 20)
-    dummy_style = g.alloc(64)
+    dummy_style = g.alloc(68)
     dummy_weapon = g.alloc(8)
     wname = cstr(g, "Illegal Native")
     sname = cstr(g, "Illegal Style")
@@ -1543,14 +1543,14 @@ def main() -> None:
 
     # Register WeaponId 18 -> automatically flushes deferred part1 + part2 + 00_early_child + scans part3_late!
     w18_weapon = g.alloc(8)
-    w18_style = g.alloc(64)
+    w18_style = g.alloc(68)
     g.cpu.mem_write(w18_weapon, struct.pack("<HBB", 18, 0, 140))
     g.put(w18_style, 18)
     g.put(w18_style + 4, 0x10012)
     g.put(w18_style + 8, select_stub)   # encode
     g.put(w18_style + 12, select_stub)  # decode
     g.cpu.mem_write(w18_style + 16, bytes([1, 3, 0, 0]))
-    g.put(w18_style + 20, select_stub)  # controller
+    g.bind_controller(w18_style, select_stub)
     g.put(w18_style + 28, g.alloc(64))  # actions pointer
     assert g.run(fn_reg_weapon, w18_weapon, w18_style, cstr(g, "Test W18"), cstr(g, "Style 18"), sdesc) == 0
 
@@ -1572,7 +1572,7 @@ def main() -> None:
     assert g.run(fn_bind_offhand_tpl, 18, tpl_struct) == 1
 
     # Also test binding OffhandTemplate BEFORE a second custom weapon 19 commits equipment,
-    # and late parent registration via WPN8::register_equipment flushing a JSON child's derived_from!
+    # and late parent registration via WPN9::register_equipment flushing a JSON child's derived_from!
     assert g.run(fn_bind_offhand_tpl, 19, tpl_struct) == 1
     g.romfs["app:/nativeNX/table/equipment/weapon/custom_w19/prebound.json"] = json.dumps(
         {
@@ -1606,14 +1606,14 @@ def main() -> None:
         }
     ).encode("utf-8")
     w19_weapon = g.alloc(8)
-    w19_style = g.alloc(64)
+    w19_style = g.alloc(68)
     g.cpu.mem_write(w19_weapon, struct.pack("<HBB", 19, 0, 141))
     g.put(w19_style, 19)
     g.put(w19_style + 4, 0x10013)
     g.put(w19_style + 8, select_stub)
     g.put(w19_style + 12, select_stub)
     g.cpu.mem_write(w19_style + 16, bytes([1, 3, 0, 0]))
-    g.put(w19_style + 20, select_stub)
+    g.bind_controller(w19_style, select_stub)
     g.put(w19_style + 28, g.alloc(64))
     assert g.run(fn_reg_weapon, w19_weapon, w19_style, cstr(g, "Test W19"), cstr(g, "Style 19"), sdesc) == 0
     assert g.run(fn_base, 0x1301) != 0

@@ -1,5 +1,8 @@
 //! GU action packets and dispatch for remote weapon styles.
-use super::{Entry, Subscribers, attack::PeerContacts, entries, local_entry, local_hunter, registered_entry};
+use super::{
+    Entry, Subscribers, attack::PeerContacts, controller, entries, equipped_entry, local_entry,
+    local_hunter, registered_entry,
+};
 use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
@@ -125,7 +128,7 @@ struct PeerSheathe {
 
 static PEER_SHEATHE: remote::PeerStates<PeerSheathe> = remote::PeerStates::new();
 
-unsafe fn packet_action(packet: u32) -> (u16, u16) {
+pub(super) unsafe fn packet_action(packet: u32) -> (u16, u16) {
     unsafe {
         (
             *((packet + 54) as *const u16),
@@ -153,15 +156,20 @@ pub(super) unsafe fn sheathe_request(actor: u32, entry: &Entry) -> Option<u32> {
 #[forge::hook(offset = 0x1fed90)]
 unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
     let result = original!(packet, actor, flags);
+    if packet == 0 || unsafe { controller::pack(packet, actor) } {
+        return result;
+    }
     unsafe {
-        let Some(entry) = local_entry(actor) else {
+        // Private packets have already returned. Preserve the equipped style
+        // for ordinary packets even during a pending or local-only action.
+        let Some(entry) = equipped_entry(actor) else {
             return result;
         };
         let word = (packet + 16) as *mut u32;
         if packet_action(packet) == Sheathe::ACTION
             && let Some(motions) = entry.multiplayer.sheathe()
         {
-            let sprint = motions.follows_sprint(action::previous(actor));
+            let sprint = motions.follows_sprint(controller::sheathe_history(actor));
             word.write(word.read() | SHEATHE_PRESENT | if sprint { SHEATHE_SPRINT } else { 0 });
         }
         if let Some(codec) = entry.multiplayer.action_state() {
@@ -184,6 +192,11 @@ unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
         && actor != 0
         && let Some(index) = unsafe { remote::Roster::current() }.and_then(|r| r.peer_index(actor))
     {
+        if let Some(result) =
+            unsafe { controller::unpack(packet, actor, index, || original!(packet, actor)) }
+        {
+            return result;
+        }
         let requested = unsafe { packet_action(packet) };
         if action::custom(requested.0, requested.1)
             && unsafe { action::current(actor) } == requested
@@ -260,7 +273,7 @@ unsafe fn peer_binding<T>(actor: u32, binding: impl Fn(&'static Entry) -> Option
     unsafe {
         // World contacts also call here with monster or object owners.
         let index = remote::Roster::current()?.peer_index(actor)?;
-        if !hunter::is_quest(actor) {
+        if !hunter::is_quest(actor) || controller::mode_active(actor) {
             return None;
         }
         if let Some(style) =
@@ -278,9 +291,11 @@ unsafe fn peer_binding<T>(actor: u32, binding: impl Fn(&'static Entry) -> Option
 
 pub(super) unsafe fn observe_peers(actor: u32) {
     if actor != 0 && actor == unsafe { local_hunter() } {
+        unsafe { controller::observe_local(actor) };
         let roster = unsafe { remote::Roster::current() };
         for index in 0..remote::PLAYER_COUNT {
             let peer = roster.as_ref().and_then(|r| r.peer(index)).unwrap_or(0);
+            unsafe { controller::observe(index, peer) };
             unsafe { position::observe(index, peer) };
             PEER_SHEATHE.update(index, peer, |saved, _| {
                 if saved.is_some()

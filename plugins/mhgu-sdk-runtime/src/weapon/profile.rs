@@ -2,7 +2,7 @@
 use super::{
     gu, inventory, local_hunter, model,
     records::{self, DisplayEquipment},
-    style::{Entry, active_equipment, registered_entry},
+    style::{Entry, active_equipment, controller, registered_entry},
 };
 use mhgu_sdk::sync::Shared;
 
@@ -328,12 +328,14 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
 
 #[forge::hook(offset = 0x2776d4)]
 unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
+    unsafe { controller::remove_player(manager, slot as usize) };
     retire(slot);
     original!(manager, slot)
 }
 
 #[forge::hook(offset = 0x273be0)]
 unsafe fn reset_manager(manager: u32) -> u32 {
+    unsafe { controller::reset() };
     ROOM_HUNTERS.with(|hunters| *hunters = [0; PLAYERS]);
     PEERS.with(|peers| *peers = [None; PLAYERS]);
     original!(manager)

@@ -487,7 +487,7 @@ def dash_charge_effects(g, actor, controller, set_action):
             set_action(64, 1)
             g.run(controller, actor, inputs)
         else:
-            g.run(controller, 0, 0)
+            g.exit_controller(controller, 0)
         assert g.cpu.mem_read(retired + 48, 1) == b"\0"
         assert all(g.cpu.mem_read(unit + 48, 1) == b"\x02" for _, unit in accepted)
 
@@ -609,7 +609,7 @@ def instant_slash(g, actor, controller, set_action):
             assert intersects(path, position(36))
         update(70)
         assert g.get(manager + 10288) == 0
-        g.run(controller, 0, 0)
+        g.exit_controller(controller, 0)
 
     begin()
     for frame in (26, 30, 42):
@@ -787,9 +787,9 @@ def plugin(elf, selected):
 
         set_action = setup_controller(g, a, accept_transition=lambda: transition_allowed)
         release_mesh_frames(g)
-        dash_charge_effects(g, a, g.get(d + 20), set_action)
-        instant_slash(g, a, g.get(d + 20), set_action)
-        attack_rolls(g, a, g.get(d + 20), set_action)
+        dash_charge_effects(g, a, g.style_update(d), set_action)
+        instant_slash(g, a, g.style_update(d), set_action)
+        attack_rolls(g, a, g.style_update(d), set_action)
         from verify_fidelity import replay
         replay(g, a, d, set_action, allow_transition)
     print("GU packaged NRO registration, three art slots, guard policy and blade-color writes passed", selected)

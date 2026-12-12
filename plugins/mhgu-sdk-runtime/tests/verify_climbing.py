@@ -109,7 +109,7 @@ def load_hunter(elf, plugin, weapon, vtable):
     if plugin:
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")
         if equipment_id:
-            register = g.get(api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8"))
+            register = g.get(api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9"))
             descriptors = []
             hook = g.cpu.hook_add(
                 UC_HOOK_CODE, lambda cpu, *_: descriptors.append(cpu.reg_read(UC_ARM_REG_R1)),
@@ -163,7 +163,7 @@ def replay(elf, rows, plugin, weapon, vtable):
 
     style_ticks = []
     if plugin:
-        controller = g.get(descriptor + 20)
+        controller = g.style_update(descriptor)
         g.cpu.hook_add(
             UC_HOOK_CODE, lambda *_: style_ticks.append((state(), phase())),
             begin=controller, end=controller,

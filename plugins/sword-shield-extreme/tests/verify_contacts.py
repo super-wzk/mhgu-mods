@@ -128,7 +128,7 @@ def replay():
         (0, 7, 8, 1.15, 16), (3, 12, 14, 1.15, 16),
         (4, 7, 8, 1.15, 16), (2, 7, 8, 1.30, 16),
     ]:
-        g.run(s.controller, 0, 0)
+        g.exit_controller(s.controller, 0)
         s.action(16, 0x8037)
         g.put(a + 13096, oil)
         g.put(a + 13104, float_bits(80))
@@ -153,7 +153,7 @@ def replay():
         g.cpu.mem_write(eq + 834, struct.pack("<h", kind))
         rolls = iter(procs)
         s.stub(0x302208, lambda *_: next(rolls))
-        g.run(s.controller, 0, 0)
+        g.exit_controller(s.controller, 0)
         s.action(16, 0x8037)
         tick(0)
         tick(24)
@@ -211,7 +211,7 @@ def replay():
     affinity = g.originals.get(0x17885C, 0x17885C)
     g.cpu.hook_del(g.traps.pop(affinity))
     resolve(sword, 50, (0, 0, 50))
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
     s.action(16, 0x802F)
     g.cpu.mem_write(eq + 802, struct.pack("<h", 0))
     tick(0)
@@ -362,7 +362,7 @@ def replay():
     s.stub(load, resource)
     s.stub(0xB49E54, lambda *_: 1)
     shield = a + 12504
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
     s.action(16, 0x8023)  # S35: clip 1429 start=28 blend=14, p=131 start=32 dur=10
     g.put(sword + 56, 0)
     g.put(a + 1268, float_bits(16))
@@ -376,7 +376,7 @@ def replay():
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 10)
     assert g.get(sword + 48) & 0x100
 
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
     s.action(16, 0x800C)  # S12: clip 1417 frame 18, p=100 start=0 dur=6
     g.put(sword + 56, 0)
     g.put(sword + 116, 0)
@@ -387,7 +387,7 @@ def replay():
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 6)
     assert (g.get(sword + 48) & 0x100) == 0 and g.get(sword + 116) == 0
 
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
     s.action(16, 0x800A)  # S10: clip 1437 blend=4, p=179 (start=4 dur=14) + p=22 (start=28 dur=6)
     g.put(a + 10340, 0)
     g.put(a + 13108, 0)

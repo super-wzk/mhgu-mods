@@ -12,6 +12,9 @@ fn main() -> Result<()> {
         behavior: Some(behavior::build),
         combat: Some(combat),
         prepare_particles: Some(shell_effects),
+        // 81F4A8D2 indexes actor+812 (1000+clip). The 11000 series is
+        // independent and overlaps code-driven effects with different clocks.
+        motion_effect_clips: &[156, 174, 177, 178, 193],
         ..Default::default()
     })
 }

@@ -1,6 +1,6 @@
-//! Apply the registered style's requests during the GU quest camera update.
-use super::local_entry;
-use mhgu_sdk::{geometry::Bearing, sync::Shared, weapon::style::rules::CameraLens};
+//! Apply the active controller's requests during the GU quest camera update.
+use super::controller;
+use mhgu_sdk::{geometry::Bearing, sync::Shared, weapon::controller::CameraLens};
 
 struct ProjectedFov {
     camera: u32,
@@ -57,10 +57,7 @@ unsafe fn orbit_collision(camera: u32, flags: u32) -> u32 {
 unsafe fn adjust_lens(camera: u32) {
     unsafe {
         let actor = ((camera + 2140) as *const u32).read();
-        let Some(request) = local_entry(actor)
-            .and_then(|entry| entry.rules())
-            .and_then(|rules| rules.camera_lens)
-        else {
+        let Some(request) = controller::local(actor).and_then(|owner| owner.camera_lens) else {
             return;
         };
         let elapsed = ((camera + 28) as *const f32).read();
@@ -116,9 +113,8 @@ unsafe fn orbit_input(camera: u32, configuration: u32) -> u32 {
             && ((camera + 1082) as *const u8).read() == 0
         {
             let actor = ((camera + 2140) as *const u32).read();
-            if let Some(yaw) = local_entry(actor)
-                .and_then(|entry| entry.rules())
-                .and_then(|rules| rules.camera_yaw)
+            if let Some(yaw) = controller::local(actor)
+                .and_then(|owner| owner.camera_yaw)
                 .and_then(|request| u16::try_from(request(actor)).ok())
             {
                 // GU stores the orbit angle from the target toward the eye.
@@ -138,10 +134,7 @@ unsafe fn view(camera: u32) -> u32 {
             return original!(camera);
         }
         let actor = ((camera + 2140) as *const u32).read();
-        let Some(offset) = local_entry(actor)
-            .and_then(|entry| entry.rules())
-            .and_then(|rules| rules.camera_offset)
-        else {
+        let Some(offset) = controller::local(actor).and_then(|owner| owner.camera_offset) else {
             return original!(camera);
         };
         let eye = (camera + 64) as *const [f32; 3];

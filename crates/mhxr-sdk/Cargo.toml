@@ -1,0 +1,11 @@
+[package]
+name = "mhxr-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Shared Explore weapon behavior for MHGU ports"
+authors = ["knivesphere (Bilibili)"]
+license = "MIT"
+publish = false
+
+[dependencies]
+mhgu-sdk = { path = "../mhgu-sdk" }

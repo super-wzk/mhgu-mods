@@ -202,14 +202,19 @@ def check_jump_native_yaw(scene, parent, samples):
 
 def replay():
     elf = (REPO / "mhgu/main.elf").read_bytes()
+    # Use the same EFL in a separate GU scene without a registered renderer.
+    native = boot(elf, None, order=("registry",))
+    assert SUBMIT_MODEL not in native.hooks
+    native_load, _, native_draw = model_renderer(native, NX, depth_scene=True)
+
     g = boot(elf, None)  # Great sword registers the shared provider first.
     shared_submit = g.hooks[SUBMIT_MODEL]
     load_registered_style(g, NX / "plugins/sword_shield_extreme.nro", base=0x9300000)
     assert g.hooks[SUBMIT_MODEL] == shared_submit
     load, _, draw = model_renderer(g, NX, depth_scene=True)
 
-    # Dry and wet contact layers use different depths and emission delays.
-    # The vacuum layer uses the shared RGB gain without a depth record.
+    # Clip 1447 uses 4020:5 in the air and 4035:2 / 4036:2 on dry / wet ground.
+    # Vacuum 3013:10 uses the shared RGB gain without a depth record.
     for layer, threshold, frames in ((20, .03, 5), (49, .03, 12), (90, .01, 5), (2, 0, 5)):
         data = (NX / f"effect/frontier_sns/e{layer}.efl").read_bytes()
         gen = emit_model_layer(g, load, data, frames)
@@ -222,11 +227,10 @@ def replay():
         else:
             assert signature == bytes(3)
 
-        separator = params + 80 + len(b"effect\\frontier_sns")
-        assert g.cpu.mem_read(separator, 1) == b"\\"
-        g.cpu.mem_write(separator, b"_")
-        (original,) = draw(gen)
-        g.cpu.mem_write(separator, b"\\")
+        assert g.string(params + 80).startswith("effect\\frontier_sns\\")
+        baseline = native_draw(emit_model_layer(native, native_load, data, frames))
+        assert len(baseline) == 1, (layer, baseline)
+        original = baseline[0]
         adapted = draw(gen)
         rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
         assert original.alpha > 0 and original.rgb != rgb, (layer, original)

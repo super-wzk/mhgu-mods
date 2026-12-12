@@ -11,8 +11,8 @@ ROLL_ATTACKS = ((0, 0), (2, 20))  # GU weapon command and Frontier destination.
 
 
 def replay(g, actor, descriptor, set_action, allow_transition):
-    controller = g.get(descriptor + 20)
-    registry = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    controller = g.style_update(descriptor)
+    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     inputs = g.alloc(40)
     motions = []
 
@@ -46,7 +46,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         return 1
 
     def begin(state):
-        g.run(controller, 0, 0)
+        g.exit_controller(controller, 0)
         set_action(16, 0x8000 + state)
         g.cpu.mem_write(inputs, bytes(40))
         g.put(actor + 4076, 0)
@@ -1184,7 +1184,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     stub(0x3267D0, capture)
     # Execute GU's retail command evaluator before ticking the style's input buffer.
     # The scene state transition is the same fixture boundary used for GS rolls.
-    g.run(controller, 0, 0)
+    g.exit_controller(controller, 0)
     g.cpu.hook_del(g.traps.pop(0x2E9D54))
 
     def change(_, group, slot, flags):
@@ -1198,7 +1198,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     for offset in (752, 756, 792, 796, 808, 812):
         stub(g.get(g.get(actor) + offset), lambda *_: 0)
     def roll():
-        g.run(controller, 0, 0)
+        g.exit_controller(controller, 0)
         set_action(1, 6)
         half(actor + 1204, 28)
         g.cpu.mem_write(actor + 5, b"\x02")
@@ -1245,7 +1245,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
                 if frame < 36:
                     assert g.half(actor + 9482) == 6
             assert g.half(actor + 9482) == 0x8000 + destination, (button, first_press)
-    g.run(controller, 0, 0)
+    g.exit_controller(controller, 0)
     print(
         "GU w07 directions, release latch, roll gates, parry, stock hitstop, deflection, sheathed gauge, running slash to Spirit I, delayed hits, terrain effects and camera passed"
     )

@@ -100,7 +100,7 @@ def replay(weapon, plugin, vt, sprint=None, recoveries=()):
 
 def replay_sprint_arts(g, desc, actor, set_action, states):
     inputs = g.alloc(40)
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     g.put(actor + 10068, 3)
     g.cpu.mem_write(actor + 10057, b"\1")
     g.cpu.mem_write(inputs + 34, struct.pack("<h", 120))
@@ -137,7 +137,7 @@ def replay_sprint_arts(g, desc, actor, set_action, states):
 def replay_launch(g, desc, actor, set_action, cases):
     inp = g.alloc(40)
     g.put(inp, 1 << 3)  # B resolved by GU's common input.
-    tick = g.get(desc + 20)
+    tick = g.style_update(desc)
     stamina = []
 
     def spend(*_):

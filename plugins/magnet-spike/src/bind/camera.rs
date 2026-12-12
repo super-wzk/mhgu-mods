@@ -1,7 +1,10 @@
 use super::{METERS, program};
 use mhgu_sdk::{
     sync::Shared,
-    weapon::style::{action, hunter, rules::CameraLens},
+    weapon::{
+        controller::CameraLens,
+        style::{action, hunter},
+    },
 };
 
 #[derive(Clone, Copy)]

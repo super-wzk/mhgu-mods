@@ -8,15 +8,43 @@
 
 [mhfz-sdk](../../mhfz-sdk/README.md) 在本 SDK 的 GU 接口上提供极型武器共用的 Frontier 动作、输入及表现逻辑。
 
-[StyleRegistry](../src/weapon/style/registry.rs) 在 GU 游戏线程访问风格注册器。内容插件在 Forge 入口调用 `registry::when_ready`，在回调中执行一次 `registry.register(&STYLE, name, description)`。常驻的 `Style` 描述符提供动作编号、狩技槽位数及可选的请求、更新和防御规则。`Style.id` 是从 10 起分配的自定义风格编号，角色存档和联机共用。用 `style::selected(weapon)` 查询启用的自定义风格，返回 `None` 时沿用 GU 原版。实际用法见[极型大剑](../../../plugins/great-sword-extreme/src/lib.rs)。
+[StyleRegistry](../src/weapon/style/registry.rs) 在 GU 游戏线程访问风格注册器。内容插件在 Forge 入口调用 `registry::when_ready`，在回调中执行一次 `registry.register(&STYLE, name, description)`。常驻的 `Style` 描述符提供动作编号、狩技槽位数、控制器引用及可选的请求和防御规则。`Style.id` 是从 10 起分配的自定义风格编号，角色存档和联机共用。用 `style::selected(weapon)` 查询启用的自定义风格，独立控制器接管期间返回 `None`，退出后恢复装备选择。实际用法见[极型大剑](../../../plugins/great-sword-extreme/src/lib.rs)。
 
-注册风格可通过 `weapon::style::input::bind_filter` 修改本地任务猎人的按键副本。回调在 GU 屏蔽菜单输入后、解析狩技及公共指令前运行。修改 `Buttons` 可阻止 GU 提前消费组合中的单键。未注册此回调的风格使用 GU 的正常输入路径。
+## 猎人控制器组
+
+[`weapon::controller`](../src/weapon/controller.rs) 通过 `mhgu::ControllerManagerV1`（`HCM1`）管理每名猎人的控制权。一个 `ControllerGroup` 可以包含多个 `HunterController`，每次只运行一个成员。共享逻辑在成员内部组合。HUD、粒子释放、接触观察等订阅仍按各自的登记规则调用。
+
+| 类型 | 注册方式 | 选择方式 |
+| --- | --- | --- |
+| 装备组 | 优先级、`slot`、`packet_group` 都为 0。`Style.controls` 指向常驻成员，成员 ID 与风格 ID 相同。随风格或扩展武器注册一次 | 根据本地装备与已选风格确定成员。`controls: None` 允许只替换资源的风格。队友使用已登记的远端回放 |
+| 独立组 | 优先级大于 0。在 Forge 入口使用 `controller::when_ready`，在就绪回调里调用成员的 `register()`。每个成员占用 GU 组 16 中唯一的 `0x8100..=0xffff` 槽 | 由游戏线程事件请求 `start(actor, value)`，或由 `select(actor, &mut value)` 返回组内成员 ID。选择器返回 0 时不发起新请求 |
+
+组 ID 和成员 ID 均非零，成员 ID 在组内唯一。不同 NRO 可用同一组 ID，优先级与组回调必须一致。高优先级先选，同优先级按组 ID 从小到大选择。组的 `matches(actor)` 判断本地环境，暂停期间仍检查，失效即退组。显式请求不能抢占更高排名的组。未命中注册项时保留 GU 行为。
+
+| 生命周期 | 约定 |
+| --- | --- |
+| `enter(actor, peer, value)` | 可选。独立组在 GU 接受槽后启动。返回 `false` 将撤销请求，原控制器保持运行。新成员确认成功后，才暂停原组或替换同组成员 |
+| `update(actor, &Input)` | 必填。返回 0 消费本帧，`style::PASS` 让 GU 派发公共动作。私有槽不会进入原版武器表。独立组可返回 `FINISH` 退出，或在保留原生动作后返回 `RETURN_TO_SLOT` |
+| `suspend(actor)` | 取消本次动作、输入缓存和临时效果。武器自己保留跨动作资源 |
+| `resume(actor, peer, value)` | 恢复有效成员或从保留的 GU 动作返回私有槽，收到最近一次同步值。返回 `false` 时退出该成员并继续向下查找 |
+| `exit(actor, reason)` | 必填。清理该猎人所属状态。`Rejected` 可能早于起播。`Retired` 只允许用地址定位旧记录，禁止解引用猎人 |
+| `ControllerGroup.notify` | 可选。组收到 `Enter`、`Suspend`、`Resume`、`Exit`。同组换成员和从保留的原生动作返回都不重复通知组。退出通知中猎人可能已失效 |
+
+`filter_input` 在 GU 屏蔽菜单输入后、解析狩技与公共指令之前修改本地 `Buttons`。独立组可用 `keep_native(actor, group, slot)` 保留指定的原生动作，并在 `update` 返回 `PASS` 让 GU 执行。原生强制动作、受制状态、力尽和换区优先处理。攀爬期间保留 GU 独占派发。事件中可用 `release(actor)` 释放活动或暂停的独立成员，更新回调内用返回值退出。
+
+可选回调包括 `camera_yaw`、`camera_lens`、`camera_offset`、`physical_factor`、`attack_row`、`allow_hitstop` 和 `allow_effect`。物理倍率接受非负有限值（含零），其他值沿用 GU。`packet_group` 默认 0，仅本地生效。为非零报文组提供 `receive` 后，可用 `sync(actor, value)` 发送变化的 16 位状态。详见[联机约定](../../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)和[独立示例](../../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)。
+
+本次 ABI 使用 `StyleRegistryV4`、`StyleStartupV4`、`StyleRulesV4` 和 `WeaponRegistryV9`。运行时和内容 NRO 需一起重建及更新，存档里的风格 ID 和装备 ID 保持不变。
 
 ## 命令、运动与退出
 
+[输入快照](../src/weapon/style/input.rs)的 `Buttons::native` 和 `Buttons::filtered` 读取 GU 2A79CC 保留的原始和过滤后四组低位按键。先检查 `commands_enabled`、`item_selector_active` 和 `action::forced`，动作阶段用 `action::phase`。在过滤器内使用传入的按键和 `item_selector_owns_buttons` 判定道具栏优先权。
+
+[移动](../src/weapon/style/movement.rs)的 `scene_frames` 为未乘移动倍率的场景帧，`height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。`hunter::grant_super_armor` 只延长现有计时。以上接口仅操作回调中的活猎人。
+
 输入过滤器可调用 `input::item_selector_owns_buttons`，在 GU 道具栏打开期间将按键交还原生处理。它读取当前键位和道具栏的开启状态。
 
-GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提供 GU 已解析的公共和武器指令，`request` 处理 GU 已接受的拔刀和武器切招请求。公共动作可返回 `PASS` 交给 GU。空输入通知插件结束，actor 为 0 时代表旧猎人已失效。
+GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提供 GU 已解析的公共和武器指令，`request` 处理 GU 已接受的拔刀和武器切招请求。公共动作可返回 `PASS` 交给 GU。控制器始终接收有效的借用输入，退出由独立的 `exit` 回调处理。
 
 [action::play_motion](../src/weapon/style/action.rs) 通过 `53A06C` 启动主动作层，同步记录本次基础插值时长供后续 `53A0F8` 按播放速率换算，并在本地猎人切动作成功时对齐 GU `281998`/`281A70`/`281B4C` 调用 `19998` 重置任务镜头动作覆盖（FOV/目标偏移/固定镜头）。
 
@@ -38,6 +66,8 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 ## 资源与表现
 
+[粒子接口](../src/weapon/style/particle.rs)提供 `weapon_parent` 获取已就绪的主手粒子父节点，`model_path_starts_with` 在模型发生器回调内按调用者给出的路径前缀匹配。资源路径、绘制策略与颜色调整由内容方登记。
+
 [preload](../src/weapon/style/preload.rs) 登记本地风格在 GU 完成任务猎人初始化后执行的资源准备回调。[MotionBanks](../src/weapon/style/action/motion_bank.rs) 缓存男女模型共用的 LMT。首次播放时才绑定运行时 bank，按装备模型选择基础片段或槽号加 128 的专用片段。私有 HTS 可通过 [CachedHitShape](../src/combat/collision/shapes.rs) 复用已加载资源。
 
 [archive::bind](../src/weapon/style/archive.rs) 为内容登记私有归档及可选依赖，由 GU 在首次匹配路径时加载。[part_motion::begin_motion](../src/weapon/style/part_motion.rs) 重播关联部件并沿用 GU 的混合推进。需要保持起播姿势的内容可显式指定恢复推进时剩余的 GU 场景帧数。
@@ -46,13 +76,13 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的本地猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
 
-[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和镜头回调。[particle](../src/weapon/style/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
+[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和状态栏技能适用性回调。[particle](../src/weapon/style/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
 
 需要跟随独立场景对象的特效可使用世界坐标发射。持有单位句柄时，通过 `on_release` 在原生释放前移除记录，在游戏线程用 `move_world_unit` 更新已提交单位的位置，保留其播放进度。对象结束时，先移除记录再调用 `stop_unit`。[磁力弹与部位标记示例](../../../plugins/magnet-spike/src/fx.rs)
 
 [feedback](../src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[melee::first_impact](../src/weapon/style/action/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
 
-[rules::Rules](../src/weapon/style/rules.rs) 可登记独立的任务镜头回调。`camera_yaw` 返回水平视角的 GU 角度单位，返回 -1 时由游戏决定视角。注册器在原版按键处理前应用该角度。`camera_lens` 在普通任务镜头的碰撞检查前按 GU 帧数调整视野角、水平半径和相对猎人高度。`camera_offset` 为视图更新提供临时的垂直震动。
+[HunterController](../src/weapon/controller.rs) 可登记任务镜头回调。`camera_yaw` 返回水平视角的 GU 角度单位，返回 -1 时由游戏决定视角。注册器在原版按键处理前应用该角度。`camera_lens` 在普通任务镜头的碰撞检查前按 GU 帧数调整视野角、水平半径和相对猎人高度。`camera_offset` 为视图更新提供临时的垂直震动。
 
 扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
 

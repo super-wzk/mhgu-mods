@@ -10,6 +10,7 @@ mod gu;
 mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_ailments;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;

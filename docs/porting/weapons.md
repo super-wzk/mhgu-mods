@@ -1,6 +1,6 @@
 # 武器移植流程
 
-[开发文档](../README.md) · [编号表和八个实例](../../plugins/README.md#武器) · [运行时依据](../reference/weapon-runtime.md) · [故障排查](../troubleshooting.md)
+[开发文档](../README.md) · [编号表和实例](../../plugins/README.md#武器) · [运行时依据](../reference/weapon-runtime.md) · [故障排查](../troubleshooting.md)
 
 从一个能反复完成的动作开始，例如“拔刀 → 攻击 → 收刀”。下面以 MHF-Z 极之型接入 GU 1.4 为例。按[本地环境](../build.md#本地输入和构建)构建 SDK，再在目标插件下建立移植记录和用例。
 
@@ -12,6 +12,16 @@
 | [4. 完成派生](#4-补齐招式与联机) | 逐招实现、手册和专项回放 | 连段、退出、判定和表现有正反例，远端有清理路径 |
 | [5. 验收](#5-按功能验收) | 成品回放、实机记录和已知差异 | 每项注明通过、失败、未测或不适用及依据 |
 | [6. 交付](#6-打包与交付) | 可独立更新的一组 NRO 与资源 | 重启后从安装版完成复测，未验证范围已列明 |
+
+## 控制器组接入
+
+边境极之型和边境扩展武器都使用 [`mhfz_sdk::weapon::GROUP`](../../crates/mhfz-sdk/src/weapon.rs)。在 `src/lib.rs` 里通过 `mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)` 创建常驻 `HunterController`，赋给 `Style.controls`。需要过滤原始按键或调整镜头时，直接在描述符上填可选回调。就绪后随风格或扩展武器登记一次，成功后再用 `weapon::Components` 绑定规则、预读、远端回放、收刀和手册。
+
+共用的动作时钟、冲刺和弹刀规则由 [mhfz-sdk](../../crates/mhfz-sdk/README.md) 提供。各武器只运行自己的 `update`，按需组合这些能力和本武器派生。`suspend` 清除输入缓存、判定、持续效果和动作游标，保留该武器的形态与资源。`exit` 负责彻底释放。处理 `Retired` 时只用地址识别原记录。
+
+探险武器使用 [mhxr-sdk](../../crates/mhxr-sdk/README.md) 的 `weapon::controller` 和 `weapon::Components`。沿用同一 GU 注册入口和控制器生命周期，按来源选择装备组与绘制规则。参考[爆速斧入口](../../plugins/accel-axe/src/lib.rs)和[特效路由](../../tools/mhxr2mhgu/README.md#输出与特效)。
+
+独立环境或事件需要接管猎人时，定义优先级大于 0 的组和成员。`matches` 声明持续条件，`select` 选择成员，也可从本地事件调用 `start`。在 `keep_native` 里明确允许继续执行的 GU 动作。退出时让管理器恢复仍有效的下层组。参考[独立插件示例](../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)、[接口约定](../../crates/mhgu-sdk/docs/style.md#猎人控制器组)和[联机报文](../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)。运行时与使用方一起重建。
 
 ## 1. 确定类型与源行为
 
@@ -58,7 +68,7 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 | 追加风格 | `weapon::style::registry::when_ready` | 通过风格注册器提交 `Style`、名称和说明，沿用 GU 武器类型 |
 | 独立武器 | `weapon::registry::when_ready` | 通过[武器注册器](../../crates/mhgu-sdk/src/weapon/registry.rs)一并提交 `Weapon` 和 `Style`，风格使用该类型的 `style_key()` |
 
-1. 在就绪回调里完成一次注册。成功后再绑定预读、手册、规则、联机和表现服务。核对[风格接口](../../crates/mhgu-sdk/docs/style.md)。
+1. 按[控制器组接入](#控制器组接入)在就绪回调里完成一次注册，再绑定本武器的附加能力。核对[风格接口](../../crates/mhgu-sdk/docs/style.md)。
 2. 从 GU 已解析的 `Input` 与 `ActionRequest` 取得请求。仅接管本风格的槽位。固定窗口使用 `Style::commands`，动态窗口由插件负责。确认当前入口下 `PASS` 与 `NATIVE_ACTION` 的含义，防止原生命令表和插件重复消费。
 3. 等 GU 接受动作后再修改朝向、启动片段并建立事件游标。沿用公共移动、收刀和恢复。预读失败或私有片段不可用时走明确退出路径。
 4. 首次任务测试“待机 → 拔刀 → 一击 → 收刀 → 采集”。再在攻击中受击，换区后重做，最后切回普通风格。检查原版槽、输入、HUD 和武器模型已经恢复。
@@ -81,6 +91,7 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 
 | 项目 | 必测场景 | 通过条件 |
 | --- | --- | --- |
+| 控制器组 | [多组回放](../../plugins/mhgu-sdk-runtime/tests/verify_controllers.py)，另测该武器有资源积累时接管 | 每帧只有一个成员处理输入和动作，恢复后原资源保留，旧招式不重放，退场时只清理一次 |
 | 注册、预读、手册 | SDK 先后加载、重复初始化、切回普通风格、男女各首次拔刀、两个手册入口 | 注册唯一，首次资源齐全，页序与按键正确，可翻页和返回 |
 | 输入窗口 | 同时按、错一采样、先按住再补键、两种松键顺序、松开重按。覆盖开窗前、接收至执行、最后合法帧、关窗后 | 单键和组合均可用，一次输入只命中一条合法派生。连段末尾追加一次无多余动作 |
 | 位移与打断 | 两种方向类型、两种肩键布局、回中、台阶、墙边、空中、着地、受击和换区 | 对照真实坐标、朝向和结束动作。收刀后可交互，受击后无卡死或旧派生 |

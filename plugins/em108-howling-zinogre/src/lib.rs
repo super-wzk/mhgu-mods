@@ -4,7 +4,7 @@ mod lightning;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhfz_sdk::monster::{self, MonsterPort};
 use mhgu_sdk::monster::{
-    ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, species,
+    ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, hit, species,
 };
 
 mod ailments;
@@ -103,9 +103,33 @@ fn resume(ctx: &mut MonsterContext<'_>) {
     ctx.resume_into_next_action(|next| port::motion(next).is_some());
 }
 
+// 81B4166E enters rage before 0:18. 81B41506 refills the native timer
+// every tick, even while the monster is waiting or reacting to a hit.
+fn maintain_rage(ctx: &mut MonsterContext<'_>) {
+    if !ctx.locally_owned() || ctx.health().0 == 0 {
+        return;
+    }
+    if ctx.is_enraged() {
+        ctx.extend_enrage(port::RAGE_FRAMES);
+    } else {
+        ctx.start_enrage(port::RAGE_FRAMES);
+    }
+}
+
+extern "C" fn rage_bonus(ctx: &MonsterContext<'_>) -> f32 {
+    if ctx.is_enraged() {
+        ctx.attack_rate() * (port::RAGE_ATTACK - 1.)
+    } else {
+        0.
+    }
+}
+
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
-    turn::refresh_engagement(ctx);
+    maintain_rage(ctx);
+    // Retire old-area projectiles before refreshing the per-area state.
     lightning::thunderbugs::update(ctx);
+    lightning::advance_lights(ctx);
+    turn::refresh_engagement(ctx);
     tail::update(ctx);
     breaks::update(ctx, action);
     turn::advance_bug_bursts(ctx);
@@ -153,7 +177,10 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     } else if let Some((clip, start, incoming, outgoing)) = motion {
         if clip == 177 {
             if ctx.entering_action() {
-                if ctx.locally_owned() && !lightning::phase(ctx) {
+                // Guests latch the observed gate too, but only the owner
+                // can skip an ineligible pre-selection action.
+                let eligible = lightning::phase(ctx);
+                if ctx.locally_owned() && !eligible {
                     resume(ctx);
                     return;
                 }
@@ -187,6 +214,9 @@ extern "C" fn bind() {
     }
     match monster::register(&PORT) {
         Ok(()) => {
+            if !hit::register_attack_rate_bonus(port::SPECIES, rage_bonus) {
+                forge::log::prelude::error!("em108 rage multiplier needs the SDK damage service");
+            }
             if let Some(manager) = species::SpeciesManager::current()
                 && let Err(error) = manager.register_note(port::SPECIES, &NOTE)
             {

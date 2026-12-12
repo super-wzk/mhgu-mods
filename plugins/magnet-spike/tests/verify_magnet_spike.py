@@ -148,7 +148,7 @@ def verify(sdk_last, preview_only=False):
             g.run(exports[callback], MANAGER)
     select_character(g, 0)
 
-    api = api_for(g, b"mhgu::WeaponRegistryV8", b"WPN8")
+    api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
     assert g.half(g.run(base, 0x1001) + 2) == 16
     assert g.get(g.run(base, 0x1001) + 12) == 100

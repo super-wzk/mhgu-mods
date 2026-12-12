@@ -11,8 +11,9 @@ use mhfz_sdk::{
     combat::{GU_EVADE_BASE_FRAMES, evade_bonus_frames},
     effects::MotionClock,
     sound::Clock,
-    sprint::{self, Flick, Resume},
+    sprint,
 };
+use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     sync::Shared,
     weapon::style::{
@@ -35,9 +36,8 @@ struct Battle {
     sound: Clock,
     fx: MotionClock,
     trail: History,
-    flick: Flick,
+    sprint: mhfz_sdk::sprint::Sprint,
     sprint_input: f32,
-    resume: Resume,
     poise: bool,
     deflectable: bool,
     recoil: bool,
@@ -93,7 +93,7 @@ impl Battle {
         self.roll_branch = None;
         self.evade_yaw = None;
         self.pending_strikes = [None; 2];
-        self.resume.set(false);
+        self.sprint.set_resume(false);
         unsafe {
             write(a, 5, 1u8);
             let mode = if id == JUMP_SLASH { 2 } else { 0 };
@@ -290,7 +290,7 @@ impl Battle {
 
     fn inputs(&mut self, input: &Input, dt: f32, yaw: Option<u16>, braking: bool) -> u32 {
         let a = self.actor;
-        let sprint = self.flick.update(input, dt);
+        let sprint = self.sprint.update(input, dt);
         if braking || yaw.is_none() {
             self.sprint_input = 0.;
         } else if sprint {
@@ -471,7 +471,7 @@ impl Battle {
             }
             if state == SPRINT {
                 if unsafe { movement::step_off_ledge(a, 0) } {
-                    self.resume.set(true);
+                    self.sprint.set_resume(true);
                     return;
                 }
                 if bits & 1 != 0 && unsafe { motion::evade(a, None) } {
@@ -560,7 +560,7 @@ impl Battle {
                 || (matches!(current.0, 1 | 2)
                     && read::<u8>(a, 5) != 0
                     && matches!(native!(0x53a058, a), 5001 | 5004));
-            self.resume.on_native(a, current, ground, drawn, was_sprint);
+            self.sprint.on_native(a, current, ground, drawn, was_sprint);
             let clip = motion::source_clip(a, read(a, 1204));
             let sample = MotionFrame::sample(a);
             sound::update(&mut self.sound, a, clip, sample.frame, None);
@@ -594,7 +594,7 @@ impl Battle {
                 if yaw.is_some() { 47 } else { 43 }
             } else if guarding && bits & (1 << 2) != 0 {
                 12
-            } else if bits & 2 != 0 || self.resume.ready(yaw.is_some(), read::<f32>(a, 5088) > 0.) {
+            } else if bits & 2 != 0 || self.sprint.ready(yaw.is_some(), read::<f32>(a, 5088) > 0.) {
                 SPRINT
             } else if bits & (1 << 7) != 0 {
                 if guarding { 14 } else { 1 }
@@ -614,44 +614,40 @@ impl Battle {
     }
 }
 
-pub unsafe extern "C" fn dispatch(actor: u32, input: *const Input) -> u32 {
+pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
     LOCAL
         .try_with(|saved| unsafe {
-            if let Some(input) = input.as_ref() {
-                let eq = read(actor, 5060);
-                if saved
-                    .as_ref()
-                    .is_none_or(|b| (b.actor, b.equipment) != (actor, eq))
-                {
-                    if let Some(previous) = saved.as_ref() {
-                        motion::clear_roll(previous.actor);
-                    }
-                    collision::reset(0);
-                    *saved = Some(Battle {
-                        actor,
-                        equipment: eq,
-                        ..Battle::default()
-                    });
-                }
-                if saved.as_mut().unwrap().tick(input) {
-                    return 0;
-                }
-            } else {
-                if actor != 0
-                    && saved.as_ref().is_some_and(|b| b.actor == actor)
-                    && action::custom_id(action::current(actor).0, action::current(actor).1)
-                        .is_some()
-                {
-                    native!(0x2b6e5c, actor);
-                }
-                if let Some(previous) = saved.take() {
+            let eq = read(actor, 5060);
+            if saved
+                .as_ref()
+                .is_none_or(|b| (b.actor, b.equipment) != (actor, eq))
+            {
+                if let Some(previous) = saved.as_ref() {
                     motion::clear_roll(previous.actor);
                 }
                 collision::reset(0);
+                *saved = Some(Battle {
+                    actor,
+                    equipment: eq,
+                    ..Battle::default()
+                });
+            }
+            if saved.as_mut().unwrap().tick(input) {
+                return 0;
             }
             PASS
         })
         .unwrap_or(PASS)
+}
+
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    LOCAL.try_with(|slot| *slot = None);
+    motion::clear_roll(actor);
+    collision::reset(0);
+}
+
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    unsafe { suspend(actor) };
 }
 
 pub unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {

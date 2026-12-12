@@ -1,8 +1,11 @@
 """Replay both GU quest icon sources using the shipped NROs, quests and TEX."""
 import hashlib
+import json
 import struct
 
-from verify_identity import MOD, PLUGIN, QUEST, ROOT, SDK_NRO, Game, boot, decode, member
+from unicorn import UC_HOOK_CODE, arm_const as arm
+
+from verify_identity import QUEST_MANIFEST, MOD, PLUGIN, QUEST, ROOT, SDK_NRO, Game, boot, decode, member
 
 
 HOWLING = (11 << 8) | 57
@@ -28,7 +31,7 @@ def pixels():
 def replay():
     elf = (ROOT / "mhgu/main.elf").read_bytes()
     g = Game(elf)
-    g.grid_hooks |= {0x50B64, 0x560CA4, 0x3A3178, 0x56EF50, 0x546F84}
+    g.grid_hooks |= {0x50B64, 0x560CA4, 0x3A3178, 0x56EF50, 0x546F84, 0x613170}
     g.inline_hooks |= g.grid_hooks
     def code(raw):
         return g.run(0x3A3178, QUEST, raw)
@@ -40,8 +43,16 @@ def replay():
     g.cpu.mem_write(name, b"uFestaEnemy\0")
     g.run(0x7AEDCC, 0x18533F8, name, 0, 51904, 0, 1, 0)
     g.put(0x18533F8, 0x17351C4)
+    # A bare SDK has no manifest route. Loading the manifest itself opts
+    # into the board wrappers even before the species is registered.
+    bare = Game(elf)
+    boot(bare, SDK_NRO, 0x9000000)
+    assert {0x560CA4, 0x3A3178, 0x56EF50, 0x613318}.isdisjoint(bare.hooks)
+    g.io_mount = True
+    g.files["app:/nativeNX/table/quest/howling_zinogre.json"] = QUEST_MANIFEST.read_bytes()
     boot(g, SDK_NRO, 0x9000000)
-    assert {0x560CA4, 0x3A3178, 0x56EF50, 0x613318}.isdisjoint(g.hooks)
+    g.io_mount = False
+    assert {0x3A3178, 0x56EF50, 0x613170, 0x613318} <= g.hooks.keys()
     assert [code(i) for i in range(256)] == native
 
     panel, layout, groups, group, nodes, sprite = (g.alloc(n) for n in (96, 680, 176, 224, 256, 304))
@@ -102,24 +113,35 @@ def replay():
     g.stub(0x545CE8, lambda *_: point)
     g.stub(0x545A40, lambda *_: 0)
 
+    # Skip unrelated text fields after all five sprites. Run the real function
+    # epilogue so the manifest hook can restore the original EXT bytes.
+    g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: cpu.reg_write(arm.UC_ARM_REG_PC, 0x6135CC),
+                   begin=0x613384, end=0x613384)
+
     def board(desc):
         overlays.clear()
-        g.run(0x613170, panel, 0, desc, 0, until=0x613384)
+        g.run(0x613170, panel, 0, desc, 0)
         return overlays.copy()
 
     desc = g.alloc(272)
-    for number in (10337, 10775, 11491):
+    quests = json.loads(QUEST_MANIFEST.read_bytes())
+    assert {q["quest_id"] for q in quests} == {11000001, 11000002, 11000003}
+    for q in quests:
+        number = q["quest_id"]
+        assert q["icons"][0] == 10146
         key = f"questData_{number:07d}"
         ext = member(MOD / f"loc/arc/quest/q{number:07d}.arc", "loc\\quest\\questData\\" + key)
         assert ext == (MOD / f"loc/quest/questData/{key}.ext").read_bytes()
         loader = Game(elf)
         decode(loader, ext, number)
         g.cpu.mem_write(desc, bytes(loader.cpu.mem_read(loader.get(QUEST + 164), 272)))
-        assert bytes(g.cpu.mem_read(desc + 224, 5)) == bytes((197, 0, 0, 0, 0))
+        original = bytes(g.cpu.mem_read(desc + 224, 5))
         assert board(desc) == [0] * 5
+        assert bytes(g.cpu.mem_read(desc + 224, 5)) == original
         assert g.get(sprite + 260) == private and crop() == (0, 0, 128, 128)
         g.run(0x5D54F0, panel, 57)
         assert g.get(sprite + 260) == stock and crop() == stock_crop
+    g.put(desc + 8, 10334)
     g.cpu.mem_write(desc + 224, bytes([142]))  # retail Hyper byte still takes its overlay branch
     assert board(desc) == [1, 0, 0, 0, 0] and g.get(sprite + 260) == stock
     assert requests == [(manager, 0x21255D0, r"GUI\frontier\species\em057_11", 1)]

@@ -6,7 +6,7 @@
 
 ## SDK 依赖
 
-月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `em037_02_lucent_nargacuga.nro` 和配套资源。验收使用上游 `13f2b27` 加部位耐久注册扩展 `MPS1` 构建的 SDK，包含精确斩味、MRW1 捕获及部位破坏报酬、`MonsterWorldAttack` 的 MWS1 扫掠接口。构建脚本会单独输出配套 SDK。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+月迅使用 [官方 main 0f44c0a](https://github.com/super-wzk/mhgu-mods/commit/0f44c0a79360ea3d912150a7b3a06829c887182c) 的物种、地图、报酬、装备及毒棘扫掠接口。所有内容共用一个官方运行时。装配脚本只编译月迅，原样复制指定的官方运行时，核对参考构建 SHA-256。部位耐久见[任务难度记录](../../docs/lucent-difficulty.md)。
 
 ## 目录
 
@@ -32,6 +32,7 @@
 | `-Mt022` | 正式 MT022 的 MH4P 载荷文件 |
 | `-Icon` | 月迅图标 PNG |
 | `-Zig` | Zig 0.14.1 可执行文件，默认读取 `LUCENT_ZIG` |
+| `-OfficialSdk` | 官方 main 参考构建的 mhgu_sdk_runtime.nro，SHA-256 为 a8256092576715b4c8b27f42c2bf2f7a69c33fdc7207b044fec01da09915fd33 |
 | `-Output` | 尚未创建的独立装配目录 |
 
 ### 月光和白影
@@ -55,24 +56,23 @@
 
 本分支装配夜塔巡逻路线。地图注册号为 60，1 区路线 0、1、51 的内部地图号为 16。区域动作查表由大轰龙 Test-007 的 `0x69C258` 共用挂钩负责。它在查询时将月迅 `0x225` 的动态行映射到原版迅龙第 31 行，大轰 `0x220` 映射到第 27 行，其他物种沿用原参数。单独加载月迅 NRO 只包含地图资源修正。
 
-已有 Test-007 的组合包直接沿用大轰插件。若集成目录仍使用 Test-006 源码，在含 `plugins/molten-tigrex/` 的仓库根目录应用[源码补丁](../../tools/em037-02-lucent-nargacuga/molten-test007-area-act.patch)，然后按大轰插件流程重建并替换其 NRO。该挂钩仅由大轰插件安装一次。
-
-```sh
-git apply --check tools/em037-02-lucent-nargacuga/molten-test007-area-act.patch
-git apply tools/em037-02-lucent-nargacuga/molten-test007-area-act.patch
-```
+双怪任务 10011502 由大轰龙插件登记。组合时在同一官方运行时下各加载一份编号插件和配套资源。月迅仅对 10011501 应用高难等待、耐力和毒棘加成。双怪中按物种启用隐身与毒棘，沿用双怪任务自己的难度行。
 
 ## 安装与验收
 
-- `<Output>/romfs/nativeNX/` 是整份月迅内容。将 `romfs/` 放进独立模组目录，例如 `mods/3-em037-02-lucent-nargacuga/`。月迅 NRO 与 ARC、任务、素材和装备清单一起安装。
-- `<Output>/sdk/romfs/nativeNX/plugins/mhgu-sdk.nro` 是单独输出的配套 SDK，用于验收目录的共享运行时。边境内容从配套边境包装入。
+- `<Output>/romfs/nativeNX/` 是整份月迅内容。将 `romfs/` 放进独立模组目录，例如 `mods/5-em037-02-lucent-nargacuga/`。月迅 NRO 与 ARC、任务、素材和装备清单一起安装。
+- `<Output>/sdk/romfs/nativeNX/plugins/mhgu-sdk.nro` 是官方运行时副本。已有同一份运行时的组合目录只装月迅内容。
 - `<Output>/assembly.json` 记录资源来源与月迅内容的 SHA-256。游戏资源和测试存档从本地输入装配。
 - 用 `python tools/em037-02-lucent-nargacuga/prepare_runtime.py --help` 查看独立验收目录的装配参数。以干净存档为输入，省略 `--seed` 得到干净副本，提供对应测试种子则给副本中的六种月迅素材各放 99 份。从输出目录的 `launch.cmd` 进入。
 
-dev12 已完成构建和资源装配，玩家反馈可进入月迅任务。完整战斗、捕获与部位报酬、工房、保存重载和边境共存按实机验收记录核对。旧 DE 存档导入单独处理。 毒棘特效使用 SDK 粒子接口。隐身、目标相机和毒棘按月迅实例维护，双月迅同场需用双怪任务验收。
+默认仅装 Forge Resources、官方 SDK 和月迅。按需选装 18:50 包内容，以下示例选取全部四组。省略 --frontier 和 --mods 可装配独立版。两个版本都从 --overlay 下读取已核对的 SDK。先在新目录运行 launch.cmd -CheckOnly 核对装配。
+
+~~~powershell
+python tools/em037-02-lucent-nargacuga/prepare_runtime.py --runtime $Runtime --save $Save --overlay $Output --output $Profile --frontier $Bundle --mods 1-frontier-weapons 2-frontier-monsters 3-frontier-maps 4-xr-weapons
+~~~
 
 新建含月迅的任务请查物种、图标和出生文件的接法。[接入说明](../../docs/lucent-registration.md) · [编号登记表](../../docs/lucent-ids.md)
 
 「不可视的迅龙」（10011400）和高难度「星天月地」（10011501）均取消了六种月迅素材各 1 份的固定报酬。随机任务报酬、剥取、捕获和部位破坏报酬不变。
 
-任务 10011400 和 10011501 通过 SDK 的 `register_part_scale` 分别设置部位耐久倍率 1.8 和 2.07。SDK 统一安装难度行挂钩，其他任务沿用原生倍率。
+两份单怪任务均保留 selector 2 的第 3 行，部位倍率为 0.95。首部位首次与重置均为 171，普通任务旧值 324，高难旧值 372。实机重点核对连续硬直、尾破与倒地频率。

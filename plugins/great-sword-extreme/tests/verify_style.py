@@ -95,8 +95,27 @@ def api_for(g, identifier, magic):
 
 
 def service(g):
-    api = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     return g.get(api), g.get(api + 4)
+
+
+def pause_and_resume(g, actor):
+    """Run an independent local mode between two real equipment frames."""
+    api = api_for(g, b"mhgu::ControllerManagerV1", b"HCM1")
+    register, start, release = struct.unpack("<3I", g.cpu.mem_read(api, 12))
+    calls = []
+    update, stop = g.alloc(4), g.alloc(4)
+    g.stub(update, lambda who, *_: calls.append(("update", who)))
+    g.stub(stop, lambda who, *_: calls.append(("exit", who)))
+    group = g.controller_group(20, 1)
+    mode = g.hunter_controller(group, 1, update, stop, slot=0x8101)
+    assert g.run(register, mode)
+    assert g.run(start, mode, actor, 0)
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x8101)
+    g.run(WEAPON_DISPATCH, actor)
+    g.run(release, mode, actor)
+    assert calls == [("update", actor), ("exit", actor)]
+    assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
 
 
 def load_registered_style(g, nro, *, base=0x9200000):
@@ -309,6 +328,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
             0x27EBBC,  # Style input ownership before GU resolves common commands.
             DISPATCH,
             INIT_HUNTER,
+            0x2B2928,  # Retire temporary actions before GU releases the hunter.
             0x275A68,  # Neutral Guild Great Sword cPlayer base for expanded weapons.
             0x26FD90, 0x27A858,  # Bind and destroy quest-owned native equipment.
             0x26E600, 0x27697C,  # Copy back and recreate using the original equipment.
@@ -2211,6 +2231,9 @@ def verify_battle(g, p, remote, resources):
         assert all(g.get(u + 132) == 0x28 and g.half(u + 194) == 12 for u in aura)
         if block == 1:
             verify_guard_body(g, p, units, routes[33])
+        if block == 2:
+            # Two stored blocks survive suspension. The third still emits the aura.
+            pause_and_resume(g, p)
     f(28, 2.)
 
     def ready_pulse():

@@ -150,7 +150,7 @@ def replay(weapon, plugin, recoil, recoil_clip):
             for slot in range(5) for model in range(5)
         ]
         assert 0xA956F4 not in g.hooks
-    controller = g.get(descriptor + 20)
+    controller = g.style_update(descriptor)
     actor, eq, remote = hunters(g)
     vt = 0x174F2B4 if dual else 0x1749A88
     g.put(actor, vt)

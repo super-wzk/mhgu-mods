@@ -31,6 +31,7 @@ pub struct LegacyStrikes {
     rows: u32,
     row_count: u16,
     geometry: u32,
+    radius_scale: f32,
 }
 
 impl LegacyStrikes {
@@ -49,7 +50,14 @@ impl LegacyStrikes {
             rows,
             row_count: u16::try_from(len / 40)?,
             geometry,
+            radius_scale: 1.,
         })
+    }
+
+    /// The family initializer can scale every radius without moving any endpoints.
+    pub fn with_radius_scale(mut self, scale: f32) -> Self {
+        self.radius_scale = scale;
+        self
     }
 
     pub fn strike(self, name: impl Into<String>, row: u16) -> Attack {
@@ -579,6 +587,43 @@ pub struct ActionRow {
     pub shorts: [i16; 4],
 }
 
+impl ActionRow {
+    fn read(emd: &[u8], base: usize, row: usize) -> Result<ActionRow> {
+        ensure!(row < 200, "invalid EMD parameter row");
+        let at = base + row * 40;
+        let bytes = emd.get(at..at + 40).context("short EMD action row")?;
+        let mut values = [0.; 8];
+        for (chunk, v) in bytes[..32].as_chunks::<4>().0.iter().zip(&mut values) {
+            *v = f32::from_le_bytes(*chunk);
+            ensure!(v.is_finite(), "non-finite EMD float in action row {row}");
+        }
+        Ok(ActionRow {
+            multipliers: values[..4].try_into()?,
+            floats: values[4..].try_into()?,
+            shorts: [32, 34, 36, 38].map(|n| half(bytes, n) as i16),
+        })
+    }
+
+    pub(super) fn for_species(emd: &[u8], species: u8, row: usize) -> Result<Self> {
+        let base = action_base(emd, species)?.context("missing EMD action parameters")?;
+        Self::read(emd, base, row)
+    }
+}
+
+fn action_base(emd: &[u8], species: u8) -> Result<Option<usize>> {
+    let directory = word(emd, 12)?;
+    ensure!(directory != 0, "missing EMD species directory");
+    let base = word(emd, directory + 192 * usize::from(species) + 176)?;
+    if base == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        emd.get(base..base + 8000).is_some(),
+        "short EMD action table"
+    );
+    Ok(Some(base))
+}
+
 #[derive(Clone, Copy)]
 pub struct ShellRow {
     pub turn: f32,
@@ -606,20 +651,12 @@ impl MonsterTables {
         } else {
             Vec::new()
         };
-        let mut action_base = None;
+        let mut base = None;
         let mut sdt = Vec::new();
         let mut family = None;
         if profile.quest.is_some() {
             let species = profile.source_species()?;
-            let meta = word(&emd, 12)? + 192 * usize::from(species);
-            let base = word(&emd, meta + 176)?;
-            if base != 0 {
-                ensure!(
-                    emd.get(base..base + 8000).is_some(),
-                    "short EMD action table"
-                );
-                action_base = Some(base);
-            }
+            base = action_base(&emd, species)?;
             if native.is_none_or(|c| c.attacks.iter().any(|a| a.legacy.is_none())) {
                 sdt = pac::decode(fs::read(dat.join("mhfsdt.bin"))?)?;
                 // Old shell classes have no species family in the SDT directory.
@@ -634,26 +671,18 @@ impl MonsterTables {
         }
         Ok(Self {
             emd,
-            action_base,
+            action_base: base,
             sdt,
             family,
         })
     }
 
     pub fn action_row(&self, row: usize) -> Result<ActionRow> {
-        ensure!(row < 200, "invalid EMD parameter row");
-        let at = self.action_base.context("missing EMD action parameters")? + row * 40;
-        let bytes = self.emd.get(at..at + 40).context("short EMD action row")?;
-        let mut values = [0.; 8];
-        for (chunk, v) in bytes[..32].as_chunks::<4>().0.iter().zip(&mut values) {
-            *v = f32::from_le_bytes(*chunk);
-            ensure!(v.is_finite(), "non-finite EMD float in action row {row}");
-        }
-        Ok(ActionRow {
-            multipliers: values[..4].try_into()?,
-            floats: values[4..].try_into()?,
-            shorts: [32, 34, 36, 38].map(|n| half(bytes, n) as i16),
-        })
+        ActionRow::read(
+            &self.emd,
+            self.action_base.context("missing EMD action parameters")?,
+            row,
+        )
     }
 
     pub fn shell_row(&self, row: u16) -> Result<ShellRow> {
@@ -1019,7 +1048,9 @@ impl Combat {
             // 8183AD9E / 8183AFA2 only scale radii. GU scales the endpoints
             // too, so bake the radius for any non-centred sphere or capsule.
             let rows = shapes(bytes, rig, false)?;
-            let radius_scale = if rows
+            let radius_scale = if let Some(family) = atk.legacy {
+                family.radius_scale
+            } else if rows
                 .iter()
                 .any(|r| r.source[16..40].iter().any(|b| *b != 0))
             {

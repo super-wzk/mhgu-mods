@@ -98,6 +98,8 @@
 
 ## 构建与验证
 
+[本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时结束移动、磁力弹和磁缚镜头，保留形态与磁力资源。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
+
 按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
 
 ```sh

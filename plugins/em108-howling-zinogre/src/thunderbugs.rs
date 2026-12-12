@@ -245,7 +245,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         return;
     }
     if (clip, frame) == (177, 148) {
-        stationary(ctx, port::CHILD_1231_30, ctx.position(), late);
+        stationary(ctx, port::CHILD_1231_30, ctx.simulation_position(), late);
         return;
     }
     if (clip, frame) == (178, 168) {

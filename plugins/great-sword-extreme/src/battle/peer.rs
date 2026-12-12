@@ -46,14 +46,12 @@ pub(crate) unsafe fn model_charge(actor: u32) -> Option<u8> {
         return None;
     }
     if OWNER.load(Relaxed) == actor {
-        if CONTROL.0.swap(true, Ordering::Acquire) {
-            return None;
-        }
-        let level = unsafe { &*CONTROL.1.get() }
-            .as_ref()
-            .and_then(|battle| unsafe { battle.model_level(actor, state) });
-        CONTROL.0.store(false, Ordering::Release);
-        return level;
+        return BATTLE
+            .try_with(|slot| {
+                slot.as_ref()
+                    .and_then(|battle| unsafe { battle.model_level(actor, state) })
+            })
+            .flatten();
     }
     let roster = unsafe { Roster::current() }?;
     let index = roster.peer_index(actor)?;

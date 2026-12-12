@@ -37,7 +37,8 @@ class Scene:
         g.put(a, vtable)
         self.action = setup_controller(g, a)
         self.inputs = g.alloc(40)
-        self.controller = g.get(desc + 20)
+        self.controller = g.style_update(desc)
+        self.suspend = g.get(g.get(desc + 20) + 24)
         g.put(a + 240, g.alloc(128))
         g.cpu.mem_write(a + 10057, b"\x01")
         g.put(a + 5088, float_bits(900))
@@ -96,13 +97,16 @@ def switch_axe():
     s.stub(0x280C1C, riot_effect)
     g.run(0x11A08E0, a)
     assert meters() == (25, 300, 1)
+    g.run(s.suspend, a)
+    s.action(1, 0)
+    assert meters() == (25, 300, 1), "suspension discarded Riot gauges"
     # The stock no-input morph command uses this virtual to detect an empty sword.
     g.put(a + 13100, 0)
     assert g.run(0x2B4E7C, a) == 0
     assert g.run(0x2B4E7C, s.remote) == 1
 
     g.put(a + 13120, 0)
-    g.run(s.controller, 0, 0)
+    g.exit_controller(s.controller, 0)
     s.action(1, 0)
     assert meters() == (0, 150, 0)  # reselecting the style never resets native slash
     for tier, (slash, starting_light) in enumerate(((25, 150), (90, 0), (100, 0))):
@@ -289,7 +293,7 @@ def sword_phial(s):
     s.stub(0x887660, lambda *_: 0)  # fixture shape belongs to the scene
     s.stub(load, lambda _, kind, *__: shape if kind == 0x1857810 else 0)
     flags = []
-    registry = api_for(g, b"mhgu::StyleRegistryV3", b"SRG3")
+    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     s.stub(g.get(registry + 8), lambda _, attack, *__: flags.append(g.get(attack + 12)) or 1)
     slash_skills(s)
     for state, frame, sword in ((0, 56, False), (70, 70, True)):
@@ -400,6 +404,11 @@ def long_sword():
             g.run(0x119F574, a, hit, 1, kind)
             assert g.get(cut) == (expected if flags and kind else previous)
             assert g.get(a + 13104) == 0
+    g.put(a + 5078, 100)
+    g.run(s.suspend, a)
+    s.action(1, 0)
+    s.tick()
+    assert g.get(cut) == 850, "suspension discarded the Long Sword meter"
     g.cpu.hook_del(g.traps.pop(0x2A309C))
     for duration, remaining in ((0, 60), (120, 85)):
         g.put(a + 10112, 85)
