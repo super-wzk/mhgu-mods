@@ -2,7 +2,7 @@
 
 分支 `monster-port/em019-02-shen-gaoren` 对应 GU 资源 `em019_02`。插件和装配工具分别位于 [plugins/em019-02-shen-gaoren](../../plugins/em019-02-shen-gaoren/) 和 [tools/em019-02-shen-gaoren](../../tools/em019-02-shen-gaoren/)。更新时请用 `em019_02_shen_gaoren.nro` 替换 `shen_gaoren.nro`，避免重复加载。
 
-适用于 MHGU Switch 1.4 与 Forge。在集会所接 G★4《迫近的仙高人》，从营地出口进入一区触发砦蟹登场。内容包含独立物种、七区砦场地、攻城任务、十种素材、大剑／重弩／狩猎笛各三级，以及单独登记的「天上天下天地无双刀」。
+适用于 MHGU Switch 1.4 与 Forge。在集会所接 G★4《迫近的仙高人》，从营地出口进入一区触发砦蟹登场。内容包含独立物种、七区砦场地、攻城任务、十种素材、金刚 真和不动 真两套 G 级防具、大剑／重弩／狩猎笛各三级，以及单独登记的「天上天下天地无双刀」。
 
 ## 版本与依赖
 
@@ -31,6 +31,18 @@
 | 天上天下天地无双刀 | 太刀编号 `215`，模型键 `301` |
 
 旧 C/ARM 代码来自 `mhgu` 提交 `e9b480b321928d18a80a2eca81f3fb261d0c3a64` 的 `port-lab/fortress`，登背包含 MG005-r3 持续承载修订。酸弹 FU 曲线源自旧工程 `port-lab/fortress/stage-m4/build` 的正式生成头。怪物、场地、任务和武器等资源来自 MG006 独立 002 的 `package_stage3/10-MHGU-SevenMonsters/romfs/nativeNX`。用砦蟹图标原始 PNG 生成 GU TEX。
+
+## FU 真系列防具
+
+[十件防具的编号、素材和男女资源](../../docs/shen-gaoren-ids.md#金刚-真与不动-真)。`package.py` 的 `equipment()` 调用 [armor.py](armor.py)，复用 `port-lab/fortress/weapons/convert_models.py`、`port-lab/scan.py`、modkit 与 DE 工具。Python 需可导入 NumPy、Pillow 及上述工具依赖。执行下方构建前，在 `SHEN_SOURCE_REPO` 下准备原盘与 GU 资源。`armor-sources.json` 随仓库提供，对照 ULUS-10391 记录 PAC 索引和校验哈希。单独执行 `package.py` 时可用右列选项改路径。
+
+| 输入 | 默认相对路径 | 选项 |
+| --- | --- | --- |
+| FU 美版原盘 | `Monster_Hunter_Freedom_Unite_USA_PSP-BAHAMUT.iso` | `--fu-iso` |
+| 防具装配数据 | [armor-sources.json](armor-sources.json)，位于装配脚本同目录 | `--armor-survey` |
+| GU 原生资源 | `MHGU-apkvision/romfs/nativeNX` | `--romfs` |
+
+可用 `--sdk-nro` 指向同一 SDK 基线已构建的 NRO。原版任务、报酬、素材和怪物逻辑沿用现有砦蟹内容。独立测试时先从工房逐部位预览，检查头发、头饰、颈部、腰腿衔接，再制作、强化、保存并重载。
 
 ## 在 Windows 构建与装配
 

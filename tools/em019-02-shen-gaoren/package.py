@@ -126,7 +126,8 @@ def items(overlay):
 
 
 
-def equipment(overlay, tools):
+def equipment(overlay, tools, args):
+    import armor
     formats = lucent_formats()
     sections = dict(formats.sections(overlay.read(overlay.source / CARRIER)))
     layouts = formats.layouts(tools / "weapons4u.py")
@@ -218,7 +219,11 @@ def equipment(overlay, tools):
             result.append(entry)
         overlay.json(f"table/equipment/shen-gaoren/w{tag}.json", dict(weapon=kind, equipments=result))
         assigned[tag] = dict(ids=list(ids.values()), model=301, source_model=old_model)
-    return assigned
+    root = args.source_repo
+    audit = armor.assemble(overlay, root, args.romfs or root / "MHGU-apkvision/romfs/nativeNX",
+                           args.fu_iso or root / "Monster_Hunter_Freedom_Unite_USA_PSP-BAHAMUT.iso",
+                           args.armor_survey or Path(__file__).with_name("armor-sources.json"))
+    return assigned, audit
 
 def patch_rem(data):
     # Two fixed-size rReward entries per task. Each pool ends with rate FF.
@@ -395,12 +400,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source-repo", "native", "output", "icon", "icon-tex"):
         parser.add_argument("--" + name, required=True, type=Path)
+    for name in ("romfs", "fu-iso", "armor-survey", "sdk-nro"):
+        parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     tools = args.source_repo / "port-lab/lucent/integration/MOLTEN-2026-11-24/merged/tools"
     sys.path.insert(0, str(tools))
     import arcpack
     nro = PLUGIN / "em019_02_shen_gaoren.nro"
-    sdk = ROOT / "plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro"
+    sdk = args.sdk_nro or ROOT / "plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro"
     assert nro.is_file() and sdk.is_file(), "Build both plugins before assembly"
     args.output.mkdir(parents=True, exist_ok=False)
     overlay = Overlay(args.native, args.output, arcpack)
@@ -409,7 +416,7 @@ def main():
     assert tex.startswith(b"TEX\0")
     overlay.emit("GUI/shen/species/em019_02.tex", tex)
     items(overlay)
-    weapons = equipment(overlay, tools)
+    weapons, armor = equipment(overlay, tools, args)
     quests(overlay)
     monster(overlay)
     stage(overlay)
@@ -430,7 +437,7 @@ def main():
         "status": "ASSEMBLED", "sdk_commit": SDK, "sdk_sha256": digest(sdk_data),
         "legacy_source_commit": SOURCE, "icon": ICON, "species": SPECIES, "host": 0x13,
         "map": MAP, "stage_carrier": 2, "areas": AREAS, "quest": QUEST, "item_ids": ITEMS,
-        "sources": overlay.inputs, "files": overlay.files, "weapons": weapons,
+        "sources": overlay.inputs, "files": overlay.files, "weapons": weapons, "armor": armor,
     }
     (args.output / "assembly.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     print(f"Assembled {len(overlay.files)} content files and one SDK NRO")
