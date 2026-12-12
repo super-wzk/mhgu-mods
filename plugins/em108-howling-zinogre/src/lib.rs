@@ -7,6 +7,7 @@ use mhgu_sdk::monster::{
     ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, species,
 };
 
+mod ailments;
 mod breaks;
 mod combat;
 mod hunter_status;
@@ -66,7 +67,7 @@ static NOTE: species::notes::MonsterNote = species::notes::MonsterNote {
     unlock: species::notes::NoteUnlock::AfterHunt,
     family: Some(12), // GU's Fanged Wyvern classification.
     danger: 0,
-    capturable: true,
+    capturable: false,
 };
 
 static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
@@ -80,6 +81,7 @@ static PORT: MonsterPort = MonsterPort {
     hooks: Some((&SELECTOR, &HOOKS)),
     directions: Some(&port::ATTACK_DIRECTIONS),
     on_hunter_hit: Some(hunter_status::on_hunter_hit),
+    ailments: Some(&ailments::RULES),
     ..MonsterPort::new(&SPECIES)
 };
 unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
@@ -105,16 +107,17 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     turn::refresh_engagement(ctx);
     lightning::thunderbugs::update(ctx);
     tail::update(ctx);
-    breaks::update(ctx);
+    breaks::update(ctx, action);
     turn::advance_bug_bursts(ctx);
     if port::source_action(action) == Some((0, 18)) {
         turn::opening(ctx);
-        breaks::set_hidden(ctx, turn::opening_hidden(ctx));
+        if turn::opening_hidden(ctx) {
+            breaks::hide(ctx);
+        }
         return;
     }
     let bound = port::motion(action);
     if bound.is_some() && turn::recover_target(ctx, bound.is_some_and(|m| m.0 == 1)) {
-        breaks::set_hidden(ctx, false);
         lightning::update(ctx, None);
         return;
     }
@@ -126,7 +129,9 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     };
     let clip = motion.map(|(clip, ..)| clip);
     let hold = turn::update(ctx, clip);
-    breaks::set_hidden(ctx, clip == Some(182));
+    if clip == Some(182) {
+        breaks::hide(ctx);
+    }
     lightning::update(ctx, clip);
     if reaction::tick(ctx, action) {
         return;
@@ -173,7 +178,7 @@ static READY: AtomicBool = AtomicBool::new(false);
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     lightning::created(ctx);
     unsafe { port::EFFECTS.preload() };
-    breaks::update(ctx);
+    breaks::apply(ctx, false);
 }
 
 extern "C" fn bind() {

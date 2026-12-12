@@ -14,14 +14,21 @@ pub struct GroundBolt {
     yaw: Angle,
     age: f32,
     steps: u16,
+    arc_16: bool,
+    arc_yaw: u16,
 }
 
-// 81D5D2CA and 81D5FD8E: FZ group 4 of the arc anchors at 826EEB8C.
 pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
+    let sample = ctx.motion_sample();
+    let (period, pairs) = match clip {
+        119 => (8., 1),
+        120 if sample < 46. => (8., 1),
+        122 if (164.0..218.0).contains(&sample) => (2., 2),
+        _ => return,
+    };
     if !ctx.in_active_area()
         || ctx.entering_action()
-        || !(clip == 119 || clip == 120 && ctx.motion_sample() < 46.)
-        || crate::with_state(ctx, |s| s.body_clock % 8. >= frames)
+        || crate::with_state(ctx, |s| s.body_clock % period >= frames)
     {
         return;
     }
@@ -29,39 +36,42 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
     else {
         return;
     };
-    let points = [
-        (JOINT_2, 200.),
-        (JOINT_3, 200.),
-        (JOINT_24, 200.),
-        (JOINT_45, 100.),
-    ];
-    let arcs = [
-        FX_COMMON_ARC_13,
-        FX_COMMON_ARC_14,
-        FX_COMMON_ARC_15,
-        FX_COMMON_ARC_16,
-        FX_COMMON_ARC_17,
-    ];
-    unsafe {
-        let (joint, height) = points[random_u32() as usize % points.len()];
-        let offset = Some([0., height, 0.]);
-        EFFECTS.emit(
-            arcs[random_u32() as usize % arcs.len()],
-            Anchor::JointAngles {
-                parent,
-                joint,
-                offset,
-                angles: core::array::from_fn(|_| ((random_u32() % 360) * 65536 / 360) as u16),
-            },
-        );
-        EFFECTS.emit(
-            FX_COMMON_ARC_GLOW,
-            Anchor::JointPose {
-                parent,
-                joint,
-                offset,
-            },
-        );
+    for _ in 0..pairs {
+        // 81D5F9F2 draws two independent groups. The other two call sites use group 4.
+        let group = if clip == 122 {
+            (unsafe { random_u32() }) as usize % FX_JOINT_GROUPS.len()
+        } else {
+            4
+        };
+        let mut points = FX_JOINT_GROUPS[group];
+        if group == 3 && ctx.tail_detached() {
+            points = &points
+                [..points.partition_point(|&(joint, _)| !matches!(joint, JOINT_59 | JOINT_60))];
+        }
+        if points.is_empty() {
+            continue;
+        }
+        let (joint, offset) = points[unsafe { random_u32() } as usize % points.len()];
+        let offset = Some(offset);
+        unsafe {
+            EFFECTS.emit(
+                ATTACK_ARCS[random_u32() as usize % ATTACK_ARCS.len()],
+                Anchor::JointAngles {
+                    parent,
+                    joint,
+                    offset,
+                    angles: core::array::from_fn(|_| ((random_u32() % 360) * 65536 / 360) as u16),
+                },
+            );
+            EFFECTS.emit(
+                FX_COMMON_ARC_GLOW,
+                Anchor::JointPose {
+                    parent,
+                    joint,
+                    offset,
+                },
+            );
+        }
     }
 }
 
@@ -72,7 +82,9 @@ impl GroundBolt {
         }
         self.age += frames;
         let wide = self.row == ATTACK_SHELL_58.0;
-        let limit = if wide { 201 } else { 21 };
+        // Row 58 advances the shell's byte counter twice per update. At 201
+        // it retires the shell before the next draw (81E5B48A / 81E5B81C).
+        let limit = if wide { 100 } else { 21 };
         let (sin, cos) = self.yaw.sin_cos();
         let mut live = true;
         while self.age >= 2. * f32::from(self.steps) {
@@ -118,24 +130,58 @@ impl GroundBolt {
                 break;
             }
             position[1] = floor;
+            let trail_position = if wide { position } else { self.position };
             self.position = position;
             self.steps += 1;
             if ctx.in_active_area() {
                 let jitter = if wide { 100 } else { 400 };
                 let random = || (unsafe { random_u32() } % jitter) as f32 - jitter as f32 * 0.5;
-                let visual = [position[0] + random(), position[1], position[2] + random()];
-                let anchor = Anchor::World(visual, unsafe { random_u32() } as u16);
-                let mist = [FX_COMMON_13, FX_COMMON_14, FX_COMMON_15]
-                    [unsafe { random_u32() } as usize % 3];
+                let (dx, dz) = (random(), random());
+                let trail = [
+                    trail_position[0] + dx,
+                    trail_position[1],
+                    trail_position[2] + dz,
+                ];
+                let scale = if wide { 0.5 } else { 1. };
+                let mist = BOLT_TRAILS[unsafe { random_u32() } as usize % BOLT_TRAILS.len()];
                 unsafe {
-                    EFFECTS.emit(FX_COMMON_2, Anchor::World(visual, 0));
-                    EFFECTS.emit(mist, anchor);
+                    for (route, yaw) in [(FX_COMMON_2, 0), (mist, random_u32() as u16)] {
+                        EFFECTS.emit(
+                            route,
+                            Anchor::ScaledWorld {
+                                position: trail,
+                                angles: [0, yaw, 0],
+                                scale,
+                            },
+                        );
+                    }
                 }
-                if wide && tick % 30 == 0 {
+                let (counter, mesh_interval) = if wide { (tick * 2 + 1, 3) } else { (tick, 6) };
+                if counter.is_multiple_of(mesh_interval) {
+                    self.arc_16 = unsafe { random_u32() } & 1 != 0;
+                }
+                if !wide && tick.is_multiple_of(6) {
+                    self.arc_yaw = unsafe { random_u32() } as u16;
+                }
+                if self.age < 2. * f32::from(self.steps) {
+                    let visual = [position[0] + dx, floor, position[2] + dz];
+                    let arcs = if self.arc_16 {
+                        FX_COMMON_BOLT_ARC_16
+                    } else {
+                        FX_COMMON_BOLT_ARC_17
+                    };
+                    let arc = arcs[usize::from((counter + 1) % 6)];
+                    unsafe {
+                        EFFECTS.emit(FX_COMMON_BOLT_CORE, Anchor::World(visual, 0));
+                        EFFECTS.emit(FX_COMMON_BOLT_GLOW, Anchor::World(visual, 0));
+                        EFFECTS.emit(arc, Anchor::World(visual, self.arc_yaw));
+                    }
+                }
+                if wide && tick % 15 == 0 {
                     crate::BASE.play_monster_at(
                         ctx,
                         63 + (unsafe { random_u32() } & 3) as u8,
-                        visual,
+                        position,
                     );
                 }
             }
@@ -399,7 +445,7 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
     }
 }
 
-fn at_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> [f32; 3] {
+pub(super) fn at_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> [f32; 3] {
     if let Some(y) = ctx.floor_at([position[0], position[1] + 500., position[2]]) {
         position[1] = y;
     }
@@ -463,6 +509,8 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
             yaw,
             age: 0.,
             steps: 0,
+            arc_16: false,
+            arc_yaw: 0,
         };
         if bolt.update(ctx, elapsed) {
             crate::with_state(ctx, |s| s.ground_bolts.push(bolt));

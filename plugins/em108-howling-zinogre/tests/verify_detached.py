@@ -8,7 +8,8 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
 from verify_identity import ROOT, SDK_NRO, Game, boot, member, load_attack_shapes
-from verify_thunderbugs import ElfImage, bits
+from verify_thunderbugs import ElfImage, bits, observe_particles
+from monster_effect_routes import effect_routes
 from verify_body_callbacks import machine, check_sdk_default
 
 
@@ -54,21 +55,28 @@ def source(emd, sdt):
     quest_flag = 0
     hook(0x811505e2, lambda: ret(quest_flag))
     for addr in (0x81d9711c, 0x81d9724e, 0x81d96e4e, 0x81f9d252,
-                 0x81e1832c, 0x81e184a4, 0x81f49ab6, 0x81f49a36, 0x8170469e,
+                 0x81e1832c, 0x81e184a4, 0x81f49ab6, 0x81f49a36,
                  0x81f499a0, 0x81f49976, 0x818ddbb4, 0x816a141a, 0x81f499e8,
-                 0x81e185a2, 0x81677b1c, 0x817333aa):
+                 0x81677b1c, 0x817333aa):
         hook(addr, ret)
+    def floor():
+        cpu.reg_write(arm.UC_ARM_REG_S0, bits(456.))
+        ret()
+    hook(0x8170469e, floor)
     calls = []
 
     def allocate():
         row = reg(2)
-        if row not in (13, 16, 21, 24):
+        if row not in (2, 13, 16, 21, 24):
             ret()
             return
         assert reg(0) == actor and reg(1) == 8
         p = shell + 400 * len(calls)
         cpu.mem_write(p, bytes(400))
+        put(p + 6, "H", row)
+        put(p + 28, "I", p + 0xd000)
         put(p + 48, "I", 0x4000)
+        put(p + 56, "3f", *read(reg(3), "3f"))
         put(p + 240, "H", 0x4000)
         calls.append((row, read(reg(3), "3f"), p))
         ret(p)
@@ -158,11 +166,34 @@ def source(emd, sdt):
             fan[pitch].append(read(scratch + 64, "7f"))
         assert half(shapes + 40 * len(fan[pitch])) == 0xffff
     print("Vita dispatcher: 25 contacts, charge and variant guards, empty b slot and native SDT 24 pitch/yaw")
-    return expected, fan
+    # Clip 178 calls vtable +0xae0. Run its 18 shell-2 initializers and
+    # sample the actual Vita integrator before and after deceleration stops.
+    variant, quest_flag = 11, 0
+    assert not run(178, 166) and not run(178, 170)
+    assert len(run(178, 168)) == 18
+    flights = []
+    hook(0x81ec8152, lambda: ret(actor))
+    hook(0x8182d3cc, ret)
+    stats = word(family + 20)
+    cpu.mem_write(scratch + 512, sdt[stats:stats + 32 * 3])
+    put(scratch + 20, "II", scratch + 512, 3)
+    for row, _, p in calls:
+        assert row == 2
+        put(p + 372, "I", scratch)
+        call(0x81e18ba2, p)
+        life, = read(p + 152, "H")
+        path = {}
+        for age in range(1, 42):
+            put(p + 152, "H", life - age)
+            call(0x81e194fa, p)
+            if age in (1, 9, 41):
+                path[age] = read(p + 56, "3f")
+        flights.append((life, path))
+    return expected, fan, flights
 
 
 def guest(plugin, arc, bindings, sdk, source_data):
-    expected, fan = source_data
+    expected, fan, flights = source_data
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     name = g.alloc(40)
     g.cpu.mem_write(name, b"uFestaEnemy\0")
@@ -218,6 +249,14 @@ def guest(plugin, arc, bindings, sdk, source_data):
     for addr in (0x887648, 0x887660, 0x16ABAC, 0x7dc2c, 0x7e084):
         g.stub(addr, lambda *_: 0)
     g.stub(0x13efdc4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
+    clock = g.alloc(128)
+    g.put(0x2126764, clock)
+    def terrain(*_):
+        g.put(g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP) + 4), bits(456.))
+        return 1
+    g.stub(0x18192c, terrain)
+    emitted, stopped = observe_particles(g)
+    routes = effect_routes(b)
     seen = []
     g.stub(0xaff40, lambda _, clip, *_rest: seen.append(clip))
     header = member(arc, r"enemy\hit_data\em057_11_attackdata")
@@ -274,8 +313,15 @@ def guest(plugin, arc, bindings, sdk, source_data):
         # earlier markers. Retire those before observing this next crossing.
         sample(stamp - 1)
         world(True)
+        first = len(emitted)
         sample(stamp)
         sample(stamp)
+        if clip == 19:
+            for key in ("1230_22", "1230_23"):
+                for layer in routes[key]:
+                    emitted_at = [p for _, k, p in emitted[first:] if k == layer]
+                    assert len(emitted_at) == len(source_hits), (stamp, key, emitted_at)
+                    assert all(math.dist(p, hit[1]) < .03 for p, hit in zip(emitted_at, source_hits))
         contacts = world()
         assert len(contacts) == len(source_hits), (clip, stamp, contacts)
         for row, pos, ticks, scale, yaw in source_hits:
@@ -307,6 +353,48 @@ def guest(plugin, arc, bindings, sdk, source_data):
         world(True)
         sample(stamp + expiry)
         assert not world(), (clip, stamp, expiry)
+    # Let previous world effects expire, then check the 12-frame child clock.
+    def advance(frame, delta):
+        g.put(clock + 104, bits(delta))
+        sample(frame)
+        g.put(clock + 104, 0)
+
+    advance(0, 300.)
+    begin(19)
+    sample(99)
+    first = len(emitted)
+    sample(100)
+    for age in (0, 11, 12, 24, 36, 48, 60):
+        if age:
+            advance(100, age - previous)
+        previous = age
+        for layer in routes["1230_23"]:
+            count = sum(k == layer for _, k, _ in emitted[first:])
+            assert count == 2 * min(5, 1 + age // 12), (age, layer, count)
+    world(True)
+
+    begin(178)
+    sample(167)
+    world(True)
+    first = len(emitted)
+    sample(168)
+    sample(168)
+    assert not world()
+    per_layer = {k: [u for u, layer, _ in emitted[first:] if layer == k]
+                 for key in ("1231_15", "1231_16") for k in routes[key]}
+    assert all(len(units) == 18 for units in per_layer.values()), per_layer
+    previous = 1
+    for age in (1, 9, 41, 62, 68, 84):
+        if age > 1:
+            advance(168, 2 * (age - previous))
+        previous = age
+        for units in per_layer.values():
+            for i, (unit, (life, path)) in enumerate(zip(units, flights)):
+                assert (unit in stopped) == (age >= life), (i, age, life)
+                if age in path:
+                    actual = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
+                    assert math.dist(actual, path[age]) < .06, (i, age, actual, path[age])
+    print("GU release: 19 columns, five pulses each, 18 scatter trails match Vita flight and retirement")
     print("GU release: all 25 detached contacts match Vita coordinates, lifetime, thunder, radii, 19 column delays and nine directed tail capsules at two pitches")
 
 

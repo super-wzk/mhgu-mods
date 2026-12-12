@@ -6,7 +6,7 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
-from verify_identity import ROOT, SDK_NRO, Game, boot, create, member
+from verify_identity import HOWLING, ROOT, SDK_NRO, Game, boot, create, load_defense, member
 
 sys.path.insert(0, str(ROOT / "tools/mhfz-monster-port"))
 from trace_actions import machine
@@ -57,6 +57,7 @@ class Vita:
         self.put(self.actor + 1656, handle)
         self.put(handle + 16, self.mat)
         self.put(self.actor + 3452, self.obj)
+        self.put(self.actor + 3456, self.obj + 0xa000)
         self.cpu.mem_write(self.actor + 1042, struct.pack("<H", 2))
         for obj, palette in enumerate(palettes):
             rec = self.objects + 140 * obj
@@ -92,6 +93,38 @@ class Vita:
         self.cpu.emu_start(addr | 1, self.stop, count=100000)
         assert self.cpu.reg_read(arm.UC_ARM_REG_PC) == self.stop
 
+    def blink(self):
+        # 816B4F8A consumes the previous tick's perception gate.
+        self.cpu.reg_write(arm.UC_ARM_REG_R4, self.actor)
+        self.cpu.emu_start(0x816B4F8B, 0x816B4C58, count=10)
+        assert self.cpu.reg_read(arm.UC_ARM_REG_PC) == 0x816B4C58
+        self.run(0x81B41792, self.obj)
+
+    def verify_eyelid_inputs(self):
+        # Check forced closure separately from spontaneous blinking. Keep
+        # the next random draw out of this window so the seed stays intact.
+        for offset, value in ((2088, 2), (21, 5), (2683, 2), (2914, 1), (2195, 16)):
+            self.put(self.obj + 58, 10)
+            self.cpu.mem_write(self.actor + offset, bytes([value]))
+            self.blink()
+            assert self.get(self.obj + 58) >> 16 == 1 and self.visibility(5)[0]
+            self.cpu.mem_write(self.actor + offset, bytes(1))
+            self.blink()
+            assert not self.visibility(5)[0]
+        # 8169DFF8 checks a separate 32-entry event list by area, regardless
+        # of whether an ailment was applied. This probe is Vita-only.
+        event = self.obj + 0xb000
+        self.put(0x8419A128, event)
+        self.put(event + 24, 1)
+        self.blink()
+        assert not self.visibility(5)[0]
+        self.put(event + 24, 0)
+        self.blink()
+        assert self.get(self.obj + 58) >> 16 == 59 and self.visibility(5)[0]
+        self.put(0x8419A128, 0)
+        self.put(self.obj + 58, 0)
+        self.cpu.mem_write(self.actor + 2683, bytes(1))
+
     def threshold(self, part, count):
         self.cpu.mem_write(self.actor + 842 + 8 * part, bytes([count]))
         self.run(0x8169450C, self.actor, 1 << part)
@@ -112,9 +145,9 @@ def gu(arc, plugin, sdk):
     g.run(0x7AEDCC, parent, name, 0, 51904, 0, 1, 0)
     g.put(parent, 0x17351C4)
     boot(g, sdk, 0x9000000)
-    assert g.run(0x50B64, 108) == 0xFFFFFFFF
+    assert g.run(0x50B64, HOWLING) == 0xFFFFFFFF
     boot(g, plugin, 0x5000000)
-    actor = create(g, 108)
+    actor = create(g, HOWLING)
     status = g.get(actor + 5160)
 
     def replace(pc, fn):
@@ -122,40 +155,13 @@ def gu(arc, plugin, sdk):
             g.cpu.hook_del(g.traps.pop(pc))
         g.stub(pc, fn)
 
-    data = member(arc, r"enemy\data\em108_00_dttune")
-    tune, blob, heap, alloc = g.alloc(296), g.alloc(len(data)), g.run(0x7AA47C, 0), g.alloc(4)
-    g.put(g.get(heap) + 28, alloc)
-    g.stub(alloc, lambda _, n, *args: g.alloc(n))
-    g.cpu.mem_write(blob, data)
-    def read(buf, out, n, *_):
-        pos = g.get(buf + 12)
-        assert pos + n <= len(data)
-        g.cpu.mem_write(out, data[pos:pos+n])
-        g.put(buf + 12, pos + n)
-        return n
-    def stream(buf, src, *_):
-        g.put(buf, 0x1787AD8)
-        g.put(buf + 8, src)
-        g.put(buf + 12, 0)
-        g.put(buf + 16, len(data))
-        return buf
-    replace(0x13EFE30, lambda dest, src, n, *_: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, n))) or dest)
     replace(0x826130, lambda *_: 0)
-    replace(0x7AF3A0, lambda size, *_: g.alloc(max(size, 1)))
-    replace(0x8260D4, stream)
-    replace(0x82710C, read)
-    assert g.run(0x57740, tune, blob) == 1
-    g.put(actor + 30188, tune)
-    data = member(arc, r"enemy\dt_base\em108_00_dtbase")
-    replace(0x13EFD7C, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)))
-    replace(0x7AF37C, lambda size, *_: g.alloc(max(size, 1)))
-    base, blob = g.alloc(208), g.alloc(len(data))
-    g.put(base, 0x1732FEC)
-    g.cpu.mem_write(blob, data)
-    assert g.run(0x538BC, base, blob) == 1
-    g.put(actor + 30184, base)
+    replace(0x13EFD7C, lambda dest, size, *_: g.cpu.mem_write(dest, bytes(size)))
+    load_defense(g, actor, arc, "em057_11", HOWLING)
+    roster = g.alloc(128)
+    g.put(0x1851FE0, roster)
+    g.put(roster + 28, actor)
     g.cpu.mem_write(actor + 29728, b"\1")
-    g.cpu.mem_write(actor + 30288, struct.pack("<H", 108))
     param = g.alloc(32)
     for at in (param + 12, actor + 5164, status + 428, status + 432, status + 904):
         g.put(at, 0x3F800000)
@@ -191,7 +197,8 @@ def check(args):
     assert limits == (1300, 1400, 600, 850, 850, 1150, 1150, 600)
     palettes = source_palettes(args.fmod.read_bytes())
     vita = Vita(palettes)
-    model = member(args.arc, r"enemy\em108\em108_00\mod\em108_00", 0x58A15856)
+    vita.verify_eyelid_inputs()
+    model = member(args.arc, r"enemy\em057\em057_11\mod\em057_11", 0x58A15856)
     mesh_count = struct.unpack_from("<H", model, 8)[0]
     words = [word(model, word(model, 48) + 48*i + 4) for i in range(mesh_count)]
     keys = [(obj, slot) for obj, palette in enumerate(palettes) if obj != 1
@@ -205,11 +212,8 @@ def check(args):
     g, actor, status, hit = gu(args.arc, args.plugin, args.sdk)
     counts = [0] * 8
     def compare():
-        rendered = {obj: vita.visibility(obj) for obj in range(len(palettes)) if obj not in (1, 5, 16)}
+        rendered = {obj: vita.visibility(obj) for obj in range(len(palettes)) if obj != 1}
         for (obj, slot), group in groups.items():
-            # Eye timer, detached/stump vertices, and animated opacity use other callbacks.
-            if obj in (5, 16) or (obj, slot) == (7, 0):
-                continue
             actual = bool(g.run(0x89079C, actor, group))
             expected = rendered[obj][slot]
             assert actual == expected, (counts, obj, slot, group, actual, expected)
@@ -233,6 +237,33 @@ def check(args):
         assert credit == expected and g.half(status + 948) == credit | 0x4000
         assert vita.get(vita.actor + 2908) & 0xFFFF == 0
         compare()
+    # The sever bit changes both sides of the cut, including the stump on
+    # object 7, without changing the other slots on that object.
+    for severed in (1, 0):
+        vita.put(vita.actor + 2908, severed)
+        g.put(status + 948, (g.get(status + 948) & ~1) | severed)
+        g.run(g.hooks[0xADB3C], actor)
+        compare()
+
+    # Use the same starting seed for the native Vita RNG and this GU actor.
+    clock = g.alloc(128)
+    g.put(0x2126764, clock)
+    vita.put(0x84369624, g.half(status + 438))
+    ticks, closures = 0, 0
+    previous = False
+    for frames in [0, 1, 0, 1] + [2] * 250 + [0.5, 0.5, 1, 9, 11, 63, 3, 0]:
+        g.cpu.mem_write(clock + 104, struct.pack("<f", frames))
+        g.run(g.hooks[0xADB3C], actor)
+        ticks += frames
+        while ticks >= 2:
+            vita.blink()
+            ticks -= 2
+        actual = bool(g.run(0x89079C, actor, groups[5, 0]))
+        assert actual == vita.visibility(5)[0], (frames, actual, vita.get(vita.obj + 58))
+        closures += actual and not previous
+        previous = actual
+    assert closures >= 3
+    compare()
     # Directly exercise the two separate Vita render bits, with completed credits held fixed.
     vita.put(vita.actor + 2908, 2 | 8)
     for obj, slot, visible in ((0, 7, False), (7, 4, True), (4, 1, False),
@@ -250,7 +281,7 @@ def check(args):
         assert other.run(0x89079C, actor2, groups[intact_object, 0]) == 0
     print(f"EMD rank 7 row {row:#x}, {limits}; native Vita/GU: 26 damage boundaries, "
           f"13 resets, credits {credit:#x}, {len(groups)} body draws, "
-          f"{word(model, 32)} groups; Vita render flags 0 vs 0xa and simultaneous foreclaw breaks checked.")
+          f"{word(model, 32)} groups, tail swap, {closures} blinks, Vita render flags 0 vs 0xa and simultaneous foreclaw breaks checked.")
 
 
 if __name__ == "__main__":

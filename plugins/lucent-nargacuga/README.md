@@ -4,7 +4,7 @@
 
 ## SDK 依赖
 
-月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `lucent_nargacuga.nro` 和配套资源。验收使用上游 `a728e39978f145809a3e0b619b2ea269cefd115b` 构建的 SDK，包含精确斩味、MRW1 捕获及部位破坏报酬、`MonsterWorldAttack` 的 MWS1 扫掠接口。构建脚本会单独输出配套 SDK。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
+月迅与边境插件共用同一份 `mhgu-sdk.nro`。月迅内容目录提供 `lucent_nargacuga.nro` 和配套资源。验收使用上游 `13f2b27` 加部位耐久注册扩展 `MPS1` 构建的 SDK，包含精确斩味、MRW1 捕获及部位破坏报酬、`MonsterWorldAttack` 的 MWS1 扫掠接口。构建脚本会单独输出配套 SDK。[SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
 
 ## 目录
 
@@ -41,3 +41,5 @@
 dev12 已完成构建和资源装配，玩家反馈可进入月迅任务。完整战斗、捕获与部位报酬、工房、保存重载和边境共存按实机验收记录核对。旧 DE 存档导入单独处理。 毒棘特效使用 SDK 粒子接口。隐身、目标相机和毒棘按月迅实例维护，双月迅同场需用双怪任务验收。
 
 新建含月迅的任务请查物种、图标和出生文件的接法。[接入说明](../../docs/lucent-registration.md) · [编号登记表](../../docs/lucent-ids.md)
+
+任务 10011400 和 10011501 通过 SDK 的 `register_part_scale` 分别设置部位耐久倍率 1.8 和 2.07。SDK 统一安装难度行挂钩，其他任务沿用原生倍率。

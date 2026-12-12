@@ -1,4 +1,14 @@
 //! Frontier 82031336 resolves request -> program key range -> Smpl -> Vagi.
+use anyhow::{Context, Result, ensure};
+use lewton::inside_ogg::OggStreamReader;
+use mhf_resource::pac;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Cursor,
+    path::Path,
+};
+
 fn half(b: &[u8], p: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(
         b.get(p..p + 2)
@@ -13,20 +23,20 @@ fn word(b: &[u8], p: usize) -> Result<usize> {
             .try_into()?,
     ) as usize)
 }
-use anyhow::{Context, Result, ensure};
-use lewton::inside_ogg::OggStreamReader;
-use mhf_resource::pac;
-use std::{collections::BTreeMap, fs, io::Cursor, path::Path};
 
 pub struct Voice {
     pub wave: usize,
     pub gain: u8,
     pub cents: i16,
 }
+#[derive(Clone)]
+pub struct Wave {
+    pub pcm: Vec<i16>,
+    pub rate: u32,
+}
 pub struct Bank {
     pub voices: BTreeMap<u8, Voice>,
-    pub waves: Vec<Vec<i16>>,
-    pub rate: u32,
+    pub waves: Vec<Wave>,
 }
 
 fn member(file: &[u8], i: usize) -> Result<Vec<u8>> {
@@ -41,43 +51,92 @@ fn member(file: &[u8], i: usize) -> Result<Vec<u8>> {
     )
 }
 
+// A monster SNP has one instrument in a sparse Prog directory. The last
+// index is a bound, not necessarily the instrument to play.
+fn monster_program(head: &[u8], prog: usize) -> Result<u8> {
+    let last = word(head, prog + 8)?;
+    ensure!(
+        last <= u8::MAX as usize,
+        "invalid monster program directory"
+    );
+    let start = prog + 16;
+    let end = start + 4 * (last + 1);
+    let entries = head
+        .get(start..end)
+        .context("short monster program directory")?;
+    let mut program = None;
+    for (i, entry) in entries.as_chunks::<4>().0.iter().enumerate() {
+        let offset = u32::from_le_bytes(*entry);
+        if offset == u32::MAX {
+            continue;
+        }
+        let pos = prog + offset as usize;
+        ensure!(
+            pos >= end && pos + 8 <= head.len(),
+            "invalid monster program offset"
+        );
+        ensure!(program.is_none(), "ambiguous monster SNP programs");
+        program = Some(i as u8);
+    }
+    program.context("empty monster SNP program directory")
+}
+
+pub struct MonsterRequests {
+    seq: Vec<u8>,
+    direct: BTreeSet<u8>,
+}
+
+impl MonsterRequests {
+    pub fn parse(requests: &[u8]) -> Result<Self> {
+        let seq = member(requests, 2)?;
+        let count = word(&seq, 12)?;
+        ensure!(
+            seq.starts_with(b"dbsT") && count > 0 && seq.len() == 16 + 32 * count,
+            "invalid monster dbsT request directory"
+        );
+        // Keep the first em999 request group for direct native calls. Later
+        // groups reuse notes at different gains. Preserve their actual IDs
+        // when a timeline uses them, without filling the GU bank with aliases.
+        let rows = seq[16..].as_chunks::<32>().0;
+        let group = rows.iter().take_while(|r| r[8] == rows[0][8]).count();
+        let direct = (0..group).map(u8::try_from).collect::<Result<_, _>>()?;
+        Ok(Self { seq, direct })
+    }
+
+    pub(super) fn bank(&self, file: &[u8], referenced: &BTreeSet<u8>) -> Result<Bank> {
+        ensure!(word(file, 4)? == 2, "expected a two-member monster SNP");
+        let cues = self.direct.union(referenced).copied();
+        Bank::parse(file, &self.seq, cues, Program::Monster)
+    }
+}
+
+enum Program {
+    Request,
+    Monster,
+}
+
 impl Bank {
     pub fn player(path: &Path, cues: impl IntoIterator<Item = u8>) -> Result<Self> {
         let file = fs::read(path)?;
         Self::player_bytes(&file, cues)
     }
     pub fn player_bytes(file: &[u8], cues: impl IntoIterator<Item = u8>) -> Result<Self> {
-        Self::parse(file, &member(file, 2)?, cues, None)
+        Self::parse(file, &member(file, 2)?, cues, Program::Request)
     }
     /// Model requests 32..47 target the second instrument loaded by 818E058C,
     /// the hunter voice. Preserve the model request's note and gain.
-    pub fn model_voice(path: &Path, model: &[u8], cues: impl IntoIterator<Item = u8>) -> Result<Self> {
-        Self::parse(&fs::read(path)?, &member(model, 2)?, cues, None)
-    }
-    pub(super) fn monster(file: &[u8], requests: &[u8], program: u8, cues: &[u8]) -> Result<Self> {
-        ensure!(word(file, 4)? == 2, "expected a two-member monster SNP");
-        let seq = member(requests, 2)?;
-        let count = word(&seq, 12)?;
-        ensure!(
-            !cues.is_empty()
-                && cues.iter().all(|cue| usize::from(*cue) < count)
-                && seq.len() == 16 + 32 * count,
-            "invalid monster dbsT request directory"
-        );
-        let bank = Self::parse(file, &seq, cues.iter().copied(), Some(program))?;
-        for cue in cues {
-            ensure!(
-                bank.voices.contains_key(cue),
-                "no zone for program {program}, request {cue}"
-            );
-        }
-        Ok(bank)
+    pub fn model_voice(
+        path: &Path,
+        model: &[u8],
+        cues: impl IntoIterator<Item = u8>,
+    ) -> Result<Self> {
+        Self::parse(&fs::read(path)?, &member(model, 2)?, cues, Program::Request)
     }
     fn parse(
         file: &[u8],
         seq: &[u8],
         cues: impl IntoIterator<Item = u8>,
-        fixed: Option<u8>,
+        program: Program,
     ) -> Result<Self> {
         let h = member(file, 0)?;
         ensure!(
@@ -85,7 +144,6 @@ impl Bank {
             "unexpected FZ sound bank"
         );
         let mut ogg = OggStreamReader::new(Cursor::new(member(file, 1)?))?;
-        let rate = ogg.ident_hdr.audio_sample_rate;
         ensure!(
             ogg.ident_hdr.audio_channels == 1,
             "expected mono Frontier audio"
@@ -103,20 +161,29 @@ impl Bank {
                 && h.get(vagi..vagi + 4) == Some(b"Vagi"),
             "missing FZ instrument tables"
         );
+        let fixed = match program {
+            Program::Request => None,
+            Program::Monster => Some(monster_program(&h, prog)?),
+        };
         let mut waves = Vec::new();
         for i in 0..=word(&h, vagi + 8)? {
             let p = vagi + 16 + 20 * i;
             let byte = word(&h, p)?;
             let n = word(&h, p + 4)?;
+            // 82031336 resolves Vagi, then 82031432 reads the playback
+            // rate at +18. The packed Ogg stream can contain mixed rates.
+            let rate = u32::from(half(&h, p + 18)?);
             ensure!(
-                byte % 2 == 0 && n > 0 && u32::from(half(&h, p + 18)?) == rate,
+                byte.is_multiple_of(2) && n > 0 && rate != 0,
                 "invalid FZ sample slice"
             );
-            waves.push(
-                pcm.get(byte / 2..byte / 2 + n)
-                    .context("short FZ waveform")?
-                    .to_vec(),
-            );
+            let slice = pcm
+                .get(byte / 2..byte / 2 + n)
+                .context("short FZ waveform")?;
+            waves.push(Wave {
+                pcm: slice.to_vec(),
+                rate,
+            });
         }
         let mut voices = BTreeMap::new();
         for cue in cues {
@@ -167,10 +234,54 @@ impl Bank {
                 );
             }
         }
-        Ok(Self {
-            voices,
-            waves,
-            rate,
-        })
+        Ok(Self { voices, waves })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_program_directory_requires_one_valid_instrument() -> Result<()> {
+        let mut head = [0; 44];
+        head[8..12].copy_from_slice(&2u32.to_le_bytes());
+        head[16..28].fill(0xff);
+        assert!(monster_program(&head, 0).is_err());
+        head[20..24].copy_from_slice(&28u32.to_le_bytes());
+        assert_eq!(monster_program(&head, 0)?, 1);
+        assert!(monster_program(&head[..35], 0).is_err());
+        head[24..28].copy_from_slice(&36u32.to_le_bytes());
+        assert!(monster_program(&head, 0).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires MHFZ_DAT"]
+    fn local_monster_programs_and_sample_rates() -> Result<()> {
+        let dir = Path::new(&std::env::var("MHFZ_DAT")?).join("sound");
+        let requests = MonsterRequests::parse(&fs::read(dir.join("em999.snd"))?)?;
+        assert_eq!(requests.direct, (0..100).collect());
+        let mut decoded = 0;
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            let name = path.file_name().unwrap().to_string_lossy();
+            if !name.starts_with("em") || !name.ends_with(".snp") || path.metadata()?.len() == 0 {
+                continue;
+            }
+            let file = fs::read(&path)?;
+            let bank = requests
+                .bank(&file, &BTreeSet::new())
+                .with_context(|| name.to_string())?;
+            assert!(!bank.voices.is_empty(), "{name}");
+            if name == "em100_plus.snp" {
+                let rates: BTreeSet<_> = bank.waves.iter().map(|wave| wave.rate).collect();
+                assert_eq!(rates, BTreeSet::from([44100, 48000]));
+            }
+            decoded += 1;
+        }
+        ensure!(decoded > 0, "no monster sound banks");
+        eprintln!("Decoded {decoded} monster SNPs");
+        Ok(())
     }
 }

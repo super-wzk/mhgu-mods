@@ -15,7 +15,7 @@ Frontier 移植所需的 Vita 操作码、极吼雷狼龙样本和 GU 对照见 
     - `0x02`（else） / `0xFF`（块结束）：总字节数 `2B`
   - **`0xFF`**：脚本结束标记（`1B`）。
 
-EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事件组织脚本，保留缺少专用语法的原生指令及其操作数。EMCASM 按磁盘顺序列出指令及目录。[三层语法与往返命令](../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)
+EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事件组织脚本，保留缺少专用语法的原生指令及其操作数。EMCASM 按磁盘顺序列出指令及目录。[三层语法与往返命令](../../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)
 
 ## 2. 全量 Opcode 列表（`0x00..=0xA6`, `0xFF`）
 
@@ -56,7 +56,7 @@ EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事�
 | `0x1E` (30) | FIXED(2B) | 23 | 写入 `status+592` (`0x250`) 参数字（`0x84928`：基于 `a2[0]` 与 `100` 计算写入） |
 | `0x1F` (31) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 1 | Actor 浮点字段 `actor+29704` 非正检查（`sub_86E48`：`*(f32*)(actor+29704) <= 0.0` 时进入 `then`） |
 | `0x20` (32) | FIXED(2B) | 4437 | EMCASM 写作 `op_20 N`。主表中 `run state[N];` 经 8572C 保存当前状态和续行，再由 85794 设置主表槽。宏或事件中 `advance N;` 经 84024 写回 pc+2。 |
-| `0x21` (33) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | Status 浮点字段 `status+1436/1444` 正值检查（`sub_86EE8`：`status+1436 > 0 || status+1444 > 0` 时进入 `then`） |
+| `0x21` (33) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | Status 浮点字段 `status+1436/1444` 正值检查（`sub_86EE8`：`status+1436 > 0 \|\| status+1444 > 0` 时进入 `then`） |
 | `0x22` (34) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 13 | `86FA8` 先用 `8E144(mode=13)` 按 actor+29687 匹配区域标签。该字节为 FF 且未命中时，用本轮随机值对分支数取模，按序号分派（`mode=12`）。 |
 | `0x23` (35) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | Status 字节条件分支（`0x8404c`：`sub==0` 读 `status` 字节偏移经 `sub_8E144(mode=0, op=35)` 匹配） |
 | `0x24` (36) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 1127 | 怒态判断（`sub_87068` -> `sub_816F0`: `self.enraged()` / `!self.enraged()`） |
@@ -90,7 +90,7 @@ EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事�
 | `0x40` (64) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 2 | `self.area_route_type`。84B88 经栈槽 +144 读 actor+47698，进入换区路线时从换区请求类型 actor+29685 复制。 |
 | `0x41` (65) | BLOCK(`0x81`, start=3B, case=3B, else/end=2B) | 19 | 部位/状态检查（`sub_87C94`：`sub_A1FC8(actor,32)==1` 或 `*(u16*)(status+1288) > 10*a2[1] && !sub_816D0` 进入 `then`） |
 | `0x42` (66) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | 状态标志检查（`sub_87D68`：`sub_81FB0(actor) != 0` 进入 `then`） |
-| `0x43` (67) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 37 | 环境/陷阱状态检查（`sub_87E00`：`sub_C79E0(actor) != 0 || sub_C7C94(actor) != 0` 进入 `then`） |
+| `0x43` (67) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 37 | 环境/陷阱状态检查（`sub_87E00`：`sub_C79E0(actor) != 0 \|\| sub_C7C94(actor) != 0` 进入 `then`） |
 | `0x44` (68) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 7 | 内联条件分支（`0x84bd0`：`sub==0` 跳 `0x85878` 求值，其余调 `sub_8E144(mode=0)`） |
 | `0x45` (69) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | 区域记录字段 `+13` 条件分支（`sub_87EA8`：查 `sub_492D0`/`sub_492A8` 取 `+13` 经 `sub_8E144(mode=2)` 求值） |
 | `0x46` (70) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | 空操作 NOP（Switch 1.4 跳转至 `0x8470c`） |
@@ -101,7 +101,7 @@ EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事�
 | `0x4B` (75) | BLOCK(`0x83`, start=5B, case=3B, else/end=2B) | 1288 | 目标状态/属性复合检查（`sub_87F6C`：按 `a2[2]` 分派，校验 `status+564+slot != 255`、调 `sub_979CC` 与读 `actor+4197` 等） |
 | `0x4C` (76) | BLOCK(`0x82`, start=4B, case=3B, else/end=2B) | 2 | 自身与目标/坐标点间射线遮挡检测（`sub_88938`：按 `a2[1]` 取坐标叠加高度偏移调 `sub_49CC4 != 1` 进入 `then`） |
 | `0x4D` (77) | FIXED(2B) | 108 | 空操作 NOP（Switch 1.4 跳转至 `0x8470c`） |
-| `0x4E` (78) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 210 | 动作/状态前置标志检查（`sub_88B00`：`*(u32*)(actor+29656) != 0 || *(i8*)(actor+29651) < 0` 进入 `then`） |
+| `0x4E` (78) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 210 | 动作/状态前置标志检查（`sub_88B00`：`*(u32*)(actor+29656) != 0 \|\| *(i8*)(actor+29651) < 0` 进入 `then`） |
 | `0x4F` (79) | FIXED(1B) | 0 | `self.run_species_callback`。调用怪物虚表 `vtable[256]`（`+0x400`）无参虚函数（`0x84c94`） |
 | `0x50` (80) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 0 | 原生状态检查（`sub_88BA8`：`sub_C0DD4(actor) != 0` 进入 `then`） |
 | `0x51` (81) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 5 | 读取栈变量 `*[sp, #0xac]` 经 `sub_8E144(mode=0)` 多分支匹配（`0x843b4`） |
@@ -126,7 +126,7 @@ EM 和 EMCASM 都可无损读写 GU 的 21 张表。EM 用状态、函数和事�
 | `0x64` (100) | FIXED(2B) | 539 | `script.local_value = value;`。84E44 把一个字节的立即数写入栈临时值 +14C，供 65 读取。 |
 | `0x65` (101) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 530 | `script.local_value`。84E58 读取由 64 写入的栈临时值 +14C，取低字节后以模式 0 比较。 |
 | `0x66` (102) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 1 | 状态标志 `status+23756` 检查（`sub_89088`：`*(u8*)(status+23756) != 0` 进入 `then`） |
-| `0x67` (103) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 4 | 区域/状态检查（`sub_89128`：`sub_BFE08(actor,0,0,1) != 0 || sub_BFF48(actor,0,0,0,1,0) != 0` 进入 `then`） |
+| `0x67` (103) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 4 | 区域/状态检查（`sub_89128`：`sub_BFE08(actor,0,0,1) != 0 \|\| sub_BFF48(actor,0,0,0,1,0) != 0` 进入 `then`） |
 | `0x68` (104) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 86 | 状态标志检查（`sub_89208`：`sub_82020(actor, 1) != 0` 即 `status+1319` bit0 非零进入 `then`） |
 | `0x69` (105) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 10 | 无条件跳过 `then` 块的条件分支（`sub_892A4`：`*a2==0` 恒跳过 `then`，`*a2==2` 跳块尾） |
 | `0x6A` (106) | BLOCK(`0x80`, start=2B, case=3B, else/end=2B) | 482 | 任务字段阈值判断。84ED4 调 49938，85918 传值给 8E144 的模式 26，匹配 `quest.emc_value() >= r`。3A8D68 读取任务数据 +15，返回 0、1、3 或 5 |

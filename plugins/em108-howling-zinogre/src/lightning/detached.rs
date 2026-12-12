@@ -2,30 +2,31 @@
 use crate::port;
 use mhgu_sdk::monster::{context::MonsterContext, world::WorldAttack};
 
-// 81B4166E initializes em146 variant 11 to charge level 3. Both the GU
-// profile and the Vita action tracer use this same initialization.
-const CHARGE: u8 = {
+// The Vita trace and the detached attacks use the same 81B4166E initialization.
+const CHARGE: u8 = port::INITIAL_CHARGE;
+// Family 146, normal quest (811505E2 == 0): 816B2CCC accepts variants
+// 16, 11 and 10. The native build selects 11.
+const SPECIAL_VARIANT: bool = matches!(port::SOURCE_VARIANT, 16 | 11 | 10);
+
+// 81B43338 uses only these 19 rows. Keep the frame, distance and angle together.
+const RADIAL_COLUMNS: [[f32; 3]; 19] = {
+    let mut out = [[0.; 3]; 19];
     let mut i = 0;
-    loop {
-        assert!(i < port::INITIAL_ACTOR_BYTES.len());
-        let (offset, byte) = port::INITIAL_ACTOR_BYTES[i];
-        if offset == 3268 {
-            break byte;
-        }
+    while i < out.len() {
+        let [frame, distance, angle, _] = port::EMD[6 + i].floats;
+        out[i] = [frame, distance, angle];
         i += 1;
     }
+    out
 };
-// Family 146, normal quest (811505E2 == 0): 816B2CCC accepts variants
-// 16, 11 and 10. The shipped profile selects 11.
-const SPECIAL_VARIANT: bool = matches!(port::SOURCE_VARIANT, 16 | 11 | 10);
 
 pub(crate) const fn marked(frame: u32) -> bool {
     if matches!(frame, 22 | 84 | 92 | 110 | 278) {
         return true;
     }
     let mut i = 0;
-    while i < port::PARAM_RADIAL_COLUMNS.len() {
-        if port::PARAM_RADIAL_COLUMNS[i][0] == frame as f32 {
+    while i < RADIAL_COLUMNS.len() {
+        if RADIAL_COLUMNS[i][0] == frame as f32 {
             return true;
         }
         i += 1;
@@ -46,25 +47,36 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, elapse
         (19, _) => {
             let origin = root();
             let facing = f32::from(yaw) * core::f32::consts::TAU / 65536.;
-            for (i, &[stamp, distance, angle]) in port::PARAM_RADIAL_COLUMNS.iter().enumerate() {
+            for (i, &[stamp, distance, angle]) in RADIAL_COLUMNS.iter().enumerate() {
                 // 81B43338 iterates EMD rows 6..=24; ordinary variants skip the odd rows.
                 if stamp != frame as f32 || !SPECIAL_VARIANT && i % 2 != 0 {
                     continue;
                 }
                 let (sin, cos) = libm::sincosf(facing + angle.to_radians());
+                let position = [
+                    origin[0] + distance * sin,
+                    origin[1],
+                    origin[2] + distance * cos,
+                ];
                 ctx.spawn_world_attack(&WorldAttack {
                     row: port::ATTACK_RADIAL_COLUMN.0,
-                    position: [
-                        origin[0] + distance * sin,
-                        origin[1],
-                        origin[2] + distance * cos,
-                    ],
+                    position,
                     yaw,
-                    scale: port::SCALE_RADIAL_COLUMN,
+                    scale: port::shell_scale(port::ATTACK_RADIAL_COLUMN),
                     delay: 0.,
                     elapsed,
                     damage_flags: 0,
                 });
+                // 81E1B136 emits at shell creation. SDT's windup only delays the hit.
+                if elapsed < 2. && ctx.in_active_area() {
+                    super::fx(ctx, port::RADIAL_COLUMN_CORE, position, 1.);
+                    super::thunderbugs::stationary(
+                        ctx,
+                        port::RADIAL_COLUMN_CHILD,
+                        position,
+                        elapsed,
+                    );
+                }
             }
             return;
         }
@@ -72,7 +84,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, elapse
         (155, 84) if CHARGE == 3 && SPECIAL_VARIANT => (
             port::ATTACK_TAIL_FAN,
             joint(port::JOINT_31),
-            port::SCALE_TAIL_FAN,
+            port::shell_scale(port::ATTACK_TAIL_FAN),
         ),
         (172 | 181, 110) => (port::ATTACK_GROUNDED_DISCHARGE, joint(port::JOINT_32), 5.),
         (175, 92) => {

@@ -6,7 +6,6 @@ use mhgu_sdk::{
     weapon::style::sound::random_u32,
 };
 
-const RECOGNITION: f32 = 360.;
 const SIGHT_SCORE: f32 = 10000.;
 const HIT_SCORE: f32 = 3000.;
 const RECOGNITION_SCORE: f32 = 9000.;
@@ -54,9 +53,10 @@ fn bearing(from: [f32; 3], to: [f32; 3]) -> Bearing {
 
 pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
     let positions = ctx.hunters_in_area();
+    let recognition = ctx.hunter_recognition_frames().map_or(0., f32::from);
     let origin = ctx.simulation_position();
     let heading = Angle::from_units(ctx.yaw());
-    let (recognized, lost_primary) = with_state(ctx, |s| {
+    let (refresh, lost_primary) = with_state(ctx, |s| {
         let ai = &mut s.targeting;
         ai.delay = (ai.delay - frames).max(0.);
         let in_battle = ai
@@ -65,8 +65,9 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
             .zip(positions)
             .any(|(h, p)| p.is_some() && h.recognition > 0.);
         let hits = core::mem::take(&mut ai.pending_hits);
-        let mut recognized = 0;
+        let mut refresh = 0;
         for (slot, (hunter, position)) in ai.hunters.iter_mut().zip(positions).enumerate() {
+            let was_recognized = hunter.recognition > 0.;
             hunter.recognition = (hunter.recognition - frames).max(0.);
             hunter.position = position;
             let Some(position) = position else {
@@ -99,27 +100,29 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
                 };
             hunter.score = (hunter.score + score).min(SCORE_CAP);
             hunter.in_sight = visible;
-            if within_height && to.distance <= CLOSE_RANGE
+            // Sustained sight keeps an acquired hunter recognized while threat
+            // decays for target selection. Only the sight edge awards SIGHT_SCORE.
+            if visible && was_recognized
+                || within_height && to.distance <= CLOSE_RANGE
                 || score > 0. && hunter.score >= RECOGNITION_SCORE
             {
-                hunter.recognition = RECOGNITION;
-            }
-            if hunter.recognition > 0. {
-                recognized |= 1 << slot;
+                hunter.recognition = recognition;
+                refresh |= 1 << slot;
             }
         }
-        let lost = ai.primary.is_some_and(|slot| positions[slot].is_none());
+        let lost = ai
+            .primary
+            .is_some_and(|slot| positions[slot].is_none() || ai.hunters[slot].recognition == 0.);
         if lost {
             ai.primary = None;
         }
-        (recognized, lost)
+        (refresh, lost)
     });
     if lost_primary {
         ctx.clear_primary_target();
     }
-    let newly_recognized = recognized & !ctx.detected_hunters();
     for slot in 0..4 {
-        if newly_recognized & (1 << slot) != 0 {
+        if refresh & (1 << slot) != 0 {
             ctx.engage_hunter(slot);
         }
     }

@@ -401,7 +401,6 @@ def check_vita(emd):
         variant=11,
         vtable=0x82B1F974,
         motion_table=0x82629D2C,
-        allow_partial=True,
     )
     partial = {
         (0, 0): "tick limit",

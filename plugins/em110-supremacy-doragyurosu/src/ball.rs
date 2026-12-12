@@ -26,7 +26,7 @@ struct Effect {
 }
 
 impl Effect {
-    fn new(position: [f32; 3], angles: [u16; 3]) -> Option<Self> {
+    fn new(position: [f32; 3], angles: [u16; 3], scale: f32) -> Option<Self> {
         if !particle::observe_release(release) {
             return None;
         }
@@ -35,7 +35,11 @@ impl Effect {
         unsafe {
             EFFECTS.emit_tracked(
                 FX_COMMON_41,
-                Anchor::RotatedWorld(position, angles),
+                Anchor::ScaledWorld {
+                    position,
+                    angles,
+                    scale,
+                },
                 |address| {
                     LIVE.with(|live| live.insert(address, id));
                     unit = Some(address);
@@ -84,15 +88,20 @@ impl Ball {
             return;
         }
         let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
-        for (joint, turn) in [
-            (JOINT_12, -727),
-            (JOINT_22, 728),
-            (JOINT_12, 182),
-            (JOINT_22, -181),
-            (JOINT_12, -2730),
-            (JOINT_22, 2731),
+        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.joint_position(joint as u16));
+        for position in claws.into_iter().flatten() {
+            let floor = crate::combat::at_floor(ctx, position);
+            unsafe { EFFECTS.emit(FX_COMMON_BALL_LAUNCH, Anchor::World(floor, 0)) };
+        }
+        for (claw, turn, scale) in [
+            (0, -727, 11.),
+            (1, 728, 11.),
+            (0, 182, 8.),
+            (1, -181, 8.),
+            (0, -2730, 10.),
+            (1, 2731, 10.),
         ] {
-            let Some(mut launch) = ctx.joint_position(joint as u16) else {
+            let Some(mut launch) = claws[claw] else {
                 continue;
             };
             launch[0] += 40. * cos;
@@ -115,7 +124,7 @@ impl Ball {
                 13. + 0.1 * (unsafe { random_u32() } % 40) as f32,
                 177.6 + (unsafe { random_u32() } % 10) as f32,
             ];
-            let effect = Effect::new(launch, angles);
+            let effect = Effect::new(launch, angles, scale);
             let mut ball = Self {
                 contact,
                 launch,

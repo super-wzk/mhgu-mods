@@ -137,6 +137,24 @@ pub fn encode_draw_groups(
     logical: &[u8],
     overrides: &BTreeMap<(usize, u32), u16>,
 ) -> Result<Vec<u8>> {
+    encode_layered_skin(joints, objects, material_names, logical, overrides, &SkinLayers::default())
+}
+
+/// Optional vertex colors and translucent draw ordering for skinned character layers.
+#[derive(Default)]
+pub struct SkinLayers {
+    pub colors: BTreeMap<usize, Vec<[u8; 4]>>,
+    pub sort_keys: BTreeMap<u32, u8>,
+}
+
+pub fn encode_layered_skin(
+    joints: &[Bone],
+    objects: &[MeshGroup],
+    material_names: &[String],
+    logical: &[u8],
+    overrides: &BTreeMap<(usize, u32), u16>,
+    layers: &SkinLayers,
+) -> Result<Vec<u8>> {
     ensure!(joints.len() == logical.len(), "missing logical joint IDs");
     let mut remap = [255u8; 256];
     for (i, &id) in logical.iter().enumerate() {
@@ -212,11 +230,23 @@ pub fn encode_draw_groups(
     let mut ib = vec![];
     let mut meshes = vec![];
     let mut envs = vec![];
+    let mut vertex_count = 0;
     let mut furthest = vec![0f32; joints.len()];
     for (group, o) in objects.iter().enumerate() {
         let stream = u32::try_from(vb.len())?;
-        for v in &o.vertices {
+        let colors = layers.colors.get(&group);
+        ensure!(colors.is_none_or(|c| c.len() == o.vertices.len()), "skinned color count mismatch");
+        let (stride, layout) = if colors.is_some() {
+            (32, 0x77d87024) // IASkinTBC4wt, color follows the 28-byte TB stream.
+        } else {
+            (28, 0x14d40022)
+        };
+        vertex_count += o.vertices.len();
+        for (i, v) in o.vertices.iter().enumerate() {
             row(v, bounds, side, &mut vb);
+            if let Some(colors) = colors {
+                vb.extend(colors[i]);
+            }
         }
         for (&mat, indices) in &o.strips {
             ensure!(
@@ -268,10 +298,12 @@ pub fn encode_draw_groups(
                             .copied()
                             .unwrap_or(group as u16),
                     ),
-                1 | ((nweights.max(3) as u32) << 3) | (28 << 16) | (4 << 24),
+                1 | ((nweights.max(3) as u32) << 3)
+                    | (u32::from(*layers.sort_keys.get(&mat).unwrap_or(&0)) << 8)
+                    | (stride << 16) | (4 << 24),
                 0,
                 stream,
-                0x14d40022,
+                layout,
                 start,
                 u32::try_from(indices.len())?,
                 0,
@@ -316,7 +348,7 @@ pub fn encode_draw_groups(
     out.u16(joints.len() as u16);
     out.u16(u16::try_from(meshes.len() / 48)?);
     out.u16(materials as u16);
-    for n in [vb.len() / 28, ib.len() / 2, 0, vb.len(), 0, group_count] {
+    for n in [vertex_count, ib.len() / 2, 0, vb.len(), 0, group_count] {
         out.u32(u32::try_from(n)?);
     }
     let mut pos = 0x84usize;

@@ -1,34 +1,29 @@
-# MHGU 移植开发
+# MHGU 边境移植
 
-本仓库为 MHGU Switch 1.4 提供 [mhgu-sdk](crates/mhgu-sdk/README.md)、[共享 Forge 运行时](plugins/mhgu-sdk-runtime/README.md)、MHF-Z 资源转换工具与 8 种武器移植插件。
+在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。运行时通过 Forge 加载。
+
+**[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**
+
+## 使用现有内容
+
+- 安装整合包时，保留压缩包内各模组目录的 `romfs/nativeNX` 层级，只启用一份 SDK。升级和版本核对见[安装和确认](docs/build.md#安装和确认)。
+- 原生武器在装备箱的「切换风格」中选择极之型。游戏内可从「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」查看按键。扩展武器另见[磁斩锤](plugins/magnet-spike/README.md)与[穿龙棍](plugins/tonfa/README.md)。
+- [极吼雷狼龙](plugins/em108-howling-zinogre/README.md)的任务需要[古迹地图](plugins/frontier-maps/README.md)。[霸种冥雷龙](plugins/em110-supremacy-doragyurosu/README.md)使用禁足地。两者都在集会所接取。
+
+## 开发新内容
+
+从[环境准备](docs/build.md#本地输入和构建)和[SDK 职责边界](docs/development.md#sdk-职责边界)开始，再选一条流程。
+
+| 工作 | 从这里开始 |
+| --- | --- |
+| 追加风格或独立武器 | [武器移植与逐招验收](docs/porting/weapons.md) |
+| 增加怪物或变种 | [怪物移植与完整狩猎验收](docs/porting/monsters.md) |
+| 追加场地、任务和报酬 | [地图与任务联调](docs/porting/maps-and-quests.md) |
+| 增加装备、素材或特效 | [装备与道具登记](docs/porting/equipment.md) |
+| 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
+
+游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
 
 ## 月迅龙分支
 
-`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。公共 SDK 扩展已合入上游，月迅使用上游的 MonsterWorldAttack 扫掠。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)
-
-## 仓库组成
-
-| 模块 | 说明 |
-| --- | --- |
-| [crates/mhgu-sdk](crates/mhgu-sdk/README.md) | GU 1.4 引擎绑定、动作/碰撞/资源与武器风格注册接口 |
-| [crates/mhfz-sdk](crates/mhfz-sdk/README.md) | MHF-Z 极之型共用的动作游标、技能帧数补正、弹刀与表现时序 |
-| [plugins/mhgu-sdk-runtime](plugins/mhgu-sdk-runtime/README.md) | 共享运行时 `mhgu-sdk.nro`，管理风格注册、扩展装备与角色存档 |
-| [六种极之型风格](docs/weapon-style-porting.md#1-确认源武器和招式表) | 大剑、双剑、太刀、斩斧 F、单手剑、铳枪的动作、派生与表现插件 |
-| [磁斩锤](plugins/magnet-spike/README.md) / [穿龙棍](plugins/tonfa/README.md) | 独立扩展武器（含专属装备、模型、交易、存档与动作控制） |
-| [tools/mhfz-monster-port](tools/mhfz-monster-port/README.md) | 用物种配置把 Frontier 怪物原始资源和支持的行为转换成 GU ARC 与 SDK 绑定 |
-| [tools/mhfz2mhgu](tools/mhfz2mhgu/README.md) | Frontier 动作、模型、粒子、音效与 HUD 资源转换工具 |
-
-## 文档导航
-
-- [开发指引](docs/development.md)：本地输入、构建打包、安装与验证范围
-- [武器风格移植流程](docs/weapon-style-porting.md)：从源招式调查到 GU 动作、输入与表现接入的步骤
-- [极吼雷狼龙独立物种](plugins/em108-howling-zinogre/README.md)：构建、测试任务与离线验证
-- [边境地图插件](plugins/frontier-maps/README.md) · [场地转换工具](tools/mhfz-stage-port/README.md)
-- [霸种冥雷龙独立物种](plugins/em110-supremacy-doragyurosu/README.md) · [原版逆向与移植调查](docs/doragyurosu-supremacy.md)
-- [MHF-Z 怪物行为指令与 GU 对照](docs/mhfz-monster-opcode-catalog.md) · [MHGU EMC 指令目录](docs/emc-opcode-catalog.md)
-- [极之型武器实现与回归](docs/weapon-style-implementation.md)：各武器的派生、槽、狩技、特效与联机实现说明
-- [常见故障与排查](docs/weapon-style-troubleshooting.md)：按模块整理的常见问题、关键入口与排查方法
-- [极之型缺陷跟踪](docs/known-issues.md)：待跟进事项与已修复问题归档
-- [更新日志](CHANGELOG.md) · [仓库开发约定](AGENTS.md)
-
-各武器的操作方式见对应插件 README，也可在游戏内「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」中查看。
+`monster-port/lucent` 收录月迅龙内容源码与资源装配工具。月迅使用 SDK 的 MonsterWorldAttack 扫掠与部位耐久倍率注册。[插件与安装说明](plugins/lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md) · [SDK PR #5](https://github.com/super-wzk/mhgu-mods/pull/5)

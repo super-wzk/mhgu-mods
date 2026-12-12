@@ -1601,9 +1601,28 @@ def verify_battle(g, p, remote, resources):
             tick(frame + 2)
         assert all(g.get(child + 12) & 7 == 3 for child in children)
         assert all(g.cpu.mem_read(proof + 48, 1) == b"\x02" for proof in proofs)
-    # Charge during the loop; releasing a long hold uses a different SDT row.
+    # Use real area IDs here. The sound test's 0xff is always audible in GU.
     from weapon_feedback import Feedback
+    saved_area = bytes(g.cpu.mem_read(p + 4180, 1))
+    g.cpu.mem_write(p + 4180, b"\x01")
     feedback = Feedback(g, p)
+    aura = list(routes[9])
+    assert len(aura) == 4 and len(routes[10]) == 2
+
+    # An off-screen charge must stay pending and attach once on returning.
+    units.clear()
+    neutral()
+    g.cpu.mem_write(p + 4180, b"\x02")
+    tick(0, held=32, pressed=32)
+    tick(34, held=32)
+    assert not units
+    feedback.follow_area()
+    tick(35, held=32)
+    tick(36, held=32)
+    assert [g.get(u + 68) for u in units] == aura
+    tick(58)
+
+    # Charge during the loop; releasing a long hold uses a different SDT row.
     units.clear()
     charge_rises.clear()
     neutral()
@@ -1611,8 +1630,12 @@ def verify_battle(g, p, remote, resources):
     for elapsed in range(2, 202, 2):
         frame = elapsed if elapsed <= 34 else 34 + (elapsed - 34) // 2
         tick(frame if frame < 106 else 56 + (frame - 106) % 50, held=32)
+        if elapsed == 32:
+            assert not units
+        if elapsed == 34:
+            assert [g.get(u + 68) for u in units] == aura
         if elapsed == 100:
-            assert len(units) >= 4
+            assert [g.get(u + 68) for u in units] == aura + list(routes[10])
             assert all(g.cpu.mem_read(u + 344, 1)[0] == 0 for u in units)
     assert charge_rises == [128, 129, 130]
     assert not feedback.waves
@@ -1626,6 +1649,8 @@ def verify_battle(g, p, remote, resources):
     assert feedback.waves == [(100, .375)]
     feedback.check_pad_lifetime(100, 60)
     feedback.close()
+    g.cpu.mem_write(p + 4180, saved_area)
+    print("GU great sword charge: area filtering, retry, frame 34 aura, first flash and release passed")
     # X+A has a separate charge and release program.
     neutral()
     tick(held=0x120, pressed=0x120)
@@ -2351,20 +2376,24 @@ def verify_battle(g, p, remote, resources):
     g.cpu.hook_del(g.traps.pop(0x2831E0))
     verify_dash_climb(g, p, tick, phase)
     verify_dash_drop(g, p, tick, action, neutral)
-    # A normal B roll has no run to resume. The landing buffers its own flick.
-    for landing in ((4, 3), (1, 138)):
+    # A normal B roll has no run to resume. Landing can buffer a fresh
+    # double flick. GU handles the drawn climb (1:138) without a style tick.
+    for drop, recovery in ((14, (4, 3)), (23, (4, 3)), (14, (1, 138))):
         neutral()
         tick(0)
         action(1, 6)
         tick(0)
-        action(4, 14)
+        action(4, drop)
         tick(0)
-        action(*landing)
+        action(*recovery)
         double_flick(g, p, tick, 0)
-        assert (g.half(p + 9478), g.half(p + 9482)) == landing
+        assert (g.half(p + 9478), g.half(p + 9482)) == recovery
         neutral()
         tick(0)
-        assert clip() == 30 and g.half(p + 9482) == 0x8000 + 200
+        if recovery == (1, 138):
+            assert (g.half(p + 9478), g.half(p + 9482)) == (1, 0)
+        else:
+            assert clip() == 30 and g.half(p + 9482) == 0x8000 + 200
     g.run(CHANGE_ACTION, p, 16, 0x8000 + 64, 0)
     tick(0)
     # Switching to another weapon retires an owned action before GU dispatch.

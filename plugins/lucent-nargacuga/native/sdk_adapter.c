@@ -12,10 +12,10 @@ HANDLER(lc_outer) HANDLER(lc_destroy0) HANDLER(lc_destroy1)
 HANDLER(lc_fade_set) HANDLER(lc_fade_display) HANDLER(lc_fade_request) HANDLER(lc_fade_camera)
 HANDLER(lc_side) HANDLER(lc_spin) HANDLER(lc_slam) HANDLER(lc_slam_chain) HANDLER(lc_slam_spin)
 HANDLER(lc_double_spin) HANDLER(lc_forward) HANDLER(lc_forward_simple)
-HANDLER(lc_challenge_stamina) HANDLER(lc_challenge_parts)
+HANDLER(lc_challenge_stamina)
 static void(*const handlers[])(Cpu*)={lc_outer_c,lc_destroy0_c,lc_destroy1_c,lc_fade_set_c,
  lc_fade_display_c,lc_fade_request_c,lc_fade_camera_c,NULL,NULL,NULL,NULL,lc_side_c,lc_spin_c,lc_slam_c,lc_slam_chain_c,lc_slam_spin_c,
- lc_double_spin_c,lc_forward_c,lc_forward_simple_c,lc_challenge_stamina_c,lc_challenge_parts_c};
+ lc_double_spin_c,lc_forward_c,lc_forward_simple_c,lc_challenge_stamina_c};
 void lc_sdk_dispatch(Cpu*c,const Next*next,uint32_t boundary){
  const Next*prior=continuation;continuation=next;
  handlers[boundary](c);continuation=prior;

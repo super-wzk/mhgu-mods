@@ -100,6 +100,12 @@ fn ground_hold_action(actor: Object<'_>, status: Object<'_>) -> bool {
 }
 
 impl MonsterSpawn {
+    /// Innate eligibility for a synthetic ground restraint, independent of current action.
+    pub fn accepts_ground_hold_in(&self, area: u8) -> bool {
+        crate::monster::ailments::allows_ground_hold(crate::monster::MonsterKind(self.kind))
+            && self.accepts_paralysis_in(area)
+    }
+
     /// Look up this exact living spawn in the hunter's area on the game thread.
     pub fn accepts_paralysis_in(&self, area: u8) -> bool {
         if !service::on_game_thread() {
@@ -116,6 +122,11 @@ impl MonsterSpawn {
 }
 
 impl Monster<'_> {
+    pub fn accepts_ground_hold(&self) -> bool {
+        crate::monster::ailments::allows_ground_hold(crate::monster::MonsterKind(self.spawn.kind))
+            && self.accepts_paralysis()
+    }
+
     /// Innate paralysis tuning. A2AA8 initializes the threshold from this row,
     /// A2B10 handles buildup, and A2C04 reads the signed reaction duration.
     /// Temporary action and status restrictions are checked when starting a hold.
@@ -192,7 +203,7 @@ impl Monster<'_> {
         // GU 9B90C uses 10/31 for the normal ground reaction. Monsters
         // with a special reaction or without paralysis tuning use other paths.
         unsafe {
-            if !self.accepts_paralysis() {
+            if !self.accepts_ground_hold() {
                 return false;
             }
             if interrupt && action.0 == 10 {

@@ -10,15 +10,15 @@ struct Next {
 }
 
 // Entry indices match the original C dispatcher. The SDK owns the damage scan.
-const HOOKS: [(usize, u32); 17] = [
+const HOOKS: [(usize, u32); 16] = [
     (0, 0xae3e8), (1, 0xe4a2e8), (2, 0xe4a354), (3, 0xe4a434),
     (4, 0xe4b86c), (5, 0xe4a8c0), (6, 0xc0960), (11, 0xe53a34), (12, 0xe564d4),
     (13, 0xe568cc), (14, 0xe55690), (15, 0xe56d24), (16, 0xe576e4),
-    (17, 0xe57f70), (18, 0xe57d2c), (19, 0xbd260), (20, 0xbaaac),
+    (17, 0xe57f70), (18, 0xe57d2c), (19, 0xbd260),
 ];
-static mut ORIGINALS: [u32; 21] = [0; 21];
+static mut ORIGINALS: [u32; 20] = [0; 20];
 unsafe extern "C" {
-    static lucent_boundary_entries: [u32; 17];
+    static lucent_boundary_entries: [u32; 16];
     fn lucent_boundary_call(frame: *mut Frame, original: u32);
     fn lc_sdk_dispatch(frame: *mut Frame, next: *const Next, index: usize);
 }

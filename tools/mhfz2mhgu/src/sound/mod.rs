@@ -5,6 +5,7 @@ mod wave;
 use anyhow::{Context, Result, ensure};
 use mhgu_resource::arc::Asset;
 use source::Bank;
+pub use source::MonsterRequests;
 use std::{collections::BTreeSet, path::Path};
 
 const REQUEST: u32 = 0x1bcc4966;
@@ -35,11 +36,8 @@ fn bank_assets(
         .collect();
     let mut assets = vec![];
     for i in active.iter().map(|(_, v)| v.wave).collect::<BTreeSet<_>>() {
-        assets.push(asset(
-            wave_path(i),
-            WAVE,
-            wave::encode(&bank.waves[i], bank.rate),
-        ));
+        let wave = &bank.waves[i];
+        assets.push(asset(wave_path(i), WAVE, wave::encode(&wave.pcm, wave.rate)));
     }
     // SBKR: one note group; an explicit wave range for each active FZ cue.
     ensure!(active.len() < 128, "too many voices in private sound bank");
@@ -122,19 +120,15 @@ fn bank_assets(
     assets.push(asset(path, REQUEST, sr));
     Ok(assets)
 }
-/// Resolve the shared em999 request rows against a monster SNP's selected program.
-/// Preserve the request number as the private GU cue (SRQR ID 4096 + cue).
-pub fn monster(
-    snp: &[u8],
-    requests: &[u8],
-    program: u8,
-    cues: &[u8],
-    path: &str,
-) -> Result<Vec<Asset>> {
-    let bank = Bank::monster(snp, requests, program, cues)?;
-    bank_assets(&bank, cues.iter().copied().collect(), path, 1, |i| {
-        format!(r"{path}\w{i:02}")
-    })
+impl MonsterRequests {
+    /// Keep the original request numbers as private GU cues (SRQR ID 4096 + cue).
+    pub fn assets(&self, snp: &[u8], path: &str, referenced: &BTreeSet<u8>) -> Result<Vec<Asset>> {
+        let bank = self.bank(snp, referenced)?;
+        ensure!(!bank.voices.is_empty(), "no playable requests in monster SNP");
+        bank_assets(&bank, bank.voices.keys().copied().collect(), path, 1, |i| {
+            format!(r"{path}\w{i:02}")
+        })
+    }
 }
 
 // FZ 825B8108 stores peak in eighths and length in 30 Hz ticks. GU's
@@ -281,10 +275,6 @@ fn hunter_banks(
             (b"wi011.snd\0", &[3, 12, 13][..]),
         ] {
             let mut alternate = gs::model_bank(dat, archive, model, cues.iter().copied())?;
-            ensure!(
-                alternate.rate == model_bank.rate,
-                "gunlance weapon banks differ in sample rate"
-            );
             for &cue in cues {
                 let mut voice = alternate
                     .voices
@@ -292,7 +282,7 @@ fn hunter_banks(
                     .with_context(|| format!("missing gunlance weapon cue {cue}"))?;
                 let wave = &alternate.waves[voice.wave];
                 ensure!(
-                    voice.gain != 0 && wave.iter().any(|s| s.unsigned_abs() > 256),
+                    voice.gain != 0 && wave.pcm.iter().any(|s| s.unsigned_abs() > 256),
                     "silent gunlance weapon cue {cue}"
                 );
                 voice.wave = model_bank.waves.len();

@@ -1,242 +1,164 @@
+use crate::{Extensions, MonsterTables, Vita};
 use anyhow::{Context, Result, ensure};
-use mhf_resource::pac;
+use mhf_resource::{fmod::Fmod, pac};
 use mhfz2mhgu::effects::{
     half, mesh_bank_assets,
-    native::{BankOptions, Compiler, looping_child},
+    native::{Compiler, MonsterEmitter, monster_emitters},
     particle_proof,
 };
 use mhgu_resource::arc::{self, Asset};
-use serde::Deserialize;
-use std::{fmt::Write, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    fs,
+};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Profile {
-    model_member: usize,
-    textures_member: usize,
-    banks_member: usize,
-    object_bank: u16,
-    shared_object_bank: Option<u16>,
-    routes: Vec<Route>,
-    #[serde(default)]
-    joints: Vec<u16>,
-    #[serde(default)]
-    common_shell_meshes: Vec<CommonShellMesh>,
+/// PAC order is significant for the generated PEL. Plugins can bind an
+/// original shell table to a controller before its layers are compiled.
+pub struct ParticleBank {
+    pub id: u16,
+    pub emitters: BTreeMap<u16, MonsterEmitter>,
+    data: Vec<u8>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CommonShellMesh {
-    name: Option<String>,
-    object: u16,
-    life: u16,
-    scale: Vec<(u32, [f32; 3])>,
-    #[serde(default)]
-    motion: Vec<(u32, [f32; 3])>,
-    colors: Vec<(u32, u32)>,
-    #[serde(default)]
-    alpha_blend: bool,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Route {
-    bank: u16,
-    selector: u16,
-    #[serde(default)]
-    native_delay: bool,
-    #[serde(default)]
-    looping_child: bool,
-    #[serde(default)]
-    attached_child: bool,
-    #[serde(default)]
-    absolute_ground: bool,
-    #[serde(default)]
-    animated_mesh: bool,
-    #[serde(default)]
-    stepped_uv_keys: bool,
-    #[serde(default)]
-    isolated_uv_tiles: bool,
-    #[serde(default)]
-    native_depth_test: bool,
-}
-pub(super) fn convert(
-    profile: &Profile,
-    pac_data: &[u8],
-    romfs: &Path,
-    dat: &Path,
-    em: &str,
-    rig: &mhf_resource::rig::Rig,
-    assets: &mut Vec<Asset>,
-) -> Result<String> {
-    // GU common model-particle format templates. The emitted mesh, texture,
-    // lifetime, curves and layer list come from the Frontier monster PAC.
-    let template = fs::read(romfs.join("nativeNX/arc/player/quest/w00.arc"))?;
-    let gu = arc::entries(&template)?;
-    let ns = format!("frontier_{em}");
-    let mut compiler = Compiler::new(&gu, particle_proof(&gu)?, &ns)?;
-    compiler.use_object_bank(profile.object_bank);
-    if let Some(id) = profile.shared_object_bank {
-        ensure!(id != profile.object_bank, "duplicate object bank");
-        compiler.use_extra_bank(id);
-    }
-    let banks = pac::member(pac_data, profile.banks_member)?;
+fn particle_banks(pac_data: &[u8]) -> Result<Vec<ParticleBank>> {
+    let Some(banks) = pac::optional_member(pac_data, 5)? else {
+        return Ok(Vec::new());
+    };
     let index = pac::member(&banks, 0)?;
+    ensure!(half(&index, 0)? == 1, "unsupported FZ effect directory");
     let count = usize::from(half(&index, 2)?);
     let directory = index
         .get(4..4 + 4 * count)
         .context("truncated FZ effect directory")?;
+    let mut seen = BTreeSet::new();
+    let mut particles = Vec::new();
+    for (slot, entry) in directory.as_chunks::<4>().0.iter().enumerate() {
+        if half(entry, 0)? == 1 {
+            let bank = half(entry, 2)?;
+            ensure!(seen.insert(bank), "duplicate FZ particle bank {bank}");
+            let data = pac::member(&banks, slot + 1)?;
+            let emitters =
+                monster_emitters(&data).with_context(|| format!("FZ particle bank {bank}"))?;
+            particles.push(ParticleBank {
+                id: bank,
+                data,
+                emitters,
+            });
+        }
+    }
+    Ok(particles)
+}
+
+pub(super) fn convert(
+    extensions: &Extensions,
+    tables: &MonsterTables,
+    pac_data: &[u8],
+    args: &super::Args,
+    vita: Option<&Vita<'_>>,
+    monster: &super::Monster<'_>,
+    assets: &mut Vec<Asset>,
+) -> Result<String> {
+    let rig = monster.rig;
+    let mut banks = particle_banks(pac_data)?;
     let mut names = String::new();
-    for id in &profile.joints {
-        let joint = rig
-            .by_id
-            .get(id)
-            .with_context(|| format!("unknown FZ particle joint {id}"))?;
+    if let Some(prepare) = extensions.prepare_particles {
+        names.push_str(&prepare(
+            &mut banks,
+            vita.context("particle callback requires --vita")?,
+            tables,
+        )?);
+    }
+    if banks.is_empty() && extensions.particles.is_none() {
+        return Ok(names);
+    }
+    // GU common model-particle format templates. The emitted mesh, texture,
+    // lifetime, curves and layer list come from the Frontier monster PAC.
+    let template = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))?;
+    let gu = arc::entries(&template)?;
+    let ns = format!("frontier_{}", monster.tag);
+    let mut compiler = Compiler::new(&gu, particle_proof(&gu)?, &ns)?;
+    let geometry = pac::optional_member(pac_data, 3)?
+        .map(|pair| pac::optional_member(&pair, 0))
+        .transpose()?
+        .flatten();
+    let local = geometry.as_deref().map(Fmod::parse).transpose()?;
+    compiler.use_monster_meshes(local.as_ref().map_or(0, |model| model.objects().count()));
+    if let Some(vita) = vita {
+        // The ARC can be used in multiple quests. Bake the base area palette.
+        let [_, r, g, b] = vita.area_color(0)?.to_be_bytes();
+        compiler.dust_color = [r, g, b];
+    }
+    // Preserve every PAC route for other variants and offline audits. Only the
+    // raw catalogue is optional. Plugin callbacks and their aliases stay linted.
+    names.push_str("#[allow(dead_code, reason = \"each variant consumes part of the PAC catalogue\")]\nmod catalog {\n");
+    for (id, joint) in &rig.by_id {
         writeln!(
             names,
             "pub const JOINT_{id}:i16={};",
             i16::try_from(*joint)?
         )?;
     }
-    if profile.routes.iter().any(|r| r.looping_child) {
+    if banks
+        .iter()
+        .any(|bank| bank.emitters.values().any(|e| e.child.is_some()))
+    {
         names.push_str("#[derive(Clone,Copy)] pub struct ChildEmitter { pub route: usize, pub delay: u32, pub interval: u32, pub life: u32 }\n");
     }
-    let resolve_bank = |bank: u16| -> Result<Vec<u8>> {
-        let slot = directory
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .position(|p| p[..2] == [1, 0] && p[2..] == bank.to_le_bytes())
-            .with_context(|| format!("missing FZ particle bank {bank}"))?;
-        pac::member(&banks, slot + 1)
-    };
-    let mut attached_intervals = std::collections::BTreeMap::<(u16, u16), u32>::new();
-    for r in &profile.routes {
-        if !r.attached_child {
-            continue;
-        }
-        ensure!(
-            r.looping_child,
-            "attached_child requires looping_child on {}:{}",
-            r.bank,
-            r.selector
-        );
-        let data = resolve_bank(r.bank)?;
-        let (child, delay, interval, _life) = looping_child(&data, r.selector)
-            .with_context(|| format!("extracting child of {}:{}", r.bank, r.selector))?;
-        ensure!(
-            delay == 0,
-            "attached_child {}:{} requires delay == 0, got {delay}",
-            r.bank,
-            r.selector
-        );
-        ensure!(
-            interval >= 1,
-            "attached_child {}:{} requires interval >= 1",
-            r.bank,
-            r.selector
-        );
-        if let Some(prev) = attached_intervals.insert((r.bank, child), interval) {
-            ensure!(
-                prev == interval,
-                "conflicting repeat_interval for {}:{child}: {prev} vs {interval}",
-                r.bank
-            );
+    let mut route = 0;
+    for ParticleBank {
+        id: bank,
+        data,
+        emitters,
+    } in banks
+    {
+        for (selector, emitter) in emitters {
+            if let Some(child) = emitter.child {
+                writeln!(
+                    names,
+                    "pub const CHILD_{bank}_{selector}: ChildEmitter = ChildEmitter {{ route: FX_{bank}_{}, delay: {}, interval: {}, life: {} }};",
+                    child.selector, child.delay, child.interval, child.life,
+                )?;
+            }
+            compiler
+                .monster_emitter(&data, bank, selector, emitter)
+                .with_context(|| format!("FZ effect {bank}:{selector}"))?;
+            writeln!(names, "pub const FX_{bank}_{selector}:usize={route};")?;
+            route += 1;
         }
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for (route, r) in profile.routes.iter().enumerate() {
-        ensure!(
-            seen.insert((r.bank, r.selector)),
-            "duplicate FZ particle route"
-        );
-        let data = resolve_bank(r.bank)?;
-        if r.looping_child {
-            let (child, delay, interval, life) = looping_child(&data, r.selector)
-                .with_context(|| format!("extracting child of {}:{}", r.bank, r.selector))?;
-            profile
-                .routes
-                .iter()
-                .position(|c| c.bank == r.bank && c.selector == child)
-                .context("child selector must be declared in effects.routes")?;
-            writeln!(
-                names,
-                "pub const CHILD_{}_{}: ChildEmitter = ChildEmitter {{ route: FX_{}_{child}, delay: {delay}, interval: {interval}, life: {life} }};",
-                r.bank, r.selector, r.bank
-            )?;
-        }
-        compiler
-            .configured_bank(
-                &data,
-                r.bank,
-                r.selector,
-                BankOptions {
-                    native_delay: r.native_delay,
-                    absolute_ground: r.absolute_ground,
-                    ceiling_mesh_keys: r.animated_mesh,
-                    stepped_uv_keys: r.stepped_uv_keys,
-                    isolated_uv_tiles: r.isolated_uv_tiles,
-                    native_depth_test: r.native_depth_test,
-                    repeat_interval: attached_intervals.get(&(r.bank, r.selector)).copied(),
-                },
-            )
-            .with_context(|| format!("FZ effect {}:{}", r.bank, r.selector))?;
-        writeln!(
-            names,
-            "pub const FX_{}_{}:usize={route};",
-            r.bank, r.selector
-        )?;
+    names.push_str("}\npub use self::catalog::*;\n");
+    if let Some(append) = extensions.particles {
+        names.push_str(&append(&mut compiler, rig, vita)?);
     }
-    if !profile.common_shell_meshes.is_empty() {
-        ensure!(profile.shared_object_bank.is_some(), "common shell meshes require a shared object bank");
-        let mut route_names = std::collections::BTreeSet::new();
-        for (index, layer) in profile.common_shell_meshes.iter().enumerate() {
-            let name = layer.name.as_deref().map_or_else(|| layer.object.to_string(), str::to_owned);
-            ensure!(
-                layer.object < 0x8000 && layer.life != 0
-                    && !name.is_empty()
-                    && name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
-                    && route_names.insert(name.clone())
-                    && !layer.scale.is_empty() && !layer.colors.is_empty(),
-                "invalid or duplicate common shell mesh {}",
-                layer.object
-            );
-            compiler.common_shell_mesh(
-                layer.object, layer.life, layer.scale.clone(), layer.motion.clone(), &layer.colors,
-                layer.alpha_blend,
-            )?;
-            let route = profile.routes.len() + index;
-            writeln!(names, "pub const FX_COMMON_{name}:usize={route};")?;
-        }
+    if compiler.meshes.is_empty() {
+        return Ok(names);
     }
-    let pair = pac::member(pac_data, profile.model_member)?;
-    let geometry = pac::member(&pair, 0)?;
-    let images = pac::member(pac_data, profile.textures_member)?;
     let mrl = gu
         .iter()
         .find(|e| e.kind == arc::MATERIAL && e.name == r"effect\base\cm153_000")
         .context("missing GU effect shader template")?
         .unpack()?;
-    assets.extend(mesh_bank_assets(
-        &geometry,
-        &images,
-        &mrl,
-        &compiler,
-        &ns,
-        false,
-        &mut String::new(),
-        0..if profile.shared_object_bank.is_some() {
-            0x8000
-        } else {
-            usize::MAX
-        },
-    )?);
-    if let Some(id) = profile.shared_object_bank {
-        let bundle = pac::decode(fs::read(dat.join("effect.bin"))?)?;
-        let pair = pac::member(&bundle, usize::from(id) * 2)?;
-        let geometry = pac::member(&pair, 0)?;
-        let images = pac::member(&bundle, usize::from(id) * 2 + 1)?;
+    if compiler.meshes.range(..0x8000).next().is_some() {
+        let images = pac::member(pac_data, 4)?;
         assets.extend(mesh_bank_assets(
-            &geometry,
+            local.as_ref().context("missing local effect model")?,
+            &images,
+            &mrl,
+            &compiler,
+            &ns,
+            false,
+            &mut String::new(),
+            0..0x8000,
+        )?);
+    }
+    if compiler.meshes.range(0x8000..).next().is_some() {
+        let bundle = pac::decode(fs::read(args.dat.join("effect.bin"))?)?;
+        let pair = pac::member(&bundle, 0)?;
+        let geometry = pac::member(&pair, 0)?;
+        let images = pac::member(&bundle, 1)?;
+        assets.extend(mesh_bank_assets(
+            &Fmod::parse(&geometry)?,
             &images,
             &mrl,
             &compiler,

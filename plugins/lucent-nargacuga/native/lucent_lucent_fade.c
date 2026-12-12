@@ -39,11 +39,16 @@ static int fx_cpu_call(void*context,uint32_t pc,const uint32_t*args,uint32_t n,u
 static int m_scope(uint32_t self){
     return lc_sdk_scope(self);
 }
-static int lc_challenge_scope(uint32_t self){
-    if(!m_scope(self))return 0;
-    uint32_t q=m_word(MAIN(0x188ae38)),id=q?m_word(q+0xd68):0;
-    if(!id){q=m_word(MAIN(0x188ad90));id=q?m_word(q+0xe0):0;}
-    return id==LC_CHALLENGE_QUEST_ID;
+static uint32_t lc_current_quest(void) {
+    uint32_t board = m_word(MAIN(0x188ae38));
+    uint32_t id = board ? m_word(board + 0xd68) : 0;
+    if (id) return id;
+    uint32_t quest = m_word(MAIN(0x188ad90));
+    return quest ? m_word(quest + 0xe0) : 0;
+}
+
+static int lc_challenge_scope(uint32_t self) {
+    return m_scope(self) && lc_current_quest() == LC_CHALLENGE_QUEST_ID;
 }
 /* GU 82DDC consumes only the EMC delay at self+7300, using timerDown(1).
  * Give that same timer an extra half-step while GU permits thinking. This
@@ -66,24 +71,13 @@ void lc_challenge_stamina_c(Cpu*c){
 float lc_challenge_spike_scale(uint32_t self){
     return lc_challenge_scope(self)?(8.5f/6.5f):1.f;
 }
-/* Native BAAAC selector2 supplies the difficulty row used by 99DB8 (part
- * endurance, including every reset) and 9D1A8 (related part thresholds).
- * Restore 3U q_11824's 1.8 for 11400/11500; 11501/11502 add 15%.
- * Return a private row with only column3 replaced. Shared resource data,
- * defense and status columns stay native; no per-frame counter writes. */
-extern void lc_challenge_parts_original(void);
-static float lc_challenge_parts_row[8];
-void lc_challenge_parts_c(Cpu*c){
-    uint32_t self=c->r[0],kind=c->r[1];
-    lc_forward(c);
-    if(kind!=2||!m_scope(self)||!c->r[0])return;
-    uint32_t q=m_word(MAIN(0x188ae38)),id=q?m_word(q+0xd68):0;
-    if(!id){q=m_word(MAIN(0x188ad90));id=q?m_word(q+0xe0):0;}
-    if(!LC_QUEST_MATCH(id))return;
-    const float *row=(const float*)c->r[0];
-    for(unsigned i=0;i<8;i++)lc_challenge_parts_row[i]=row[i];
-    lc_challenge_parts_row[3]=(id==LC_CHALLENGE_QUEST_ID||id==LC_DUAL_QUEST_ID)?1.8f*1.15f:1.8f;
-    c->r[0]=(uint32_t)lc_challenge_parts_row;
+/* 3U q_11824 part endurance, plus the challenge quest adjustment.
+ * Pass the float by address across the hard-float C / soft-float Rust boundary. */
+void lc_part_scale(float *scale) {
+    uint32_t id = lc_current_quest();
+    if (LC_QUEST_MATCH(id)) {
+        *scale = id == LC_CHALLENGE_QUEST_ID ? 1.8f * 1.15f : 1.8f;
+    }
 }
 /* Old buffered diagnostic output is excluded from release hot paths. */
 #define m_log 0

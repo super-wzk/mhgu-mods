@@ -23,5 +23,4 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>) {
         ];
         ctx.detach_tail(port::TAIL_JOINT, landing);
     }
-    ctx.set_draw_group_visible(port::TAIL_GROUP, !ctx.tail_detached());
 }

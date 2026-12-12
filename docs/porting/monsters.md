@@ -1,0 +1,123 @@
+# 怪物移植流程
+
+[开发文档](../README.md) · [转换器与配置](../../tools/mhfz-monster-port/README.md) · [任务与地图](maps-and-quests.md) · [按功能验收](#按功能验收)
+
+**先验证资源能读，再验证怪物能完成一场狩猎。** 独立 CLI 导出模型等资源与 Rust 绑定。可玩的物种还需要插件的专用构建回调、运行时逻辑、任务和依赖登记。
+
+| 阶段 | 产物 | 阶段通过条件 |
+| --- | --- | --- |
+| [1. 原版调查](#1-确认身份与原版证据) | 身份表、选表依据、动作与差异清单 | 能从原任务沿加载分支找到实际 PAC、等级、变种和行为入口 |
+| [2. 试转换](#2-独立试转换) | 独立 ARC、绑定和诊断 | 主模型、骨架、动作和引用可解包，空槽与不支持项有解释 |
+| [3. 接入个体](#3-建立插件与最小任务) | 构建程序、资源清单、Forge 插件和测试任务 | 正确物种在目标区域生成，不改原生同族 |
+| [4. 选招与动作](#4-让选招与动作稳定循环) | EMC、动作映射、阶段和目标逻辑 | 开场、接战、出招、收招能连续循环，失败时有退出路径 |
+| [5. 战斗与表现](#5-接入战斗与表现) | 受击体、攻击窗口、反应、外观、声音和特效 | 一招能从源调用追到实际接触、扣血及表现，退出后状态干净 |
+| [6. 任务与退出](#6-打通任务与退出) | 图标、地图依赖、剥取、主报酬和记录 | 从柜台接取到讨伐、结算、返程、再接均通过 |
+
+## 1. 确认身份与原版证据
+
+按[本地环境](../build.md#本地输入和构建)准备两个游戏的输入。从对应版本的原任务取源物种、变种、等级和场地。沿 Vita 的加载器确认实际标准画质 PAC、身体描述符、EMD 行、攻击族、选招入口和音库分支。不要靠文件后缀推断全部选择条件。
+
+- **调查记录**放在新插件 `docs/`。记录源版本、文件成员、函数地址、表索引和单位。区分“存在记录”“某个分支引用”“离线实际请求”和“实机看见”。
+- **目标身份**按[编号约定](../content-ids.md)选未占用的大型怪组合。核对 `target`、`target_variant`、打包物种号、资源名、任务图标和 `required_species`。目录名不参与推断。
+- **选参考实现**。标准 SDT、部位破坏、离体效果参考[极吼](../../plugins/em108-howling-zinogre/README.md)。旧式攻击族、变种专表、觉醒和飞行参考[霸种](../../plugins/em110-supremacy-doragyurosu/docs/research.md)。每一处专用逻辑都要重新找本物种的依据。
+
+## 2. 独立试转换
+
+先按[转换器示例](../../tools/mhfz-monster-port/README.md#转换另一个怪物)跑通已有 PAC，再以 [em143.toml](../../tools/mhfz-monster-port/examples/em143.toml) 为起点填写新插件的 `port.toml`。以下命令中的 `PLUGIN` 指向仓库内的插件目录。试验输出写到临时目录。
+
+```sh
+export PLUGIN=plugins/em108-howling-zinogre
+out="$(mktemp -d)"
+cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
+  --profile "$PLUGIN/port.toml" --dat "$MHFZ_DAT" --romfs "$MHGU_ROMFS" \
+  --vita mhfz/eboot.bin.elf --output "$out/standalone.arc"
+```
+
+检查 `standalone.arc` 和同目录的 `standalone.bindings.rs`。逐项解包检查 MOD、MRL、TEX、LMT 的数量、路径与附着关系。记下缺块、跳过的动作、未绑定关节和依赖原生条件的事件。**待机补齐只补姿势**，缺通道不能凭空播放它的声音。空动作目录可用于模型调查，不能据此验收可玩物种。
+
+| 数据 | 通用转换器负责 | 插件提供 |
+| --- | --- | --- |
+| [模型与动作](../../tools/mhfz-monster-port/docs/model.md) | PAC、FMOD 材质与纹理、FSKL 骨架、MOT 通道和可用槽 | 动态显隐、换肤条件、根位移选择、尾部对象 |
+| [行为和战斗](../../tools/mhfz-monster-port/docs/behavior.md) | 共用目录、距离与权重解析、动作跟踪、EMC 编码、受击体、耐性、攻击与形状 | 实际选表、原生动作和攻击调用、阶段、条件分支与反应覆盖 |
+| [粒子和音轨](../../tools/mhfz-monster-port/docs/presentation.md) | PAC 可绘制编号与固定子轨、EMD 音库号、SNP 程序和逐波形采样率、动作音轨 | 壳体回调、手工绘制的原生层、专用音库分支及战斗状态替换 |
+| [剥取与主报酬](../../tools/mhfz-monster-port/docs/rewards.md) | 关节、几何、目标格式、编号与权重校验 | 位阶、任务体力、素材和产出。需要自定义物品时才加 `materials.json` |
+
+## 3. 建立插件与最小任务
+
+以一个现有物种的目录结构为参考。新建 Cargo 与 Forge 入口时，同步更换包名、生成的 NRO 名和私有路径。已生成的资源、游戏数据和调试输出留在本地。
+
+| 文件 | 负责内容 |
+| --- | --- |
+| `port.toml` | `target`、`target_variant`、`pac`。按需设置 `root_motion`、`[tail]` 和 `[quest]`。`rank` 取源 EMD 等级，`base_hp` 是施加 GU 任务倍率前的值 |
+| `assets/src/main.rs` | 调用 `mhfz_monster_port::run`，通过 [Extensions](../../tools/mhfz-monster-port/src/lib.rs)登记所需构建回调。仅资源调查可使用默认扩展 |
+| `src/lib.rs` 和模块 | 包含生成的绑定，构造 `SpeciesDefinition` 和 [MonsterPort](../../crates/mhfz-sdk/src/monster.rs)。通过 `monster::when_ready` 在服务就绪后注册，再绑定需要的伤害、笔记等回调 |
+| `quest.json`、`gathering.json` | 柜台与任务依赖、主报酬、本体和尾部剥取。引用最终物品 ID |
+| `package.py` | 传入本物种的语言文本、地图和出生点，调用[共用打包脚本](../../tools/frontier_monster.py)。需要完整的行为构建入口生成命令成员 |
+| `tests/` 和 `docs/` | 原表对照、成品回放、实机复现步骤与适配差异 |
+
+从一个可回到待机的动作和一个可接取的测试任务开始。独立资源一般用公共大型怪底座，继承原生怪类时必须核对原生变种分支。[物种接口](../../crates/mhgu-sdk/docs/monsters.md)说明构造器、资源和选择器的独立选择。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/package.py
+python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+```
+
+上例单独构建地图，供极吼的古迹任务联调。仅构建怪物或使用 GU 原生场地时可跳过地图命令。
+
+核对 `target/assets/bindings.rs` 和 `dist/<插件>/romfs/nativeNX/` 中的 NRO、敌人 ARC、`enemy/<标识>/main.emc` 和任务资源。独立 EMC 应与 ARC 内的命令成员一致。先在原生对象和测试个体同时存在时验证隔离，再增加攻击。
+
+## 4. 让选招与动作稳定循环
+
+1. **选表**。确定地图描述符、任务变种覆盖与 EMD 入口。用 `Extensions::behavior` 读取支持的结构。查[MHF-Z 指令对照](../reference/mhfz-monster-opcode-catalog.md)和[GU EMC](../reference/emc-opcode-catalog.md)，为每条可达分支记录条件、跳转、随机权重、调用与返回。
+2. **请求映射**。逐项列出源 `组:槽`、片段序列、起播帧、混合、提前交接、根位移和结束原因。区分空槽、不可达槽、条件未满足与跟踪上限。构建时验证所引用的片段存在。循环、转向和需要实时目标的动作由插件明确接管。
+3. **目标与朝向**。分开验证发现、保持、丢失、重选。对每个距离阈值测前、等于、后三点，并覆盖身后近距离、高低差、跨区、第二名猎人。收招前后记录目标槽、当前朝向、目标朝向、根轨和下一个请求，定位突然掉头发生在哪一刻。
+4. **阶段和中断**。依次引入怒态、特殊阶段、空地转换、硬直与死亡。跨帧事件按实际经过的时间段处理，提前退出清理上一招的攻击和持续效果。确认只有拥有模拟权的一端推动选招和结算，其他实例跟随正确的状态。
+
+排查收招掉头时，给同一段回放连续记三行。表格中的观察项也适用于未发生掉头的对照站位。
+
+| 采样点 | 记录 | 用来区分 |
+| --- | --- | --- |
+| 最后一段追转前 | 目标所在区、槽、相对位置、感知计时 | 是否已丢失目标或换人 |
+| 关闭攻击并结束片段时 | 当前角、期望角、根轨偏航、转向上限 | 根运动与程序转向是否叠加 |
+| 下一请求首刻 | EMC 组和槽、新片段起点、朝向、目标槽 | 新招重新取向、跨段继承或旧状态残留 |
+
+按[极吼选招证据](../../plugins/em108-howling-zinogre/docs/behavior.md)的方法比较边界和各分支概率。不同引擎推进随机序列的方式可能不同，需验证目标分布与分支条件。
+
+## 5. 接入战斗与表现
+
+**先贯通一招**。从原动作回调定位攻击行，核对源帧、形状、挂点、方向、有效时长与接触编号。对应到导出的 HDE、HTS 和成品回调，验证猎人命中与擦边未命中。记录声光的实际提交时刻，再按下表扩展覆盖。
+
+| 模块 | 最易漏掉的边界 |
+| --- | --- |
+| 本体与受击 | 肉质组选择、部位硬直、墙体与互推、左右独立破坏、切断门槛、倒地与死亡抢占 |
+| 离体攻击 | 生成与首刻、延迟、地形终止、同一序号去重、多段重叠。跨逻辑刻按真实轨迹分段扫掠，同时测弯道命中和仅穿过直弦的未命中 |
+| 异常 | 以本物种本等级 EMD 为基准，另追原生反应是否改写。测初次阈值、再触发、衰减、持续与实际伤害，分开记录怪物受制和猎人异常 |
+| 外观 | `appearance` 处理原版选表与切换条件。比较常态、怒态、变种、破坏和死亡的显隐、贴图、透明边缘 |
+| 特效 | `prepare_particles` 绑定原生壳体，`particles` 补程序绘制。分别核对父层、子轨、生成次数、轨迹、色彩、深度、回收。判定命中不能证明特效可见 |
+| 音效 | 比较实际选库、请求、帧、同帧次序、挂骨和阶段替换。独立导出出现声音挂点回退时，正式插件仍需解决其映射 |
+
+## 6. 打通任务与退出
+
+按[地图与任务流程](maps-and-quests.md)检查柜台、EXT、图标、出生点和开放条件。依次跑未满足依赖、正常进入、任务中断、讨伐、结算和再次出发。将原生怪的一条任务作为对照。新增可选怪物包还需接入合包与验证开关。
+
+## 按功能验收
+
+| 用例 | 通过条件 | 可参考的检查 |
+| --- | --- | --- |
+| SDK 单独、插件先后加载、变种隔离 | 原版不变，登记一次，资源和笔记指向本个体 | [物种](../../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [任务与身份](../../plugins/em108-howling-zinogre/tests/verify_identity.py) |
+| 等待出场、锁定、连续换招与跨阶段 | 边界选招正确，目标变化有依据，无卡招或额外半圈转向 | [选招](../../plugins/em108-howling-zinogre/tests/verify_selection.py) · [霸种回放](../../plugins/em110-supremacy-doragyurosu/tests/verify_port.py) |
+| 身体、壳体与异常 | 命中窗口、伤害次数、硬直和状态与源记录相符，阶段退出无残留 | [扫掠](../../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) · [成品回放](../../plugins/em108-howling-zinogre/docs/validation.md) |
+| 可破坏部位和剥取 | 阈值前后、错误伤害类型、重复打击、尾部落点、次数与背包物品均正确 | [部位](../../plugins/em108-howling-zinogre/tests/verify_breaks.py) · [断尾](../../plugins/em108-howling-zinogre/tests/verify_tail.py) |
+| 完整狩猎 | 各任务体力和倍率正确，讨伐与报酬只计一次，能返程再接。失败与放弃不误结算 | [任务](../../plugins/em108-howling-zinogre/tests/verify_hunt.py) · [产出](../../tools/tests/test_monster_rewards.py) |
+| 实机与双机 | 同一招在原版、GU 的起手、峰值和收尾可对照。联机双方看到正确目标、阶段和结算，换区或换人后不串个体 | 记录原版与成品片段、站位、持续时间、模拟权和文件版本 |
+
+从仓库根目录先跑公共检查，再用新插件自己的成品重放。`verify_monster_emc.py` 验证 GU 解释器，无法单独验证物种选表。
+
+```sh
+python3 tools/tests/test_monster_rewards.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
+```
+
+[资源目录回归](../../tools/mhfz-monster-port/README.md#验证转换结果)使用已构建的两只参考怪物。新物种另补自己的样本和期望值。交付前按[整合包与归档](../build.md#整合包与归档)同时启用物种和所需地图，核对安装文件，再从柜台完成一次完整狩猎。更新插件首页并附上[验收记录](../validation.md#验收记录)，列出未实测的招式、场地或联机路径。

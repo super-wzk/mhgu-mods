@@ -8,6 +8,7 @@ import zlib
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+from monster_effect_routes import effect_routes
 from package_release import (
     FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER, MONSTERS_FOLDER,
     PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, WEAPONS, WEAPONS_FOLDER,
@@ -16,6 +17,7 @@ from package_release import (
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 sys.path.insert(0, str(PLUGINS / "mhgu-sdk-runtime/tests"))
 from gu_replay import SDK_NRO
+from verify_item_registry import verify_item_manifests
 from verify_style import MANAGER, boot
 
 def assets(path):
@@ -58,24 +60,34 @@ def verify_model_effects(resources, ordered, namespace, expected):
     assert pel[:8] == b"PEL\0\x0f\0\0\0"
     group, count = struct.unpack_from("<2I", pel, 8)
     assert group == 0 and count == expected
+    positions = {key: i for i, key in enumerate(ordered)}
     at = 16
     for i in range(count):
         name = pel[at + 1:at + 1 + pel[at]].decode()
         assert name == rf"effect\{namespace}\e{i}"
         at += 1 + pel[at]
         assert pel[at] == 0
+        assert struct.unpack_from("<H", pel, at + 1 + 48)[0] == i
         at += 1 + 160
         effect_key = name, KINDS[".efl"]
-        assert ordered.index(effect_key) < ordered.index(key)
+        assert positions[effect_key] < positions[key]
         efl = resources[effect_key]
         assert efl.startswith(b"EFL\0") and struct.unpack_from("<HH", efl, 16) == (1, 1)
         model_offset = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
         mesh = efl[model_offset + 80:efl.index(0, model_offset + 80)].decode()
         material_key = mesh, KINDS[".mrl"]
-        assert ordered.index(material_key) < ordered.index((mesh, KINDS[".mod"])) < ordered.index(effect_key)
-        assert all(ordered.index((ref, KINDS[".tex"])) < ordered.index(material_key)
+        assert positions[material_key] < positions[mesh, KINDS[".mod"]] < positions[effect_key]
+        assert all(positions[ref, KINDS[".tex"]] < positions[material_key]
                    for ref in material_refs(resources[material_key]))
     assert pel[at:] == bytes(4)
+
+
+def verify_monster_effects(native, plugin, species, banks):
+    routes = effect_routes((PLUGINS / plugin / "target/assets/bindings.rs").read_text())
+    totals = Counter(int(name.split("_")[0]) for name in routes if not name.startswith("COMMON_"))
+    assert totals == banks, (species, totals)
+    resources = assets(native / f"arc/enemy/{species}.arc")
+    verify_model_effects(resources, list(resources), f"frontier_{species}", sum(map(len, routes.values())))
 
 
 def verify_payloads(
@@ -87,7 +99,7 @@ def verify_payloads(
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
     if include_howling_zinogre or include_supremacy_doragyurosu:
         folders.append(MONSTERS_FOLDER)
-    if include_frontier_maps or include_howling_zinogre:
+    if include_frontier_maps:
         folders.append(MAPS_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / SDK_FOLDER
@@ -105,6 +117,7 @@ def verify_payloads(
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
                  "table/quest/howling_zinogre.json"}
+        verify_monster_effects(destination, HOWLING_ZINOGRE, "em057_11", {1230: 31, 1231: 43, 1232: 14, 1233: 16})
         for quest in ("11000001", "11000002", "11000003"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
@@ -121,8 +134,8 @@ def verify_payloads(
             "table/quest/supremacy_doragyurosu.json",
             "table/item/supremacy_doragyurosu.json",
         }
-        effects = assets(destination / "arc/enemy/em110_09.arc")
-        verify_model_effects(effects, list(effects), "frontier_em110_09", 144)
+        verify_monster_effects(destination, SUPREMACY_DORAGYUROSU, "em110_09",
+                               {142: 28, 164: 27, 360: 19, 510: 35, 511: 20, 512: 14, 3504: 26, 3505: 24})
         for quest in (11000008, 11000009, 11000007):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
@@ -132,8 +145,10 @@ def verify_payloads(
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
         monster_files.update(files)
     assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == monster_files
+    if (destination / "table/item").is_dir():
+        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), destination / "table/item")
     expected_files += len(monster_files)
-    if include_frontier_maps or include_howling_zinogre:
+    if include_frontier_maps:
         source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
         maps = release / MAPS_FOLDER / native
         files = {"plugins/frontier_maps.nro", "arc/stage/m70d/a00.arc",

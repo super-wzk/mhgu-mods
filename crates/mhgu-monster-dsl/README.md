@@ -67,10 +67,10 @@ events { flash[0] { action[1:24](); } }
 - `self.species_command(id, arg)` 和 `self.run_species_callback()` 调用当前怪物类各自的原生命令入口。`self.target_counter_clear()` 按怪物种类和主目标查询计数，具体判定见操作码 `0x86`。
 - `self.health_ratio()` 返回剩余体力比例，`0.4` 和 `40%` 是同一阈值。原生 EM 将 `if self.health_ratio() <= 40% { ... }` 编为 GU 的整数百分比比较，导出时保留百分号。
 - 每只怪物有自己的脚本变量，例如 `self.script_vars[2] = 1;` 和 `if self.script_vars[2] == 1 { ... }`。状态参数使用 `script.state_parameter` 读写，`script.repeat_counter = 0;` 设置 `RepeatMode::CounterLimit` 的计数。本次解释的临时值使用 `script.local_value` 读写。以上赋值都接受 0 到 255 的整数字面量。
-- 用途尚未确认的内置操作写作 `script.condition(id)` 或 `script.command(id, ...)`。原版总是跳过 then 段的条件写作 `script.disabled(id)`。这些编号可在操作码目录中查到。`nop[0x06](a, b);` 保留原始空操作；自定义资源可用 `native(0xNN, ...)` 保留未配对的指令。[原生操作码依据](../../docs/emc-opcode-catalog.md)
+- 用途尚未确认的内置操作写作 `script.condition(id)` 或 `script.command(id, ...)`。原版总是跳过 then 段的条件写作 `script.disabled(id)`。这些编号可在操作码目录中查到。`nop[0x06](a, b);` 保留原始空操作；自定义资源可用 `native(0xNN, ...)` 保留未配对的指令。[原生操作码依据](../../docs/reference/emc-opcode-catalog.md)
 - 脚本通过 `action[group:slot]()` 提出动作请求。GU 调用怪物类的虚表槽 127 处理该请求，组号或槽号改变时再次调用，直到两个编号稳定。
 
-安装到模组的 `romfs/nativeNX/enemy/<类名去掉 u 后转小写>/main.em` 或 `main.emc`。SDK 先查源码，再查二进制。原生表在怪物初始化取得首条脚本前绑定，实例持有相同的表直到析构。低级汇编只在宿主工具中使用。[运行时与回放](../../plugins/mhgu-sdk-runtime/README.md#怪物行为服务)
+安装到模组的 `romfs/nativeNX/enemy/<类名去掉 u 后转小写>/main.em` 或 `main.emc`。SDK 先查源码，再查二进制。原生表在怪物初始化取得首条脚本前绑定，实例持有相同的表直到析构。低级汇编只在宿主工具中使用。[运行时与回放](../../plugins/mhgu-sdk-runtime/docs/monsters.md#怪物行为服务)
 
 ### 移动模式与目标类型
 

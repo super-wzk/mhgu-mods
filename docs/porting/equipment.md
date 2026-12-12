@@ -1,0 +1,46 @@
+# 装备与道具移植流程
+
+[开发文档](../README.md) · [编号约定](../content-ids.md) · [清单示例](../../plugins/mhgu-sdk-runtime/examples/README.md) · [装备排查](../../plugins/mhgu-sdk-runtime/docs/equipment-troubleshooting.md)
+
+先确定需要增加哪种内容。已有武器类型追加一件装备时，直接使用该类型的装备表。新增武器类型还需要在插件注册类型、风格和控制器，衔接[武器移植](weapons.md)。
+
+## 阶段与产物
+
+| 阶段 | 需要完成 | 通过条件 |
+| --- | --- | --- |
+| 1. 确认身份 | 源系列与型号、GU 类别、目标 ID、各等级、语言名称和用途 | 编号无冲突。明确哪些素材沿用 GU，哪些需要新登记 |
+| 2. 处理资源 | 模型、贴图、图标、主副手、男女装备与声音资源。以实际归档路径核对引用 | 预览和任务内模型都能加载，切装后恢复正确资源 |
+| 3. 编写清单 | 装备、等级、斩味或弹种、配方、价格、技能和素材。保留明确的默认与覆盖关系 | 所有引用指向有效 ID。商店、生产、强化和最终装备行指向同一实例 |
+| 4. 接入可选效果 | 优先使用已有模板和预设。专用回调由插件按服务就绪顺序注册 | 无匹配对象时不触发，装备生效一次，卸下与换区后正确清理 |
+| 5. 成品验收 | 检查清单扫描、详情、实际结算、持久化及联机资料 | 通过正常流程取得道具或装备，保存、重启和切换角色后可正确还原 |
+
+## 按内容选择入口
+
+所有目录相对模组的 `romfs/nativeNX/`。下面的示例展示 SDK 接受的字段。为边境内容分配 ID 时按项目号段重新选择。
+
+| 内容 | 目录与起点 | 重点检查 |
+| --- | --- | --- |
+| 物品与素材 | `table/item/` · [物品清单](../../plugins/mhgu-sdk-runtime/examples/item/example_materials.json) | 各语言名称、图标、堆叠、箱内数量及报酬引用。怪物包从 `materials.json` 写入 |
+| 原生武器 | `table/equipment/weapon/` · [大剑](../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/native_greatsword.json) · [轻弩](../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/native_light_bowgun.json) | 近战逐档斩味，远程弹种和装填，等级切换与防具兼容 |
+| 扩展武器 | [穿龙棍清单](../../plugins/tonfa/equipment.json) · [注册](../../plugins/tonfa/src/lib.rs) · [打包](../../plugins/tonfa/package.py) | 类型和风格都已登记。档案、实际装备、动作派发与武器节点一致 |
+| 防具与护石 | `table/equipment/armor/` · [防具](../../plugins/mhgu-sdk-runtime/examples/equipment/armor/example_series.json) · [护石](../../plugins/mhgu-sdk-runtime/examples/equipment/amulet/example_amulets.json) | 系列与部位、性别、技能、装饰孔、预览与幻化。护石写入 `table/equipment/amulet/` |
+| 附加表现与词条 | [装备声明](../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/native_longsword_effects.json) · [插件回调](../../plugins/mhgu-sdk-runtime/examples/plugins/custom_effect_and_trait.rs) | 区分纯表现、战斗数值与状态条件，确认触发顺序和回收时机 |
+
+[SDK 装备接口](../../crates/mhgu-sdk/docs/equipment.md)定义 Rust 侧契约，[运行时](../../plugins/mhgu-sdk-runtime/docs/equipment.md)负责扫描、交易与存档。新增内容先生成一个能正确展示的等级，再加入强化链。把源型号、模型 ID、装备 ID 和持有实例分列记录。
+
+## 验收与交付
+
+先构建运行时和实际内容插件，使用存档副本验证会写入物品或装备的流程。在仓库根目录运行相应的共用检查。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py
+```
+
+- **登记边界**。覆盖无清单、正常清单、重复 ID、原生 ID 冲突、缺资源与缺依赖。原有商品和物品不被覆盖。
+- **交易**。检查取消、资金或素材不足、库存满、成功购买、制造、强化和出售。逐次对比金钱、素材、等级与实例数量。失败不应提前扣款。
+- **换装与战斗**。比较详情页、候选栏、任务实际数值和效果。检查近战与枪手互换、主副手、装饰品、装备组合、原生狩技和不同角色预览。
+- **保存与多人**。保存退出、重启读档、切换角色、返回集会所，检查实例与模型分别恢复。联机核对队员显示、名片、装备资料和归属。
+- **交付**。按[合包流程](../build.md#整合包与归档)核对模型、图标、清单及其依赖。交易与角色相关的脚本见[分项验收](../validation.md)。
