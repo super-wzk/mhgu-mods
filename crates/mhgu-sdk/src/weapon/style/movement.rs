@@ -42,12 +42,26 @@ pub unsafe fn position(actor: u32) -> [f32; 3] {
     unsafe { ((actor + 64) as *const [f32; 3]).read() }
 }
 
+/// Scene delta before the movement-rate multiplier.
+/// # Safety
+/// The actor must be a live hunter on the game thread.
+pub unsafe fn scene_frames(actor: u32) -> f32 {
+    unsafe { ((actor + 28) as *const f32).read() }
+}
+
+/// Signed height of the root above the hunter's cached floor.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn height_above_floor(actor: u32) -> f32 {
+    unsafe { position(actor)[1] - ((actor + 4336) as *const f32).read() }
+}
+
 /// Effective delta used by GU 539F4C, including the hunter's movement rate.
 /// # Safety
 /// The actor must be a live hunter on the game thread.
 pub unsafe fn motion_frames(actor: u32) -> f32 {
     unsafe {
-        let frames = ((actor + 28) as *const f32).read();
+        let frames = scene_frames(actor);
         frames * f32::from_bits(mhgu_style_movement_rate(actor))
     }
 }

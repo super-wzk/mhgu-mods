@@ -32,6 +32,14 @@ pub unsafe fn apply_attack_bonus(actor: u32, amount: i8, frames: f32) {
     }
 }
 
+/// Extend GU's super armor timer without shortening an existing effect.
+/// # Safety
+/// The actor must be the live local quest hunter on the game thread.
+pub unsafe fn grant_super_armor(actor: u32, frames: f32) {
+    let timer = (actor + 10288) as *mut f32;
+    unsafe { timer.write(timer.read().max(frames)) };
+}
+
 /// Restore sharpness up to the equipped weapon's current maximum.
 ///
 /// # Safety

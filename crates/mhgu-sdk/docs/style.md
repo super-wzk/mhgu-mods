@@ -38,6 +38,10 @@
 
 ## 命令、运动与退出
 
+[输入快照](../src/weapon/style/input.rs)的 `Buttons::native` 和 `Buttons::filtered` 读取 GU 2A79CC 保留的原始和过滤后四组低位按键。先检查 `commands_enabled`、`item_selector_active` 和 `action::forced`，动作阶段用 `action::phase`。在过滤器内使用传入的按键和 `item_selector_owns_buttons` 判定道具栏优先权。
+
+[移动](../src/weapon/style/movement.rs)的 `scene_frames` 为未乘移动倍率的场景帧，`height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。`hunter::grant_super_armor` 只延长现有计时。以上接口仅操作回调中的活猎人。
+
 输入过滤器可调用 `input::item_selector_owns_buttons`，在 GU 道具栏打开期间将按键交还原生处理。它读取当前键位和道具栏的开启状态。
 
 GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提供 GU 已解析的公共和武器指令，`request` 处理 GU 已接受的拔刀和武器切招请求。公共动作可返回 `PASS` 交给 GU。控制器始终接收有效的借用输入，退出由独立的 `exit` 回调处理。
@@ -61,6 +65,8 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 绕开 GU 原生回避动作的持刀回避，在动作被接受后调用一次 `movement::record_drawn_evade`。空中回避调用 `movement::record_airborne_evade` 以保留飞行地形标志。两个入口共用 GU 的异常恢复 `2A645C`（包括爆破）、火属性异常恢复 `2DF834` 和刃鳞研磨 `2DF9D0`。按这个顺序，`Roll` 使用类别 0／0／0，`Step` 使用 1／2／0，`LanceHop` 使用 1／1／3，`DemonStep` 使用 1／3／6。各状态、地形和消除阈值由 GU 处理。回避登记和无敌计时可在各自的事件帧独立调用。
 
 ## 资源与表现
+
+[粒子接口](../src/weapon/style/particle.rs)提供 `weapon_parent` 获取已就绪的主手粒子父节点，`model_path_starts_with` 在模型发生器回调内按调用者给出的路径前缀匹配。资源路径、绘制策略与颜色调整由内容方登记。
 
 [preload](../src/weapon/style/preload.rs) 登记本地风格在 GU 完成任务猎人初始化后执行的资源准备回调。[MotionBanks](../src/weapon/style/action/motion_bank.rs) 缓存男女模型共用的 LMT。首次播放时才绑定运行时 bank，按装备模型选择基础片段或槽号加 128 的专用片段。私有 HTS 可通过 [CachedHitShape](../src/combat/collision/shapes.rs) 复用已加载资源。
 

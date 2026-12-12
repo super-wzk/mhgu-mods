@@ -514,6 +514,22 @@ pub unsafe fn parent(actor: u32) -> Option<u32> {
     }
 }
 
+/// Access the primary weapon's particle parent if its model is ready.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+pub unsafe fn weapon_parent(actor: u32) -> Option<u32> {
+    unsafe { parent(Object::at(actor)?.get(Field::at(9120))) }
+}
+
+/// Check the model resource path of a GU type-5 generator.
+/// # Safety
+/// Use the live definition supplied to the ModelRenderer callback.
+pub unsafe fn model_path_starts_with(params: u32, prefix: &[u8]) -> bool {
+    params != 0
+        && prefix.len() <= 48
+        && unsafe { core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix }
+}
+
 /// Draw from GU's particle RNG (AECE50), independently of combat rolls.
 /// # Safety
 /// Call only on the game's particle thread.

@@ -75,7 +75,23 @@ impl MotionFrame {
 /// The actor must be a live GU hunter on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn waiting_to_start(actor: u32) -> bool {
-    unsafe { ((actor + 5) as *const u8).read() == 0 }
+    unsafe { phase(actor) == 0 }
+}
+
+/// Current phase of the hunter's action.
+/// # Safety
+/// The actor must be a live GU hunter on the game thread.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn phase(actor: u32) -> u8 {
+    unsafe { ((actor + 5) as *const u8).read() }
+}
+
+/// GU priority flag checked before dispatching ordinary commands.
+/// # Safety
+/// The actor must be a live quest hunter on the game thread.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn forced(actor: u32) -> bool {
+    unsafe { ((actor + 9493) as *const u8).read() & 4 != 0 }
 }
 
 /// GU's packed primary motion slot, including its bound bank.
@@ -94,6 +110,20 @@ pub unsafe fn packed_motion(actor: u32) -> u16 {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn set_motion_rate(actor: u32, rate: f32) {
     unsafe { ((actor + 5296) as *mut f32).write(rate) };
+}
+
+/// Update the running layer after GU has sampled its base rate. Leave a
+/// paused or slowed layer at or below the caller's cutoff untouched.
+/// # Safety
+/// Call with a live quest hunter in its action update.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub unsafe fn set_running_layer_rate(actor: u32, rate: f32, cutoff: f32) {
+    let layer = (actor + 1292) as *mut f32;
+    unsafe {
+        if layer.read() > cutoff {
+            layer.write(rate);
+        }
+    }
 }
 
 /// GU 11681DC tests the active skill and its compound-skill equivalents.

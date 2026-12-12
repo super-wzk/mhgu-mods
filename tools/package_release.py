@@ -23,6 +23,8 @@ MONSTERS_FOLDER = "2-frontier-monsters"
 MAPS_FOLDER = "3-frontier-maps"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
+ACCEL_AXE = "accel-axe"
+XR_WEAPONS_FOLDER = "4-xr-weapons"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
 FRONTIER_MAPS = "frontier-maps"
@@ -159,7 +161,7 @@ def write_arc(path, resources):
 
 
 def package(
-    *, include_magnet_spike=False, include_tonfa=False,
+    *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_frontier_maps=False,
 ):
@@ -168,7 +170,11 @@ def package(
     if other:
         raise ValueError("Unexpected resources in the SDK development overlay")
     equipment_files = []
-    for name, enabled in ((MAGNET_SPIKE, include_magnet_spike), (TONFA, include_tonfa)):
+    for name, enabled, folder, namespace in (
+        (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
+        (TONFA, include_tonfa, WEAPONS_FOLDER, "frontier"),
+        (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
+    ):
         if enabled:
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
@@ -180,12 +186,12 @@ def package(
             ) if equip_dir.is_dir() else []
             if not manifests:
                 raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
-            for relative in (f"plugins/{tag}.nro", f"arc/frontier/{tag}.arc",
-                             f"GUI/frontier_{tag}/icon.tex", *manifests):
+            for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
+                             f"GUI/{namespace}_{tag}/icon.tex", *manifests):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
-                equipment_files.append((src, Path(WEAPONS_FOLDER) / "romfs/nativeNX" / relative))
+                equipment_files.append((src, Path(folder) / "romfs/nativeNX" / relative))
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():
@@ -303,6 +309,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true",
                         help="include the Magnet Spike transaction test plugin")
     parser.add_argument("--include-tonfa", action="store_true")
+    parser.add_argument("--include-accel-axe", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true",
                         help="include Howling Zinogre and its three Hub quests "
                              "(add --include-frontier-maps to bundle the map)")
@@ -318,6 +325,7 @@ if __name__ == "__main__":
     release = package(
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
+        include_accel_axe=args.include_accel_axe,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_frontier_maps=args.include_frontier_maps,
