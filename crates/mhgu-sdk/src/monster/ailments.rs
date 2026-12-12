@@ -28,6 +28,28 @@ pub struct AilmentRules {
     pub on_reaction_enter: Option<extern "C" fn(&mut MonsterContext<'_>, ActionId)>,
 }
 
+/// Select the GU category-2 part endurance scale for this actor and quest.
+/// Return the incoming value to keep the native difficulty row.
+pub type PartScale = extern "C" fn(&MonsterContext<'_>, f32) -> f32;
+
+#[doc(hidden)]
+pub type RegisterPartScale = extern "C" fn(MonsterKind, PartScale) -> bool;
+
+// Separate the optional registration from the fixed MAI1 struct and function table.
+const PART_SCALE: service::Endpoint<RegisterPartScale> =
+    service::Endpoint::new(c"mhgu::MonsterPartScale", *b"MPS1");
+
+pub fn register_part_scale(kind: MonsterKind, scale: PartScale) -> bool {
+    unsafe { PART_SCALE.find_on_game_thread() }.is_some_and(|register| register(kind, scale))
+}
+
+/// # Safety
+/// The provider must remain resident for the process lifetime.
+#[doc(hidden)]
+pub unsafe fn publish_part_scale(register: &'static RegisterPartScale) -> bool {
+    unsafe { PART_SCALE.publish(register) }
+}
+
 const SERVICE: service::Endpoint<Service> =
     service::Endpoint::new(c"mhgu::MonsterAilments", *b"MAI1");
 

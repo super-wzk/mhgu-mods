@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     monster::{
         ActionId, MonsterKind,
-        ailments::{self, AilmentRules, HitAilment},
+        ailments::{self, AilmentRules, HitAilment, PartScale},
         context::MonsterContext,
     },
     service::on_game_thread,
@@ -14,11 +14,18 @@ use mhgu_sdk::{
 static RULES: Shared<BTreeMap<MonsterKind, &'static AilmentRules>> = Shared::new(BTreeMap::new());
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-fn rules(actor: u32) -> Option<&'static AilmentRules> {
+static PART_SCALES: Shared<BTreeMap<MonsterKind, PartScale>> = Shared::new(BTreeMap::new());
+static DIFFICULTY_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+fn actor_kind(actor: u32) -> Option<MonsterKind> {
     if actor == 0 || !on_game_thread() {
         return None;
     }
-    let kind = MonsterKind(unsafe { read(actor, 46576) });
+    Some(MonsterKind(unsafe { read(actor, 46576) }))
+}
+
+fn rules(actor: u32) -> Option<&'static AilmentRules> {
+    let kind = actor_kind(actor)?;
     RULES.with(|rules| rules.get(&kind).copied())
 }
 
@@ -54,16 +61,31 @@ static DIFFICULTIES: Shared<BTreeMap<[u32; 8], Box<[u32; 8]>>> = Shared::new(BTr
 #[forge::hook(offset = 0xbaaac)]
 unsafe fn difficulty(actor: u32, category: u32) -> u32 {
     let row = original!(actor, category);
-    if category != 2 || row == 0 || !rules(actor).is_some_and(|r| r.base_thresholds) {
+    if category != 2 || row == 0 {
         return row;
     }
-    let mut values = unsafe { read::<[u32; 8]>(row, 0) };
-    let unit = 1f32.to_bits();
-    if values[5] == unit && values[7] == unit {
+    let Some(kind) = actor_kind(actor) else {
+        return row;
+    };
+    let base_thresholds = RULES.with(|rules| rules.get(&kind).is_some_and(|r| r.base_thresholds));
+    let part_scale = PART_SCALES.with(|scales| scales.get(&kind).copied());
+    if !base_thresholds && part_scale.is_none() {
         return row;
     }
-    values[5] = unit;
-    values[7] = unit;
+    let native = unsafe { read::<[u32; 8]>(row, 0) };
+    let mut values = native;
+    if base_thresholds {
+        values[5] = 1f32.to_bits();
+        values[7] = 1f32.to_bits();
+    }
+    if let Some(scale) = part_scale
+        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
+    {
+        values[3] = scale(&ctx, f32::from_bits(native[3])).to_bits();
+    }
+    if values == native {
+        return row;
+    }
     DIFFICULTIES.with(|rows| {
         rows.entry(values)
             .or_insert_with(|| Box::new(values))
@@ -183,6 +205,26 @@ pub(super) fn accepts_ground_hold(actor: u32) -> bool {
     rules(actor).is_none_or(|r| r.allow_ground_hold)
 }
 
+fn install_difficulty() {
+    if !DIFFICULTY_INSTALLED.swap(true, Ordering::AcqRel) {
+        let base = forge::mem::text_addr();
+        forge::install_hook!(base, difficulty);
+    }
+}
+
+extern "C" fn register_part_scale(kind: MonsterKind, scale: PartScale) -> bool {
+    if !on_game_thread() || !kind.is_valid_large() {
+        return false;
+    }
+    let registered = PART_SCALES.with(|scales| {
+        core::ptr::fn_addr_eq(*scales.entry(kind).or_insert(scale), scale)
+    });
+    if registered {
+        install_difficulty();
+    }
+    registered
+}
+
 extern "C" fn register(kind: MonsterKind, tuning: &'static AilmentRules) -> bool {
     if !on_game_thread() || !kind.is_valid_large() {
         return false;
@@ -192,7 +234,7 @@ extern "C" fn register(kind: MonsterKind, tuning: &'static AilmentRules) -> bool
     if registered && !INSTALLED.swap(true, Ordering::AcqRel) {
         let base = forge::mem::text_addr();
         forge::install_hook!(base, queue_hit);
-        forge::install_hook!(base, difficulty);
+        install_difficulty();
         forge::install_hook!(base, poison_update);
         forge::install_hook!(base, poison_start);
         forge::install_hook!(base, buildup_decay);
@@ -204,6 +246,8 @@ extern "C" fn register(kind: MonsterKind, tuning: &'static AilmentRules) -> bool
 }
 
 pub(super) fn publish() {
+    static REGISTER: ailments::RegisterPartScale = register_part_scale;
+    let _ = unsafe { ailments::publish_part_scale(&REGISTER) };
     let _ = unsafe {
         ailments::publish(&ailments::Service {
             register,

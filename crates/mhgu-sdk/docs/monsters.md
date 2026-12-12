@@ -99,6 +99,8 @@
 
 `monster::ailments` 提供按完整物种编号登记的 `MAI1` 服务。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
 
+`monster::ailments::register_part_scale(kind, callback)` 按完整物种编号登记部位耐久倍率。回调读取实例上下文和原生倍率，返回本次使用的绝对倍率。返回原值可沿用任务配置。运行时用同一个 GU `0xBAAAC` 入口处理类别 2 的部位耐久和异常倍率，按最终行内容缓存结果。扩展注册入口 `MPS1` 独立于 `MAI1` 的固定布局，旧运行时上登记返回 `false`。
+
 ## 任务与解锁
 
 在游戏线程用 [QuestManager::current()](../src/quest/mod.rs) 获取句柄。`is_unlocked` 查询 GU 原生状态。`register_unlock` 登记 `UnlockCallback`，无注册或全部回调返回 `Native` 时由 GU 判定。

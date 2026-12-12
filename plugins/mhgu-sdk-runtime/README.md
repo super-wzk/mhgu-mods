@@ -2,6 +2,8 @@
 
 Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
 
+运行时在首次登记异常规则或部位耐久倍率时安装共用难度查询挂钩。插件通过[怪物接口](../../crates/mhgu-sdk/docs/monsters.md#怪物异常与受制反应)按物种登记。
+
 | 文档 | 适用场景 |
 | --- | --- |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
