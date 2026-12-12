@@ -56,7 +56,6 @@ static mut DAMAGE_END_ORIGINAL: *const c_void = ptr::null();
 static mut ACTION_ORIGINAL: *const c_void = ptr::null();
 static mut BACK_BEFORE_ORIGINAL: *const c_void = ptr::null();
 static mut BACK_AFTER_ORIGINAL: *const c_void = ptr::null();
-static mut MAP_ORIGINAL: *const c_void = ptr::null();
 static mut WHOLE_MAP_ORIGINAL: *const c_void = ptr::null();
 static mut AREA_MAP_ORIGINAL: *const c_void = ptr::null();
 static mut RAGE_ORIGINAL: *const c_void = ptr::null();
@@ -352,8 +351,16 @@ unsafe extern "C" fn tower_map_layer() {
         "vpop {{d0-d7}}",
         "pop {{r0-r3,r12,lr}}",
         "bne 3f",
-        "ldr r12,1f",
-        "2: ldr r12,[pc,r12]",
+        // The retail CMP/BLE pair branches to the no-map crop path or
+        // falls through to the full-map path. Resume at their GU addresses.
+        "cmp r0,#0",
+        "ldrle r12,1f",
+        "ldrgt r12,2f",
+        "push {{r0,lr}}",
+        "ldr r0,7f",
+        "8: ldr r0,[pc,r0]",
+        "add r12,r12,r0",
+        "pop {{r0,lr}}",
         "bx r12",
         "3: ldr r9,[r8,#0xa0]",
         "add r4,r8,#0xb0",
@@ -365,10 +372,12 @@ unsafe extern "C" fn tower_map_layer() {
         "ldr r0,6f",
         "add r12,r12,r0",
         "bx r12",
-        "1: .word {original} - (2b + 8)",
+        "1: .word 0x61bbe4",
+        "2: .word 0x61bad4",
         "4: .word {base} - (5b + 8)",
         "6: .word 0x61bb14",
-        choose = sym yama_map_layer, original = sym MAP_ORIGINAL, base = sym yama_main,
+        "7: .word {base} - (8b + 8)",
+        choose = sym yama_map_layer, base = sym yama_main,
     );
 }
 
@@ -612,7 +621,7 @@ pub fn install() -> bool {
     type Detour = unsafe extern "C" fn();
     let hooks: &[(u32, u32, Detour, *mut *const c_void)] = &[
         (0x61b608, 0xe58400e0, tower_whole_record, &raw mut WHOLE_MAP_ORIGINAL),
-        (0x61bacc, 0xe3500000, tower_map_layer, &raw mut MAP_ORIGINAL),
+        (0x61bacc, 0xe3500000, tower_map_layer, ptr::null_mut()),
         (0x61c394, 0xe584015c, tower_area_record, &raw mut AREA_MAP_ORIGINAL),
         (0x6a0d28, 0xe3031cff, tower_delivery_cat, ptr::null_mut()),
         (0xa3fac, 0xe92d4c70, rage_visual, &raw mut RAGE_ORIGINAL),
@@ -659,6 +668,7 @@ pub fn install() -> bool {
     // These wrappers skip the second displaced instruction themselves.
     let displaced = [
         (0x61b60c, 0xe3a03000),
+        (0x61bad0, 0xda000043),
         (0x61c398, 0xe28d9020),
         (0x6a0d2c, 0xe6af0070),
         (0x16be9c, 0xeb003317),
