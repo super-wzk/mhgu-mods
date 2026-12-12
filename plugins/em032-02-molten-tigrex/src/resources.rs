@@ -1,0 +1,23 @@
+use mhgu_sdk::monster::species::{Resource,ResourceSlot};
+pub static RESOURCES:&[Resource]=&[
+    Resource { slot:ResourceSlot::Model, path:c"enemy\\em032\\em032_02\\mod\\em032_02" },
+    Resource { slot:ResourceSlot::TailModel, path:c"enemy\\em032\\em032_02\\mod\\em032_02_tail" },
+    Resource { slot:ResourceSlot::ModelProperties, path:c"enemy\\em032\\em032_02\\mod\\em032_02" },
+    Resource { slot:ResourceSlot::EffectUnique, path:c"effect\\pel\\em\\em032_02u" },
+    Resource { slot:ResourceSlot::EffectMotion0, path:c"effect\\psl\\enemy\\em032\\em032_02\\mot\\em032_02_0" },
+    Resource { slot:ResourceSlot::EffectMotion1, path:c"effect\\psl\\enemy\\em032\\em032_02\\mot\\em032_02_1" },
+    Resource { slot:ResourceSlot::EffectMotion2, path:c"effect\\psl\\enemy\\em032\\em032_02\\mot\\em032_02_2" },
+    Resource { slot:ResourceSlot::EffectMotion3, path:c"effect\\psl\\enemy\\em032\\em032_02\\mot\\em032_02_3" },
+    Resource { slot:ResourceSlot::Attack, path:c"enemy\\hit_data\\em032_02_attackdata" },
+    Resource { slot:ResourceSlot::HitSize, path:c"enemy\\hit_data\\em032_02_hitsize" },
+    Resource { slot:ResourceSlot::Body, path:c"enemy\\body_data\\em032_02_bodydata" },
+    Resource { slot:ResourceSlot::CameraBody, path:c"enemy\\cam_body_data\\em032_02_cambodydata" },
+    Resource { slot:ResourceSlot::BaseParameters, path:c"enemy\\dt_base\\em032_02_dtbase" },
+    Resource { slot:ResourceSlot::Tuning, path:c"enemy\\dt_tune\\em032_02_dttune" },
+    Resource { slot:ResourceSlot::Commands, path:c"enemy\\cmd_tbl\\em032_02_cmdtbl" },
+    Resource { slot:ResourceSlot::Carve0, path:c"enemy\\hagi\\hagi_s0_em032_02" },
+    Resource { slot:ResourceSlot::Carve1, path:c"enemy\\hagi\\hagi_s1_em032_02" },
+    Resource { slot:ResourceSlot::Carve2, path:c"enemy\\hagi\\hagi_s2_em032_02" },
+    Resource { slot:ResourceSlot::Carve3, path:c"enemy\\hagi\\hagi_s3_em032_02" },
+    Resource { slot:ResourceSlot::Carve4, path:c"enemy\\hagi\\hagi_s4_em032_02" },
+];

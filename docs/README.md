@@ -1,5 +1,7 @@
 # 开发文档
 
+[大轰龙编号登记表](molten-tigrex-ids.md) 收录 5 个任务的柜台、地图和依赖，逐个列出武器节点、模型、派生、防具部位和素材编号。
+
 [项目首页](../README.md) · [插件索引](../plugins/README.md) · [待验证问题](known-issues.md)
 
 ## 从需求到交付

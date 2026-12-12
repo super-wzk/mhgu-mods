@@ -1,0 +1,5 @@
+/generated/
+/*.nro
+/dist/
+/target/
+/__pycache__/

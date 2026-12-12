@@ -1,0 +1,80 @@
+{
+  "main": "0f44c0a79360ea3d912150a7b3a06829c887182c",
+  "content_source": "c0af451f279ff822cebba11d6050b35dc56acc83",
+  "game": "MHGU Switch 1.4",
+  "gu_flat": "24c208c395c65727b21b5fa91af8381396e70cf421b0fcfee0345d8743298110",
+  "runtime": {
+    "file": "mhgu-sdk.nro",
+    "sha256": "a8256092576715b4c8b27f42c2bf2f7a69c33fdc7207b044fec01da09915fd33"
+  },
+  "plugin": {
+    "file": "em032_02_molten_tigrex.nro",
+    "sha256": "3b6fd1285a744ccab6c53e6bf387aaac09a06cf1e02783d26876b93b63e1d65d"
+  },
+  "package": "package.py",
+  "entrypoints": [
+    {
+      "index": 0,
+      "rva": "0xe37570",
+      "mode": "direct",
+      "original_gu_bytes": "e01307e30110d0e7",
+      "handler": "0x1a54"
+    },
+    {
+      "index": 1,
+      "rva": "0x723d4",
+      "mode": "direct",
+      "original_gu_bytes": "10402de90040a0e1",
+      "handler": "0x1a94"
+    },
+    {
+      "index": 2,
+      "rva": "0x4a24f8",
+      "mode": "direct",
+      "original_gu_bytes": "70402de90040a0e1",
+      "handler": "0x1ad4"
+    },
+    {
+      "index": 3,
+      "rva": "0x70028",
+      "mode": "private-slot-75",
+      "original_gu_bytes": "f0412de908d04de2",
+      "handler": "0x1b14"
+    },
+    {
+      "index": 4,
+      "rva": "0xe1e90c",
+      "mode": "direct",
+      "original_gu_bytes": "10402de90040a0e1",
+      "handler": "0x1b54"
+    },
+    {
+      "index": 5,
+      "rva": "0x69c258",
+      "mode": "direct",
+      "original_gu_bytes": "10402de90020a0e1",
+      "handler": "0x1b94"
+    }
+  ],
+  "resources": {
+    "override": 20,
+    "empty": 10,
+    "host": 21
+  },
+  "quest_ids": [
+    10001065,
+    10010793,
+    10010794,
+    10011375,
+    10011502
+  ],
+  "dual_quest": {
+    "id": 10011502,
+    "required_species": [
+      549,
+      544
+    ],
+    "required_map": 60
+  },
+  "scope": "official SDK + em032_02 only"
+}

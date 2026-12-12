@@ -1,5 +1,7 @@
 # 插件索引
 
+本分支新增 [em032_02 大轰龙](em032-02-molten-tigrex/README.md)。合包时请先核对[物种、任务、地图、武器、防具和素材编号](../docs/molten-tigrex-ids.md)。
+
 [项目首页](../README.md) · [移植流程](../docs/README.md) · [构建与安装](../docs/build.md) · [验收记录](../docs/validation.md)
 
 ## 武器

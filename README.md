@@ -1,5 +1,11 @@
 # MHGU 边境移植
 
+## 大轰龙分支
+
+`monster-port/em032-02-molten-tigrex` 收录大轰龙 `em032_02`（544）、古塔之顶（64）、5 个任务、11 类武器的 36 个节点、4 套防具和 20 种素材。双怪任务「高难度：胧月轰天」需要月迅龙及夜塔。
+
+**[怪物、任务、武器、防具与素材编号](docs/molten-tigrex-ids.md)** · [构建与安装](plugins/em032-02-molten-tigrex/README.md)
+
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。另提供《怪物猎人 探险》的[爆速斧](plugins/accel-axe/README.md)。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**

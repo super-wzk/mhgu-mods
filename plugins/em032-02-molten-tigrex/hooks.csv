@@ -1,0 +1,6 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+em032_02_molten_tigrex,0x000723D4,8,函数,molten_boundary_1,src/native_hooks.rs + native/mt_native.c,仅本包独占。6F63C 调用，先同步模型再原更新。
+em032_02_molten_tigrex,0x004A24F8,8,函数,molten_boundary_2,src/native_hooks.rs + native/mt_native.c,壳体实例。调用 4A1C84，不安装 48C4F0。
+em032_02_molten_tigrex,0x0069C258,8,函数,molten_boundary_5,src/native_hooks.rs + native/mt_native.c,按动态行号查大轰 27 和月迅 31。
+em032_02_molten_tigrex,0x00E1E90C,8,函数,molten_boundary_4,src/native_hooks.rs + native/mt_native.c,BC 接触云。
+em032_02_molten_tigrex,0x00E37570,8,函数,molten_boundary_0,src/native_hooks.rs + native/mt_native.c,动作分派前恢复推石、红烟。
