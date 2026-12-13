@@ -2,3 +2,7 @@
 *.S text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+# Match the bytes used by the verified 29 source fingerprint on checkout.
+native/OroshiKirinRuntime.c text eol=crlf
+src/lib.rs text eol=crlf
+src/ice.rs text eol=crlf

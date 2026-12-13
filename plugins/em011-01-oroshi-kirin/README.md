@@ -1,32 +1,30 @@
-# 冰麒麟 23 版 Native 候选
+# 冰麒麟 29 版 CommonLarge · 边境 2112
 
-集会所 G4★ 古塔之巅《逝于冰雾中的幻影》，任务 10011587，地图 17，物种 em011_01（0x010B），图标 6007。沿用测试 HP / ATK / DEF 索引 0x28 / 0x35 / 0x38。完整素材、配方和模型编号见[登记表](../../docs/oroshi-kirin-ids.md)。
+2026-12-13 玩家反馈 29 版纯边境单人任务已正常。自装入口、私改虚表槽、其他模块新增代装均为 0。[实测范围及旧记录勘误](docs/29/README.md)。
 
-23 版在官方 main `6ec4d8324520f077abad9b9f595a52f6c2ad2ff6` 上编译冰麒麟内容，合包运行时直接来自 `mhgu边境-202612131302.7z`。原 22 版内容来自 `f63b2da6941dc0e2775b06862f2ea1e75bf59d5e`。采用 Native 麒麟底座，移除一处冗余预查入口，保留五处直挂及五个私有槽。底座差异和保留依据见[本轮记录](docs/commonlarge-20261213.md)。
+[粉尘越界修正与测试路线](docs/29/README.md)。28 版任务中卡退，29 版只将粉尘的 PEL 列表改为 1。
 
-## 独立装配
+[重构复盘与迁移指南](docs/migration.md) · [挂钩检查表模板](docs/checklist.md) · [编号登记](../../docs/oroshi-kirin-ids.md) · [29 版成品指纹](docs/29/README.md)
 
-1. 按[构建指引](../../docs/build.md)准备 Rust、Forge 和 Zig 0.14.1。仓库含已生成的注册源文件，编译冰麒麟 NRO 可直接使用本分支。在仓库根目录调用 `tools/em011-01-oroshi-kirin/build.ps1 -Zig <zig.exe>`。脚本只构建冰麒麟内容 NRO 并刷新挂钩表。
-2. 资源生成使用 `overlay.py`，其输入是原移植工程的已验收资源增量、GU 原表与本地格式转换工具。`OROSHI_LAB` 指向移植工作区父目录，`OROSHI_GU_ELF` 指向 GU 1.4 main.elf，`OROSHI_FORMATS` 指向提供 package.py 的转换器目录。资源或注册有变更时先生成再编译。生成结果为仓库上级的 overlay/romfs/nativeNX 和 FILES.json。工具根据显式枚举值展开原生索引，保留官方未枚举的 35、36 两槽。普通麒麟这两槽均为空。
-3. 历史独立包工具 `profile.py --engine <启动器目录> --game <含exefs与romfs的GU目录> --seed <隔离种子save目录> --yama-items <浮岳龙物品JSON>` 只创建新目录。启动器目录需包含主程序、配套 DLL、ini 和 mods/Forge Resources。用户存档不会被就地编辑。测试包只有 `mhgu-sdk.nro` 和 `em011_01_oroshi_kirin.nro`。双剑仍用 6051×7、6050×3、6021×3、6018×6。缺少依赖表时脚本停止并报告，独立包只提取浮岳龙 6018 和 6021 两条物品定义。正式组合由浮岳龙插件提供这两项，移除测试包的 1-yama-recipe-items 数据目录以免重复登记。
-4. 23 版从大合包入口启动。历史独立包可运行生成目录的 `launch.cmd`。`-CheckOnly` 和 `-CheckOnly -SdkLast` 仅检查文件与隔离存档位置。游戏由玩家启动。合包只取 2-em011-01-oroshi-kirin 的内容，整包仅使用一个官方 SDK。
+## 当前实现
 
-## 安装与生存期
+集会所 G4★ 古塔之巅《逝于冰雾中的幻影》，任务 10011587，物种 0x010B，图标 6007。使用 CommonLarge 和普通麒麟 0x000B 的资源模板。物种回调负责选招恢复、两段霜击、独立阵型与冰柱生命周期。冰柱接触使用 MWS1 成组服务。当前插件不安装独立代码挂钩，不替换私有虚表，亦未新增代装入口。
 
-官方 `plugins/mhgu-sdk-runtime/src/species/spawn.rs` 从宿主 DTI 0x1850FF8 选择 0x17A6810 的 286 槽，复制表并改写 getDTI，GU 0x6FB14 初始化后进入 on_create。插件确认 267、基础号 11 和子种 1。私有表的描述符布局是当前官方实现细节，升级主线须复核。检查私有表、宿主指针与四个原槽后一次性写入，后续出生只核对表和已绑定入口。原生麒麟表不写入。
+## 构建 29 版
 
-- 槽 0 和 1 各自先清理，再尾跳原 0xD70170 或 0xD70174。前者尾跳基类，后者调用基类再释放。保留调用者实参和 LR。插件不安装 0xC9D98。
-- 同址重建先丢弃上一生命的记录。入列前不强制要求 roster_slot 存在。使用旧 owner 时先从 GU 当前 10 个名册位置确认地址存在，再检查私有表，在有效 Context 内核对 roster_slot、物种与 spawn 的 set_id / revision。暂离名册不按死亡处理。撤销记录清除 actors、附着冻雾，回收匹配的 Shell01 记录。无论换区与否都不以区域号作为销毁依据。
-- 槽 75（桥索引 7）保留 0x70028。GU 0x53B7E0 构造请求，0x53B848 经 +0x12C 调用，SP 第五参指向请求。0x53B84C 暂存 r0，清理请求后恢复。0x121B15C、0x121B6CC 使用同一槽和栈约定。桥从原 SP 复制 32 字节，保存整数、VFP 返回值。粉尘使用原地面射线及 0x41E80 分类，写入 +0x14 和 +0x6C 后只走一次原函数。非火山地面保留普通尘土。
-- 槽 78（桥索引 3）保留 0x6FE48。麒麟 0xD76FB4 尾跳 0x6FF74，后者从 0x70010 经 +0x138 调用。只改返回地址为 0x70014 的列表 2 请求，列表和特效 ID 此时位于 r2、r3，第五和第六参仍在栈上。PSL 自身的其他调用透传。0x6FF74 与 0x70028 均只调用，不全局安装。
+从仓库根目录执行。使用官方 main `e062ae7` 这一版的 SDK、Rust nightly、Forge 1.5.0 和 Zig 0.14.1。运行时使用官方边境 2112。需准备本地 23 版冰麒麟档案、GU 1.4 的 main 平坦映像和普通麒麟原档。23 版输入档案 SHA-256 为 `b7bd6c1a8d14e941e76548714ebbaacade22a553cfbfa0f8bbce9b60f9af75a6`。
 
-## 23 版组合与回退
+```powershell
+$env:PYTHONPATH = $env:MHGU_DE_TOOLS
+python -B tools/em011-01-oroshi-kirin/commonlarge.py $env:OROSHI_ARC23 $env:OROSHI_ARC29 $env:GU_MAIN_FLAT $env:KIRIN_HOST_ARC
+if ($LASTEXITCODE) { throw 'Oroshi resource generation failed' }
+& ./tools/em011-01-oroshi-kirin/build.ps1 -Zig $env:MOLTEN_ZIG
+```
 
-[五处直挂](../../tools/em011-01-oroshi-kirin/Oroshi-Main-023-Native.csv)和[私有表](../../tools/em011-01-oroshi-kirin/Oroshi-Main-023-Native-private.csv)分别登记。首次有效出生时核对身份、宿主描述符、原槽、Shell01 第 84 槽和五个入口的原始两条指令。身份拒绝、表或原槽不符、入口占用和原函数缺失有独立诊断。其他物种的注册与加载顺序不参与判断。
+`MHGU_DE_TOOLS` 指向 MHGU-DE 的工具目录，需包含 `arcpack.py` 和 `emc.py`。`OROSHI_ARC29` 指定独立输出文件，父目录须已存在。生成器从原始 EMC 直接读取 141 段脚本边界，并生成本地编译输入 `src/scripts.rs`、`src/pillars.hds`、`native/Shell11.inc` 和 `native/Dust.inc`。构建脚本只编译该内容插件并核对源码指纹，生成[代码登记](../../tools/em011-01-oroshi-kirin/Oroshi-Main-029-CommonLarge.csv)及[私有槽登记](../../tools/em011-01-oroshi-kirin/Oroshi-Main-029-CommonLarge-private.csv)。
 
-- GU 0x48C388 原生加载继续执行。0x48C4F0 按所属对象查定义并处理 GU 发射、0x7F 派生和本插件补发。只有冰麒麟 0x7E 在同步创建前换定义，返回立即恢复。0x48C6C8 将成功对象登记在 manager +0x6D8C 的 144 个位置之一。用返回对象、各柱实例的定义、setup、owner、当前名册和出生身份确认归属，同址重建与析构清除记录。
-- 仅 sub 0/1/2 使用从 0x17A7418 复制的 Shell01 私有表（两个前缀字和 90 槽）。只替换槽 84，桥 8 调用保存的 0xD77980 一次。原生表和 sub 3/4 保持原状。0x3FBB30 和 0x3FBED0 留给黑冠，0x3FBCB4 留给三海龙。插件不预检或安装这些入口，也不改写 0x3FBC8C。
-- GU 负责 owner 失效、一次年龄累加及超寿命退场。有效帧经 0x3FBDA8 进入私有槽。预兆期间取消攻击，跨过 46/36/46 后只发一次主柱并恢复原生攻击。命中由原槽 81 交给槽 82。取消或恰好到达 360/60/106 在私有回调调用槽 82 一次。FE/FF 不再触发激活。
-- 0xD707EC、0xD71E54、0xD748D4、0xD7049C 保留 14 组阵型、贴地 +150、蓄力、冰爆与中断清理。普通麒麟沿原入口。六把武器和十件麒麟 Z 防具通过官方装备清单加载。
+保留本种已验收的任务、装备及配套资源，将配套 NRO 和新 ARC 一起装入 `romfs/nativeNX/plugins/em011_01_oroshi_kirin.nro` 与 `romfs/nativeNX/arc/enemy/em011_01.arc`。只加载一套官方 SDK。纯边境包不带浮岳龙提供的 6018、6021。旧 `profile.py` 及以下 Native 说明仅用于历史对照。
 
-整包按原模块目录替换，6018 和 6021 由浮岳龙提供。实机依次检查普通麒麟 → 冰麒麟 → 三海龙 → 黑冠龙 → 冰麒麟、连续出柱和命中退场、中止重进至少九轮、大轰龙粉尘与工房配方。
+## 历史记录
+
+[24 版迁移](docs/24/README.md) · [25 版怒后选招](docs/25/README.md) · [26 版射线](docs/26/README.md) · [27 版世界落点](docs/27/README.md) · [28 版粒子取高](docs/28/README.md) · [23 版 Native 入口](docs/commonlarge-20261213.md)

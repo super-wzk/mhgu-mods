@@ -13,6 +13,11 @@ foreach ($dir in @($env:TEMP,$env:CARGO_TARGET_DIR)) {
     New-Item -ItemType Directory -Force $dir | Out-Null
 }
 $plugin = 'em011-01-oroshi-kirin'
+foreach ($inputFile in @('src/scripts.rs','src/pillars.hds','native/Dust.inc','native/Shell11.inc')) {
+    if (!(Test-Path -LiteralPath "$repo/plugins/$plugin/$inputFile" -PathType Leaf)) {
+        throw "Missing $inputFile. Run commonlarge.py first (see plugins/$plugin/README.md)."
+    }
+}
 Push-Location "$repo/plugins/$plugin"
 try {
     if (!(Test-Path target)) {

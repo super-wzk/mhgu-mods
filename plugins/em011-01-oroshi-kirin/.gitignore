@@ -1,1 +1,5 @@
 *.nro
+/src/pillars.hds
+/src/scripts.rs
+/native/Shell11.inc
+/native/Dust.inc
