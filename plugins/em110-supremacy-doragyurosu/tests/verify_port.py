@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from verify_vita import orb_position
-from target_and_fx import check_target, particle_fixture
+from target_and_fx import check_cart, check_target, particle_fixture
 from appearance import BodyDraws
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
@@ -41,7 +41,9 @@ def verify_thunder_draws(native, sdk):
     from verify_thunderbugs import quest_game
 
     game = quest_game()
-    game.inline_hooks.add(SUBMIT_MODEL)
+    from verify_style import BIRTH_MODEL, ADVANCE_MODEL
+    game.inline_hooks = game.inline_hooks | {SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL}
+    game.grid_hooks = game.grid_hooks | {BIRTH_MODEL, ADVANCE_MODEL}
     boot(game, native / "plugins/em110_supremacy_doragyurosu.nro", 0xA000000)
     boot(game, sdk, 0x9000000)
     game.originals = {SUBMIT_MODEL: game.trampolines[SUBMIT_MODEL]}
@@ -632,6 +634,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert Counter(sel for sel, *_ in emitted if sel in flash) == {sel: 2 for sel in flash}
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
     print("GU quest, rewards, CommonLarge actor, 40% boundary, forced rage, rise contact and per-hit suppression verified")
+    check_cart(game, actor, status, patch, tick, skin, rate, baseline)
     # Disable aura emissions for isolated motion and particle tests below.
     write(status + 1285, "B", 0)
 
