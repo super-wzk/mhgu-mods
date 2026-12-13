@@ -38,8 +38,7 @@ destructor!(delete, 1);
 
 // Validate only the code that this NRO writes on first creation.
 // Tuple: bridge index, GU RVA and the two original instructions.
-const DIRECT: [(usize, u32, u32, u32); 6] = [
-    (0, 0x48c388, 0xe92d4010, 0xe1a0e000),
+const DIRECT: [(usize, u32, u32, u32); 5] = [
     (1, 0x48c4f0, 0xe92d41f0, 0xe24dd008),
     (2, 0xd707ec, 0xe92d4ff0, 0xe28db01c),
     (4, 0xd71e54, 0xe92d4070, 0xe1a04000),

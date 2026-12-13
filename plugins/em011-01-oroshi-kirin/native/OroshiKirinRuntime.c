@@ -25,7 +25,6 @@ enum {
     RVA_TICK_TIMER    = 0x00072128u,
     RVA_FLOOR_Y       = 0x00049B4Cu,
     RVA_SETUP_ALLOC   = 0x003FAF28u,
-    RVA_SHELL_LOAD    = 0x0048C388u,
     RVA_SHELL_POST    = 0x0048C4F0u,
     RVA_EFX_INIT      = 0x004A2F5Cu,
     RVA_EM011_EMITTER = 0x00D707ECu,
@@ -68,7 +67,6 @@ static bool g_rd32_safe(uint32_t address,uint32_t *out) {
     *out=g_rd32(address);
     return true;
 }
-static uint32_t g_oroshi_shell01_def;
 typedef struct { uint32_t addr, stamp; int slot; } Actor;
 static Actor actors[8];
 
@@ -76,7 +74,7 @@ static Actor actors[8];
  * before postShell returns. Never follow a cached shell on retirement. */
 enum { SHELL_COUNT = 0x90, SHELL_TABLE_SIZE = 90 };
 typedef struct {
-    uint32_t shell, setup, owner, stamp;
+    uint32_t shell, setup, definition, owner, stamp;
     uint8_t sub, rearm;
     bool armed;
 } Pillar;
@@ -129,14 +127,14 @@ static float guest_call_f32(Cpu *c,uint32_t target,uint32_t a,uint32_t b,uint32_
 }
 /* shell01 is an additional ARC member, not the FILES[25] shell list.
  * Resolve by the same (CRC,type) and resource-cache virtual as SPC7.
- * Refresh before every bind rather than dereferencing a previous quest. */
+ * Resolve on each accepted owner's post, after native loading. */
 static uint32_t resolve_oroshi_shell01_def(Cpu *c) {
     uint32_t cache=g_rd32(MAIN+RVA_SRESOURCE_PTR);
     if (!cache) return 0;
     uint32_t lookup=g_rd32(g_rd32(cache)+14*4);
     uint32_t def=guest_call4(c,lookup,cache,lookup,0x64d032b1u,0x4aa69872u);
     if (!def || (g_rd32(def+0x50)&0x51u)!=1u) return 0;
-    return g_oroshi_shell01_def=def;
+    return def;
 }
 bool oroshi_created(uint32_t actor, uint32_t stamp, int slot) {
     /* Reinitialization at the same address starts a new lifetime, even if
@@ -166,19 +164,10 @@ bool oroshi_created(uint32_t actor, uint32_t stamp, int slot) {
 void oroshi_retired(uint32_t actor) {
     for (unsigned i=0; i<SHELL_COUNT; ++i)
         if (pillars[i].owner == actor) pillars[i] = (Pillar){0};
-    unsigned live=0;
     for(unsigned i=0;i<8;i++){
         if(actors[i].addr==actor)actors[i]=(Actor){0};
         if(g_frost005[i].self==actor)g_frost005[i]=(Frost005Slot){0};
-        if(actors[i].addr)live++;
     }
-    if(!live)g_oroshi_shell01_def=0;
-}
-static void hook_shell_load(Cpu *c) {
-    uint32_t owner=c->r[1],sid=c->r[2];
-    call_prev(c,0);
-    if(sid==OROSHI_SHELL01_ID && is_oroshi_obj(owner))
-        (void)resolve_oroshi_shell01_def(c);
 }
 /* Hook 1: sShellManager::postShell (0x48c4f0) — bind Oroshi's ice-pillar shell def ONLY for 0x010B! */
 static void finish_oroshi_shell(Cpu *c, uint32_t sh, uint32_t mgr, uint32_t owner, uint32_t def);
@@ -602,7 +591,7 @@ static uint32_t post_pillar_main(Cpu *c, uint32_t sh, uint32_t param) {
 static void finish_oroshi_shell(Cpu *c, uint32_t sh, uint32_t mgr, uint32_t owner, uint32_t def) {
     if (sh < 0x10000u) return;
     uint32_t setup_rec = 0;
-    if (g_rd32(sh + 4996u) != def || def != g_oroshi_shell01_def) return;
+    if (g_rd32(sh + 4996u) != def) return;
     if (!g_rd32_safe(sh + 4972u, &setup_rec) || setup_rec < 0x10000u) return;
     if (g_rd32(setup_rec + 12u) != owner || g_rd32(setup_rec + 4u) != OROSHI_SHELL01_ID) return;
     Actor *actor = live_oroshi(owner);
@@ -623,7 +612,15 @@ static void finish_oroshi_shell(Cpu *c, uint32_t sh, uint32_t mgr, uint32_t owne
         }
         /* Suspend GU's optional rearm while the preview has no attack. */
         uint8_t flags = g_rd8(sh + 0x15ed);
-        *binding = (Pillar){sh, setup_rec, owner, actor->stamp, sub, flags & 1u, false};
+        *binding = (Pillar){
+            .shell = sh,
+            .setup = setup_rec,
+            .definition = def,
+            .owner = owner,
+            .stamp = actor->stamp,
+            .sub = sub,
+            .rearm = flags & 1u,
+        };
         g_wr8(sh + 0x15ed, flags & ~1u);
         g_wr32(sh, (uintptr_t)&shell_methods[2]);
     }
@@ -649,12 +646,12 @@ static void finish_oroshi_shell(Cpu *c, uint32_t sh, uint32_t mgr, uint32_t owne
 static void hook_pillar_update(Cpu *c) {
     uint32_t sh = c->r[0];
     oroshi_boundary_call(c, oroshi_originals[8]);
-    if (g_rd8(sh + 4u) != 1u || !g_oroshi_shell01_def ||
-        g_rd32(sh + 4996u) != g_oroshi_shell01_def) return;
+    if (g_rd8(sh + 4u) != 1u) return;
     uint32_t setup = g_rd32(sh + 4972u);
+    uint32_t def = g_rd32(sh + 4996u);
     for (unsigned i=0; i<SHELL_COUNT; ++i) {
         Pillar *p = &pillars[i];
-        if (p->shell != sh || p->setup != setup) continue;
+        if (p->shell != sh || p->setup != setup || p->definition != def) continue;
         uint8_t sub = p->sub;
         if (g_rd32(setup + 12u) != p->owner || g_rd8(setup + 8u) != sub ||
             g_rdf32(sh + 5652u) != pillar_life[sub]) return;
@@ -680,9 +677,10 @@ static void hook_pillar_update(Cpu *c) {
 
 void oroshi_boundary_dispatch(Cpu *c,unsigned i){
     static void (*const hooks[])(Cpu*)={
-        hook_shell_load,hook_shell_post,hook_em011_emitter,hook_post_efx,
+        hook_shell_post,hook_em011_emitter,hook_post_efx,
         hook_em011_charge,hook_em011_frost_atk,hook_em011_action_chg,
         hook_psl_post,hook_pillar_update
     };
-    hooks[i](c);
+    /* Bridge numbers 1–8 preserve the native ABI and table indices. */
+    hooks[i - 1](c);
 }

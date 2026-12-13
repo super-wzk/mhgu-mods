@@ -3,26 +3,6 @@
 .fpu neon
 .text
 .align 2
-.global oroshi_boundary_0
-.hidden oroshi_boundary_0
-oroshi_boundary_0:
-sub sp,sp,#208
-stmia sp,{r0-r12}
-str lr,[sp,#56]
-add r0,sp,#208
-str r0,[sp,#52]
-add r0,sp,#64
-vstmia r0,{d0-d15}
-mov r0,sp
-mov r1,#0
-bl oroshi_boundary_dispatch
-add ip,sp,#64
-vldmia ip,{d0-d15}
-ldmia sp,{r0-r12}
-ldr lr,[sp,#56]
-add sp,sp,#208
-bx lr
-.align 2
 .global oroshi_boundary_1
 .hidden oroshi_boundary_1
 oroshi_boundary_1:
@@ -218,7 +198,7 @@ oroshi_boundary_call:
 .global oroshi_boundary_entries
 .hidden oroshi_boundary_entries
 oroshi_boundary_entries:
-.word oroshi_boundary_0
+.word 0
 .word oroshi_boundary_1
 .word oroshi_boundary_2
 .word oroshi_boundary_3
