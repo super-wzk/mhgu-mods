@@ -1,0 +1,190 @@
+{
+  "weapon": 11,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w11\\model",
+      "model": "weapon\\w11\\sou320\\sou_l320",
+      "sound_request": 156,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6123,
+            6121,
+            6122,
+            6124
+          ],
+          "nums": [
+            4,
+            6,
+            4,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "offhand_model": "weapon\\w11\\sou320\\sou_r320",
+      "name": {
+        "eng": "Great Mohran Twinblades",
+        "fre": "Great Mohran Twinblades",
+        "ger": "Great Mohran Twinblades",
+        "ita": "Great Mohran Twinblades",
+        "spa": "Great Mohran Twinblades",
+        "chT": "峯山大太刀",
+        "chS": "峯山大太刀"
+      },
+      "details": {
+        "eng": "Paired azure blades modeled after famed Eastern katanas.",
+        "fre": "Paired azure blades modeled after famed Eastern katanas.",
+        "ger": "Paired azure blades modeled after famed Eastern katanas.",
+        "ita": "Paired azure blades modeled after famed Eastern katanas.",
+        "spa": "Paired azure blades modeled after famed Eastern katanas.",
+        "chT": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。",
+        "chS": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。"
+      },
+      "final_name": {
+        "eng": "Great Mohran Twinblades",
+        "fre": "Great Mohran Twinblades",
+        "ger": "Great Mohran Twinblades",
+        "ita": "Great Mohran Twinblades",
+        "spa": "Great Mohran Twinblades",
+        "chT": "峯山大太刀",
+        "chS": "峯山大太刀"
+      },
+      "final_details": {
+        "eng": "Paired azure blades modeled after famed Eastern katanas.",
+        "fre": "Paired azure blades modeled after famed Eastern katanas.",
+        "ger": "Paired azure blades modeled after famed Eastern katanas.",
+        "ita": "Paired azure blades modeled after famed Eastern katanas.",
+        "spa": "Paired azure blades modeled after famed Eastern katanas.",
+        "chT": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。",
+        "chS": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。"
+      },
+      "limit_name": {
+        "eng": "Great Mohran Twinblades",
+        "fre": "Great Mohran Twinblades",
+        "ger": "Great Mohran Twinblades",
+        "ita": "Great Mohran Twinblades",
+        "spa": "Great Mohran Twinblades",
+        "chT": "峯山大太刀",
+        "chS": "峯山大太刀"
+      },
+      "limit_details": {
+        "eng": "Paired azure blades modeled after famed Eastern katanas.",
+        "fre": "Paired azure blades modeled after famed Eastern katanas.",
+        "ger": "Paired azure blades modeled after famed Eastern katanas.",
+        "ita": "Paired azure blades modeled after famed Eastern katanas.",
+        "spa": "Paired azure blades modeled after famed Eastern katanas.",
+        "chT": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。",
+        "chS": "仿照极东名刀打造的苍蓝双刃。双刀交错舞\r\n动时宛如在沙海中破浪前行的击龙船，将挡\r\n路之敌尽数撕裂。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 310,
+          "defense": 20,
+          "affinity": 0,
+          "slots": 1,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            310,
+            340,
+            420,
+            450
+          ],
+          "element_value": 40,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

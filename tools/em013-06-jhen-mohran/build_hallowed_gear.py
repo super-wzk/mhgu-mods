@@ -253,6 +253,25 @@ HALLOWED_WEAPONS = [
 ]
 
 
+# Bonus Jhen Mohran Final-Tier Dual Blades (w11, id=240, model_id=320) using native 3U w01_14 azure kodachi!
+JHEN_DUAL_BLADES_SPEC = dict(
+    nn=11, prefix='sou', src_nn=1, src_model=14, recolor=False, dual_from_sns=True,
+    id=240, model_id=320, sort_id=240,
+    sound_request=156, sound_material=1,
+    pwl=dict(gmk_mot_no=0, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
+    rarity=9, price=110000, element=2, element2=0,  # Water
+    name_chS='峯山大太刀', name_eng='Great Mohran Twinblades',
+    desc_chS='仿照极东名刀打造的苍蓝双刃。双刀交错舞动时宛如在沙海中破浪前行的击龙船，将挡路之敌尽数撕裂。',
+    desc_eng='Paired azure blades modeled after famed Eastern katanas.',
+    create_items=[6123, 6121, 6122, 6124], create_nums=[4, 6, 4, 1],
+    level=dict(
+        level=1, attack=310, defense=20, affinity=0, slots=1,
+        sharpness_type=65, sharpness_level=10, sharpness=bjg.SHARP_65,
+        element_value=40, element_value2=0,
+    ),
+)
+
+
 def rgb_to_hsv(rgb):
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     mx = np.maximum(np.maximum(r, g), b)
@@ -346,19 +365,24 @@ def convert_cafe_texture_recolor(data, *, recolor=False):
 
 
 def rotate_cafe_mod_z180(cafe):
-    """Proper 180-degree rotation around Z ((x,y,z)->(-x,-y,z), det=+1) on a Cafe MOD230
-    so 3U SnS kodachi one046 aligns its curved cutting edge to GU Dual Blades (+X).
+    """Proper 180-degree rotation around Z ((x,y,z)->(-x,-y,z), det=+1) on a 1-bone Cafe MOD230
+    so 3U SnS kodachi (one046 / one014) aligns its curved cutting edge to GU Dual Blades (+X).
+    Note: Cafe MOD230 stores vertex positions as normalized [0,1] fractions u = (world - aabb_min) / L,
+    so rotating world -> -world with aabb_min' = -aabb_max maps u -> (aabb_max - aabb_min) / L - u.
     """
     buf = bytearray(cafe)
     nb, nm, nt, nv = struct.unpack_from('>3HI', buf, 6)
     ng, ns, ob, og, on, om, ov, oi = struct.unpack_from('>8I', buf, 32)
-    # Rotate sphere center & AABB X/Y in header[64..112]
+    assert nb == 1
     cx, cy, cz, cr, x0, y0, z0, w0, x1, y1, z1, w1 = struct.unpack_from('>12f', buf, 64)
+    L = struct.unpack_from('>f', buf, ob + 88 * nb)[0]
+    span_x = (x1 - x0) / L
+    span_y = (y1 - y0) / L
+    # Rotate sphere center & AABB X/Y in header[64..112]
     struct.pack_into('>12f', buf, 64, -cx, -cy, cz, cr, -x1, -y1, z0, w0, -x0, -y0, z1, w1)
     # Keep bone 0 invbind quantization offset (ob + 88*nb + 48) in sync with rotated AABB min!
-    assert nb == 1
     struct.pack_into('>3f', buf, ob + 88 * nb + 48, -x1, -y1, z0)
-    # Rotate vertex positions (BE f32 x,y), normals (s8 nx,ny), tangents (s8 tx,ty)
+    # Rotate normalized vertex positions u_x/u_y, signed normals, and signed tangents
     for i in range(nm):
         dm, n, layout, flags, start, stream, fmt, at, size, base, *_ = \
             struct.unpack_from('>HH8IBBHHHI', buf, om + 48 * i)
@@ -366,8 +390,8 @@ def rotate_cafe_mod_z180(cafe):
         vbase = ov + stream + start * stride
         for vi in range(n):
             p = vbase + vi * stride
-            vx, vy = struct.unpack_from('>2f', buf, p)
-            struct.pack_into('>2f', buf, p, -vx, -vy)
+            ux, uy = struct.unpack_from('>2f', buf, p)
+            struct.pack_into('>2f', buf, p, span_x - ux, span_y - uy)
             # Signed byte normal at p+12..p+14
             nx, ny = struct.unpack_from('>2b', buf, p + 12)
             struct.pack_into('>2b', buf, p + 12, max(-127, -nx), max(-127, -ny))
@@ -515,12 +539,30 @@ def build_hallowed_weapon_arc(wua, pkg, names3u, spec, env_w016_raw):
         assert disk_mrl['textures'] == [(bjg.TEX_TYPE, tn) for tn in textures]
         assert [m['name'] for m in disk_mrl['mats']] == [bjg.mrl_build.name_hash(n) for n in names]
 
+        # Sanity-check decoded 3D vertex extents so rotated mesh can never collapse
+        L = parsed['invbind'][0][0]
+        mn = parsed['invbind'][0][12:15]
+        pts = []
+        for x in parsed['mesh_list']:
+            if x['fmt'] == 0x14D40022:
+                vo = parsed['offsets']['vb'] + x['streamOff'] + x['vertexStart'] * 28
+                for vi in range(x['numVertices']):
+                    vx, vy, vz = struct.unpack_from('<3h', mod_blob, vo + vi * 28)
+                    pts.append((vx / 32767.0 * L + mn[0], vy / 32767.0 * L + mn[1], vz / 32767.0 * L + mn[2]))
+        arr = np.array(pts)
+        span = arr.max(0) - arr.min(0)
+        assert span[0] > 20.0 and span[1] > 15.0 and span[2] > 100.0, f'Collapsed dual-blade geometry: {span}'
+
         primary_model = f'{folder}\\sou_l{mid:03d}'
         offhand_model = f'{folder}\\sou_r{mid:03d}'
+        # Match GU/Lucent/Abyssal w11 ARC order: TEX..., MRL_L, MOD_L, MRL_R, MOD_R
         for out_path in (primary_model, offhand_model):
             rows.append((out_path, bjg.MRL_TYPE, mrl_blob))
             rows.append((out_path, bjg.MOD_TYPE, mod_blob))
             stats.append(dict(path=out_path, bones=parsed['bones'], vertices=parsed['vertices'], mats=len(names)))
+        packed = bjg.arcpack.build(rows)
+        assert bjg.arcpack.read(packed)[1] == rows
+        return packed, primary_model, offhand_model, stats
     else:
         for src_mod_name, src_mod_blob in mod_entries:
             stem = src_mod_name.split('\\')[-1]
@@ -647,6 +689,25 @@ def main():
             bytes=len(packed), sha256=hashlib.sha256(packed).hexdigest(), parts=stats,
         ))
         print(f'[WEAP]  w{nn:02d} {spec["name_chS"]} -> {archive_rel_fs} ({len(packed):7d} B, model={primary_model}, offhand={offhand_model})')
+
+    # 3. Also build Jhen Mohran Dual Blades (w11, id=240, model_id=320, 峯山大太刀)
+    jspec = JHEN_DUAL_BLADES_SPEC
+    j_arc_bs = 'arc\\weapon\\jhen-mohran\\w11\\model'
+    j_arc_fs = 'arc/weapon/jhen-mohran/w11/model.arc'
+    packed, p_mod, o_mod, j_stats = build_hallowed_weapon_arc(wua, pkg, names3u, jspec, env_w016_raw)
+    dst = out_root / j_arc_fs
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(packed)
+    jwjson = bjg.build_weapon_json(jspec, j_arc_bs, p_mod, o_mod)
+    jjpath = out_root / 'table/equipment/jhen-mohran/w11.json'
+    jjpath.parent.mkdir(parents=True, exist_ok=True)
+    jjpath.write_text(json.dumps(jwjson, ensure_ascii=False, indent=2) + '\n', 'utf-8')
+    report['weapons'].append(dict(
+        weapon=11, name=jspec['name_chS'], id=jspec['id'], model_id=jspec['model_id'],
+        archive=j_arc_fs, primary_model=p_mod, offhand_model=o_mod,
+        bytes=len(packed), sha256=hashlib.sha256(packed).hexdigest(), parts=j_stats,
+    ))
+    print(f'[WEAP]  w11 {jspec["name_chS"]} -> {j_arc_fs} ({len(packed):7d} B, model={p_mod}, offhand={o_mod})')
 
     rep_path = out_root.parent / 'hallowed-gear-report.json'
     rep_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', 'utf-8')
