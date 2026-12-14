@@ -1,16 +1,22 @@
 """Generate independent zero-Daimyo EMCs, repack em019_02/em019_03 ARCs, and export Yama BGM1 STQR."""
+import argparse
 import hashlib
+import os
 import pathlib
 import struct
 import zlib
 
-SRC_SHEN_ARC = pathlib.Path(
-    r"D:\MHGU\MHGU-acceptance\All-Main-1213-22\mods\6-em019-02-shen-gaoren\romfs\nativeNX\arc\enemy\em019_02.arc"
-)
-SRC_YAMA_ARC = pathlib.Path(
-    r"D:\MHGU\MHGU-acceptance\All-Main-1213-22\mods\7-em019-03-yama-tsukami\romfs\nativeNX\arc\enemy\em019_03.arc"
-)
-OUT_DIR = pathlib.Path(r"D:\MHGU\port-lab\shen-yama-cl01\assets")
+
+def _parse_paths():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--shen-arc", type=pathlib.Path, default=pathlib.Path(os.environ.get("MHGU_SHEN_ARC", "em019_02.arc")))
+    p.add_argument("--yama-arc", type=pathlib.Path, default=pathlib.Path(os.environ.get("MHGU_YAMA_ARC", "em019_03.arc")))
+    p.add_argument("--out-dir", type=pathlib.Path, default=pathlib.Path(os.environ.get("MHGU_CL01_ASSETS_OUT", "build/shen-yama-cl01/assets")))
+    a, _ = p.parse_known_args()
+    return a.shen_arc, a.yama_arc, a.out_dir
+
+
+SRC_SHEN_ARC, SRC_YAMA_ARC, OUT_DIR = _parse_paths()
 
 EXPECTED_STQR_SHA = "98a6583a0d3d2e06d6568f125b89afd73907d19bf841ba7b87a077a1ad0c8c3e"
 DAIMYO_EMC_SHA = "f9d0a9fbe776ee5acb098b998d092a03990285df3359c25056620241567dbc35"
