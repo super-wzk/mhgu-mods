@@ -1,7 +1,9 @@
-//! Positional requests on GU's audio queue (`0x4EEAA4`).
+//! Positional requests on GU's audio queue (`0x4EEAA4`) and custom battle BGM (`bgm`).
 //!
 //! Hunters use mixer group `7` (matching GU `4EF96C`) and monsters use mixer group `8`
 //! (matching GU `4EFB98`). GU `4DF890` filters requests against the owner's area (`+4180`).
+
+pub mod bgm;
 
 use crate::{
     hunter::Hunter,
