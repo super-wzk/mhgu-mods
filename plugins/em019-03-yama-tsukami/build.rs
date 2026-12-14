@@ -11,7 +11,26 @@ fn main() {
     println!("cargo:rerun-if-env-changed=YAMA_ZIG");
     println!("cargo:rerun-if-env-changed=YAMA_DAMAGE_DIAGNOSTICS");
     println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=link/switch32.ld");
+    fn collect(path: &std::path::Path, files: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() { collect(&p, files); } else { files.push(p); }
+        }
+    }
+    let mut fp_files = vec![root.join("build.rs")];
+    collect(&root.join("src"), &mut fp_files);
+    collect(&root.join("native"), &mut fp_files);
+    fp_files.sort_by_key(|p| p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"));
+    let mut hash = 0xcbf29ce484222325u64;
+    for path in fp_files {
+        let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        for byte in rel.bytes().chain([0]).chain(std::fs::read(path).unwrap()).chain([0]) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+    println!("cargo:rustc-env=YAMA_SOURCE_FINGERPRINT={hash:016x}");
     println!("cargo:rustc-link-arg=-T{}/link/switch32.ld", root.display());
     println!("cargo:rustc-link-arg=--build-id=sha1");
 

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glam::{Vec2, Vec3};
 use mhgu_resource::{
     arc::{self, Asset},
-    model::{self, MeshGroup, Vertex},
+    model::{self, StaticPart, Vertex},
     mrl, tex,
 };
 use std::{
@@ -19,40 +19,47 @@ pub const EFL_KIND: u32 = 0x6d5ae854;
 pub const PEL_KIND: u32 = 0x5a525c16;
 pub const EAN_KIND: u32 = 0x4e397417;
 
-/// Logical route, source EFL and XR generator mask. Repeated effects share
+/// Logical route, source EFL, XR generator mask and entry frame. Repeated effects share
 /// their converted EFL, while each PEL row keeps its own selector and mask.
-const VFX_ROUTES: &[(&str, &str, u32)] = &[
-    ("BurnerNormal", "acaxe_000", 1),
-    ("BurnerFullAccel", "acaxe_000", 2),
-    ("ChargeNormal", "acaxe_001", 1),
-    ("ChargeFullAccel", "acaxe_001", 2),
-    ("JetJump", "acaxe_1021_0", 1),
-    ("JetDashStart", "acaxe_1025_0", 1),
-    ("JetDashLoop", "acaxe_1026_0", 1),
-    ("ChargedDashStart", "acaxe_1028_0", 1),
-    ("SlashX1", "acaxe_1101_0", 1),
-    ("SlashX2", "acaxe_1102_0", 1),
-    ("SlashX3", "acaxe_1103_0", 1),
-    ("BurstA1Normal", "acaxe_1104_0", 1),
-    ("BurstA1FullAccel", "acaxe_1104_0", 2),
-    ("RisingA2", "acaxe_1105_0", 1),
-    ("DashSlash", "acaxe_1106_0", 1),
-    ("AirSlashX", "acaxe_1107_0", 1),
-    ("AirBurstHover", "acaxe_1109_0", 1),
-    ("AirBurstDive", "acaxe_1110_0", 1),
-    ("AirBurstLand", "acaxe_1111_0", 1),
-    ("DashPivot", "acaxe_1112_0", 1),
-    ("HyperDashSlash", "acaxe_1114_0", 1),
-    ("FullBurstNormal", "acaxe_1120_0", 2),
-    ("FullBurstFullAccel", "acaxe_1120_0", 1),
-    ("BackAvoid", "acaxe_1121_0", 1),
-    ("FullAccel", "acaxe_1122_0", 1),
-    ("DrawJetDash", "acaxe_1142_0", 1),
-    ("SpinningBurst", "acaxe_1302_0", 1),
-    ("AirDashSlash", "acaxe_1301_0", 1),
-    ("ChargeStageFlash", "acaxe_010", 1),
-    ("ChargeFullFlash", "acaxe_010", 2),
-    ("ChargeReleaseFlash", "acaxe_1122_0", 1),
+const VFX_ROUTES: &[(&str, &str, u32, u32)] = &[
+    ("BurnerNormal", "acaxe_000", 1, 0),
+    ("BurnerFullAccel", "acaxe_000", 2, 0),
+    ("ChargeNormal", "acaxe_001", 1, 0),
+    ("ChargeFullAccel", "acaxe_001", 2, 0),
+    ("JetJump", "acaxe_1021_0", 1, 0),
+    ("JetDashStart", "acaxe_1025_0", 1, 0),
+    ("JetDashLoop", "acaxe_1026_0", 1, 0),
+    ("SlashX1", "acaxe_1101_0", 1, 0),
+    ("SlashX2", "acaxe_1102_0", 1, 0),
+    ("SlashX3", "acaxe_1103_0", 1, 0),
+    ("BurstA1Normal", "acaxe_1104_0", 1, 0),
+    ("BurstA1FullAccel", "acaxe_1104_0", 2, 0),
+    ("RisingA2", "acaxe_1105_0", 1, 0),
+    ("DashSlash", "acaxe_1106_0", 1, 0),
+    ("AirSlashX", "acaxe_1107_0", 1, 0),
+    ("AirBurstHover", "acaxe_1109_0", 1, 0),
+    ("AirBurstDive", "acaxe_1110_0", 1, 0),
+    ("AirBurstLand", "acaxe_1111_0", 1, 0),
+    ("DashPivot", "acaxe_1112_0", 1, 0),
+    ("HyperDashSlash", "acaxe_1114_0", 1, 0),
+    ("FullBurstNormal", "acaxe_1120_0", 2, 0),
+    ("FullBurstFullAccel", "acaxe_1120_0", 1, 0),
+    ("BackAvoid", "acaxe_1121_0", 1, 0),
+    ("FullAccel", "acaxe_1122_0", 1, 0),
+    ("DrawJetDash", "acaxe_1142_0", 1, 0),
+    ("SpinningBurst", "acaxe_1302_0", 1, 0),
+    ("AirDashSlash", "acaxe_1301_0", 1, 0),
+    ("ChargeStageFlash", "acaxe_010", 1, 0),
+    ("ChargeFullFlash", "acaxe_010", 2, 0),
+    ("ChargeReleaseFlash", "acaxe_1122_0", 1, 0),
+    // Keep existing PEL selectors stable. These actions skip the start of the clip.
+    ("DrawSlash", "acaxe_1101_0", 1, 20),
+    ("DashCombo2", "acaxe_1102_0", 1, 24),
+    ("LateSlashX3", "acaxe_1103_0", 1, 26),
+    ("DrawBurstNormal", "acaxe_1104_0", 1, 22),
+    ("DrawBurstFullAccel", "acaxe_1104_0", 2, 22),
+    ("JetWake", "acaxe_1026_0", 1, 0),
+    ("JetCoast", "acaxe_1026_0", 1, 0),
 ];
 
 fn u16_le(b: &[u8], at: usize) -> Result<u16> {
@@ -319,7 +326,7 @@ fn preset_efl_scale(efl_stem: &str, p: VfxPreset) -> f32 {
         "acaxe_000" => 1.0,
         "acaxe_010" => 0.85,
         // Dash startup/pivot thrusters keep true world placement behind the axe.
-        "acaxe_1025_0" | "acaxe_1028_0" | "acaxe_1112_0" | "acaxe_1142_0" => p.scale_aura * 0.95,
+        "acaxe_1025_0" | "acaxe_1112_0" | "acaxe_1142_0" => p.scale_aura * 0.95,
         _ => p.scale_aura,
     }
 }
@@ -340,9 +347,18 @@ fn tune_fx_texture(rgba: &mut [u8], source: &str, p: VfxPreset) {
     } else {
         (p.tex_rgb, p.tex_alpha)
     };
+    // Mobile jet sheets carry bright RGB even in fully transparent padding.
+    // Keep that padding out of GU's filtered edges without changing the tint
+    // or applying the alpha curve twice to the visible part of the flame.
+    let jet = source.ends_with("qe003_803_01_BM")
+        || source.ends_with("qe003_006_BM")
+        || source.contains("qe010_hit");
     for px in rgba.chunks_exact_mut(4) {
-        let a = px[3];
-        if a == 0 {
+        let a = (f32::from(px[3]) * a_mul).round().clamp(0.0, 255.0) as u8;
+        if px[3] == 0 || (jet && a == 0) {
+            if jet {
+                px.fill(0);
+            }
             continue;
         }
         let min_c = px[0].min(px[1]).min(px[2]);
@@ -355,7 +371,7 @@ fn tune_fx_texture(rgba: &mut [u8], source: &str, p: VfxPreset) {
         px[0] = ((f32::from(px[0]) * rm).round().clamp(0.0, 255.0)) as u8;
         px[1] = ((f32::from(px[1]) * rm).round().clamp(0.0, 255.0)) as u8;
         px[2] = ((f32::from(px[2]) * rm).round().clamp(0.0, 255.0)) as u8;
-        px[3] = ((f32::from(a) * a_mul).round().clamp(0.0, 255.0)) as u8;
+        px[3] = a;
     }
 }
 
@@ -511,6 +527,27 @@ fn convert_efl(
     Ok(out)
 }
 
+/// GU 0xAEB390 initializes each joint's wait from +100. The EFL starts
+/// when the clip is entered, so only the unplayed part of that wait remains.
+fn skip_joint_waits(efl: &mut [u8], start: u32) -> Result<()> {
+    let generators = usize::from(u16_le(efl, 16)?);
+    let joints = usize::from(u16_le(efl, 18)?);
+    let table = 48 + generators * 16;
+    let mut visited = BTreeSet::new();
+    for i in 0..joints {
+        let joint = 48 + u32_le(efl, table + i * 4)? as usize;
+        ensure!(
+            joint >= table + 4 * joints && joint + 112 <= efl.len(),
+            "invalid EFL joint {i}"
+        );
+        if visited.insert(joint) {
+            let delay = u32_le(efl, joint + 100)?.saturating_sub(start);
+            efl[joint + 100..joint + 104].copy_from_slice(&delay.to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
 /// Parse MHXR MRL v0x32 to map `(!crc32(mat_name)) -> texture path`.
 fn parse_mhxr_mrl_textures(mrl_bytes: &[u8]) -> Result<BTreeMap<u32, String>> {
     ensure!(
@@ -573,13 +610,14 @@ fn convert_effect_mod(
 
     let mut verts: Vec<Vertex> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
-    let mut mat_strips: BTreeMap<usize, Vec<u16>> = BTreeMap::new();
+    let mut draws = Vec::with_capacity(mesh_cnt);
 
     for m in 0..mesh_cnt {
         let mo = mesh_off + m * 56;
         let vcnt = u16_le(mod_bytes, mo + 2)? as usize;
-        let mat_word = u16_le(mod_bytes, mo + 4)?;
-        let orig_mat_id = (mat_word >> 12) as usize;
+        let mat_word = u32_le(mod_bytes, mo + 4)?;
+        let group = (mat_word & 0xfff) as u16;
+        let material = (mat_word >> 12) & 0xfff;
         let stride = mod_bytes[mo + 10] as usize;
         let vert_base = u32_le(mod_bytes, mo + 12)? as usize;
         let vert_byte_off = u32_le(mod_bytes, mo + 16)? as usize;
@@ -594,11 +632,12 @@ fn convert_effect_mod(
             base_out + vcnt < u16::MAX as usize,
             "effect MOD vertex overflow"
         );
-        let vstart = if vert_byte_off != 0 {
-            vbuf_off + vert_byte_off
-        } else {
-            vbuf_off + vert_base * stride
-        };
+        // +16 selects the vertex stream, +12 the first vertex within it.
+        let vstart = vbuf_off + vert_byte_off + vert_base * stride;
+        ensure!(
+            vstart + vcnt * stride <= ibuf_off && ibuf_off <= mod_bytes.len(),
+            "invalid vertex range for FX group {group}"
+        );
         for i in 0..vcnt {
             let vo = vstart + i * stride;
             let pos = Vec3::new(
@@ -639,51 +678,30 @@ fn convert_effect_mod(
             });
             colors.push(rgba);
         }
-        let mut raw_idx = Vec::with_capacity(idx_cnt);
+        let mut strip = Vec::with_capacity(idx_cnt);
         for i in 0..idx_cnt {
-            raw_idx.push(u16_le(mod_bytes, ibuf_off + (idx_start + i) * 2)?);
-        }
-        let min_local = raw_idx
-            .iter()
-            .copied()
-            .filter(|&x| x != 0xffff)
-            .min()
-            .unwrap_or(0);
-        let strip = mat_strips.entry(orig_mat_id).or_default();
-        if !strip.is_empty() {
-            strip.push(0xffff);
-        }
-        for raw in raw_idx {
-            if raw == 0xffff {
-                strip.push(0xffff);
-            } else {
-                let local = (raw - min_local) as usize;
-                if local < vcnt {
-                    strip.push((base_out + local) as u16);
-                }
+            let raw = u16_le(mod_bytes, ibuf_off + (idx_start + i) * 2)?;
+            if raw == u16::MAX {
+                strip.push(raw);
+                continue;
             }
+            let local = usize::from(raw)
+                .checked_sub(vert_base)
+                .filter(|&index| index < vcnt)
+                .with_context(|| format!("invalid vertex {raw} for FX group {group}"))?;
+            strip.push((base_out + local) as u16);
         }
+        // Two EFL frames can use the same material and different geometry.
+        draws.push((group, material, strip));
     }
 
-    let mut strips = BTreeMap::new();
-    let mut final_names = Vec::new();
-    let mut final_tex_paths = Vec::new();
-    for (orig_id, strip) in mat_strips {
-        let new_id = final_names.len() as u32;
-        let orig_name = orig_mat_names
-            .get(orig_id)
-            .cloned()
-            .unwrap_or_else(|| format!("fx_mat_{orig_id}"));
-        let crc = !crc32_ieee(orig_name.as_bytes());
+    let mut final_tex_paths = Vec::with_capacity(mat_cnt);
+    for name in &orig_mat_names {
+        let crc = !crc32_ieee(name.as_bytes());
         let orig_tex = mrl_tex_map
             .get(&crc)
-            .or_else(|| mrl_tex_map.values().next())
-            .context("effect MRL missing texture binding")?
-            .clone();
-        let dst_tex = effect_path(tex_refs, &orig_tex, "t");
-        strips.insert(new_id, strip);
-        final_names.push(orig_name);
-        final_tex_paths.push(dst_tex);
+            .with_context(|| format!("effect MRL missing texture binding for {name}"))?;
+        final_tex_paths.push(effect_path(tex_refs, orig_tex, "t"));
     }
 
     let glare_mod = src_mod_path.contains("qe010_bom") || src_mod_path.contains("qe010_000");
@@ -696,7 +714,7 @@ fn convert_effect_mod(
         c[0] *= mr;
         c[1] *= mr;
         c[2] *= mr;
-        c[3] *= ma;
+        c[3] = (c[3] * ma).min(1.0);
     }
 
     // Keep the outer edge of the 3D crescent slash arcs (`m_acaxe_000` / `m_acaxe_001`) locked at
@@ -721,13 +739,17 @@ fn convert_effect_mod(
         }
     }
 
-    let group = MeshGroup {
-        vertices: verts,
-        strips,
-    };
-    let mut mrl_out = mrl::effect_set(mrl_template, &final_names, &final_tex_paths, true)?;
-    let _ = mrl::show_backfaces(&mut mrl_out);
-    let mod_out = model::static_colored(&group, &final_names, Some(&colors))?;
+    let parts: Vec<_> = draws
+        .iter()
+        .map(|&(group, material, ref strip)| StaticPart {
+            group,
+            material,
+            strip,
+        })
+        .collect();
+    let mut mrl_out = mrl::effect_set(mrl_template, &orig_mat_names, &final_tex_paths, true)?;
+    mrl::show_backfaces(&mut mrl_out)?;
+    let mod_out = model::static_colored_parts(&verts, &parts, &orig_mat_names, Some(&colors))?;
 
     Ok((
         Asset {
@@ -764,23 +786,39 @@ pub fn build_all(
     let mut ean_assets: Vec<Asset> = Vec::new();
     let mut tex_assets: Vec<Asset> = Vec::new();
     let mut built_efls = BTreeMap::new();
+    let mut outer_wake = None;
     let mut routes = Vec::new();
+    let mut starts = Vec::new();
     let mut bindings =
         String::from("#[repr(usize)]\n#[derive(Clone, Copy, PartialEq, Eq)]\npub enum Route {\n");
 
     // 1. Parse & convert all unique MHXR EFL files (discovers MOD/TEX/EAN refs) + build PEL rows
     let mut pel_rows: Vec<u8> = Vec::new();
-    for (route_idx, &(label, efl_stem, mask)) in VFX_ROUTES.iter().enumerate() {
-        let selector = u16::try_from(route_idx)?;
-        bindings.push_str(&format!("    {label} = {selector},\n"));
+    for (route_idx, &(label, efl_stem, mask, start)) in VFX_ROUTES.iter().enumerate() {
+        // Preserve existing PEL selectors, including the gap for retired rear flames.
+        let selector = match label {
+            "JetWake" => 46,
+            "JetCoast" => 47,
+            _ => u16::try_from(route_idx + usize::from(route_idx >= 7))?,
+        };
+        bindings.push_str(&format!("    {label} = {route_idx},\n"));
+        starts.push(start);
         routes.extend(selector.to_le_bytes());
         routes.extend(1u16.to_le_bytes());
-        let dst_efl_path = effect_path(&mut built_efls, efl_stem, "e");
+        let (variant, size, brightness, opacity) = match label {
+            "JetDashLoop" => ("", 1.32, 1.28, 1.36),
+            "JetWake" => ("wake", 1.0, 1.0, 1.0),
+            "JetCoast" => ("coast", 0.82, 0.75, 0.12),
+            _ => ("", 1.0, 1.0, 1.0),
+        };
+        let key = format!("{efl_stem}@{start}{variant}");
+        let dst_efl_path = effect_path(&mut built_efls, &key, "e");
         if built_efls.len() > efl_assets.len() {
             let src = extracted_ios.join(format!("effect/efl/wp/acaxe/{efl_stem}.efl"));
             let raw = fs::read(&src).with_context(|| format!("read {}", src.display()))?;
-            let scale = preset_efl_scale(efl_stem, preset);
-            let converted = convert_efl(
+            // Concentric model wakes must not overlap on the same surface.
+            let scale = preset_efl_scale(efl_stem, preset) * size;
+            let mut converted = convert_efl(
                 efl_stem,
                 &raw,
                 scale,
@@ -790,6 +828,24 @@ pub fn build_all(
                 &mut ean_refs,
             )
             .with_context(|| format!("convert EFL {efl_stem}"))?;
+            if start != 0 {
+                skip_joint_waits(&mut converted, start)?;
+            }
+            if efl_stem == "acaxe_1026_0" {
+                let word = u32_le(&converted, 52)?;
+                ensure!(u16_le(&converted, 16)? == 1 && word & 255 == 5);
+                let at = 48 + (word >> 8) as usize;
+                if label == "JetDashLoop" {
+                    outer_wake = Some((efl_assets.len(), at + 80));
+                }
+                for offset in [72, 76] {
+                    scale_efl_rgba(
+                        &mut converted[at + offset..at + offset + 4],
+                        brightness,
+                        opacity,
+                    );
+                }
+            }
             efl_assets.push(Asset {
                 name: dst_efl_path.clone(),
                 kind: EFL_KIND,
@@ -820,6 +876,15 @@ pub fn build_all(
     };
 
     // 2. Convert all 3D effect MODs + MRLs (also discovers their texture references!)
+    // The wake mesh is shared with other effects. Allocate a separate
+    // outer shell after resolving all source paths to keep their IDs stable.
+    let (effect, offset) = outer_wake.context("missing outer wake")?;
+    let slot = &mut efl_assets[effect].data[offset..offset + 64];
+    let shared = std::str::from_utf8(slot)?.trim_end_matches('\0').to_owned();
+    let outer = format!(r"effect\xr_ax\m{}", mod_refs.len());
+    ensure!(mod_refs.values().any(|path| path == &shared) && outer.len() < slot.len());
+    slot.fill(0);
+    slot[..outer.len()].copy_from_slice(outer.as_bytes());
     for (orig_mod, dst_mod) in &mod_refs {
         let rel = orig_mod.replace('\\', "/");
         let mod_path = extracted_ios.join(format!("{rel}.mod"));
@@ -838,6 +903,23 @@ pub fn build_all(
             &mut tex_refs,
         )
         .with_context(|| format!("convert effect MOD {orig_mod}"))?;
+        if *dst_mod == shared {
+            let (model, material) = convert_effect_mod(
+                &mod_bytes,
+                &mrl_bytes,
+                &mrl_template,
+                orig_mod,
+                &outer,
+                VfxPreset {
+                    mod_rgb: preset.mod_rgb * 1.45,
+                    mod_alpha: preset.mod_alpha * 1.65,
+                    ..preset
+                },
+                &mut tex_refs,
+            )?;
+            mod_assets.push(model);
+            mrl_assets.push(material);
+        }
         mrl_assets.push(mrl_asset);
         mod_assets.push(mod_asset);
     }
@@ -893,12 +975,15 @@ pub fn build_all(
         preset.name,
         built_efls.len(),
         VFX_ROUTES.len(),
-        mod_refs.len(),
+        mod_refs.len() + 1,
         ean_refs.len(),
         tex_refs.len(),
     );
 
     bindings.push_str("}\n");
+    bindings.push_str(&format!(
+        "impl Route {{\n    pub const fn start_frame(self) -> f32 {{\n        {starts:?}[self as usize] as f32\n    }}\n}}\n"
+    ));
     fs::write(out.join("routes.rs"), bindings)?;
     fs::write(out.join("routes.bin"), routes)?;
     Ok(assets)

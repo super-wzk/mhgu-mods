@@ -18,3 +18,16 @@ EXPORT unsigned m73_reward_bundle(uint32_t *r)
  for(unsigned k=0;k<count;k++){out[2*k]=first+k;out[2*k+1]=1;}
  r[0]=count;return 1;
 }
+
+EXPORT unsigned m73_reward_from_caller(uint32_t caller,uint32_t output,uint32_t slot,
+                                       const uint8_t*pool,uint32_t count,uint32_t flags,
+                                       uint32_t*out_count)
+{
+ (void)flags;
+ uint32_t ret=caller-MAIN;
+ if(ret!=0x15d834u&&ret!=0x381e64u&&ret!=0x382fd8u&&ret!=0x387b00u&&ret!=0x506408u)return 0;
+ uint32_t args[4]={output,slot,(uint32_t)(uintptr_t)pool,count};
+ if(!m73_reward_bundle(args))return 0;
+ if(out_count)*out_count=args[0];
+ return 1;
+}

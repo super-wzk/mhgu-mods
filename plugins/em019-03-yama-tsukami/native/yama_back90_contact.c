@@ -16,11 +16,22 @@ static float fu_clamp(float x)
     return x;
 }
 
+static float fu_sqrtf(float x)
+{
+#if defined(__arm__)
+    float y;
+    __asm__("vsqrt.f32 %0, %1" : "=t"(y) : "t"(x));
+    return y;
+#else
+    return __builtin_sqrtf(x);
+#endif
+}
+
 static void fu_normalize(float v[3])
 {
     /* vdot.q (w=0), vrsq, zero-length selection, vscl [-1,1]. */
     float square = fu_dot(v, v);
-    float scale = square == 0.0f ? 0.0f : 1.0f / __builtin_sqrtf(square);
+    float scale = square == 0.0f ? 0.0f : 1.0f / fu_sqrtf(square);
     for (unsigned int i = 0; i < 3; ++i) v[i] = fu_clamp(v[i] * scale);
 }
 
@@ -59,7 +70,7 @@ static float fu_acos(float x)
         a = fu_vasin(x);
     } else {
         float square = x * x;
-        a = fu_vasin(__builtin_sqrtf(1.0f - square));
+        a = fu_vasin(fu_sqrtf(1.0f - square));
         a = (1.0f - a) * (x < 0.0f ? -1.0f : 1.0f);
     }
     return (1.0f - a) * 0x1.921fb6p+0f;

@@ -27,10 +27,10 @@ const STYLE_ID: u32 = 15;
 
 #[cfg(target_arch = "arm")]
 macro_rules! native {
-    ($offset:expr, $($arg:expr),+ $(,)?) => {{
-        let f: unsafe extern "C" fn($(native!(@type $arg)),+) -> u32 =
+    ($offset:expr $(, $arg:expr)* $(,)?) => {{
+        let f: unsafe extern "C" fn($(native!(@type $arg)),*) -> u32 =
             core::mem::transmute((forge::mem::text_addr() + $offset) as usize);
-        f($($arg),+)
+        f($($arg),*)
     }};
     (@type $arg:expr) => {u32};
 }
@@ -49,7 +49,7 @@ unsafe fn write<T: Copy>(actor: u32, offset: u32, value: T) {
 
 #[cfg(target_arch = "arm")]
 unsafe fn active(actor: u32) -> bool {
-    use mhgu_sdk::weapon::style::{hunter, selected};
+    use mhgu_sdk::{hunter, weapon::style::selected};
     unsafe {
         hunter::local() == Some(actor)
             && hunter::is_quest(actor)

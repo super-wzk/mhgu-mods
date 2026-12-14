@@ -1,10 +1,7 @@
 //! Monster damage submission, attack rate and confirmed hunter hit callbacks.
 
 use super::{MonsterKind, context::MonsterContext};
-use crate::{
-    service,
-    weapon::style::{action, movement},
-};
+use crate::{hunter::Hunter, service};
 use core::marker::PhantomData;
 
 /// Confirmed monster-to-hunter contact record populated by GU `0x178b00`.
@@ -26,8 +23,14 @@ impl<'a> HunterHit<'a> {
         }
     }
 
+    /// Borrow the live quest hunter struck by this hit.
+    pub fn hunter(&self) -> Hunter<'_> {
+        unsafe { Hunter::from_raw(self.hunter) }
+            .expect("HunterHit requires a non-null live hunter")
+    }
+
     pub fn hunter_action(&self) -> (u16, u16) {
-        unsafe { action::current(self.hunter) }
+        self.hunter().current_action()
     }
 
     pub fn is_hunter_airborne(&self) -> bool {
@@ -35,7 +38,7 @@ impl<'a> HunterHit<'a> {
     }
 
     pub fn evade_invulnerability_remaining(&self) -> f32 {
-        unsafe { movement::evade_invulnerability_remaining(self.hunter) }
+        unsafe { self.hunter().evade_invulnerability_remaining() }
     }
 
     /// Active thunderblight tier on the hunter (`0` = none).
@@ -98,11 +101,11 @@ impl<'a> HunterHit<'a> {
     }
 
     pub fn hunter_yaw(&self) -> u16 {
-        unsafe { *((self.hunter + 5280) as *const u16) }
+        self.hunter().target_yaw()
     }
 
     pub fn hunter_position(&self) -> [f32; 3] {
-        unsafe { *((self.hunter + 64) as *const [f32; 3]) }
+        self.hunter().character().position()
     }
 }
 
@@ -136,6 +139,47 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 /// Called for each positive damage submission accepted by GU for an owned monster.
 /// Several submissions in one scene frame produce separate callbacks.
 pub type DamageQueuedFn = extern "C" fn(ctx: &MonsterContext<'_>, part: u8, amount: i32);
+
+/// One hunter contact for which GU accepted positive damage. Owned values only.
+/// `amount` includes GU's defense and wake-up modifiers, before remaining HP clipping.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct HunterDamage {
+    pub position: [f32; 3],
+    pub affinity: f32,
+    pub amount: u32,
+    pub kind: MonsterKind,
+    pub part: u8,
+    pub hunter_slot: u8,
+    pub local: bool,
+    /// Physical hitzone chosen by GU's Weakness Exploit rules, or zero if unavailable.
+    pub hitzone: u8,
+    pub elemental_crit: bool,
+    /// True when Critical Status increased the integer buildup.
+    pub status_crit: bool,
+}
+
+pub type HunterDamageFn = extern "C" fn(&HunterDamage);
+
+const HUNTER_DAMAGE: service::Endpoint<HunterDamageService> =
+    service::Endpoint::new(c"mhgu::HunterDamageV1", *b"HDM1");
+
+#[repr(C)]
+#[doc(hidden)]
+pub struct HunterDamageService(pub extern "C" fn(HunterDamageFn) -> bool);
+
+/// Subscribe once on the game thread, e.g. from `scene::when_ready`.
+/// Independent of species registrations and monster network ownership.
+pub fn observe_hunter_damage(callback: HunterDamageFn) -> bool {
+    unsafe { HUNTER_DAMAGE.find_on_game_thread() }.is_some_and(|s| (s.0)(callback))
+}
+
+/// # Safety
+/// Only the runtime may publish the process-lifetime observer service.
+#[doc(hidden)]
+pub unsafe fn publish_hunter_damage(api: &'static HunterDamageService) -> bool {
+    unsafe { HUNTER_DAMAGE.publish(api) }
+}
 
 /// Optional species bonus added to the attack rate after GU recalculates it.
 pub type AttackRateBonusFn = extern "C" fn(ctx: &MonsterContext<'_>) -> f32;

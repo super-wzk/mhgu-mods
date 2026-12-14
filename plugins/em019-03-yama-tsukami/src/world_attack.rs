@@ -18,7 +18,7 @@ unsafe extern "C" fn yama_world_attack(actor: u32, row: u32, position: *const [f
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn yama_cancel_world_attack(actor: u32, id: u32) {
-    if let Some(mut ctx) = unsafe { MonsterContext::from_raw(actor) } {
+    if let Some(ctx) = unsafe { MonsterContext::from_raw(actor) } {
         ctx.cancel_world_attack(id);
     }
 }

@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct Beam {
@@ -49,7 +50,7 @@ impl Beam {
         if !ctx.in_active_area() || elapsed >= 2. * life as f32 {
             return;
         }
-        let Some(origin) = ctx.joint_position(joint as u16) else {
+        let Some(origin) = ctx.character().joint_position(joint as u16) else {
             return;
         };
         let mut beam = Self {
@@ -89,7 +90,8 @@ impl Beam {
         route: usize,
     ) {
         let yaw = if self.clip == 156 {
-            ctx.joint_transform(self.joint)
+            ctx.character()
+                .joint_transform(self.joint)
                 .filter(|m| m[8] * m[8] + m[10] * m[10] > f32::EPSILON)
                 .map(|m| Bearing::between_xz((0., 0.), (m[8], m[10])).yaw)
                 .unwrap_or_else(|| Angle::from_units(ctx.yaw()))
@@ -162,12 +164,11 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
         || beam.age >= beam.life
         || ctx.health().0 == 0
         || !ctx.in_active_area()
-        || !ctx.locally_owned() && beam.contact.is_some()
     {
         beam.cancel(ctx);
         return;
     }
-    let Some(origin) = ctx.joint_position(beam.joint) else {
+    let Some(origin) = ctx.character().joint_position(beam.joint) else {
         beam.cancel(ctx);
         return;
     };
@@ -185,7 +186,7 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     }
     let progress = (stamp - 290) as f32 / 110.;
     let spread = 30. + progress * 80.;
-    let roll = (unsafe { random_u32() } & 255) as f32 / 255.;
+    let roll = (crate::network::roll(ctx, stamp) & 255) as f32 / 255.;
     let yaw = Angle::from_units(ctx.yaw()).offset(((roll - 0.5) * spread * 65536. / 360.) as i32);
     let (sin, cos) = yaw.sin_cos();
     let [x, y, z] = ctx.simulation_position();

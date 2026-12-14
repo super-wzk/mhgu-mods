@@ -193,7 +193,7 @@ static int back90_source_support(YamaBack90*b,unsigned pl,float*y,float*normal){
    if(!shen_back_fu_triangle(tri,p,-30,30,out))continue;
    float a[3],v[3];for(unsigned j=0;j<3;j++){a[j]=tri[1][j]-tri[0][j];v[j]=tri[2][j]-tri[0][j];}
    normal[0]=a[1]*v[2]-a[2]*v[1];normal[1]=a[2]*v[0]-a[0]*v[2];normal[2]=a[0]*v[1]-a[1]*v[0];
-   float length=__builtin_sqrtf(normal[0]*normal[0]+normal[1]*normal[1]+normal[2]*normal[2]);if(!(length>0))continue;
+   float length=fu_sqrtf(normal[0]*normal[0]+normal[1]*normal[1]+normal[2]*normal[2]);if(!(length>0))continue;
    if(normal[1]<0)length=-length;for(unsigned j=0;j<3;j++)normal[j]/=length;
    *y=out[1];return (int)s->bone;
   }

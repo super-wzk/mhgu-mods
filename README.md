@@ -4,23 +4,10 @@
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**
 
-## 浮岳龙分支
-
-`monster-port/em019-03-yama-tsukami` 收录浮岳龙 C/ARM 战斗源码、SDK 插件和资源装配脚本。独立内容包含八区古塔、集会所 G★4 单怪任务、九种素材、五把武器与两套防具，并与主线边境、月迅龙、砦蟹共用 SDK。
-
-| 编号域 | 已占用 |
-| --- | --- |
-| 怪物物种／图标 | `0x0313`（787）／6002 |
-| 地图／任务 | 90／10011581 |
-| 素材 | 6016–6024 |
-| 防具系列 | 夜叉 真 1434、修罗 真 1435 |
-| 武器／模型 | `w04、w07、w09、w10、w12` 各占装备 224、模型 302 |
-
-[构建与安装说明](plugins/em019-03-yama-tsukami/README.md) · [完整编号登记表及共存核对](docs/yama-tsukami-ids.md)
-
 ## 使用现有内容
 
 - 安装整合包时，保留压缩包内各模组目录的 `romfs/nativeNX` 层级，只启用一份 SDK。升级和版本核对见[安装和确认](docs/build.md#安装和确认)。
+- [实用插件](plugins/mhgu-utilities/README.md)在任务中显示伤害数字，默认只显示自己的命中。可独立停用 `5-mhgu-utilities`。启用时请关闭其他伤害数字插件，避免重复显示。
 - 原生武器在装备箱的「切换风格」中选择极之型。游戏内可从「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」查看按键。扩展武器另见[磁斩锤](plugins/magnet-spike/README.md)、[穿龙棍](plugins/tonfa/README.md)与[爆速斧](plugins/accel-axe/README.md)。
 - [极吼雷狼龙](plugins/em108-howling-zinogre/README.md)的任务需要[古迹地图](plugins/frontier-maps/README.md)。[霸种冥雷龙](plugins/em110-supremacy-doragyurosu/README.md)使用禁足地。两者都在集会所接取。
 

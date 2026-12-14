@@ -1,0 +1,5 @@
+﻿物种,物种ID,私有槽,表偏移,CommonLarge原值,大名盾蟹旧值,新处理函数,真实调用者与时机,验证不改父表与影响范围
+em019_03 (浮岳龙),0x0313 (787),0,+0x000,0x000C9D98,0x00DB70DC,yama_cl_dtor_0,对象析构入口; 清理浮岳本体/吸入/登背/虫/特效后链回CommonLarge 0xC9D98,bind_common_large_vtable 校验 table!=parent && table[5]!=parent[5] 且校验原槽值匹配
+em019_03 (浮岳龙),0x0313 (787),1,+0x004,0x000C9E80,0x00DB70E0,yama_cl_dtor_1,deleting析构入口; 清理浮岳状态后链回CommonLarge 0xC9E80,仅改本物种独立克隆表; 不影响0x0013大名盾蟹与0x0213砦蟹
+em019_03 (浮岳龙),0x0313 (787),125,+0x1F4,0x0006D6F4,0x00DC3900,slot_125,0xA5C40->0xA5CB4每帧动作槽; 接管死亡11/0与11/1(m1_death_dispatch)及m1_observe,撤除全局0xA5C40挂钩; 仅改浮岳克隆表且不调用大名盾蟹0xDC3900
+em019_03 (浮岳龙),0x0313 (787),264,+0x420,0x000AC6C4,0x000AC6C4,yama_cl_corpse_264,0xA19F0->0xA19F8与0x9EFC8->0x9EFD0尸体剥取(单点五次、半径1560),仅处理浮岳自有尸体; 绝不触及大名盾蟹与其他物种

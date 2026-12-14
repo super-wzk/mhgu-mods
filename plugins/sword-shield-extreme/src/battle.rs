@@ -15,11 +15,13 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
+    combat::melee,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
         self, ActionRequest, Input, NATIVE_ACTION, PASS,
-        action::{self, MotionFrame, command::CommandSet, melee},
-        hunter,
+        action::{self, command::CommandSet},
         input::{DeferredAttack, PadButton},
         movement,
         remote::{self, PeerStates, Roster},
@@ -98,6 +100,9 @@ impl Battle {
             write(a, 5, 1u8);
             let mode = if id == JUMP_SLASH { 2 } else { 0 };
             native!(0x282fd8, a, mode, u32::from(id != SPRINT), 0);
+            if id == BRAKE {
+                movement::keep_upright(a);
+            }
             if id == JUMP_SLASH {
                 native!(0x2a8144, a); // w01 jump slash inherits velocity and caps gravity.
                 motion::damp_jump_momentum(a);

@@ -3,13 +3,13 @@
  * use the actor RNG's low five bits. This single-player adapter supplies a
  * private FU-recurrence stream; retail global call order remains separate.
  * Timers keep running during moves; expiry is tested at script re-entry. */
-typedef struct {uint32_t actor,generation,stage,choice,choices,completed,upper_returns,fault,seed;} M2GroundAI;
+typedef struct {uint32_t actor,generation,stage,choice,choices,completed,upper_returns,fault,seed,waiting_bugs;} M2GroundAI;
 static M2GroundAI ground_ai[CAPACITY];
 EXPORT const M2GroundAI*m2_ground_ai(void){return ground_ai;}
 EXPORT unsigned m2_ground_ai_size(void){return sizeof(M2GroundAI);}
 static M2GroundAI*ground_ai_for(Instance*i){return &ground_ai[i-runtime.instances];}
 static void ground_ai_created(Instance*i){*ground_ai_for(i)=(M2GroundAI){.actor=i->actor,.generation=i->generation,.seed=0x5321};}
-static void ground_ai_cancel(Instance*i){ground_ai_for(i)->stage=0;}
+static void ground_ai_cancel(Instance*i){M2GroundAI*g=ground_ai_for(i);g->stage=0;g->waiting_bugs=0;}
 EXPORT unsigned m2_ground_choice(unsigned pick,unsigned enraged){
  static const unsigned w[2][8]={{4,4,6,6,2,4,2,4},{6,6,4,4,3,4,4,1}};
  static const unsigned actions[8]={10,11,5,6,8,0,9,20};
@@ -58,23 +58,41 @@ static int ground_ai_tick(Instance*i,M1Reaction*r,M2Combat*b,const float*h){
     s->root_index=1;s->level=s->return_pc=0;f[0x6db]=0;ground_ai_sync(r,s);return 0;
    }
    if(g->stage==7){ground_ai_finish(i,r,b);return 1;}
-   unsigned rng=storm_random_step(&g->seed);s->rng=rng;
-   g->choice=m2_ground_choice(rng,(fu32(f,0x638)&0x20)!=0);g->choices++;
-   if(g->choice==0){
-    if(!bugs_for(i)->native.ready)return 0;
-    if(!ground_ai_request(s,f,0)||!release_player_init(s,&bugs_for(i)->player,f))goto fail;
-    bugs_for(i)->active=1;b->player.stage=5;g->stage=4;
-   }else if(g->choice==8){if(!ground_ai_begin_remaining(i,r,b,8))goto fail;g->stage=3;}
-   else if(g->choice==9){
-    M2Remaining*c=remaining_for(i);remaining_player_cancel(&c->player);
-    if(!ymp_ground_request(s,f,2,9,0))goto fail;
-    zero(&c->player,sizeof(c->player));for(unsigned k=0;k<512;k++)c->player.base.scratch[k]=((uint32_t*)f)[k];
-    c->player.base.active=1;c->active=4;c->visual_pending=0;b->player.stage=6;g->stage=5;
-   }else if(g->choice==20){
-    s->pending=0;action(s,0);f[0x298]=2;f[0x299]=0;f[0x4b5]=0;g->stage=7;
+   if(g->waiting_bugs){
+    M2Bugs*bc=bugs_for(i);
+    if(bc->native.ready){
+     g->waiting_bugs=0;bc->wait_ticks=0;
+     if(!ground_ai_request(s,f,0)||!release_player_init(s,&bc->player,f))goto fail;
+     bc->active=1;b->player.stage=5;g->stage=4;
+    }else if(bc->native.fault||++bc->wait_ticks>180u){
+     g->waiting_bugs=0;bc->wait_ticks=0;
+     ground_ai_finish(i,r,b);return 1;
+    }
    }else{
-    if(!ground_ai_request(s,f,g->choice)||!attack_player_init(s,&b->player.attack,f))goto fail;
-    b->player.stage=3;g->stage=2;
+    unsigned rng=storm_random_step(&g->seed);s->rng=rng;
+    g->choice=m2_ground_choice(rng,(fu32(f,0x638)&0x20)!=0);g->choices++;
+    if(g->choice==0){
+     M2Bugs*bc=bugs_for(i);
+     if(!bc->native.ready){
+      if(bc->native.fault){ground_ai_finish(i,r,b);return 1;}
+      g->waiting_bugs=1;
+     }else{
+      bc->wait_ticks=0;
+      if(!ground_ai_request(s,f,0)||!release_player_init(s,&bc->player,f))goto fail;
+      bc->active=1;b->player.stage=5;g->stage=4;
+     }
+    }else if(g->choice==8){if(!ground_ai_begin_remaining(i,r,b,8))goto fail;g->stage=3;}
+    else if(g->choice==9){
+     M2Remaining*c=remaining_for(i);remaining_player_cancel(&c->player);
+     if(!ymp_ground_request(s,f,2,9,0))goto fail;
+     zero(&c->player,sizeof(c->player));for(unsigned k=0;k<512;k++)c->player.base.scratch[k]=((uint32_t*)f)[k];
+     c->player.base.active=1;c->active=4;c->visual_pending=0;b->player.stage=6;g->stage=5;
+    }else if(g->choice==20){
+     s->pending=0;action(s,0);f[0x298]=2;f[0x299]=0;f[0x4b5]=0;g->stage=7;
+    }else{
+     if(!ground_ai_request(s,f,g->choice)||!attack_player_init(s,&b->player.attack,f))goto fail;
+     b->player.stage=3;g->stage=2;
+    }
    }
   }
   if(g->stage==1||g->stage==8||g->stage==7){

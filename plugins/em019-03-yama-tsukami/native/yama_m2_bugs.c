@@ -16,6 +16,7 @@ typedef struct {
  uint32_t actor,generation,active,cycles,ticks,events,fault,placed,offscene,allocation_failed;
  uint32_t last_status,last_tick,last_actor,last_yaw;
  float last_xyz[3];
+ uint32_t retry_done,wait_ticks;
 } M2Bugs;
 static M2Bugs bug_states[CAPACITY];
 static YamaGuBugLife bug_lives[CAPACITY][4];
@@ -123,7 +124,15 @@ static int bugs_filter_dash_attack(uint32_t slot){
  return 0;
 }
 static void bugs_poll(Instance*i){
- M2Bugs*c=bugs_for(i);if(!c->native.ready&&!c->native.fault)yama_gu_bugs_poll(&c->native);
+ M2Bugs*c=bugs_for(i);
+ if(c->native.ready)return;
+ if(!c->native.fault){yama_gu_bugs_poll(&c->native);return;}
+ if(!c->retry_done){
+  c->retry_done=1;
+  yama_gu_bugs_close(&c->native);
+  c->native.fault=0;
+  yama_gu_bugs_poll(&c->native);
+ }
 }
 static void bugs_cancel(Instance*i){M2Bugs*c=bugs_for(i);release_player_cancel(&c->player);c->active=0;}
 static void bugs_detach(Instance*i){

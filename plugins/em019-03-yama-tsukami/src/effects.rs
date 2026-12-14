@@ -1,7 +1,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
+    particle::{self, Anchor, Bank, DrawModel, ModelRenderer},
     sync::Shared,
-    weapon::style::particle::{self, Anchor, Bank, DrawModel, ModelRenderer},
 };
 
 const ROUTES: &[u8] = &[0, 0, 1, 0, 1, 0, 1, 0];

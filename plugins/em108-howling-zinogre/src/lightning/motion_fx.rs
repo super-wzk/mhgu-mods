@@ -2,11 +2,12 @@
 //! allocate joint effects via 81E1832C. Their lifetimes use the scene clock.
 use super::{OwnedEffect, port::*, state};
 use alloc::vec::Vec;
+use mhfz_sdk::effects::ChildClock;
 use mhgu_sdk::{
     combat::collision::scene_frames,
     geometry::Bearing,
     monster::context::MonsterContext,
-    weapon::style::particle::{self, Anchor},
+    particle::{self, Anchor},
 };
 
 #[derive(Default)]
@@ -14,7 +15,45 @@ pub(super) struct Lights {
     clip: u16,
     next: u32,
     end: Option<u32>,
-    active: Vec<(OwnedEffect, f32)>,
+    active: Vec<Light>,
+}
+
+struct Light {
+    _unit: OwnedEffect,
+    remaining: f32,
+    lifetime: f32,
+    joint: i16,
+    children: ChildClock,
+    tracks: &'static [ChildEmitter],
+}
+
+impl Light {
+    fn advance(&mut self, ctx: &MonsterContext<'_>, delta: f32) -> bool {
+        if !self.tracks.is_empty() {
+            // Reacquire the live parent on a pulse. Never retain its pointer across updates.
+            let mut parent = None;
+            self.children
+                .advance(delta, self.tracks, self.lifetime, |child| {
+                    let Some(parent) =
+                        *parent.get_or_insert_with(|| ctx.character().particle_parent())
+                    else {
+                        return;
+                    };
+                    unsafe {
+                        EFFECTS.emit(
+                            child.route,
+                            Anchor::Joint {
+                                parent,
+                                joint: self.joint,
+                                offset: Some(child.offset),
+                            },
+                        );
+                    }
+                });
+        }
+        self.remaining -= delta;
+        self.remaining > 0.
+    }
 }
 
 pub(crate) fn begin_lights(ctx: &MonsterContext<'_>, clip: u16, first: u32, end: Option<u32>) {
@@ -33,10 +72,7 @@ pub(crate) fn advance_lights(ctx: &MonsterContext<'_>) {
     if active.is_empty() || !ctx.in_active_area() {
         return;
     }
-    active.retain_mut(|(_, left)| {
-        *left -= delta;
-        *left > 0.
-    });
+    active.retain_mut(|light| light.advance(ctx, delta));
     state(ctx, |s| s.lights.active = active);
 }
 
@@ -74,7 +110,7 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
         if !(first..end).contains(&stamp) {
             return;
         }
-        let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
+        let Some(parent) = ctx.character().particle_parent() else {
             return;
         };
         let anchor = Anchor::Joint {
@@ -86,12 +122,21 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
             unsafe { EFFECTS.emit(route, anchor) };
             return;
         }
-        let remaining =
-            2. * f32::from(ticks) - (frame - stamp as f32) / crate::combat::clip_speed(clip);
-        if remaining > 0. {
+        let lifetime = 2. * f32::from(ticks);
+        let elapsed = (frame - stamp as f32) / crate::combat::clip_speed(clip);
+        if elapsed < lifetime {
             let (unit, n) = OwnedEffect::emit(route, anchor);
             if n != 0 {
-                state(ctx, |s| s.lights.active.push((unit, remaining)));
+                let mut light = Light {
+                    _unit: unit,
+                    remaining: lifetime,
+                    lifetime,
+                    joint,
+                    children: ChildClock::default(),
+                    tracks: child_tracks(route),
+                };
+                light.advance(ctx, elapsed);
+                state(ctx, |s| s.lights.active.push(light));
             }
         }
     };
@@ -162,9 +207,11 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
                 && let Some(mut p) = super::joint_at_simulation_root(ctx, JOINT_26)
             {
                 p[1] = ctx
+                    .character()
                     .floor_at(ctx.simulation_position())
                     .unwrap_or_else(|| ctx.ground_height());
                 super::fx(ctx, route, p, 1.);
+                super::thunderbugs::stationary(ctx, child_tracks(route), p, 0.);
             }
         }
         _ => {}
@@ -173,7 +220,7 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
 
 fn anchor(ctx: &MonsterContext<'_>, row: &MotionEffect) -> Option<Anchor> {
     if row.flags & 2 != 0 {
-        let parent = unsafe { particle::parent(ctx.actor_address()) }?;
+        let parent = ctx.character().particle_parent()?;
         return Some(Anchor::Joint {
             parent,
             joint: row.joint as i16,
@@ -184,10 +231,13 @@ fn anchor(ctx: &MonsterContext<'_>, row: &MotionEffect) -> Option<Anchor> {
         let [x, _, z] = ctx.simulation_position();
         return Some(Anchor::World([x, ctx.ground_height(), z], 0));
     }
-    let m = ctx.joint_transform(row.joint)?;
+    let m = ctx.character().joint_transform(row.joint)?;
     let mut pos = particle::transform_offset(&m, row.offset);
     if row.flags & 8 != 0 {
-        pos[1] = ctx.floor_at(pos).unwrap_or_else(|| ctx.ground_height());
+        pos[1] = ctx
+            .character()
+            .floor_at(pos)
+            .unwrap_or_else(|| ctx.ground_height());
     }
     // 0x80 derives direction from the joint's forward axis at birth.
     let dir = Bearing::between_xz((0., 0.), (m[8], m[10]));

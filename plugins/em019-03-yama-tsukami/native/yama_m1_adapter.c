@@ -170,10 +170,26 @@ EXPORT int m1_quest_end(uint32_t actor){
  if(!q||read32(q+0xe0)!=YAMA_QUEST_ID)return 0;
  unsigned(*query)(uint32_t,unsigned,unsigned)=(void*)(MAIN+0x3a5ed0);
  if(!query(q,1,1)&&!query(q,0,1))return 0;
- yama_bgm_release();
  suspend(i,WHY_QUEST_END);return 1;
 }
 #endif
+EXPORT void m1_destroying(uint32_t actor);
+EXPORT void m1_retire_all(void){
+ for(int n=0;n<CAPACITY;n++)if(runtime.instances[n].status){
+  m1_destroying(runtime.instances[n].actor);
+ }
+}
+/* 0 = Native, 1 = Block, 2 = Replace with (0, 0) */
+EXPORT uint32_t m1_action_request(uint32_t actor,uint8_t group,uint8_t slot){
+ Instance*i=find(actor);
+ if(!i||byte(actor+0xb5f4)!=0x13||byte(actor+0xb5f5)!=3)return 0u;
+ if(group==0u&&slot==0u)return 0u;
+ if(group==0u&&slot==1u)return 2u;
+ if(group==11u&&slot<=1u)return 0u;
+ if(group==12u&&slot==255u)return 0u;
+ if(group==13u)return 0u;
+ return 1u;
+}
 EXPORT Runtime*m1_runtime(void){return &runtime;}
 EXPORT uint32_t m1_runtime_size(void){return sizeof(runtime);}
 EXPORT uint32_t m1_instance_size(void){return sizeof(Instance);}
@@ -181,7 +197,7 @@ EXPORT uint32_t m1_record_size(void){return sizeof(Record);}
 EXPORT uint32_t m1_created(uint32_t actor){
  runtime.magic=0x314d4159;runtime.version=2;
  if(!actor)return 0;
- if(find(actor)){runtime.duplicates++;return 0;}
+ if(find(actor)){m1_destroying(actor);}
  for(int n=0;n<CAPACITY;n++)if(!runtime.instances[n].status){
   Instance*i=&runtime.instances[n];zero(i,sizeof(*i));i->actor=actor;
   runtime.generation++;if(!runtime.generation)runtime.generation++;
@@ -207,9 +223,6 @@ EXPORT uint32_t m1_created(uint32_t actor){
 }
 EXPORT void m1_destroying(uint32_t actor){
  Instance*i=find(actor);if(!i)return;
-#ifdef M2_NATURAL
- yama_bgm_release();
-#endif
 #ifdef YAMA_BACK90
  back90_detach(i);
 #endif
@@ -261,10 +274,11 @@ EXPORT void m1_observe(uint32_t actor){
  if(death_scope(i)&&(!death_for(i)->fault))return;
  if(m1_quest_end(actor))return;
 #endif
- if(byte(actor+0x73e5)||(byte(actor+0x73e0)==12&&byte(actor+0x73e1)==255)){
+ uint32_t body=read32(actor+0x1428);
+ if(!body||(int32_t)read32(body+0x370)<=0)return;
+ if(byte(actor+0x73e0)==12&&byte(actor+0x73e1)==255){
   suspend(i,WHY_HOST_GATE);return;
  }
- if(byte(actor+0x73e0)!=i->major||byte(actor+0x73e1)!=i->minor)suspend(i,WHY_HOST_STATE);
 }
 static void native_motion(uint32_t actor){
  typedef void(*Set)(uint32_t,uint32_t,uint32_t,uint32_t,float,float,float);
@@ -340,14 +354,19 @@ EXPORT int m1_dispatch(uint32_t actor,uint32_t native_transition){
 #endif
  Instance*i=find(actor);if(!i)return 0;
 #ifdef M1_BOOTSTRAP
- /* Private Tower profile only, em019_03 in Tower area 7. The real donor
-  * constructor registers the instance; resource/task setup finishes later. */
+ /* Private Tower profile only, em019_03 in Tower area 7. CommonLarge spawns
+  * may initially sit in cat 13; exit via universal endAction (0x75224 -> 0:0). */
  if(i->status==CREATED&&byte(actor+0x1053)==YAMA_TOWER_CARRIER&&byte(actor+0x1054)==7&&
-    byte(actor+0xb5f4)==0x13&&byte(actor+0xb5f5)==3&&!byte(actor+0xb5f7)&&
-    !native_transition&&!byte(actor+0x73e5)&&!byte(actor+0x73e0)&&!byte(actor+0x73e1)&&
-    read32(actor+0xf0)&&read32(actor+0x490)==48&&read32(actor+0x5e0)&&
-    read32(actor+0xf04)&&read32(read32(actor+0xf04)+0x64))
-  m1_seed(actor,(const Entry*)bootstrap_entry,(const Pose*)bootstrap_pose);
+    byte(actor+0xb5f4)==0x13&&byte(actor+0xb5f5)==3&&!byte(actor+0xb5f7)){
+  if(byte(actor+0x73e0)==13){
+   ((void(*)(uint32_t))(MAIN+0x75224))(actor);
+   return 0;
+  }
+  if(!native_transition&&!byte(actor+0x73e5)&&!byte(actor+0x73e0)&&!byte(actor+0x73e1)&&
+     read32(actor+0xf0)&&read32(actor+0x490)==48&&read32(actor+0x5e0)&&
+     read32(actor+0xf04)&&read32(read32(actor+0xf04)+0x64))
+   m1_seed(actor,(const Entry*)bootstrap_entry,(const Pose*)bootstrap_pose);
+ }
 #endif
 #ifdef M2_NATURAL
  if(death_scope(i)){
@@ -360,10 +379,9 @@ EXPORT int m1_dispatch(uint32_t actor,uint32_t native_transition){
  if(m1_quest_end(actor))return 0;
 #endif
  m1_observe(actor);if(i->status==SUSPENDED)return 0;
- /* The outer reaction pass runs before this hook. Never swallow its request
-  * merely because major/minor have not yet changed. Keep the request intact. */
+ /* Transient native transition or host action while alive: defer without permanently
+  * suspending the living instance so it resumes once neutral 0:0 returns. */
  if(native_transition){
-  if(i->status!=SEEDED)suspend(i,WHY_HOST_PENDING);
   return 0;
  }
  float delta=*(float*)(uintptr_t)(actor+0x1c);
@@ -379,9 +397,15 @@ EXPORT int m1_dispatch(uint32_t actor,uint32_t native_transition){
  /* Never renew the neutral host watchdog or submit another FU pose while
   * native damage/death or an area transition needs ownership. */
  if((int32_t)read32(body+0x370)<=0){suspend(i,WHY_DEAD);return 0;}
- if(*(uint16_t*)(uintptr_t)(body+0x3ae)){suspend(i,WHY_HOST_PENDING);return 0;}
+ if(*(uint16_t*)(uintptr_t)(body+0x3ae)){return 0;}
  if(byte(actor+0x1053)!=YAMA_TOWER_CARRIER||byte(actor+0x1054)!=7||(byte(actor+0xba44)&2)){
-  suspend(i,WHY_AREA);return 0;
+  return 0;
+ }
+ if((i->status==RUNNING||i->status==HANDOFF)&&
+    (byte(actor+0x73e5)||byte(actor+0x73e0)!=i->major||byte(actor+0x73e1)!=i->minor)){
+  if(byte(actor+0x73e0)!=11&&byte(actor+0x73e0)!=12)
+   ((void(*)(uint32_t))(MAIN+0x75224))(actor);
+  return 0;
  }
  if(i->status==SEEDED){
   /* This implementation has only validated the neutral host entry. Other

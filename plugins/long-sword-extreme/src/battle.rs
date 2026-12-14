@@ -19,16 +19,16 @@ use mhfz_sdk::{
     sprint::{self, STICK_DEADZONE},
 };
 use mhgu_sdk::weapon::controller::ExitReason;
-use mhgu_sdk::weapon::style::{
-    ActionRequest, Input, NATIVE_ACTION, PASS,
-    action::{
-        self, Attack,
-        command::CommandSet,
-        melee::{BLADE_CONTACT_OFFSETS, take_deflection},
+use mhgu_sdk::{
+    combat::melee::{self, BLADE_CONTACT_OFFSETS, take_deflection},
+    motion::MotionFrame,
+    weapon::style::{
+        ActionRequest, Input, NATIVE_ACTION, PASS,
+        action::{self, Attack, command::CommandSet},
+        guard,
+        input::{DeferredAttack, PadButton, attack_chord_with_shoulder},
+        movement::{self, CLIMBS, stamina},
     },
-    guard,
-    input::{DeferredAttack, PadButton, attack_chord_with_shoulder},
-    movement::{self, CLIMBS, stamina},
 };
 
 static TERRAIN_COMMANDS: CommandSet = CommandSet::new(&[]).retaining_native(1, CLIMBS);
@@ -170,6 +170,15 @@ fn is_sprinting(state: u8) -> bool {
     matches!(state, SPRINT | 71 | 82)
 }
 
+unsafe fn configure_movement(actor: u32, state: u8) {
+    unsafe {
+        native!(0x282fd8, actor, 0, u32::from(!is_sprinting(state)), 0);
+        if state == BRAKE {
+            movement::keep_upright(actor);
+        }
+    }
+}
+
 // 8172C2D4: straight ahead, straight behind and neutral do not turn the hunter.
 fn side(yaw: i16) -> i16 {
     if yaw == i16::MIN { 0 } else { yaw.signum() }
@@ -201,16 +210,6 @@ unsafe fn clear_blade_color(actor: u32) {
     unsafe {
         write(actor, 13104, 0u32);
         write(actor, 13100, 0f32);
-    }
-}
-
-unsafe fn aim(actor: u32) -> u16 {
-    unsafe {
-        if native!(0x27e608, actor, 0) != 0 {
-            native!(0x27f5d0, actor) as u16
-        } else {
-            read(actor, 4076)
-        }
     }
 }
 
@@ -443,18 +442,17 @@ impl Battle {
             }
             write(actor, 5, 1u8);
             write(actor, BLADE_CONTACT + 176, 0u32);
-            let running = is_sprinting(state);
-            native!(0x282fd8, actor, 0, u32::from(!running), 0);
+            configure_movement(actor, state);
             if native!(0x2a2444, actor) == 0 {
                 native!(0x2a264c, actor, 1);
             } else {
                 native!(0x2a2560, actor, 1);
             }
-            if running {
+            if is_sprinting(state) {
                 native!(0x283238, actor, 0, 0x1180, 0);
                 native!(0x2e9b7c, actor, 2000, 0);
                 native!(0x2a25a8, actor, 1);
-                movement::set_facing(actor, aim(actor));
+                movement::set_facing(actor, mhfz_sdk::weapon::ground_facing(actor));
                 self.sprint_buffer = 0.;
                 self.spirit_hold = None;
             }
@@ -825,7 +823,7 @@ impl Battle {
         }
     }
 
-    unsafe fn dash_ground(&mut self, actor: u32, state: u8, sample: action::MotionFrame, dt: f32) {
+    unsafe fn dash_ground(&mut self, actor: u32, state: u8, sample: MotionFrame, dt: f32) {
         if !matches!(state, 71 | 82) || dt <= 0. {
             return;
         }
@@ -845,7 +843,7 @@ impl Battle {
         &mut self,
         actor: u32,
         step: mhfz_sdk::action::Step,
-        sample: action::MotionFrame,
+        sample: MotionFrame,
         wrapped: bool,
     ) -> bool {
         unsafe {
@@ -880,7 +878,7 @@ impl Battle {
         self.counter_strikes[0] = None;
         self.counter_strikes.rotate_left(1);
         if let Some(row) = program::strike(id) {
-            let frame = unsafe { action::MotionFrame::sample(actor) }.frame;
+            let frame = unsafe { MotionFrame::sample(actor) }.frame;
             let window = HitWindow {
                 delay: 0.,
                 duration: (start + f32::from(row.duration) - frame).max(1.),
@@ -925,7 +923,7 @@ impl Battle {
                 }
                 self.cursor = Some(program::cursor(state));
                 write(actor, 5, 1u8);
-                native!(0x282fd8, actor, 0, u32::from(!is_sprinting(state)), 0);
+                configure_movement(actor, state);
                 if native!(0x2a2444, actor) == 0 {
                     native!(0x2a264c, actor, 1);
                 } else {
@@ -946,7 +944,7 @@ impl Battle {
             if step.op == 2 || read::<u16>(actor, 1204) != self.packed {
                 return;
             }
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             let frame = sample.frame;
             let last = c.time.frame;
             let wrapped = c.time.observe(frame, sample.blend * 0.5);
@@ -989,14 +987,14 @@ impl Battle {
             }
             self.deflected |= take_deflection(actor);
             if self.deflected && self.begin(actor, 3) {
-                action::melee::clear_hitstop(actor);
+                melee::clear_hitstop(actor);
                 return true;
             }
             if let Some(yaw) = self.counter_yaw {
                 movement::set_facing(actor, yaw);
             }
             let c = self.cursor.as_mut().unwrap();
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             let frame = sample.frame;
             let last = c.time.frame;
             let wrapped = c.time.observe(frame, sample.blend * 0.5);
@@ -1269,7 +1267,7 @@ impl Battle {
                 self.clear_action();
             }
             let clip = motion::source_clip(actor, read(actor, 1204));
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             sound::update(&mut self.audio, actor, clip, sample.frame, None);
             if let Some(clip) = clip {
                 fx::motion_events(
@@ -1304,7 +1302,8 @@ impl Battle {
             if bits & (1 << CMD_PARRY) != 0
                 && (ground || (!drawn && movement::sheathed_movement(current)))
             {
-                return self.begin(actor, 78);
+                let facing = drawn.then(|| mhfz_sdk::weapon::ground_facing(actor));
+                return self.begin_facing(actor, 78, facing);
             }
             if !drawn || !ground {
                 return false;

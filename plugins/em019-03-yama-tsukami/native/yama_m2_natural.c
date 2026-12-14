@@ -69,7 +69,12 @@ static int natural_begin(Instance*i,M1Reaction*r,M2Combat*b){
  unsigned minor=n->choice;
  /* A first lower/fallback action has no preceding turn to seed contacts. */
  if(!b->player.cache_valid)battle_cache(s,&b->player);
- if(minor==0&&!bugs_for(i)->native.ready)return 2;
+ if(minor==0&&!bugs_for(i)->native.ready){
+  M2Bugs*bc=bugs_for(i);
+  if(bc->native.fault||++bc->wait_ticks>180u){bc->wait_ticks=0;return 3;}
+  return 2;
+ }
+ if(minor==0)bugs_for(i)->wait_ticks=0;
  if(minor==20){s->pending=0;s->halt=0;action(s,0);f[0x298]=2;f[0x299]=0;f[0x4b5]=0;n->stage=7;return 1;}
  f[0x298]=2;f[0x280]=2;f[0x790]=2;
  if(!bugs_request(s,f))return 0;
@@ -140,7 +145,12 @@ static int natural_tick(Instance*i,M1Reaction*r,M2Combat*b,const float*h){
   n->choices++;n->stage=8;
 #endif
  }
- if(n->stage==8){int ready=natural_begin(i,r,b);if(!ready)goto fail;if(ready==2)return 1;}
+ if(n->stage==8){
+  int ready=natural_begin(i,r,b);
+  if(!ready)goto fail;
+  if(ready==2)return 1;
+  if(ready==3){natural_finish(i,r,b);return 1;}
+ }
  if(n->stage==7){
   if(s->pending){natural_finish(i,r,b);return 1;}
   if(!natural_dispatch(i,r,b))goto fail;return 1;
