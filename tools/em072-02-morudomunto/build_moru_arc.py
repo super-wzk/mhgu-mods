@@ -1,16 +1,63 @@
-import sys, struct, hashlib, csv
+import argparse, csv, hashlib, os, struct, sys
 from pathlib import Path
-sys.path.insert(0, r"D:\MHGU\port-lab\lucent\integration\MOLTEN-2026-11-24\merged\tools")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Repack isolated em072_02.arc with private PEL bank and HDS exports."
+    )
+    parser.add_argument(
+        "--arcpack-dir",
+        type=Path,
+        default=Path(os.environ.get("MHGU_ARCPACK_DIR", "")),
+        help="Directory containing arcpack.py (or set MHGU_ARCPACK_DIR).",
+    )
+    parser.add_argument(
+        "--arc-005",
+        type=Path,
+        required=True,
+        help="Source em072_02.arc input (SHA-256 bded706d8719...).",
+    )
+    parser.add_argument(
+        "--diff-csv",
+        type=Path,
+        required=True,
+        help="CSV listing colliding member keys (columns: 成员, 类型).",
+    )
+    parser.add_argument("--oroshi-arc", type=Path, help="Optional em011_01.arc for collision check.")
+    parser.add_argument("--molten-arc", type=Path, help="Optional em032_02.arc for collision check.")
+    parser.add_argument("--lucent-arc", type=Path, help="Optional em037_02.arc for collision check.")
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("build/em072-02-morudomunto"),
+        help="Output directory for repacked em072_02.arc.",
+    )
+    parser.add_argument(
+        "--plugin-dir",
+        type=Path,
+        default=REPO_ROOT / "plugins/em072-02-morudomunto",
+        help="Target plugin directory for src/sh*.hds and src/resources.rs.",
+    )
+    return parser.parse_args()
+
+
+ARGS = parse_args()
+if str(ARGS.arcpack_dir):
+    sys.path.insert(0, str(ARGS.arcpack_dir))
 import arcpack
 
-ARC_005 = Path(r"D:\MHGU\MHGU-acceptance\All-Main-1213-22\mods\10-em072-02-morudomunto\romfs\nativeNX\arc\enemy\em072_02.arc")
-DIFF_CSV = Path(r"D:\MHGU\项目文档\黑冠龙\CommonLarge重构交接-20261213\同键差异.csv")
-OROSHI_ARC = Path(r"D:\MHGU\MHGU-acceptance\Frontier-0642-Oroshi29-Molten-Lucent-CL10\mods\11-em011-01-oroshi-kirin\romfs\nativeNX\arc\enemy\em011_01.arc")
-MOLTEN_ARC = Path(r"D:\MHGU\MHGU-acceptance\Frontier-0642-Oroshi29-Molten-Lucent-CL10\mods\8-em032-02-molten-tigrex\romfs\nativeNX\arc\enemy\em032_02.arc")
-LUCENT_ARC = Path(r"D:\MHGU\MHGU-acceptance\Frontier-0642-Oroshi29-Molten-Lucent-CL10\mods\6-em037-02-lucent-nargacuga\romfs\nativeNX\arc\enemy\em037_02.arc")
+ARC_005 = ARGS.arc_005
+DIFF_CSV = ARGS.diff_csv
+OROSHI_ARC = ARGS.oroshi_arc
+MOLTEN_ARC = ARGS.molten_arc
+LUCENT_ARC = ARGS.lucent_arc
 
-OUT_DIR = Path(r"D:\MHGU\port-lab\moru-cl01")
-PLUGIN_DIR = OUT_DIR / "mhgu-mods/plugins/em072-02-morudomunto"
+OUT_DIR = ARGS.out_dir
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+PLUGIN_DIR = ARGS.plugin_dir
 
 raw005 = ARC_005.read_bytes()
 assert hashlib.sha256(raw005).hexdigest() == "bded706d871928d7b1d64abf6028e4bdd3382e0b72022e0aef697da20a3062f6"
@@ -163,8 +210,10 @@ keys = [(n, t) for n, t, _ in new_entries]
 assert len(keys) == len(set(keys)), "Duplicate ARC keys!"
 new_map = {(n, t): d for n, t, d in new_entries}
 
-# Verify ZERO same-key byte differences with Oroshi, Molten, Lucent!
+# Verify ZERO same-key byte differences with Oroshi, Molten, Lucent (when supplied)!
 for peer_name, peer_path in [("Oroshi", OROSHI_ARC), ("Molten", MOLTEN_ARC), ("Lucent", LUCENT_ARC)]:
+    if peer_path is None:
+        continue
     _, p_entries = arcpack.read(peer_path.read_bytes())
     p_map = {(n, t): d for n, t, d in p_entries}
     common = new_map.keys() & p_map.keys()

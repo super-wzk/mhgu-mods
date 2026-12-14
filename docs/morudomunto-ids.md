@@ -2,7 +2,7 @@
 
 [插件与构建说明](../plugins/em072-02-morudomunto/README.md) · [物种注册](../plugins/em072-02-morudomunto/src/lib.rs) · [任务与装备装配](../tools/em072-02-morudomunto/overlay_moru.py) · [编号约定](content-ids.md)
 
-本表按官方 `8bf57ae`（0642 SDK）基线的 CommonLarge 重构版本（CL02）更新，沿用原 `0f44c0a` 的 53 文件任务/武器/防具/爆速斧编号登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
+本表按 `4a3e36d + e3b73c2`（含 `mhgu::BattleBgm` BGM1，对应 WR06-AB 合包 SDK `7b823a588444ecc6fdf4d855b0a053abe7542d43573b8e23d6e40d4b84fb26a7`）基线的 CommonLarge 重构版本（CL03）更新，沿用原 53 文件任务/武器/防具/爆速斧/战斗音乐编号登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
 
 ## 对外编号
 
@@ -17,7 +17,8 @@
 | 猎虫 | **类型 32，模型号 33** | 黑冠冥虫，`arc/weapon/bug/033.arc`。需单独核对全局猎虫数据和名称表 |
 | 防具 | **6600 剑士、6601 射手** | 各含 0–4 五个部位。男女分开绑定，模型号由官方运行时分配 |
 | 爆速斧 | **w18 · 4612** | 扩展装备序号 4，使用已有 [爆速斧风格](../plugins/accel-axe/README.md) |
-| 插件 | em072_02_morudomunto.nro | 只加载一份。装备增量不新增挂钩或武器风格 |
+| 战斗音乐 | **`sound/bgm/battle/bgm_moru.stqr` · 序列 `0x09E9`** | 配套流 `sound/bgm/battle/wav/bgm_em072_moru.opus`，通过官方 SDK `mhgu::BattleBgm`（`BgmManager::register_species(0x0248)`）绑定，零额外全局 BGM 挂钩 |
+| 插件 | em072_02_morudomunto.nro | 只加载一份。装备与音乐增量不新增挂钩或武器风格 |
 
 ## 任务与主报酬
 
@@ -98,10 +99,10 @@ XR 腰腿根骨 13 映射到 GU 0。胸甲合并重合的 13 和 0，同步调�
 
 固定显示简体中文名「忌讳者之狂奔」。仅生产，稀有度 11（SDK 上限），攻击 330、冰 40、会心 +10%、两孔，斩味 108 / 10。消耗 6044×5、6045×4、6047×2、6048×1。price 为 120000，官方扩展武器 forge_price 换算为 180000z。复用 knivesphere 的 mhxr2mhgu 转换逻辑，保留 6 骨和 2472 个顶点。原模型的两层叠加辉光网格按主线转换规则过滤，过热表现使用爆速斧插件。未移植手游团队回复武技。
 
-## 怪物内部资源与挂钩（CL02 CommonLarge）
+## 怪物内部资源与挂钩（CL03 CommonLarge + BattleBgm）
 
 - `arc/enemy/em072_02.arc` 由 [build_moru_arc.py](../tools/em072-02-morudomunto/build_moru_arc.py) 隔离重打包，含 **671** 个成员，与冰麒麟/大轰/月迅/天廻/黑蚀零同键内容差异（移除了冲突的 `effect\base\em072_00_003_HQ_NOMIP` 等共用贴图并注入私有 `effect\pel\moru\projectiles` 与 `shell\em\moru\sh{00,01,11}_hitsize`）。51 个 FILES 槽均已核对就绪。
 - 动作分派与执行全部迁移至 `BehaviorHooks` + `MorudomuntoRuntime.c`（覆盖 15 组选择器 50 种直出请求及外围组，半血转阶段 `7/181 → 7/158`），彻底切断 `0xFBxxxx`/`0xFCxxxx` 天廻代码。
 - 弹体（黑雨 Shell00、焦油→地刺→爆散 Shell01、胸口喷发 Shell11）全面接入官方 `particle::Bank` 与 `MWS1` 扫掠受击，不再挂接原生 Shell 函数。阶段 0 焦油池 `0.25x` 拖曳迁入黑冠龙自有 `CommonLarge` 私有槽 `11`/`10`，彻底撤除 `0x29C368` 全局玩家挂钩。
 - [全局挂钩表](../plugins/em072-02-morudomunto/hooks.csv)（同步于 [Moru-Main-001.csv](../tools/em072-02-morudomunto/Moru-Main-001.csv)）仅登记 **2 处** 全局代码区间：`0x0012C2B0`（猎虫第 33 行）与 `0x00B839A8`（猎虫七语文本）。[物种私有槽表](../plugins/em072-02-morudomunto/Moru-Main-001-private.csv)登记 **6 个** 自有 `CommonLarge` 私有槽：`10`、`11`、`119`、`132`、`133`、`247`。
-- 2026-12-14，CL02 在 `Frontier-0642-CL10-Moru-CL02`（19 NRO、18 任务、1 SDK `0642`、442 挂钩区间零重叠）通过离线校验并获用户认可。本地实测包 NRO SHA-256 为 `0e2cd99a1443e2896943b5765018afefa222a1f0d459be14b8c0fe1825442d69`（指纹 `MORU_SRC_983180a01dfcaf60_END`），隔离 ARC SHA-256 为 `7c53be4860920eb12e6538acadffcbaf3549de0f183c50195ec1c7d009201fc3`。
+- 2026-12-14，CL03 在 WR06-AB 全合包（25 NRO、26 任务、唯一 SDK `4a3e36d + e3b73c2`、`733` 挂钩区间零重叠）核对通过。CL03 验收 NRO SHA-256 为 `890548274a86f6d9f0b6cf50ed2ccf02494786a318583b7c219229a85080bf05`，隔离 ARC SHA-256 为 `7c53be4860920eb12e6538acadffcbaf3549de0f183c50195ec1c7d009201fc3`（相对 CL02 `0e2cd99a1443e289...` 仅新增 `mhgu::BattleBgm` 物种战斗曲注册并升级 `mhgu_sdk::particle` 导入路径）。
