@@ -4,8 +4,8 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
+    particle::{self, DrawModel, ModelRenderer},
     sync::Shared,
-    weapon::style::particle::{self, DrawModel, ModelRenderer},
 };
 
 unsafe extern "C" {

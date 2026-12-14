@@ -11,6 +11,7 @@ use mhgu_sdk::{
         },
     },
     scene::Scene,
+    sound::bgm::{self, BgmManager, BgmTrack},
 };
 
 mod names;
@@ -70,7 +71,7 @@ unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     if let Some(Scene::Quest(q)) = Scene::current() {
         let slot = q.find_spawn(id).map(|m| m.local_slot());
         forge::log::prelude::info!(
-            "Moru CL02 quest={} actor={:x} spawn={}/{} slot={:?} local={}",
+            "Moru CL03 quest={} actor={:x} spawn={}/{} slot={:?} local={}",
             q.number(),
             ctx.actor_address(),
             id.set_id,
@@ -188,6 +189,29 @@ extern "C" fn bind() {
     REGISTERED.store(true, Ordering::Release);
 }
 
+static BGM_REGISTERED: AtomicBool = AtomicBool::new(false);
+extern "C" fn bind_bgm() {
+    if BGM_REGISTERED.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(bgm) = BgmManager::current() else {
+        return;
+    };
+    let track = BgmTrack::new(c"sound\\bgm\\battle\\bgm_moru", 0x09e9);
+    match bgm.register_species(KIND, track) {
+        Ok(handle) => {
+            forge::log::prelude::info!(
+                "Moru 0248 battle BGM bound (virtual seq={:#x})",
+                handle.virtual_sequence()
+            );
+            BGM_REGISTERED.store(true, Ordering::Release);
+        }
+        Err(error) => {
+            forge::log::prelude::error!("moru battle BGM registration failed: {error:?}");
+        }
+    }
+}
+
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
 fn start() {
@@ -196,6 +220,7 @@ fn start() {
         g_main_base = forge::mem::text_addr();
     }
     species::when_ready(bind);
+    bgm::when_ready(bind_bgm);
 }
 
 #[unsafe(no_mangle)]

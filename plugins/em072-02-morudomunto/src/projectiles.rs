@@ -10,7 +10,7 @@ use mhgu_sdk::{
         context::MonsterContext,
         world::{WorldCapsuleSweep, WorldShellAttack},
     },
-    weapon::style::particle::{self, Anchor, Bank},
+    particle::{self, Anchor, Bank},
 };
 
 // Routes in `effect\pel\moru\projectiles` (List 1):
