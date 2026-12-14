@@ -3,10 +3,10 @@ import struct
 import math
 import zlib
 from pathlib import Path
-from unicorn.arm_const import UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_SP
 
 from verify_gs_db_multiplayer import network_scene
-from verify_style import WEAPON_DISPATCH, quest_entries
+from verify_style import INIT_HUNTER, WEAPON_DISPATCH, quest_entries
 
 
 def half(g, address, value):
@@ -206,10 +206,55 @@ def sword_shield():
     print("SnS: native oil packets, independent expiration, forward and Round Force HP, 50% element/status passed")
 
 
+def verify_shell_gauge(g, target, actor, desc, contacts, clear, matrix):
+    # Re-enable 1722C0 in the stationary damage fixture. GU calculates
+    # the gain, filters active/empty slots and deduplicates the serial.
+    g.cpu.hook_del(g.traps.pop(0x1722C0))
+    mult = g.alloc(4)
+    g.put(g.get(target[0]) + 372, mult)
+    g.stub(mult, lambda *_: g.cpu.reg_write(UC_ARM_REG_S0, 0x3f800000))
+    g.stub(0xDBB98, lambda *_: 0)
+    g.stub(g.get(g.get(actor) + 432), lambda *_: 0)
+    g.stub(0x2AD288, lambda *_: 0)
+    equipment = g.get(actor + 5060)
+    g.cpu.mem_write(equipment + 1236, b"\x09")
+    half(g, equipment + 336, 100)
+    half(g, equipment + 800 + 2 * 28, 1)
+    g.put(actor + 1172, matrix)
+    g.put(actor + 1176, matrix)
+    g.put(actor + 5068, 1)
+    g.cpu.mem_write(actor + 11140, b"\x06")
+    g.cpu.mem_write(equipment + 576, struct.pack("<3H", 125, 1, 0))
+    g.cpu.mem_write(actor + 10072, struct.pack("<6h", 0, 0, 0, 1000, 1000, 1000))
+    inputs = g.alloc(40)
+    update = g.style_update(desc)
+
+    def gauge():
+        return struct.unpack("<3h", g.cpu.mem_read(actor + 10072, 6))
+
+    for active, expected in ((False, (20, 20, 0)), (True, (20, 40, 0))):
+        before = gauge()
+        g.cpu.mem_write(actor + 11138, b"\x01")
+        action(g, actor, 0x8001)
+        g.run(update, actor, inputs)
+        normal, = contacts()
+        assert gauge() == before
+        # The first art may be in its countdown when the shot lands.
+        g.put(actor + 10336, 0x1000 if active else 0)
+        assert settle(g, target, normal, 0) > 0
+        assert gauge() == expected, (g.half(normal + 156), gauge())
+        g.put(actor + 10336, 0)
+        clear()
+        g.exit_controller(update, actor)
+    g.cpu.mem_write(equipment + 1236, b"\x08")
+    print("GL: native shell hit charges once, skipping active and empty Art slots")
+    return gauge
+
+
 def gunlance():
     vtable = 0x174E110
     resources = {}
-    g, _, _, manager, _, packet, local, peer, other, sender, target = network_scene(
+    g, _, desc, manager, _, packet, local, peer, other, sender, target = network_scene(
         9, "gunlance-extreme", vtable, resources=resources
     )
     configure_target(g, target)
@@ -221,7 +266,7 @@ def gunlance():
                                        0, 0, 1, 0, 0, 0, 0, 1))
     g.stub(0xC1628, lambda *_: matrix)
     g.stub(0x53A058, lambda *_: 5001)
-    g.stub(g.get(vtable + 440), lambda *_: 0)
+    g.stub(0x27E608, lambda actor, *_: g.get(actor + 5136))
     g.cpu.hook_del(g.traps.pop(g.get(vtable + 508)))
     g.cpu.hook_del(g.traps.pop(0x27C708))
     grade = 4
@@ -318,6 +363,8 @@ def gunlance():
         for distance, xyz in ((start, actual[2:5]), (end, actual[5:])):
             assert math.dist(xyz, [v * distance for v in axis]) < .002, actual
 
+    gauge = verify_shell_gauge(g, target, local, desc, contacts, clear, matrix)
+    g.stub(g.get(vtable + 440), lambda *_: 0)
     send(peer, 1, 1, marked=False)
     assert not contacts()
     send(peer, 1, 1)
@@ -327,6 +374,7 @@ def gunlance():
     assert damage(normal) == (27, 5), damage(normal)
     check_shape(normal, 1, 120, 150, 0)
     assert settle(g, target, normal, 1) >= 27
+    assert gauge() == (20, 40, 0)
     for _ in range(3):
         assert contacts() == [normal]
         check_shape(normal, 1, 120, 150, 0)
@@ -357,6 +405,7 @@ def gunlance():
                 send(peer, 1, 1)
                 shell, = contacts()
                 assert damage(shell) == (physical, fire)
+                assert g.half(shell + 156) == (20, 40, 30)[family]
                 assert settle(g, target, shell, 1) == physical + fire * fire_zone // 100
                 clear()
     g.cpu.mem_write(zone + 3, bytes(1))
@@ -392,6 +441,7 @@ def gunlance():
         send(peer, 33, 1)
         replay_frame(g, peer, 68)
         second, explosion = contacts()
+        assert (g.half(explosion + 156), g.half(second + 156)) == (20, 0)
         heard.clear()
         fx.clear()
         assert damage(explosion) == (21, 0)
@@ -480,6 +530,7 @@ def gunlance():
     replay_frame(g, other, 50)
     burst = contacts()
     assert len(burst) == 6 and ammo(other) == 0
+    assert all(g.half(hit + 156) == 20 for hit in burst)
     assert all(g.get(hit + 12) == other and damage(hit) == (24, 4) for hit in burst)
     g.put(burst[0] + 44, 0)
     assert settle(g, target, burst[0], 2) >= 24
@@ -502,6 +553,7 @@ def gunlance():
     replay_frame(g, peer, 2)
     short, = contacts()
     assert damage(short) == (190, 40), damage(short)
+    assert g.half(short + 156) == 50
     check_shape(short, 2, 150, 0, 750)
     discharge(short, 1, 2, 2)
     clear()
@@ -515,6 +567,7 @@ def gunlance():
     replay_frame(g, peer, 30)
     overcharged, = contacts()
     assert damage(overcharged) == (244, 52)
+    assert g.half(overcharged + 156) == 50
     check_shape(overcharged, 2, 300, 0, 1400)
     discharge(overcharged, 1, 2, 2)
     clear()
@@ -530,6 +583,7 @@ def gunlance():
     number(g, clock + 104, 1)
     wyvern, = contacts()
     assert ammo(other) == 3 and damage(wyvern) == (56, 12)
+    assert g.half(wyvern + 156) == 50
     attribute = g.get(wyvern + 72)
     assert attribute & 0x2f0 == 0x10, hex(attribute)  # Fire even on a thunder weapon.
     # Missing the first two collision passes must leave all five hits available.
@@ -557,6 +611,114 @@ def gunlance():
         g.cpu.mem_write(peer + 1206, bytes(1))
     print("GL: weapon base attack, three shell types, and 5/2/2 Wyvern Fire HP hits with hunter credit passed")
     verify_windup_sync(g, manager, packet, local, sender, peer, heard)
+    verify_dragon_breath(g, local, sender, peer, send, target)
+
+
+def verify_dragon_breath(g, local, sender, peer, send, target):
+    # The sender's native condition and heat tier must survive netPlAction
+    # alongside the style's ammo nibble. The extra hit belongs to the peer.
+    shell_manager, shots = g.alloc(30000), []
+    g.put(0x1892550, shell_manager)
+    allocator = g.run(0x7AA47C, 0x1891778)
+    allocate = g.alloc(4)
+    g.put(g.get(allocator) + 32, allocate)
+    g.stub(allocate, lambda _, size, *__: g.alloc(size))
+
+    def capture(manager, params, *_):
+        assert manager == shell_manager
+        assert struct.unpack("<4I", g.cpu.mem_read(params, 16)) == (0x1761588, 49, 0, peer)
+        shots.append(params)
+        return 0
+
+    g.stub(0x48C4F0, capture)
+
+    def advance(frames):
+        number(g, peer + 28, frames)
+        g.stub(g.originals[0x282DA8], lambda *_: 0)
+        g.run(0x282DA8, local)
+        g.cpu.hook_del(g.traps.pop(g.originals[0x282DA8]))
+        number(g, peer + 28, 2)
+
+    def breath(active):
+        g.put(sender + 10336, 0)
+        number(g, sender + 13168, 60 if active else 0)
+        g.put(sender + 13164, 2 if active else 0)
+        g.run(0x11A9C98, sender)
+
+    breath(True)
+    send(peer, 33, 1)
+    assert g.get(peer + 10336) & 0x1000 and g.get(peer + 13164) == 2
+    replay_frame(g, peer, 68)
+    replay_frame(g, peer, 68)
+    advance(15)
+    assert not shots
+    breath(False)
+    send(peer, 1, 1)  # The earlier charged shell still owns one delayed blast.
+    assert not g.get(peer + 10336) & 0x1000 and g.get(peer + 13164) == 0
+    advance(1)
+    advance(16)
+    shot, = shots
+    point = struct.unpack("<3f", g.cpu.mem_read(shot + 16, 12))
+    assert math.dist(point, [v * 180 for v in (.50583149, .11088559, .85547592)]) < .002
+    breath(True)
+    for slot, rounds, frame, expected in ((1, 1, 2, 1), (31, 5, 50, 5), (59, 3, 2, 0)):
+        shots.clear()
+        send(peer, slot, rounds)
+        replay_frame(g, peer, frame)
+        advance(16)
+        assert len(shots) == expected, (slot, len(shots))
+    send(peer, 1, 1)
+    g.cpu.mem_write(peer + 4180, b"\2")
+    advance(16)
+    assert not shots
+    g.cpu.mem_write(peer + 4180, b"\0")
+    send(peer, 1, 1)
+    g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
+    assert g.run(g.hooks[INIT_HUNTER], local) == 7
+    advance(16)
+    assert not shots  # New quest, same peer slot and address.
+
+    # Supply the shell resource handles and skip presentation. Run the real
+    # w09_001 initializer, HDS/HTS contact construction and HP dispatcher.
+    files = {name.split(b"\\")[-1].lower(): zlib.decompress(raw)
+             for name, kind, raw in quest_entries("../../shell/pl/w09.arc")
+             if kind in (0x496F8F22, 0x4EB68CEE, 0x5653C1B0)}
+    assert struct.unpack_from("<f", files[b"pl_w09_000"], 20 + 12*4) == (15.,)
+    hds = files[b"pl_w09_000_hitdata"]
+    assert [struct.unpack_from("<h", hds, 16 + i*56 + 38)[0] for i in range(20)] == (
+        [20]*5 + [40]*5 + [30]*5 + [50]*5)
+    shell, source, table, root = (g.alloc(n) for n in (5552, 204, 72, 24))
+    g.put(shell, 0x1761410)
+    g.put(shell + 4996, source)
+    g.put(source, table)
+    lookup = g.alloc(4)
+    g.put(table + 64, lookup)
+    g.stub(lookup, lambda *_: root)
+    g.put(root + 16, g.alloc(4))
+    for offset, suffix in ((188, b"hitdata"), (192, b"hitsize")):
+        data = files[b"pl_w09_001_" + suffix]
+        obj, raw, vt, getter = (g.alloc(n) for n in (112, len(data), 72, 4))
+        g.cpu.mem_write(raw, data)
+        g.put(source + offset, obj)
+        g.put(obj, vt)
+        g.put(obj + 80, 1)
+        g.put(obj + 100, raw)
+        g.put(vt + 68, getter)
+        if offset == 192:
+            assert g.run(0x16A1D8, obj) == 1
+            g.stub(getter, lambda obj, i, *_: g.get(g.get(obj + 104) + 4*i))
+        else:
+            g.stub(getter, lambda obj, i, *_: g.get(obj + 100) + 16 + i*56)
+    for pc in (0x48A8E0, 0x4A2F5C, 0x4A1D34, 0x4A3060, 0x40B10, 0x40B50,
+               g.get(0x1761410 + 164), g.get(0x1761410 + 304)):
+        g.stub(pc, lambda *_: 0)
+    assert g.run(0x4771B8, shell, shot) == 1
+    hit = shell + 5032
+    assert g.get(hit + 112) == peer and g.half(hit + 56) == g.half(hit + 80) == 10
+    assert g.half(hit + 156) == 0
+    g.cpu.mem_write(g.run(0xBAB60, target[0]) + 3, bytes([20]))
+    assert settle(g, target, hit, 1) == 12
+    print("GL: Dragon Breath condition, delayed shell counts, native shell 49 HP and credit passed")
 
 
 def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
@@ -567,7 +729,6 @@ def verify_windup_sync(g, manager, packet, local, sender, peer, heard):
     g.stub(g.originals[0x9FC3D8], lambda _, __, payload, ___:
            g.cpu.mem_write(position, bytes(g.cpu.mem_read(payload, 48))) or 1)
     g.put(sender + 9536, 1)
-    g.stub(0x27E608, lambda actor, *_: g.get(actor + 5136))
     g.stub(0x65FA04, lambda *_: 0x800)
     for pc in (0x282850, 0x282870, 0x2A063C):
         g.stub(pc, lambda *_: 0)

@@ -5,7 +5,8 @@ use crate::{BASE, port::*};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct Ball {
@@ -25,19 +26,22 @@ impl Ball {
             return;
         }
         let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
-        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.joint_position(joint as u16));
+        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.character().joint_position(joint as u16));
         for position in claws.into_iter().flatten() {
             let floor = crate::combat::at_floor(ctx, position);
             unsafe { EFFECTS.emit(FX_COMMON_BALL_LAUNCH, Anchor::World(floor, 0)) };
         }
-        for (claw, turn, scale) in [
+        for (i, (claw, turn, scale)) in [
             (0, -727, 11.),
             (1, 728, 11.),
             (0, 182, 8.),
             (1, -181, 8.),
             (0, -2730, 10.),
             (1, 2731, 10.),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let Some(mut launch) = claws[claw] else {
                 continue;
             };
@@ -58,8 +62,8 @@ impl Ball {
                 damage_flags: 0,
             });
             let velocity = [
-                13. + 0.1 * (unsafe { random_u32() } % 40) as f32,
-                177.6 + (unsafe { random_u32() } % 10) as f32,
+                13. + 0.1 * (crate::network::roll(ctx, 2 * i as u32) % 40) as f32,
+                177.6 + (crate::network::roll(ctx, 2 * i as u32 + 1) % 10) as f32,
             ];
             let effect = Effect::new(
                 FX_COMMON_41,
@@ -90,9 +94,6 @@ impl Ball {
     }
 
     fn advance(&mut self, ctx: &mut MonsterContext<'_>, frames: f32, swept: bool) -> bool {
-        if !ctx.locally_owned() {
-            self.contact = None;
-        }
         self.age += frames;
         let due = (self.age * 0.5) as u32 + 1;
         let (p_sin, p_cos) = Angle::from_units(self.angles[0]).sin_cos();
@@ -116,7 +117,7 @@ impl Ball {
                 self.launch[1] + vertical * p_cos - depth * p_sin,
                 self.launch[2] + forward * y_cos,
             ];
-            if let Some(floor) = ctx.floor_at(position)
+            if let Some(floor) = ctx.character().floor_at(position)
                 && position[1] < floor
             {
                 position[1] = floor;

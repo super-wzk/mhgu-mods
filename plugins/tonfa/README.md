@@ -90,11 +90,14 @@ C 槽计时向左扫过半圆。持刀冲刺和普通格挡受击反应以四分
 
 ```sh
 python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
+cargo test --manifest-path plugins/tonfa/Cargo.toml
 python3 plugins/tonfa/tests/verify_port.py
 python3 plugins/tonfa/tests/verify_sockets.py
 python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"
 ```
 
-最后一条命令读取解码后的 `mhfdat.bin`，用于逐行核对源派生与事件。位置与位移仍需运行前两条成品回放。
+主机测试使用打包生成的 `target/assets/tonfa.ftfa`，检查冲刺和刹停在动作结束时的不同处理。最后一条命令读取解码后的 `mhfdat.bin`，用于逐行核对源派生与事件。位置与位移仍需运行 `verify_port.py` 和 `verify_sockets.py`。
+
+构建时还会在 `target/assets/` 保留 `4011.bank` 和 `4012.bank`，供[血花与拳击换模回放](../../tools/tests/verify_frontier_mesh_tracks.py)使用。这两份原表只留在本地。
 
 单独测试时加载 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 与 `plugins/tonfa/dist/tonfa/`。后者含 NRO、专用图标和武器 ARC。已有其他风格的开发合包可追加 `--include-tonfa`，在 `dist/mods/` 生成同一份武器内容。共用资源和联机两端应使用同一次构建的 SDK。

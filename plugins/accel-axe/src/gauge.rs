@@ -1,15 +1,11 @@
-//! Fuel Gauge (燃料槽: 0..100, Green bar) + Accel Gauge (爆速槽: 0..100, Orange bar) + Plan D MHXR HUD.
+//! Fuel Gauge (燃料槽: 0..100) + Accel Gauge (爆速槽: 0..100) + Plan D MHXR HUD.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
-    combat::collision::hurt::MonsterSpawn,
+    combat::{collision::hurt::MonsterSpawn, melee::StrikePower},
     sync::Shared,
-    weapon::style::{
-        action::melee::StrikePower,
-        hud::{
-            GaugePlate, METER_SPRITES, Meter, MeterOverlay, MeterPanel, MeterSprite, MeterTrack,
-            Signal,
-        },
+    weapon::style::hud::{
+        GaugePlate, METER_SPRITES, Meter, MeterOverlay, MeterPanel, MeterSprite, MeterTrack, Signal,
     },
 };
 
@@ -27,17 +23,14 @@ pub const FUEL_MAX: f32 = 100.0;
 pub const ACCEL_MAX: f32 = 100.0;
 
 /// V5 Rates (60 Hz frame basis):
-/// - Fuel passive regen: +2.0/s (paused during Jet Dash / Charged Dash)
+/// - Fuel passive regen: +2.0/s (paused during Jet Dash)
 /// - Accel normal decay: -0.8/s (paused 20s on accel-recovering hit, paused at 100.0)
 /// - Accel Full Accel decay: -1.6/s (NEVER paused by hits; hits give 2.0x accel recovery!)
-/// - Charged Dash loop: -2.0/s Fuel drain (even during Full Accel!), +1.0/s Accel gain!
 const FUEL_REGEN_PER_FRAME: f32 = 2.0 / 60.0;
 const ACCEL_DECAY_NORMAL_PER_FRAME: f32 = 0.8 / 60.0;
 const ACCEL_DECAY_FA_PER_FRAME: f32 = 1.6 / 60.0;
 const ACCEL_HOLD_FRAMES: f32 = 20.0 * 60.0;
 const ACCEL_FULL_GRACE_FRAMES: f32 = 6.0 * 60.0; // 6s Longsword-style full-bar pause before auto-decay!
-const CHARGED_DASH_FUEL_DRAIN_PER_FRAME: f32 = 2.0 / 60.0;
-const CHARGED_DASH_ACCEL_GAIN_PER_FRAME: f32 = 1.0 / 60.0;
 
 #[derive(Clone, Copy)]
 pub struct HitProfile {
@@ -122,7 +115,7 @@ pub fn spend_attack_fuel(cost: f32) -> bool {
     })
 }
 
-/// Spend MOBILITY fuel cost (Jet Dash start, Charged Dash start, Back Avoid, Jet Jump).
+/// Spend MOBILITY fuel cost (Jet Dash start, Back Avoid, Jet Jump).
 /// During Full Accel, ALL mobility actions consume ZERO fuel!
 pub fn spend_mobility_fuel(cost: f32) -> bool {
     if TEST_INFINITE_ENERGY || cost <= 0.0 {
@@ -138,32 +131,6 @@ pub fn spend_mobility_fuel(cost: f32) -> bool {
         } else {
             false
         }
-    })
-}
-
-/// Charged Dash continuous loop tick: drains 2.0/s Fuel (EVEN during Full Accel!),
-/// pauses passive Fuel regen, and recovers +1.0/s Accel Gauge!
-/// Returns `false` if Fuel has completely run out (caller should brake out of dash).
-pub fn tick_charged_dash(raw_dt: f32) -> bool {
-    if TEST_INFINITE_ENERGY {
-        return true;
-    }
-    LOCAL.with(|g| {
-        let drain = raw_dt * CHARGED_DASH_FUEL_DRAIN_PER_FRAME;
-        g.fuel = (g.fuel - drain).max(0.0);
-        let gain = raw_dt * CHARGED_DASH_ACCEL_GAIN_PER_FRAME;
-        let prev = g.accel;
-        g.accel = (g.accel + gain).min(ACCEL_MAX);
-        if g.accel >= 99.5 {
-            g.accel = ACCEL_MAX;
-            if prev < 99.5 {
-                g.full_grace_frames = ACCEL_FULL_GRACE_FRAMES;
-            }
-        }
-        if !g.full_accel {
-            g.accel_decay_hold = g.accel_decay_hold.max(ACCEL_FULL_GRACE_FRAMES);
-        }
-        g.fuel > 0.01
     })
 }
 
@@ -235,7 +202,7 @@ pub fn speed_rate() -> f32 {
 }
 
 /// Per-frame gauge tick (60 Hz `raw_dt`).
-/// - `pause_fuel_regen`: `true` during Normal Jet Dash loop and Charged Dash loop!
+/// - `pause_fuel_regen`: `true` during the Jet Dash loop.
 pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
     LOCAL.with(|g| {
         if g.actor != actor {
@@ -249,7 +216,7 @@ pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
             return;
         }
 
-        // Fuel passive regen (+2.0/s unconditionally except during Jet Dash / Charged Dash)
+        // Fuel passive regen (+2.0/s unconditionally except during Jet Dash)
         if !pause_fuel_regen && g.fuel < FUEL_MAX {
             g.fuel = (g.fuel + raw_dt * FUEL_REGEN_PER_FRAME).min(FUEL_MAX);
         }
@@ -327,8 +294,8 @@ pub extern "C" fn on_hit(
 }
 
 /// Compose the 5-layer Plan D MHXR Hagyoku HUD (`GUI\xr_ax\gauge`, 8x16 cells of 160x64).
-/// - Top Green Bar (`sprites[0]`): Fuel Gauge `0..100`.
-/// - Bottom Orange Bar (`sprites[4]`): ALWAYS Accel Gauge `0..100` (NEVER overridden by charge progress!).
+/// - Upper arc (`sprites[0]`): Fuel Gauge `0..100`.
+/// - Lower bar (`sprites[4]`): Accel Gauge `0..100` throughout charging.
 fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     let mut sprites = [MeterSprite::default(); METER_SPRITES];
     let scale = [0.88, 0.88];
@@ -346,7 +313,7 @@ fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     let accel_ready = active && !full_accel && accel + 0.001 >= ACCEL_MAX;
     let pulse = ((g.anim_ticks as u32) / 14) & 1 == 0;
 
-    // 0: Main MHXR Curved 5-Segment Fluorescent Green Fuel Gauge (0..100 -> 0..25 steps)
+    // 0: Curved 5-segment Fuel Gauge (0..100 -> 0..25 steps)
     let fuel_step = ((fuel / FUEL_MAX) * 25.0 + 0.49).clamp(0.0, 25.0) as u16;
     let bar_frame = if full_accel {
         27 + fuel_step
@@ -379,7 +346,7 @@ fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     };
     sprites[3] = sprite(orange_frame, 287.0, 6.0);
 
-    // 4: Bottom Orange Accel Gauge Bar (0..100 -> 20 steps; NEVER shows charge progress!)
+    // 4: Lower Accel Gauge (0..100 -> 20 steps)
     let accel_step = ((accel / ACCEL_MAX) * 20.0 + 0.49).clamp(0.0, 20.0) as u16;
     let sub_frame = if full_accel {
         85 + accel_step

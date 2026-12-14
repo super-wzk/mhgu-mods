@@ -2,21 +2,20 @@ use core::ffi::c_void;
 
 unsafe extern "C" {
     fn shen_sdk_init(base: u32);
-    fn shen_sdk_set_hooks(think: *const c_void, action: *const c_void, motion: *const c_void);
-    fn shen_sdk_set_combat_hooks(visual: *const c_void, destroy: *const c_void);
-    fn shen_sdk_set_back_hooks(bones: *const c_void, ground: *const c_void, ray: *const c_void, bomb: *const c_void);
+    fn shen_sdk_set_motion_hook(motion: *const c_void);
+    fn shen_sdk_set_back_hooks(
+        bones: *const c_void,
+        ground: *const c_void,
+        ray: *const c_void,
+        bomb: *const c_void,
+    );
     fn shen_sdk_set_camera_hooks(update: *const c_void, reset: *const c_void);
-    fn shen_sdk_think();
-    fn shen_sdk_action();
     fn shen_sdk_motion_entry();
     fn shen_sdk_part_171b70();
     fn shen_sdk_part_1733b8();
     fn shen_sdk_part_174208();
     fn shen_sdk_part_175300();
     fn shen_sdk_part_17777c();
-    fn shen_sdk_visual();
-    fn shen_sdk_destroy();
-    fn shen_sdk_destroy_tail();
     fn shen_sdk_reaction_entry();
     fn shen_sdk_back_bones();
     fn shen_back_ground_entry();
@@ -25,7 +24,6 @@ unsafe extern "C" {
     fn shen_sdk_camera_update();
     fn shen_sdk_camera_reset();
     fn shen_sdk_timeout_entry();
-    fn shen_sdk_corpse_entry();
     fn shen_hp_hit_entry();
     fn shen_hp_poison_entry();
     fn shen_body_damage_entry();
@@ -49,22 +47,20 @@ unsafe extern "C" {
     fn shen_castle_rows_entry();
     fn shen_castle_detail_entry();
     fn shen_castle_items_entry();
-    fn shen_sdk_reward();
     fn shen_body_query_push();
     fn shen_body_query_hurt();
     fn shen_body_query_contact();
     fn shen_fx_submit_first();
     fn shen_fx_submit_second();
-    fn shen_sdk_set_reward_hook(original: *const c_void);
-    pub fn shen_sdk_created(actor: u32);
+    pub fn shen_sdk_created(actor: u32) -> i32;
+    pub fn shen_sdk_on_spawn(actor: u32, set_id: u32, revision: u32);
+    pub fn shen_sdk_action_request(actor: u32, group: u8, slot: u8) -> u32;
+    pub fn shen_sdk_retire_if_absent(active_actor: u32);
 }
 
-const SITES: [(u32, u32, unsafe extern "C" fn()); 44] = [
-    (0x82538, 0xe92d4830, shen_sdk_think),
-    (0xdc3900, 0xe92d4010, shen_sdk_action),
+// 38 Forge hooks (removed 6 vs baseline 23: 0x82538, 0xdc3900, 0xdb997c, 0xdb70e0, 0xa19f8 -> private slots; 0x38211c -> static REM)
+const SITES: [(u32, u32, unsafe extern "C" fn()); 38] = [
     (0x951168, 0xe92d4830, shen_sdk_motion_entry),
-    (0xdb997c, 0xe92d4ff0, shen_sdk_visual),
-    (0xdb70e0, 0xe92d4800, shen_sdk_destroy),
     (0x9a844, 0xe19010b1, shen_sdk_reaction_entry),
     (0xa8138, 0xe92d4830, shen_sdk_back_bones),
     (0x2e846c, 0xe92d4df0, shen_back_ground_entry),
@@ -73,7 +69,6 @@ const SITES: [(u32, u32, unsafe extern "C" fn()); 44] = [
     (0x1de34, 0xe92d4070, shen_sdk_camera_update),
     (0x1e954, 0xe92d4070, shen_sdk_camera_reset),
     (0x3a0660, 0xe3a00001, shen_sdk_timeout_entry),
-    (0xa19f8, 0xe12fff31, shen_sdk_corpse_entry),
     (0x98c34, 0xe3510000, shen_hp_hit_entry),
     (0x98b5c, 0xe5d101a8, shen_hp_poison_entry),
     (0x98138, 0xe59a5000, shen_body_damage_entry),
@@ -105,7 +100,6 @@ const SITES: [(u32, u32, unsafe extern "C" fn()); 44] = [
     (0x174204, 0xe1a03007, shen_sdk_part_174208),
     (0x1752fc, 0xe1a0300b, shen_sdk_part_175300),
     (0x177778, 0xe1a00005, shen_sdk_part_17777c),
-    (0x38211c, 0xe92d4ff0, shen_sdk_reward),
 ];
 
 // The second displaced instruction at each hit site is the stock BL.
@@ -117,9 +111,20 @@ const PART_CALLS: [(u32, u32); 5] = [
     (0x17777c, 0xebfc97dd),
 ];
 
+// Guard against reverse load order where Yama already installed standalone callers.
+const SHARED_CALLSITE_GUARDS: [(u32, u32); 5] = [
+    (0xae224, 0xe1a00005),
+    (0x2e859c, 0xe5900000),
+    (0x2e847c, 0xe1a04000),
+    (0x2e895c, 0xe24bd018),
+    (0x9a838, 0xe30013ae),
+];
+
 fn requires_original(site: u32) -> bool {
-    matches!(site, 0x82538 | 0xdc3900 | 0x951168 | 0xdb997c | 0xdb70e0
-        | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954 | 0x38211c)
+    matches!(
+        site,
+        0x951168 | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954
+    )
 }
 
 // The map carrier's init and tick are single-instruction branch leaves.
@@ -129,20 +134,6 @@ const VIRTUAL_SITES: [(u32, u32, unsafe extern "C" fn()); 4] = [
     (0x172f2e8, 0x21a4, shen_facility_init_tramp),
     (0x172f2ec, 0x21ac, shen_facility_tick_tramp),
 ];
-
-/// Redirect the complete destructor on the SDK's writable Shen vtable.
-/// The species registry clones the retail table before `install` runs.
-pub unsafe fn bind_destroy(actor: u32) {
-    let base = forge::mem::text_addr();
-    let table = unsafe { (actor as *const *mut u32).read() };
-    let target = shen_sdk_destroy_tail as *const () as u32;
-    let original = unsafe { table.read() };
-    if table as u32 != base + 0x17b44e8 && original == base + 0xdb70dc {
-        unsafe { table.write(target) };
-    } else if original != target {
-        forge::log::prelude::error!("shen-gaoren: unexpected complete destructor {original:x}");
-    }
-}
 
 pub fn install() -> bool {
     let base = forge::mem::text_addr();
@@ -160,6 +151,15 @@ pub fn install() -> bool {
             return false;
         }
     }
+    for (site, expected) in SHARED_CALLSITE_GUARDS {
+        let word = unsafe { ((base + site) as *const u32).read() };
+        if word != expected {
+            forge::log::prelude::error!(
+                "shen-gaoren: shared callsite {site:x} already patched ({word:x}); ensure em019-02 loads before em019-03"
+            );
+            return false;
+        }
+    }
     for (slot, target, _) in VIRTUAL_SITES {
         let actual = unsafe { ((base + slot) as *const u32).read() };
         if actual != base + target {
@@ -167,26 +167,42 @@ pub fn install() -> bool {
             return false;
         }
     }
-    let mut originals = [core::ptr::null(); SITES.len()];
-    for ((site, _, detour), original) in SITES.into_iter().zip(&mut originals) {
+    let mut motion_orig = core::ptr::null();
+    let mut bones_orig = core::ptr::null();
+    let mut ground_orig = core::ptr::null();
+    let mut ray_orig = core::ptr::null();
+    let mut bomb_orig = core::ptr::null();
+    let mut cam_update_orig = core::ptr::null();
+    let mut cam_reset_orig = core::ptr::null();
+
+    for (site, _, detour) in SITES {
+        let mut original = core::ptr::null();
         unsafe {
             forge::sys::hook::forge_hook_create(
                 (base + site) as *const c_void,
                 detour as *const c_void,
-                original,
+                &mut original,
             );
         }
         if original.is_null() && requires_original(site) {
             forge::log::prelude::error!("shen-gaoren: missing continuation for {site:x}");
             return false;
         }
+        match site {
+            0x951168 => motion_orig = original,
+            0xa8138 => bones_orig = original,
+            0x2e846c => ground_orig = original,
+            0x18192c => ray_orig = original,
+            0x2a86b4 => bomb_orig = original,
+            0x1de34 => cam_update_orig = original,
+            0x1e954 => cam_reset_orig = original,
+            _ => {}
+        }
     }
     unsafe {
-        shen_sdk_set_hooks(originals[0], originals[1], originals[2]);
-        shen_sdk_set_combat_hooks(originals[3], originals[4]);
-        shen_sdk_set_back_hooks(originals[6], originals[7], originals[8], originals[9]);
-        shen_sdk_set_camera_hooks(originals[10], originals[11]);
-        shen_sdk_set_reward_hook(originals[SITES.len() - 1]);
+        shen_sdk_set_motion_hook(motion_orig);
+        shen_sdk_set_back_hooks(bones_orig, ground_orig, ray_orig, bomb_orig);
+        shen_sdk_set_camera_hooks(cam_update_orig, cam_reset_orig);
         shen_sdk_init(base);
     }
     for (slot, _, detour) in VIRTUAL_SITES {

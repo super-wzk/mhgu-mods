@@ -4,17 +4,18 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 use mhgu_sdk::{
-    combat::collision::hurt::MonsterSpawn,
+    combat::{
+        collision::hurt::MonsterSpawn,
+        hitstop,
+        melee::{
+            self, BLADE_CONTACT_OFFSETS, MonsterReaction, MonsterStrikes, Strike, StrikeContact,
+            StrikePower, StrikeTarget, TargetContact, WorldStrikePower,
+        },
+    },
     service,
     sync::Shared,
     weapon::style::{
-        action::{
-            self, Attack, hitstop,
-            melee::{
-                self, BLADE_CONTACT_OFFSETS, MonsterReaction, MonsterStrikes, Strike,
-                StrikeContact, StrikePower, StrikeTarget, TargetContact, WorldStrikePower,
-            },
-        },
+        action::{self, Attack},
         remote::{PLAYER_COUNT, PeerStates, Roster},
     },
 };
@@ -373,6 +374,7 @@ unsafe fn resolve_affinity(
         crate::equipment::traits::on_crit_roll(actor, target, hit, part, affinity, &mut result);
         stun::contact(actor, hit, target, part);
         notify_contact(actor, hit, target, part, affinity);
+        crate::monster::damage::resolved(actor, hit, target, part, affinity);
     }
     result
 }

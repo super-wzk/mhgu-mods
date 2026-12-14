@@ -1,0 +1,43 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+shen,0x0001DE34,8,函数,shen_sdk_camera_update,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Forge trampoline to 0x1de3c
+shen,0x0001E954,8,函数,shen_sdk_camera_reset,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Forge trampoline to 0x1e95c
+shen,0x00098138,8,函数,shen_body_damage_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00098B5C,8,函数,shen_hp_poison_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00098C34,8,函数,shen_hp_hit_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0009A844,8,函数,shen_sdk_reaction_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,ED01宿主: 受击结算后置先分发浮岳damage_end再跑砦蟹反应
+shen,0x000A8138,8,函数,shen_sdk_back_bones,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,"EB01宿主: 原调一次, LR=0xAE22C后分发浮岳订阅"
+shen,0x0016C310,8,函数,shen_body_query_push,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00171B6C,8,函数,shen_sdk_part_171b70,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,"EP01宿主: 原调0x9D6F8一次, 转发r6给浮岳仇恨; 冥晶非目标回退直达"
+shen,0x001733B4,8,函数,shen_sdk_part_1733b8,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00174204,8,函数,shen_sdk_part_174208,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,"EP01宿主: 原调0x9D6F8一次, 转发r6给浮岳仇恨; 冥晶非目标回退直达"
+shen,0x001752FC,8,函数,shen_sdk_part_175300,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,"EP01宿主: 原调0x9D6F8一次, 转发r6给浮岳仇恨; 冥晶非目标回退直达"
+shen,0x00177778,8,函数,shen_sdk_part_17777c,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,"EP01宿主: 原调0x9D6F8一次, 转发r6给浮岳仇恨; 冥晶非目标回退直达"
+shen,0x00179738,8,函数,shen_foot_result_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0017D084,8,函数,shen_body_query_hurt,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0017EB20,8,函数,shen_body_query_contact,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0018192C,8,函数,shen_sdk_back_ray,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,EG01宿主: 10参数登背射线原调一次后分发砦蟹+浮岳
+shen,0x002A86B4,8,函数,shen_sdk_back_bomb,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Forge trampoline to 0x2a86bc
+shen,0x002E846C,8,函数,shen_back_ground_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,EC01宿主: 登背地面更新原调前后分发砦蟹+浮岳
+shen,0x003A0660,8,函数,shen_sdk_timeout_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x003AE930,8,函数,shen_castle_hud_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00492AB0,8,函数,shen_facility_spear_resource_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x004940E0,8,函数,shen_facility_ballista_a_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x004941E8,8,函数,shen_facility_ballista_b_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x004FEBC0,8,函数,shen_facility_flags_register_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00502490,8,函数,shen_facility_flags_get_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00502510,8,函数,shen_facility_spawn_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00502610,8,函数,shen_facility_flags_spawn_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00503AB4,8,函数,shen_facility_camera_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00503B68,8,函数,shen_facility_duration_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00504018,8,函数,shen_facility_cooldown_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x005040C0,8,函数,shen_facility_ready_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0057AD90,8,函数,shen_castle_rows_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0061537C,8,函数,shen_castle_detail_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x006242D4,8,函数,shen_castle_items_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00951168,8,函数,shen_sdk_motion_entry,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Forge trampoline to 0x951170
+shen,0x00A95D04,8,函数,shen_fx_submit_first,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x00A96F9C,8,函数,shen_fx_submit_second,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,Native wrapper
+shen,0x0172F2E8,4,虚表,shen_facility_init_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,设施/地图全局虚表改写(4项单列)
+shen,0x0172F2EC,4,虚表,shen_facility_tick_tramp,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,设施/地图全局虚表改写(4项单列)
+shen,0x01774DE4,4,虚表,shen_map_overview,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,设施/地图全局虚表改写(4项单列)
+shen,0x01775560,4,虚表,shen_map_detail,CL01 / plugins/em019-02-shen-gaoren/src/native.rs,设施/地图全局虚表改写(4项单列)

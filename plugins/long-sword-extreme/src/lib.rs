@@ -65,7 +65,7 @@ fn local_actor() -> Option<u32> {
         return None;
     }
     unsafe {
-        let actor = mhgu_sdk::weapon::style::hunter::local()?;
+        let actor = mhgu_sdk::hunter::local()?;
         (read::<u32>(actor, 0) == forge::mem::text_addr() + 0x174cf64).then_some(actor)
     }
 }
@@ -84,16 +84,15 @@ fn world_contact_ready() -> bool {
 unsafe extern "C" fn expand_world_contact(owner: u32, hit: u32) -> u32 {
     unsafe {
         let slot = peer::Slot::of(owner);
-        let shapes = instant::expand(slot, owner, hit);
-        if shapes == 0 {
-            let waves = discharge::expand(slot, owner, hit);
-            if waves == 0 {
-                release::position_for_expansion(slot, owner, hit);
-            }
-            waves
-        } else {
-            shapes
+        let instant = instant::expand(slot, owner, hit);
+        if instant != 0 {
+            return instant;
         }
+        let waves = discharge::expand(slot, owner, hit);
+        if waves != 0 {
+            return waves;
+        }
+        release::expand(slot, owner, hit)
     }
 }
 

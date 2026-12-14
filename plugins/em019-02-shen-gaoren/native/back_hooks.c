@@ -12,9 +12,52 @@ typedef int (*Ray)(unsigned, void *, const float *, const float *, unsigned,
                    float *, void *, void *, unsigned, unsigned);
 typedef unsigned (*Bomb)(unsigned, unsigned *, unsigned *, float *);
 static Bones original_bones;
+typedef void (*AfterBones)(unsigned);
+static AfterBones after_bones;
+typedef int (*BackRayObserver)(unsigned, float *, void *, void *, int);
+static BackRayObserver back_ray_observer;
+typedef void (*BackGroundCallback)(unsigned);
+static BackGroundCallback back_ground_before;
+static BackGroundCallback back_ground_after;
+
+/* Called during serialized species startup. Both NROs live until process exit. */
+unsigned shen_attach_after_bones(AfterBones callback) {
+    if (!original_bones || !callback || (after_bones && after_bones != callback))
+        return 0;
+    after_bones = callback;
+    return 1;
+}
 static Ground original_ground;
 static Ray original_ray;
 static Bomb original_bomb;
+
+unsigned shen_attach_back_ray(BackRayObserver callback) {
+    if (!original_ray || !callback || (back_ray_observer && back_ray_observer != callback))
+        return 0;
+    back_ray_observer = callback;
+    return 1;
+}
+
+unsigned shen_attach_back_ground(BackGroundCallback before, BackGroundCallback after) {
+    if (!original_ground || !before || !after)
+        return 0;
+    if ((back_ground_before && back_ground_before != before) ||
+        (back_ground_after && back_ground_after != after))
+        return 0;
+    back_ground_before = before;
+    back_ground_after = after;
+    return 1;
+}
+
+void shen_back_ground_notify_before(unsigned hunter) {
+    if (back_ground_before)
+        back_ground_before(hunter);
+}
+
+void shen_back_ground_notify_after(unsigned hunter) {
+    if (back_ground_after)
+        back_ground_after(hunter);
+}
 
 void shen_sdk_set_back_hooks(Bones bones, Ground ground, Ray ray, Bomb bomb) {
     original_bones = bones;
@@ -26,8 +69,12 @@ void shen_sdk_set_back_hooks(Bones bones, Ground ground, Ray ray, Bomb bomb) {
 void shen_sdk_back_bones(void *actor) {
     unsigned caller = (unsigned)__builtin_return_address(0);
     original_bones(actor);
-    if (caller == shen_game_base + 0xae22cu && shen_sdk_identity(actor))
+    /* Only AE228 in enemy_update owns this post-pass. Keep the other caller native. */
+    if (caller != shen_game_base + 0xae22cu) return;
+    if (shen_sdk_identity(actor))
         shen_back_after_bones(actor);
+    else if (after_bones)
+        after_bones((unsigned)actor);
 }
 
 unsigned shen_back_original_ground(unsigned hunter) {
@@ -39,8 +86,12 @@ int shen_sdk_back_ray(unsigned scene, void *hunter, const float *position,
                       void *hit, void *attributes, unsigned a8, unsigned a9) {
     unsigned caller = (unsigned)__builtin_return_address(0);
     int native_hit = original_ray(scene, hunter, position, previous, area, height, hit, attributes, a8, a9);
-    if (caller == shen_game_base + 0x2e85a4u && hunter && height && hit)
-        return shen_back_source_ground((unsigned)hunter, height, hit, attributes, native_hit);
+    if (caller == shen_game_base + 0x2e85a4u && hunter && height && hit) {
+        int res = shen_back_source_ground((unsigned)hunter, height, hit, attributes, native_hit);
+        if (back_ray_observer)
+            res = back_ray_observer((unsigned)hunter, height, hit, attributes, res);
+        return res;
+    }
     return native_hit;
 }
 

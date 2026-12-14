@@ -97,18 +97,3 @@ void shen_combat_visual_apply(void *obj) {
 missing:
     s->status=2;s->missing++; /* Visual gap must not release action control. */
 }
-unsigned shen_combat_visual_hook(void *unused,ShenNativeHookFrame *f) {
-    (void)unused;
-    unsigned owner=f->r[0];
-    /* AE42C calls em019 vtable+210 (DB997C) after its other per-object
-     * updates. Replace only the owned host's part-visibility callback.
-     * Its 72D34 calls use host group numbers, incompatible with FU groups.
-     * Missing visual resources must not re-enable those host group writes.
-     * The original prologue/epilogue and unrelated objects are preserved. */
-    if(visual_subject(owner)) {
-        shen_combat_visual_apply((void *)owner);
-        return VMAIN+0xdb9b88;
-    }
-    f->r[4]=owner; /* displaced MOV r4,r0 after original prologue */
-    return VMAIN+0xdb9988;
-}

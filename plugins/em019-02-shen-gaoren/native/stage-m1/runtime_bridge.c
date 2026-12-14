@@ -372,10 +372,10 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
 #ifdef SHEN_DEATH_PORT
     if(death_action(r,obj,input))return DRIVER_READY;
 #endif
-    if(!rt_owned(r,obj,1)) {original(obj);return DRIVER_NO_WORK;}
+    if(!rt_owned(r,obj,1)) {if(original)original(obj);return DRIVER_NO_WORK;}
     float dt=FIELD(float,obj,0x1c);
     if(!__builtin_isfinite(dt) || dt<0 || !input) {
-        rt_release(r,obj,RT_CLOCK);original(obj);return DRIVER_NO_WORK;
+        rt_release(r,obj,RT_CLOCK);if(original)original(obj);return DRIVER_NO_WORK;
     }
     r->start_ready=input->start_ready!=0;
     if(dt==0 || (r->have_token && input->token==r->token)) {
@@ -395,7 +395,7 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
     if(r->life==RT_RESERVED) {
         play(&r->driver.control.gu,obj,SHEN_BACK_IDLE_CLIP);
         if(!driver_adopt(&r->driver)) {
-            rt_release(r,obj,M1_BAD_CLOCK);original(obj);return DRIVER_NO_WORK;
+            rt_release(r,obj,M1_BAD_CLOCK);if(original)original(obj);return DRIVER_NO_WORK;
         }
         r->life=RT_RUNNING;r->driver.control.phase=M1_DONE;
         #ifdef SHEN_BACK_DYNAMIC
@@ -403,11 +403,11 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
         #endif
     }
     if(r->driver.pending) {
-        rt_release(r,obj,DRIVER_MISSING_MOTION);original(obj);return DRIVER_NO_WORK;
+        rt_release(r,obj,DRIVER_MISSING_MOTION);if(original)original(obj);return DRIVER_NO_WORK;
     }
     #ifdef SHEN_BACK_DYNAMIC
     if(!back_sequence_tick(r,obj)) {
-        rt_release(r,obj,M1_BAD_CLOCK);original(obj);return DRIVER_NO_WORK;
+        rt_release(r,obj,M1_BAD_CLOCK);if(original)original(obj);return DRIVER_NO_WORK;
     }
     #elif defined(SHEN_BACK_HOLD_POSE)
     /* Source clip14 at tick0: the closed idle obstructs its own ride surface.
@@ -431,7 +431,7 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
              * advancement while the player is travelling to the debug area. */
             r->life=RT_WAITING;play(&r->driver.control.gu,obj,1);
             if(!driver_adopt(&r->driver)) {
-                rt_release(r,obj,M1_BAD_CLOCK);original(obj);return DRIVER_NO_WORK;
+                rt_release(r,obj,M1_BAD_CLOCK);if(original)original(obj);return DRIVER_NO_WORK;
             }
             r->wait_pose_pending=1;
         }
@@ -450,7 +450,7 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
              * before playing anything, the frozen idle still owns its options. */
             if(was_waiting && !r->driver.control.gu.starts
                && FIELD(u16,obj,0x4b4)==wait_slot)r->driver.control.gu.expected=wait_slot;
-            rt_release(r,obj,r->driver.control.gu.reason);original(obj);return DRIVER_NO_WORK;
+            rt_release(r,obj,r->driver.control.gu.reason);if(original)original(obj);return DRIVER_NO_WORK;
         }
         rt_log(r,obj,LOG_START,start);
     }
@@ -459,7 +459,7 @@ int shen_m1_runtime_action(GuM1Runtime *r,void *obj,const RuntimeInput *input,Ru
     int result=shen_m1_driver_logic(&r->driver,obj,&sample);
     rt_log(r,obj,LOG_LOGIC,result);
     if(result==DRIVER_RELEASED) {
-        rt_release(r,obj,r->driver.control.gu.reason);original(obj);return DRIVER_NO_WORK;
+        rt_release(r,obj,r->driver.control.gu.reason);if(original)original(obj);return DRIVER_NO_WORK;
     }
     if(result==DRIVER_READY) {
 #ifdef SHEN_FOOT_ATTACKS

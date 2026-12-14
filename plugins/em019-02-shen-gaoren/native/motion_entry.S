@@ -54,6 +54,12 @@ shen_sdk_part_entry:
 .hidden shen_sdk_reaction_entry
 .type shen_sdk_reaction_entry,%function
 shen_sdk_reaction_entry:
+    push {r0-r3, ip, lr}
+    vpush {d0-d7}
+    mov r0, r4
+    bl shen_sdk_damage_end
+    vpop {d0-d7}
+    pop {r0-r3, ip, lr}
     ldrh r1, [r0, r1]
     push {r0-r3, ip, lr}
     mov r0, r4
@@ -82,19 +88,6 @@ shen_sdk_timeout_entry:
     strb r0, [r4, #0x52]
     pop {r1-r4, ip, lr}
     ldr pc, [sp, #-28]
-
-.global shen_sdk_corpse_entry
-.hidden shen_sdk_corpse_entry
-.type shen_sdk_corpse_entry,%function
-shen_sdk_corpse_entry:
-    push {r4, lr}
-    bl shen_sdk_corpse
-    pop {r4, lr}
-    push {r0-r2, lr}
-    bl shen_sdk_corpse_continue
-    str r0, [sp, #-4]
-    pop {r0-r2, lr}
-    ldr pc, [sp, #-20]
 
 .macro SHEN_INTERIOR name, helper
 .global \name

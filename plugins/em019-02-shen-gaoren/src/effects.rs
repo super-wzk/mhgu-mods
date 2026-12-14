@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
+    particle::{self, Anchor, Bank, DrawModel, ModelRenderer},
     sync::Shared,
-    weapon::style::particle::{self, Anchor, Bank, DrawModel, ModelRenderer},
 };
 
 const ROUTES: &[u8] = &[0, 0, 1, 0, 1, 0, 1, 0, 2, 0, 1, 0,

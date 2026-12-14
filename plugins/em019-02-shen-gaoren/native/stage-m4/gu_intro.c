@@ -79,6 +79,11 @@ static void intro_cancel(GuQ3 *g,void *obj) {
     if(cam)((void(*)(void *,void *,unsigned,unsigned))(g->config.game_base+0x1d728))((void *)cam,obj,4,1);
     shen_intro.cancelled=1;
 }
+void shen_intro_reset_scene(void) {
+    for(unsigned i=0;i<sizeof(shen_intro);i++)((volatile unsigned char *)&shen_intro)[i]=0;
+    for(unsigned i=0;i<sizeof(shen_intro_scene);i++)((volatile unsigned char *)&shen_intro_scene)[i]=0;
+    shen_intro_scene.version=2;
+}
 static void intro_place(GuQ3 *g,void *obj) {
     unsigned rec=FIELD(unsigned,obj,0x1428);
     for(unsigned k=0;k<3;k++) {

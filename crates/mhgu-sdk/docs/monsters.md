@@ -2,6 +2,8 @@
 
 [返回 SDK 首页](../README.md)
 
+读取当前场景中的怪物请用 [Scene 和实体快照](scene.md)。本页说明物种注册、行为控制与任务扩展。
+
 ## 独立怪物物种与变种
 
 `MonsterKind` 表示 GU 1.4 的 16 位打包物种 ID（低 8 位为 `base_id` `1..=255`，高 4 位 `bits 8..=11` 为变种号 `sub_id` `0..=15`，`bit 12` 为小型怪标志），可通过 `MonsterKind::large(base_id, sub_id)` 与 `MonsterKind::base(base_id)` 构造，并用 `base_id()`、`sub_id()`、`is_small()`、`is_valid_large()` 拆包或校验。
@@ -29,13 +31,21 @@
 
 物种登记成功后，可用 `SpeciesManager::register_note(kind, &MonsterNote)` 将其加入「猎人笔记 → 怪物列表」。这个可选接口使用独立服务 `mhgu::MonsterNotes`（`MNT1`）。说明至少提供一种语言，狩猎提示可省略。文本按 GU 的九种语言排列，缺译时优先使用英语。支持立即公开（`Always`）或该角色首次讨伐／捕获后公开（`AfterHunt`）。原版列表有 123 条，扩展最多登记 132 条；重复登记相同资料可成功，冲突会返回错误。[接口定义](../src/monster/species/notes.rs) · [极吼登记示例](../../../plugins/em108-howling-zinogre/src/lib.rs)
 
+## 自定义战斗 BGM
+
+内容插件可在游戏线程通过 [`sound::bgm::BgmManager`](../src/sound/bgm.rs)（独立服务 `mhgu::BattleBgm`，标签 `BGM1`，配合 `sound::bgm::when_ready`）为独立物种或变种登记自定义 `.stqr`（`rSoundStreamRequest`）战斗配乐，而无需自行挂钩 GU 的选曲与音序函数：
+
+- **静态物种绑定**：调用 `BgmManager::register_species(kind, BgmTrack::new(path, sequence_id))`（路径相对 `romfs/nativeNX/`、使用反斜杠并省略 `.stqr`，例如 `c"sound\\bgm\\battle\\bgm_moru"`）。相同配置重复登记幂等，不同配置冲突返回 `Error::AlreadyRegistered`。
+- **动态选曲回调**：对于分阶段或水陆切曲的物种，先通过 `register_track` 获取互不冲突的 `TrackHandle`，再调用 `register_selector(kind, callback)` 在游戏线程返回 `BattleBgmDecision::Track(handle)`、`NativeSequence(seq)` 或 `Native`（回退 GU 原生选曲）。
+- **冲突隔离与线程边界**：`mhgu-sdk-runtime` 仅在首次有插件注册时懒安装 GU `0x4E60D4`（选曲）与 `0xB6D72C`（流表查找），并为每条自定义曲目分配独立的虚拟序列号（`0x4000..0x4040`），各插件的 `.stqr` 内部序列号互不冲突。`.stqr` 加载与校验只在游戏线程执行，音频线程进入 `0xB6D72C` 时仅读取无锁原子表，不查询场景或怪物对象。
+
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em108-howling-zinogre/README.md)。
 
 ## 怪物行为扩展
 
 [monster](../src/monster/mod.rs) 提供宿主机可编译的值类型（`MonsterKind`、`MonsterSelector`、`ActionId`、`TransitionMode`、`ActionDecision`）与纯 Rust 声明式规则引擎 [policy](../src/monster/policy.rs)（`BehaviorProfile`、`ActionRule`、`Condition`、`RuleOutcome`、`const` 链式构造器 `ActionRule::replace` / `replace_group` / `block` / `custom`、`validate_rules`、`evaluate_rules`），以及 Switch ARM32 运行时接口：
 
-[context](../src/monster/context.rs) 提供游戏线程上下文。`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，提供种类、变种、出生标识、区域、模型绑定状态（`has_model`）、三轴缩放（`scale`）、动画采样（`motion_sample`）、已发现猎人掩码（`detected_hunters`）、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
+[context](../src/monster/context.rs) 提供游戏线程上下文。`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，通过 `character()` 借出共用 [`character::Character`](../src/character.rs) 视图查询区号、模型坐标、模型绑定状态（`has_model`）、三轴缩放（`scale`）、动画采样（`motion_sample`）、骨骼关节与地面高度（`floor_at`），并直接提供种类、变种、出生标识、模拟坐标/朝向、已发现猎人掩码（`detected_hunters`）、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
 
 ### 选择行为接口
 
@@ -57,28 +67,35 @@
 
 用 `play_clip` 切片。`set_motion_speed(speed)` 通过 GU `B0870` 同步更新 `status+920`、`actor+1292` 和 `actor+1612`。同一动作的多段 LMT 可交给 `tick_motion_sequence`。每段使用自己的采样帧，`transition` 指定切换帧，末段结束后续行。
 
-攻击通道仅在本地拥有模拟权时生效。每个通道维护独立的序号和绑骨形状。
+联机时，每台机器在 `on_action_tick` 中按同步动作的标记开关本机攻击通道。每个通道维护独立的命中序号和绑骨形状。GU `16B15C` 的猎人分支按同区、命中履历、无敌时间等条件决定是否进入 `16BB38`。不要用 `locally_owned()` 跳过客机的攻击标记。选招、目标切换和 EMC 续行仍由怪物控制端负责。
 
 | 接口 | 用途 |
 | --- | --- |
 | `open_attack` | 开启主通道 |
 | `open_attack_channel(AttackChannel, row, flags)` | 选择主或次通道，沿用 GU `7DC2C` 的 `a4 = 1` |
 | `open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` | 用 `a4 = 5` 按场景帧倒计时，扣除已过去的帧数，独立于动作倍速 |
-| `set_attack_channel_hit(channel, power, reaction)` | 修改本地控制的活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
+| `set_attack_channel_hit(channel, power, reaction)` | 修改本机活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
 | `extend_attack_channel(channel, frames)` | 为活动通道设置剩余时长下限，保留准备时间和命中编号。已关闭的通道保持关闭 |
 | `close_attack_channel`、`close_attacks` | 分别关闭指定通道或两个通道 |
 
 `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
 
+### 联机动作与物种状态
+
+使用 `CommonLarge` 的物种登记成功后可调用 [network::register](../src/monster/network.rs)，按完整物种号登记常驻 `Codec`。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
+
+`MonsterContext::network_controller()` 返回关联任务个体的控制成员。需要联机广播的动作使用 `TransitionMode::Normal` 或 `Interrupt`。GU 的 `Force` 不发送动作包。动作中变化的状态可由控制端调用 `network::send` 提交独立快照，接收端通过可选的 `snapshot` 回调消费。内容负责定义序号、校验数值、拒绝过期快照和定期补发。无匹配登记时保持原生处理。见[传输与过滤](../../../plugins/mhgu-sdk-runtime/docs/network.md#大型怪动作与状态)。
+
 ### 怒态与攻击倍率
 
 `MonsterContext::attack_rate()` 读取 GU 当前攻击倍率。在已登记的攻击倍率回调中，这个值是本次 `C0528` 算出的原生值，回调只返回要增加的量。未登记或物种不匹配时沿用 GU 结果。
 
-`start_enrage(frames)` 供持有模拟权的活体显式调用。已绑定 DTT、个体标志允许且帧数为有限正数时，经 GU `BD184` 进入生效状态 2，成功后设置持续帧数并返回 `true`。`extend_enrage(frames)` 只延长已经生效的怒态。触发条件、时长和动作由调用者提供。
+`start_enrage(frames)` 供持有模拟权的活体显式调用。已绑定 DTT、个体标志允许且帧数为有限正数时，经 GU `BD184` 进入生效状态 2，成功后设置持续帧数并返回 `true`。`enrage_frames()` 读取当前原生怒计时（`status+1292`），`extend_enrage(frames)` 只延长已经生效的怒态，`end_enrage()` 在持有模拟权时经 `BD184(actor, 0)` 退出怒态并清零剩余帧数。触发条件、时长和动作由调用者提供。
 
 ### 目标和感知
 
 - `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
+- `resume_emc()` 只在控制端标记动作完成并恢复解释器。中断后需要放弃宏续行的物种可调用 `resume_emc_at_state(state)`，显式指定要重新进入的主表槽。入口清除宏栈深度与等待时间，缺表或缺槽时沿用原生续行。
 - `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
 
 [怪物行为工具](../../mhgu-monster-dsl/README.md)使用 EM 描述状态、函数、事件和原生动作请求，EMCASM 提供逐指令汇编，EMC 直接交给 GU 解释器。[导出器](../../../tools/mhgu-monster-extract/src/main.rs)的 `--all --emit-asm` 按 rEnemyCmd 资源类型遍历 RomFS 并验证两种文本的字节往返。
@@ -87,13 +104,15 @@
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。
 
+世界攻击、独立绑骨攻击和扫掠都由各端显式提交。只交接 AI 控制权时保留同一个体的活动判定和命中序号，换区、死亡、个体替换或移出名单时撤销。更新这套行为时须一并重建运行时和调用接口的物种插件。
+
 每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。换片回调可用只读上下文调用 `cancel_world_attack(id)` 撤销本个体的旧判定。
 
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
 
-需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2`、无模拟权或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
+需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2` 或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
 
-需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
+需要保留粒子句柄的物种可用 [`particle::observe_release`](../src/particle.rs) 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 
 对于 HTS 组只含一个球体的 HDE，物种可用 `sustain_world_attack_swept(id, position)` 移动并续时。每推进一刻提交一次球心。`MWH2` 将相邻两次位置连成原球半径的胶囊，在下一轮 GU 扫描中按提交顺序结算全部移动段。扫描完成后恢复当前位置的球体。沿用原接触体的拥有者、HDE、命中序号和来袭方向。旧运行时或不支持该形状的句柄会返回 `false`，调用方可改用 `sustain_world_attack`。[HDE 世界攻击接口](../src/monster/world.rs)
 

@@ -1,6 +1,12 @@
 //! Monster hurt volumes for effects that only need geometric contact.
+pub use crate::entity::MonsterSpawn;
+use crate::character::Character;
+use crate::entity::roster::{
+    MONSTER_ID, REVISION, ROSTER, ROSTER_SLOTS, SET_ID, initialized, living, roster_actor,
+};
+use crate::hunter::Hunter;
 use crate::memory::{Field, Object, entry, singleton};
-use crate::weapon::style::particle::{self, Anchor, Bank, ground_heights, transform_offset};
+use crate::particle::{Anchor, Bank, transform_offset};
 
 mod ground_hold;
 pub use ground_hold::{
@@ -8,14 +14,8 @@ pub use ground_hold::{
     prepare_ground_topple, publish_ground_hold,
 };
 
-const ROSTER: u32 = 0x1851fe0;
-const ROSTER_SLOTS: u8 = 10;
-const ROSTER_ACTORS_OFFSET: usize = 28;
 const BACKGROUND: u32 = 0x21270e0;
 const AREA: Field<u8> = Field::at(4180);
-const MONSTER_ID: Field<u16> = Field::at(46576);
-const SET_ID: Field<u16> = Field::at(438);
-const REVISION: Field<u8> = Field::at(23744);
 const OWNED: Field<u8> = Field::at(29728);
 
 core::arch::global_asm!(
@@ -56,24 +56,7 @@ unsafe extern "C" {
     fn mhgu_cut_hitzone(manager: u32, monster: u32, row: u32, zone: u32, method: usize) -> u32;
 }
 
-/// Identity of a GU monster spawn during a hunt, independent of hit part.
-#[derive(Clone, Copy, Eq, PartialEq)]
-#[repr(C)]
-pub struct MonsterSpawn {
-    pub kind: u16,
-    pub set_id: u16,
-    pub revision: u8,
-}
-
 impl MonsterSpawn {
-    fn from_live(monster: Object<'_>, status: Object<'_>) -> Self {
-        Self {
-            kind: monster.get(MONSTER_ID),
-            set_id: status.get(SET_ID),
-            revision: status.get(REVISION),
-        }
-    }
-
     /// Capture the identity of a living target in the hunter's area.
     ///
     /// # Safety
@@ -99,13 +82,7 @@ impl MonsterSpawn {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum QuestRank {
-    Low,
-    High,
-    Arena,
-    G,
-}
+pub use crate::scene::QuestRank;
 
 /// A living monster in the local hunter's area during this collision pass.
 pub struct Monster<'a> {
@@ -117,9 +94,14 @@ pub struct Monster<'a> {
 }
 
 impl Monster<'_> {
+    /// Borrow the underlying live `uFestaChar` character handle.
+    pub fn character(&self) -> Character<'_> {
+        Character::from_object(self.actor)
+    }
+
     /// Whether effects on this collision target belong to GU's displayed area.
     pub fn in_displayed_area(&self) -> bool {
-        crate::stage::active_area().is_none_or(|active| active == self.area)
+        crate::scene::Scene::active_area().is_none_or(|active| active == self.area)
     }
 
     pub fn spawn(&self) -> MonsterSpawn {
@@ -276,8 +258,7 @@ impl Monster<'_> {
 
     /// GU room member currently controlling a replicated monster.
     pub fn network_controller(&self) -> Option<u8> {
-        (self.status.get::<u8>(Field::at(424)) & 8 != 0 && self.spawn.set_id != u16::MAX)
-            .then(|| self.actor.get(Field::at(29732)))
+        self.spawn.controller(self.actor, self.status)
     }
 
     /// This client's roster slot for the current spawn.
@@ -344,8 +325,9 @@ impl Monster<'_> {
         joint: u16,
         accepted: impl FnMut(u32),
     ) {
-        if self.in_displayed_area() && self.joint_position(joint).is_some()
-            && let Some(parent) = unsafe { particle::parent(self.actor.addr()) }
+        if self.in_displayed_area()
+            && self.joint_position(joint).is_some()
+            && let Some(parent) = self.character().particle_parent()
         {
             unsafe {
                 bank.emit_tracked(
@@ -419,6 +401,133 @@ impl Target {
 #[derive(Debug)]
 pub struct LostTarget;
 
+/// A point on a resolved GU body volume. Unlike a joint attachment, a
+/// two-joint capsule can bend and stretch between collision passes.
+#[derive(Clone, Copy)]
+pub struct VolumeAnchor {
+    spawn: MonsterSpawn,
+    actor: u32,
+    area: u8,
+    slot: u8,
+    row: u8,
+    part: u16,
+    joints_and_kind: [u16; 3],
+    along: f32,
+    offset: [f32; 3],
+}
+
+impl VolumeAnchor {
+    /// Capture GU 16C0C0's hurt row and return the point on its current volume.
+    ///
+    /// # Safety
+    /// Call from a live hunter's resolved monster contact callback with
+    /// that callback's hunter, contact and monster, on the game thread.
+    pub unsafe fn from_hit(owner: u32, hit: u32, target: u32) -> Option<(Self, [f32; 3])> {
+        let scene = HurtScene(unsafe { Object::at(owner) }?);
+        let hit = unsafe { Object::at(hit) }?;
+        let actor = unsafe { Object::at(target) }?;
+        let status = unsafe { Object::at(actor.get(Field::at(5160))) }?;
+        let slot = status.get(Field::at(437));
+        let monster = scene.monster_at(slot)?;
+        if monster.actor.addr() != target {
+            return None;
+        }
+        let address = hit.get::<u32>(Field::at(172));
+        let (index, row) = rows(actor).find(|(_, row)| row.addr() == address)?;
+        let point = hit.get::<[f32; 3]>(Field::at(32));
+        if !point.into_iter().all(f32::is_finite) {
+            return None;
+        }
+        let (kind, shape) = Self::volume(actor, row)?;
+        let axis = shape.axis();
+        let delta = core::array::from_fn(|i| point[i] - shape.start[i]);
+        // Keep the fraction along the segment separately. Transforming the
+        // whole impact through the first joint loses the second joint's motion.
+        let length_sq = dot(axis, axis);
+        let along = if kind != 1 && length_sq > 0. {
+            (dot(delta, axis) / length_sq).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let radial = core::array::from_fn(|i| delta[i] - along * axis[i]);
+        let joints_and_kind: [u16; 3] = row.get(Field::at(0));
+        let basis = joint_matrix(actor, joints_and_kind[0]);
+        let anchor = Self {
+            spawn: monster.spawn(),
+            actor: target,
+            area: scene.area(),
+            slot,
+            row: index,
+            part: row.get(Field::at(12)),
+            joints_and_kind,
+            along,
+            offset: local_vector(&basis, radial),
+        };
+        let position = anchor.point(basis, kind, &shape)?;
+        Some((anchor, position))
+    }
+
+    fn volume(actor: Object<'_>, row: Object<'_>) -> Option<(u32, Capsule)> {
+        let flags = row.get::<u16>(Field::at(10));
+        if flags & 0x8152 != 0 || part_disabled(actor, row.get(Field::at(12))) {
+            return None;
+        }
+        let (kind, shape) = expand_shape(actor, row, flags);
+        (matches!(kind, 1..=3) && shape.radius.is_finite() && shape.radius >= 0.)
+            .then_some((kind, shape))
+    }
+
+    /// Restrict a prepared attack to this monster via GU 169188 / 169878.
+    /// Resolve the anchor again before enqueueing the attack each pass.
+    pub fn restrict_contact(&self, contact: super::Contact<'_>) {
+        let restrict: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x169188)) };
+        unsafe { restrict(contact.as_raw(), self.actor) };
+    }
+
+    /// Re-expand the same active row with the current pose and body scale.
+    ///
+    /// # Safety
+    /// The owner must be a live local or peer quest hunter on the game thread.
+    pub unsafe fn position_for(&self, owner: u32) -> Option<[f32; 3]> {
+        let scene = HurtScene(unsafe { Object::at(owner) }?);
+        let monster = scene.monster_at(self.slot)?;
+        let actor = monster.actor;
+        if scene.area() != self.area || actor.addr() != self.actor || monster.spawn() != self.spawn
+        {
+            return None;
+        }
+        let (_, row) = rows(actor).nth(usize::from(self.row))?;
+        if row.get::<[u16; 3]>(Field::at(0)) != self.joints_and_kind
+            || row.get::<u16>(Field::at(12)) != self.part
+        {
+            return None;
+        }
+        let (kind, shape) = Self::volume(actor, row)?;
+        self.point(joint_matrix(actor, self.joints_and_kind[0]), kind, &shape)
+    }
+
+    fn point(&self, mut basis: [f32; 16], kind: u32, shape: &Capsule) -> Option<[f32; 3]> {
+        basis[12..15].fill(0.);
+        let mut radial = transform_offset(&basis, self.offset);
+        let axis = shape.axis();
+        // Cylinders have flat ends. Keep the offset in the cross section.
+        if kind == 3 && dot(axis, axis) > 0. {
+            let axial = dot(radial, axis) / dot(axis, axis);
+            radial = core::array::from_fn(|i| radial[i] - axial * axis[i]);
+        }
+        let length_sq = dot(radial, radial);
+        let scale = if length_sq > shape.radius * shape.radius {
+            shape.radius / libm::sqrtf(length_sq)
+        } else {
+            1.
+        };
+        let point =
+            core::array::from_fn(|i| shape.start[i] + self.along * axis[i] + scale * radial[i]);
+        point.into_iter().all(f32::is_finite).then_some(point)
+    }
+}
+
 /// Borrowed during a registered style's local-hunter collision pass.
 #[repr(transparent)]
 pub struct HurtScene<'a>(Object<'a>);
@@ -429,6 +538,12 @@ struct Capsule {
     start: [f32; 4],
     end: [f32; 4],
     radius: f32,
+}
+
+impl Capsule {
+    fn axis(&self) -> [f32; 3] {
+        core::array::from_fn(|i| self.end[i] - self.start[i])
+    }
 }
 
 #[repr(C, align(16))]
@@ -457,19 +572,30 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+fn local_vector(matrix: &[f32; 16], delta: [f32; 3]) -> [f32; 3] {
+    core::array::from_fn(|axis| {
+        let i = 4 * axis;
+        let basis = [matrix[i], matrix[i + 1], matrix[i + 2]];
+        let scale = dot(basis, basis);
+        if scale > 0. {
+            dot(basis, delta) / scale
+        } else {
+            0.
+        }
+    })
+}
+
 fn live_status(monster: Object<'_>, area: u8) -> Option<Object<'_>> {
     let excluded: unsafe extern "C" fn(u32) -> u32 =
         unsafe { core::mem::transmute(entry(0x7e11c)) };
-    if monster.get::<u8>(Field::at(46585)) == 0
-        || monster.get::<u8>(Field::at(30290)) != 1
+    if !initialized(monster)
         || monster.get(AREA) != area
         || unsafe { excluded(monster.addr()) } != 0
     {
         return None;
     }
     let status = unsafe { Object::at(monster.get(Field::at(5160))) }?;
-    (status.get::<u8>(Field::at(416)) != 0 && status.get::<i32>(Field::at(880)) > 0)
-        .then_some(status)
+    living(status).then_some(status)
 }
 
 impl<'a> HurtScene<'a> {
@@ -485,8 +611,13 @@ impl<'a> HurtScene<'a> {
         self.0.addr()
     }
 
+    /// Borrow the local quest hunter owning this collision scene.
+    pub fn hunter(&self) -> Hunter<'_> {
+        Hunter::from_object(self.0)
+    }
+
     pub fn area(&self) -> u8 {
-        self.0.get(AREA)
+        self.hunter().area()
     }
 
     /// Delta of GU's unscaled scene clock, in 60 Hz frames.
@@ -494,28 +625,16 @@ impl<'a> HurtScene<'a> {
         super::scene_frames()
     }
 
-    fn quest(&self) -> Option<Object<'_>> {
-        let quest = unsafe { singleton(0x188ad90) }?;
-        (quest.get::<u32>(Field::at(164)) != 0).then_some(quest)
-    }
-
     /// Whether GU currently has quest data loaded.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::has_quest_data()")]
     pub fn has_active_quest(&self) -> bool {
-        self.quest().is_some()
+        crate::scene::Scene::has_quest_data()
     }
 
     /// Difficulty of the active GU quest, if quest data is loaded.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
     pub fn quest_rank(&self) -> Option<QuestRank> {
-        let quest = self.quest()?;
-        let rank: unsafe extern "C" fn(u32) -> u32 =
-            unsafe { core::mem::transmute(entry(0x3a8bdc)) };
-        match unsafe { rank(quest.addr()) } {
-            1 => Some(QuestRank::Low),
-            2 => Some(QuestRank::High),
-            3 => Some(QuestRank::Arena),
-            4 => Some(QuestRank::G),
-            _ => None,
-        }
+        crate::scene::Scene::quest_rank()
     }
 
     /// Resolve an occupant from a previously observed local roster slot.
@@ -552,7 +671,7 @@ impl<'a> HurtScene<'a> {
 
     /// Highest floor or special surface at this point in the owner's area.
     pub fn surface_height(&self, position: [f32; 3]) -> Option<f32> {
-        let (floor, surface) = unsafe { ground_heights(self.owner(), position) }?;
+        let (floor, surface) = self.hunter().character().ground_heights(position)?;
         Some(surface.map_or(floor, |surface| surface.max(floor)))
     }
 
@@ -706,16 +825,7 @@ impl<'a> HurtScene<'a> {
                 distance = along;
                 let matrix = joint_matrix(monster, bone);
                 let delta = core::array::from_fn(|i| point[i] - matrix[12 + i]);
-                let offset = core::array::from_fn(|axis| {
-                    let i = 4 * axis;
-                    let basis = [matrix[i], matrix[i + 1], matrix[i + 2]];
-                    let scale = dot(basis, basis);
-                    if scale > 0. {
-                        dot(basis, delta) / scale
-                    } else {
-                        0.
-                    }
-                });
+                let offset = local_vector(&matrix, delta);
                 nearest = Some(Target {
                     slot,
                     monster: monster.addr(),
@@ -735,16 +845,6 @@ impl<'a> HurtScene<'a> {
         }
         nearest
     }
-}
-
-fn roster_actor(roster: Object<'_>, slot: u8) -> Option<Object<'_>> {
-    if slot >= ROSTER_SLOTS {
-        return None;
-    }
-    // GU 5CEB4 bounds-checks and reads this table. GU owns slot insertion
-    // and eviction (5D410, 5D4FC), including after a hunt has started.
-    let address = roster.get(Field::at(ROSTER_ACTORS_OFFSET + 4 * usize::from(slot)));
-    unsafe { Object::at(address) }
 }
 
 fn monster_in_area(roster: Object<'_>, slot: u8, area: u8) -> Option<Monster<'_>> {
@@ -973,20 +1073,13 @@ fn part_disabled(monster: Object<'_>, part: u16) -> bool {
 
 fn joint_matrix(monster: Object<'_>, joint: u16) -> [f32; 16] {
     live_joint_matrix(monster, joint).unwrap_or_else(|| {
-        let [x, y, z] = monster.get(Field::at(64));
+        let [x, y, z] = Character::from_object(monster).position();
         [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.]
     })
 }
 
 fn live_joint_matrix(monster: Object<'_>, joint: u16) -> Option<[f32; 16]> {
-    if joint >= 1000 {
-        return None;
-    }
-    let vtable = monster.get::<*const usize>(Field::at(0));
-    let get: unsafe extern "C" fn(u32, i32) -> u32 =
-        unsafe { core::mem::transmute(vtable.add(208 / 4).read()) };
-    let matrix = unsafe { Object::at(get(monster.addr(), i32::from(joint))) }?;
-    Some(matrix.get(Field::at(0)))
+    Character::from_object(monster).virtual_joint_transform(joint)
 }
 
 fn expand_shape(monster: Object<'_>, row: Object<'_>, flags: u16) -> (u32, Capsule) {

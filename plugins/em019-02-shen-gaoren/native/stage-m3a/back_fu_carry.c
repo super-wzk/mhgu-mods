@@ -266,13 +266,17 @@ static void ride_after(Ride *r, unsigned pl) {
     r->attributes_valid=1;
     if(!was)logrow(r,pl,1,0,0,hit);
 }
+extern void shen_back_ground_notify_before(unsigned);
+extern void shen_back_ground_notify_after(unsigned);
 unsigned shen_back_ground_entry(unsigned pl) {
     Ride *ride = ride_for(pl);
     if (ride)
         ride_before(ride, pl);
+    shen_back_ground_notify_before(pl);
     unsigned result=shen_back_original_ground(pl);
     if (ride)
         ride_after(ride, pl);
+    shen_back_ground_notify_after(pl);
     return result;
 }
 

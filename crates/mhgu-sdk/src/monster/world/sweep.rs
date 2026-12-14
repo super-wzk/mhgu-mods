@@ -208,7 +208,7 @@ unsafe extern "C" fn spawn_group(
     let Some(ctx) = (unsafe { MonsterContext::from_raw(owner) }) else {
         return 0;
     };
-    if !ctx.locally_owned() || ctx.health().0 == 0 || attack.hts == 0 {
+    if ctx.health().0 == 0 || attack.hts == 0 {
         return 0;
     }
     let Some(manager) = (unsafe { singleton(0x1857830) }) else {
@@ -236,7 +236,7 @@ unsafe extern "C" fn spawn_group(
         id,
         owner,
         spawn: ctx.spawn(),
-        area: ctx.area(),
+        area: ctx.character().area(),
         manager: manager.addr(),
         shell,
         monster_reaction: attack.monster_reaction,

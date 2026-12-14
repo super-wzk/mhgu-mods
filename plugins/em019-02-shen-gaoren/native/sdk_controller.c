@@ -13,13 +13,23 @@ u32 shen_game_base;
 volatile unsigned shen_test_start_area, shen_test_initial_hp;
 static void *quest_actor;
 static u32 update_serial;
-static void (*original_action)(void *);
+static u32 spawn_set_id, spawn_revision, spawn_bound;
 static void (*original_motion)(void *);
-static int (*original_think)(void *, unsigned);
+
+#define RVA_COMMON_LARGE_VT 0x1734d44u
+#define RVA_COMMON_DTOR_0   0x0c9d98u
+#define RVA_COMMON_DTOR_1   0x0c9e80u
+#define RVA_COMMON_SLOT125  0x06d6f4u
+#define RVA_COMMON_SLOT132  0x06bf28u
+#define RVA_COMMON_SLOT253  0x07ff90u
+#define RVA_COMMON_SLOT264  0x0ac6c4u
+#define RVA_UENEMY_END_ACT  0x075224u
 
 extern int shen_shot_emit(u32 actor, u32 kind, u32 sequence, u32 pitch, u32 yaw);
 extern void shen_shot_retire(u32 owner);
 extern void shen_shot_update(u32 owner, u32 update, u32 view);
+extern void shen_intro_reset_scene(void);
+extern void shen_combat_visual_apply(void *);
 
 static int emit_event(void *user, void *actor, const struct Event *event) {
     (void)user;
@@ -37,25 +47,44 @@ void shen_sdk_original_motion(void *actor) {
     original_motion(actor);
 }
 
-int shen_sdk_think(void *actor, unsigned request) {
-    if (quest_actor != actor || !shen_sdk_identity(actor))
-        return original_think(actor, request);
-    if (shen_m1_runtime_quest_end(&runtime, actor))
-        return original_think(actor, request);
-    if (death_owned(&runtime, actor) || rt_owned(&runtime, actor, 1))
-        return 0;
-    return original_think(actor, request);
+/* Private CommonLarge vtable slot 253 (0x7FF90 = uEnemy::isDead): ONLY return 1
+ * when called from 0x82538 (LR == 0x82554) so autonomous thinking skips EMC
+ * without installing a global 0x82538 hook. All other ~30 callers of isDead()
+ * (attacks 0x7E104, damage 0x97EA4, visibility 0xAF21C, etc.) run real 0x7FF90. */
+static int shen_cl_think_253(void *actor) {
+    u32 caller = (u32)__builtin_return_address(0);
+    if (caller == main_base + 0x82554u &&
+        quest_actor == actor && shen_sdk_identity(actor)) {
+        if (!shen_m1_runtime_quest_end(&runtime, actor) &&
+            (death_owned(&runtime, actor) || rt_owned(&runtime, actor, 1)))
+            return 1;
+    }
+    return ((int (*)(void *))(main_base + RVA_COMMON_SLOT253))(actor);
 }
 
-void shen_sdk_action(void *actor) {
-    if (quest_actor != actor || !shen_sdk_identity(actor)) {
-        original_action(actor);
+/* Private CommonLarge vtable slot 125 (0x6D6F4): runs at exact 0xA5CB4 timing
+ * inside 0xA59FC -> 0xA5C40, before 0x71DBC root-motion and 0xAE228 bones.
+ * Zero Daimyo (0xDC3900) calls or host fallbacks. */
+static void shen_cl_action_125(void *actor) {
+    if (quest_actor != actor || !shen_sdk_identity(actor))
         return;
-    }
     if (shen_m1_runtime_quest_end(&runtime, actor)) {
         shen_shot_retire((u32)actor);
-        original_action(actor);
         return;
+    }
+    u8 cat = FIELD(u8, actor, 0x73e0);
+    if (cat == 13u) {
+        /* CommonLarge spawn state: exit via universal endAction (0x75224 -> 0:0). */
+        ((void (*)(void *))(main_base + RVA_UENEMY_END_ACT))(actor);
+        return;
+    }
+    if ((runtime.life == RT_EMPTY || runtime.life == RT_RESERVED || runtime.life == RT_WAITING) &&
+        FIELD(u16, actor, 0x73e0) != 0u && cat != 11u && cat != 12u) {
+        u32 rec = FIELD(u32, actor, 0x1428);
+        if (rec && FIELD(int, rec, 0x370) > 0) {
+            ((void (*)(void *))(main_base + RVA_UENEMY_END_ACT))(actor);
+            return;
+        }
     }
     unsigned player_area = ((unsigned (*)(void))(main_base + 0x4971c))();
     unsigned scene = FIELD(unsigned, main_base + 0x188ca48, 0);
@@ -73,10 +102,58 @@ void shen_sdk_action(void *actor) {
         FIELD(float, actor, 0x1c) > 0)
         shen_shot_update((u32)actor, update_serial, player_area);
     RuntimeInput input = {update_serial, 0, 0, ready};
-    shen_m1_runtime_action(&runtime, actor, &input, original_action);
+    shen_m1_runtime_action(&runtime, actor, &input, 0);
     if (shen_body_resource.owner == (u32)actor && runtime.life != RT_RELEASED &&
         FIELD(float, actor, 0x1c) > 0)
         shen_body_update_mask(&shen_body_binding, (u32)actor, shen_m2_body_part2_count((u32)actor));
+}
+
+/* Private CommonLarge vtable slot 132 (0x6BF28): called at 0xAE858 & 0xAF2C4. */
+static void shen_cl_visual_132(void *actor) {
+    if (quest_actor == actor && shen_sdk_identity(actor))
+        shen_combat_visual_apply(actor);
+}
+
+/* Private CommonLarge vtable slot 264 (0xAC6C4): called at 0xA19F8 & 0x9EFD0. */
+static unsigned shen_cl_corpse_264(void *actor) {
+    return shen_gu_death_corpse(actor, (unsigned (*)(void *))(main_base + RVA_COMMON_SLOT264));
+}
+
+void shen_sdk_release_actor(void *actor);
+
+static int shen_cl_dtor_0(void *actor) {
+    shen_sdk_release_actor(actor);
+    return ((int (*)(void *))(main_base + RVA_COMMON_DTOR_0))(actor);
+}
+
+static void shen_cl_dtor_1(void *actor) {
+    shen_sdk_release_actor(actor);
+    ((void (*)(void *))(main_base + RVA_COMMON_DTOR_1))(actor);
+}
+
+static int shen_bind_common_large_vtable(u32 actor) {
+    if (!actor || !main_base) return 0;
+    u32 *parent = (u32 *)(main_base + RVA_COMMON_LARGE_VT);
+    u32 *table = *(u32 **)actor;
+    if (!table || table == parent || table[5] == parent[5]) return 0;
+    const struct { u32 slot; u32 fn; } slots[6] = {
+        {   0u, (u32)shen_cl_dtor_0 },
+        {   1u, (u32)shen_cl_dtor_1 },
+        { 125u, (u32)shen_cl_action_125 },
+        { 132u, (u32)shen_cl_visual_132 },
+        { 253u, (u32)shen_cl_think_253 },
+        { 264u, (u32)shen_cl_corpse_264 },
+    };
+    for (unsigned i = 0; i < 6u; i++) {
+        u32 cur = table[slots[i].slot];
+        if (cur != parent[slots[i].slot] && cur != slots[i].fn)
+            return 0;
+    }
+    for (unsigned i = 0; i < 6u; i++) {
+        if (table[slots[i].slot] != slots[i].fn)
+            __atomic_store_n(table + slots[i].slot, slots[i].fn, __ATOMIC_RELEASE);
+    }
+    return 1;
 }
 
 int shen_sdk_motion_return(u32 caller) {
@@ -90,11 +167,12 @@ void shen_sdk_motion(void *actor) {
         original_motion(actor);
 }
 
-void shen_sdk_created(u32 actor) {
+int shen_sdk_created(u32 actor) {
     if (runtime.owner) {
         shen_shot_retire(runtime.owner);
         shen_m1_runtime_destroy(&runtime, (void *)runtime.owner);
     }
+    shen_intro_reset_scene();
     extern void shen_m2_parts_reset(void);
     shen_m2_parts_reset();
     shen_m2_reaction_reset();
@@ -102,11 +180,45 @@ void shen_sdk_created(u32 actor) {
     shen_m2_hunters_reset();
     shen_ai_reset(actor);
     quest_actor = (void *)actor;
+    spawn_set_id = 0;
+    spawn_revision = 0;
+    spawn_bound = 0;
+    return shen_bind_common_large_vtable(actor);
 }
 
-void shen_sdk_set_hooks(void *think, void *action, void *motion) {
-    original_think = think;
-    original_action = action;
+void shen_sdk_on_spawn(u32 actor, u32 set_id, u32 revision) {
+    if (!actor || !shen_sdk_identity((void *)actor)) return;
+    if (quest_actor != (void *)actor ||
+        (spawn_bound && (spawn_set_id != set_id || spawn_revision != revision))) {
+        shen_sdk_created(actor);
+    }
+    spawn_set_id = set_id;
+    spawn_revision = revision;
+    spawn_bound = 1;
+}
+
+/* 0 = Native, 1 = Block, 2 = Replace with (0, 0) */
+u32 shen_sdk_action_request(u32 actor, u8 group, u8 slot) {
+    if (quest_actor != (void *)actor || !shen_sdk_identity((void *)actor))
+        return 0u;
+    if (group == 0u && slot == 0u) return 0u;
+    if (group == 0u && slot == 1u) return 2u;
+    if (group == 11u && slot <= 1u) return 0u;
+    if (group == 12u && slot == 255u) return 0u;
+    if (group == 13u) return 0u;
+    return 1u;
+}
+
+void shen_sdk_retire_if_absent(u32 active_actor) {
+    if (quest_actor && (u32)quest_actor != active_actor) {
+        shen_sdk_release_actor(quest_actor);
+    }
+    if (!active_actor) {
+        shen_intro_reset_scene();
+    }
+}
+
+void shen_sdk_set_motion_hook(void *motion) {
     original_motion = motion;
 }
 
@@ -115,26 +227,34 @@ void shen_module_death_retire(void *actor) {
 }
 
 typedef int (*PartDamage)(u32, u32, u32, u32);
-static void (*original_visual)(void *);
-static void (*original_destroy)(void *);
+typedef void (*PartDamageObserver)(const u32 *hit, int effective);
+static PartDamageObserver part_damage_observer;
 extern unsigned shen_m2_part_begin_hook(void *, ShenNativeHookFrame *);
 extern void shen_sdk_part_end(u32, u32, int);
-extern void shen_combat_visual_apply(void *);
+
+unsigned shen_attach_part_damage(PartDamageObserver callback) {
+    if (!callback || (part_damage_observer && part_damage_observer != callback))
+        return 0;
+    part_damage_observer = callback;
+    return 1;
+}
 
 int shen_sdk_part_damage(ShenNativeHookFrame *frame, u32 return_offset) {
+    u32 site = return_offset - 4u;
+    u32 hit[6] = {
+        frame->r[0], frame->r[1], frame->r[2],
+        frame->r[3], frame->r[6], site
+    };
     frame->r[14] = main_base + return_offset;
     shen_m2_part_begin_hook(0, frame);
     PartDamage queue_damage = (PartDamage)(main_base + 0x9d6f8);
     int effective = queue_damage(frame->r[0], frame->r[1], frame->r[2], frame->r[3]);
     shen_sdk_part_end(frame->r[0], frame->r[14], effective);
+    if (part_damage_observer &&
+        (site == 0x171b70u || site == 0x174208u || site == 0x17777cu)) {
+        part_damage_observer(hit, effective);
+    }
     return effective;
-}
-
-void shen_sdk_visual(void *actor) {
-    if (quest_actor == actor && shen_sdk_identity(actor))
-        shen_combat_visual_apply(actor);
-    else
-        original_visual(actor);
 }
 
 void shen_sdk_release_actor(void *actor) {
@@ -143,23 +263,10 @@ void shen_sdk_release_actor(void *actor) {
         shen_foot_release(actor, 66);
         shen_shot_retire((u32)actor);
         shen_m1_runtime_destroy(&runtime, actor);
+        shen_intro_reset_scene();
         quest_actor = 0;
+        spawn_bound = 0;
     }
-}
-
-void shen_sdk_destroy(void *actor) {
-    shen_sdk_release_actor(actor);
-    original_destroy(actor);
-}
-
-int shen_sdk_destroy_tail(void *actor) {
-    shen_sdk_release_actor(actor);
-    return ((int (*)(void *))(main_base + 0xc9d98u))(actor);
-}
-
-void shen_sdk_set_combat_hooks(void *visual, void *destroy) {
-    original_visual = visual;
-    original_destroy = destroy;
 }
 
 unsigned shen_sdk_reaction(void *actor, unsigned kind) {
@@ -170,10 +277,6 @@ unsigned shen_sdk_reaction(void *actor, unsigned kind) {
 unsigned shen_sdk_timeout(void *quest) {
     return shen_m1_runtime_timeout(&runtime, quest)
         ? main_base + 0x3a0668u : main_base + 0x3a0830u;
-}
-
-unsigned shen_sdk_corpse(void *actor, unsigned (*original)(void *)) {
-    return shen_gu_death_corpse(actor, original);
 }
 
 static void (*original_camera_update)(void *);
@@ -194,10 +297,6 @@ void shen_sdk_camera_update(void *camera) {
 void shen_sdk_camera_reset(void *camera) {
     shen_intro_camera_reset(camera, (unsigned)__builtin_return_address(0));
     original_camera_reset(camera);
-}
-
-unsigned shen_sdk_corpse_continue(void) {
-    return main_base + 0xa1a28u;
 }
 
 extern unsigned shen_m2_hp_hit_hook(void *, ShenNativeHookFrame *);
@@ -306,30 +405,17 @@ unsigned shen_sdk_castle_items(void *unused, ShenNativeHookFrame *frame) {
     return next;
 }
 
-static unsigned (*original_reward)(unsigned, unsigned, const unsigned char *, unsigned);
+typedef void (*DamageEndObserver)(u32 actor);
+static DamageEndObserver damage_end_observer;
 
-void shen_sdk_set_reward_hook(void *reward) {
-    original_reward = reward;
+unsigned shen_attach_damage_end(DamageEndObserver callback) {
+    if (!callback || (damage_end_observer && damage_end_observer != callback))
+        return 0;
+    damage_end_observer = callback;
+    return 1;
 }
 
-unsigned shen_sdk_reward(unsigned output, unsigned slot, const unsigned char *pool, unsigned count) {
-    u32 quest = FIELD(u32, main_base, 0x188ad90);
-    if (quest && FIELD(u32, quest, 0xe0) == SHEN_QUEST_ID && output && pool &&
-        slot == 0 && count >= 5 && count <= 8) {
-        unsigned first = FIELD(u16, pool, 2);
-        if ((first == 6006 || first == 6011) && pool[20] == 255) {
-            unsigned i = 0;
-            while (i < 5 && pool[4*i] == 20 && pool[4*i+1] == 1 &&
-                   FIELD(u16, pool, 4*i+2) == first+i) ++i;
-            u16 *items = FIELD(u16 *, output, 0);
-            if (i == 5 && items) {
-                for (i = 0; i < 5; ++i) {
-                    items[2*i] = first+i;
-                    items[2*i+1] = 1;
-                }
-                return 5;
-            }
-        }
-    }
-    return original_reward(output, slot, pool, count);
+void shen_sdk_damage_end(u32 actor) {
+    if (damage_end_observer)
+        damage_end_observer(actor);
 }
