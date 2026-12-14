@@ -1,0 +1,20 @@
+/* Authored armor sound-material semantics and exact native resource identity. */
+static const struct {const char *native;unsigned request;} water_hbg_armor_sounds[]={
+{"sound\\se\\pl\\arm\\snd_pl_arm_01",1},
+{"sound\\se\\pl\\arm\\snd_pl_arm_02",2},
+{"sound\\se\\pl\\arm\\snd_pl_arm_03",3},
+{"sound\\se\\pl\\arm\\snd_pl_arm_04",4},
+{"sound\\se\\pl\\arm\\snd_pl_arm_05",5},
+{"sound\\se\\pl\\arm\\snd_pl_arm_06",6},
+{"sound\\se\\pl\\arm\\snd_pl_arm_07",7},
+{"sound\\se\\pl\\arm\\snd_pl_arm_09",9},
+{"sound\\se\\pl\\arm\\snd_pl_arm_11",11},
+{"sound\\se\\pl\\arm\\snd_pl_arm_12",20},
+{"sound\\se\\pl\\arm\\snd_pl_arm_20",27},
+{"sound\\se\\pl\\arm\\snd_pl_arm_21",21},
+{"sound\\se\\pl\\arm\\snd_pl_arm_22",22},
+{"sound\\se\\pl\\arm\\snd_pl_arm_23",23},
+{"sound\\se\\pl\\arm\\snd_pl_arm_24",24},
+{"sound\\se\\pl\\arm\\snd_pl_arm_26",26},
+{"sound\\se\\pl\\arm\\snd_pl_arm_27",27},
+};

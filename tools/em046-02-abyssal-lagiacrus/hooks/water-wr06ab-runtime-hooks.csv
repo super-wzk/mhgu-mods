@@ -1,0 +1,123 @@
+模块,起始RVA,字节数,方式,处理函数,依据,备注
+mhgu-water-runtime.nro,0x000149C0,8,函数,shared_entry_0,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_intro_consumer_hook → Layer1 CE ce_demo_consumer_hook → 原生
+mhgu-water-runtime.nro,0x000191C8,8,函数,water_lbg_land_camera_owner_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00019998,8,函数,item_camera_reset_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0001C4AC,8,函数,water_after_camera,mhgu-water-runtime/native/water_shared_sites.c,WR02 镜头观察路由（仅 LR 0x021B08：Dire→CE），其他调用原生一次
+mhgu-water-runtime.nro,0x0001E95C,8,中段,water_before_camera_clear,mhgu-water-runtime/native/water_shared_sites.c,WR02 镜头复位路由（Dire→CE），紧接砦蟹 0x1E954，续行 0x1E964
+mhgu-water-runtime.nro,0x0001EADC,8,函数,camera_parameter_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00022350,8,函数,shared_entry_1,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_impact_camera_hook → Layer3 Swim water_gl_camera_hook → 原生
+mhgu-water-runtime.nro,0x00023D80,8,函数,shore_camera_pitch_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00024E54,8,函数,camera_update_scope_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00025D30,8,函数,camera_ground_pitch_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0002619C,8,函数,shore_camera_input_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x000264DC,8,函数,camera_target_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00040978,8,函数,water_sa_hit_dispatch_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0004201C,8,函数,shared_entry_2,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_fx_destroy_hook → Layer1 CE attack_fx_destroy_hook → 原生
+mhgu-water-runtime.nro,0x00075224,8,函数,shared_entry_3,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer1 CE reaction_complete_hook → Layer2 Abyssal mixed_reaction_completion_hook → 原生
+mhgu-water-runtime.nro,0x00082DDC,8,函数,shared_entry_4,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire ai_hook → Layer2 Abyssal mixed_ai_hook → 原生
+mhgu-water-runtime.nro,0x000862CC,8,函数,shared_entry_5,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_target_command_hook → Layer1 CE target_command_hook → 原生
+mhgu-water-runtime.nro,0x00097DDC,8,函数,shared_entry_6,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer1 CE damage_hook → Layer2 Abyssal mixed_damage → 原生
+mhgu-water-runtime.nro,0x000AFDA4,8,函数,shared_entry_7,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_reaction_play_hook → Layer2 Abyssal mixed_bootstrap_motion_hook → 原生
+mhgu-water-runtime.nro,0x000BE010,8,函数,shared_entry_8,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer1 CE orientation_hook → Layer2 Abyssal mixed_slope_hook → 原生
+mhgu-water-runtime.nro,0x000C46C8,8,函数,shared_entry_9,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_target_hook → Layer2 Abyssal five_shore_target → 原生
+mhgu-water-runtime.nro,0x0013F2B0,8,函数,water_hh_song_duration_hook,WaterSwim.c,被覆盖指令依赖 PC，检查跳板重定位。
+mhgu-water-runtime.nro,0x00168E98,8,函数,water_gl_shell_contact_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0016DC6C,8,函数,water_sa_sharpness_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x001720D4,8,函数,water_hit_owner_site,native/water_weapon_owner.h,先核对水战任务与猎人归属，再访问装备。
+mhgu-water-runtime.nro,0x00176784,8,中段,water_threshold_first,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x00179494,8,中段,water_threshold_second,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x001798CC,8,函数,water_sa_hit_effect_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0017CF40,8,函数,water_enemy_push_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00182374,8,函数,tainted_wall_query_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00259894,8,函数,quest_otomo,WaterQuestAccess.c,
+mhgu-water-runtime.nro,0x0027C354,8,函数,model_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00280428,8,函数,u_water_integrate,WaterSwim.c,
+mhgu-water-runtime.nro,0x002806E0,8,函数,timed_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002807A0,8,函数,yaw_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00281998,8,函数,animation_camera_scope_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00285E2C,8,函数,water_weapon_host_common_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002864D4,8,函数,water_gl_food_contact_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00288738,8,函数,water_attachment_owner_site,native/water_weapon_owner.h,先核对水战任务与猎人归属，再访问装备。
+mhgu-water-runtime.nro,0x0029B8E8,8,函数,shared_entry_10,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_intro_hunter_hook → Layer1 CE ce_demo_hunter_hook → Layer3 Swim main_hook → 原生
+mhgu-water-runtime.nro,0x0029BDA0,8,中段,water_incoming_site,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x0029BFEC,8,中段,water_timed_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2806E0，水战跳过/非水战调MAIN+2806E0，续行0x29BFF4"
+mhgu-water-runtime.nro,0x0029C014,8,中段,water_floor_site,hunter_bridge.c,"WR02 C02调用点守卫：保留NE条件覆盖movne r0,r4+blne 29FEBC，水战跳过/非水战调MAIN+29FEBC，续行0x29C01C"
+mhgu-water-runtime.nro,0x0029C200,8,中段,water_terrain_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2E9720，水战跳过/非水战调MAIN+2E9720，续行0x29C208"
+mhgu-water-runtime.nro,0x0029C22C,8,中段,water_slope_pitch_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2E91FC，水战跳过/非水战调MAIN+2E91FC，续行0x29C234"
+mhgu-water-runtime.nro,0x002A063C,8,函数,water_gl_native_camera_cue_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A1C48,8,函数,water_lbg_host_precision_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A3018,8,函数,water_ammo_owner_site,native/water_weapon_owner.h,先核对水战任务与猎人归属，再访问装备。
+mhgu-water-runtime.nro,0x002A309C,8,函数,water_room_gauge_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A740C,8,函数,water_lbg_direction_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A784C,8,函数,water_bow_host_camera_aim_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A80E8,8,函数,camera_land_item_query_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A81DC,8,函数,camp_probe_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002A84D8,8,函数,dire_land_site,native/hunter_bridge.c,厄海岸线，保留 R0、R1、S0，经 Forge 原函数返回
+mhgu-water-runtime.nro,0x002AE238,8,函数,initial_water_placement_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002AFD80,8,函数,water_hh_song_health_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002AFF84,8,函数,water_hh_song_receive_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002E7AA0,8,函数,sphere_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002F147C,8,函数,water_gl_reaction_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x002F331C,8,函数,blight_admission_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00306E80,8,中段,weapon_parts_hunter,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x0030786C,8,中段,weapon_bow_string_site,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x00327BAC,8,函数,water_room_fx_colour_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x003BCAC4,8,函数,quest_entry,WaterQuestAccess.c,
+mhgu-water-runtime.nro,0x003FBCB4,8,函数,shared_entry_11,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer1 CE shell16_tick_hook → Layer2 Abyssal mixed_area208_tick_hook → 原生
+mhgu-water-runtime.nro,0x00453478,8,函数,water_gs_charge_fx_policy_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00475C84,8,中段,water_muzzle_site,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x0047631C,8,函数,water_gl_shell_damage_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0048C5E8,8,中段,water_shell_resource_site,mhgu-water-runtime/native/water_shared_sites.c,"WR02 R4 弹体资源路由（230/231：Dire→CE→Abyssal→原生），保留 CMP r7,#0 续行 0x48C5F0"
+mhgu-water-runtime.nro,0x00492A6C,8,函数,u_fac_spear_init,WaterSwim.c,
+mhgu-water-runtime.nro,0x00492DB4,8,函数,u_fac_motion,WaterSwim.c,
+mhgu-water-runtime.nro,0x0049406C,8,函数,u_fac_ballista_model,WaterSwim.c,
+mhgu-water-runtime.nro,0x004A1C84,8,函数,shared_entry_13,water_shared_sites.c (Role 13 ShellBind),WR06-AB从炼黑龙移交至水战运行时唯一安装；Layer0炼黑龙shell_binding(family231 0x17CBB6C)、Layer3猎人water_swim_shell_bind_hook(family36/46/52/53私有虚表)、末端原生0x4A1C84仅执行1次；冥海龙WR05-B仍在工厂返回后自行绑定
+mhgu-water-runtime.nro,0x004A2210,8,函数,water_gl_shell_geometry_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x004A2360,8,函数,u_fac_collision,WaterSwim.c,大海龙合并版跳过该处二次安装。
+mhgu-water-runtime.nro,0x004D5E90,8,函数,water_audio_update_site,native/water_audio_owner.h,音频按组件和猎人身份过滤，检查装备地址后调用已有水战处理器。
+mhgu-water-runtime.nro,0x004D64A8,8,函数,water_audio_clock_site,native/water_audio_owner.h,音频按组件和猎人身份过滤，检查装备地址后调用已有水战处理器。
+mhgu-water-runtime.nro,0x004D74F8,8,函数,shared_entry_12,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_mss_command_hook → Layer2 Abyssal mixed_sound_command_hook → 原生
+mhgu-water-runtime.nro,0x004D75EC,8,函数,water_audio_command_site,native/water_audio_owner.h,音频按组件和猎人身份过滤，检查装备地址后调用已有水战处理器。
+mhgu-water-runtime.nro,0x004E41D4,8,函数,u_tainted_audio,WaterSwim.c,
+mhgu-water-runtime.nro,0x004FEB40,8,函数,u_fac_register,WaterSwim.c,
+mhgu-water-runtime.nro,0x00502484,8,函数,u_fac_flags,WaterSwim.c,被覆盖指令依赖 PC，检查跳板重定位。
+mhgu-water-runtime.nro,0x00503B88,8,函数,u_fac_ready,WaterSwim.c,
+mhgu-water-runtime.nro,0x00503BB0,8,函数,u_fac_fire,WaterSwim.c,
+mhgu-water-runtime.nro,0x00503C7C,8,函数,u_fac_manager,WaterSwim.c,
+mhgu-water-runtime.nro,0x0053A058,8,函数,common_motion_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0053A06C,8,函数,common_play_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x005584A0,8,函数,water_gl_camera_control_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x005584E0,8,函数,water_gl_menu_close19_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00558500,8,函数,water_gl_menu_close1a_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0060EBC0,8,函数,u_fac_prompt,WaterSwim.c,
+mhgu-water-runtime.nro,0x0061E20C,8,函数,water_hbg_hud_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0094E26C,8,中段,weapon_parts_model,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x0094E490,8,中段,weapon_parts_model_flags,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x009BD5A0,8,函数,water_gl_fx_rotation_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x009BD638,8,函数,water_sa_fx_world_pose_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x00B0FFC4,8,函数,dire_pattern_site,native/hunter_bridge.c,厄海水面纹理序列，原生 B0EA4C
+mhgu-water-runtime.nro,0x00C17AA0,8,函数,query_filter_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0112A030,8,函数,water_hh_song_npc_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x01188B94,8,函数,water_hbg_close_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x011891FC,8,函数,water_hbg_muzzle_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x01189EE4,8,函数,water_hbg_select_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x0118AF10,8,函数,water_hbg_auto_guard_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x01195498,8,函数,water_lbg_close_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x01195E38,8,函数,water_lbg_muzzle_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x01196CD8,8,函数,water_lbg_select_site,native/water_weapon_owner.h,各入口按原地址回退，装备仅用于判定是否接管。
+mhgu-water-runtime.nro,0x0119EEF0,8,函数,water_ls_clock_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x011AA488,8,中段,weapon_gl_add_heat_site,hunter_bridge.c + Dev12日志,
+mhgu-water-runtime.nro,0x011B7750,8,函数,water_bow_host_aim_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x011B88CC,8,函数,water_bow_host_charge_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x011B9568,8,函数,water_bow_host_guide_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x011C1624,8,函数,water_db_demon_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x011C1664,8,函数,water_db_archdemon_hook,WaterSwim.c,
+mhgu-water-runtime.nro,0x0172F290,4,虚表,facility_map_init,hunter_bridge.c,
+mhgu-water-runtime.nro,0x01749DF0,4,虚表,hunter_height,hunter_bridge.c,非水战仍跳到 0x2E846C。
+mhgu-water-runtime.nro,0x0174D774,4,虚表,weapon_ls_level,hunter_bridge.c,
+mhgu-water-runtime.nro,0x0174DD20,4,虚表,weapon_sa_clock,hunter_bridge.c,
+mhgu-water-runtime.nro,0x0174E5F8,4,虚表,weapon_gl_heat,hunter_bridge.c,
+mhgu-water-runtime.nro,0x0174F79C,4,虚表,weapon_db_clock,hunter_bridge.c,
+mhgu-water-runtime.nro,0x0174F944,4,虚表,weapon_db_status,hunter_bridge.c,
+mhgu-water-runtime.nro,0x0174FA78,4,虚表,weapon_db_contact,hunter_bridge.c,
+mhgu-water-runtime.nro,0x01761BA0,4,虚表,hammer_wave_destroy,hunter_bridge.c,

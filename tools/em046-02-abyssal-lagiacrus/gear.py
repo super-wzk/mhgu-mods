@@ -205,7 +205,7 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
         row = layout.base_layout(kind).dec(rows[0])
         model = row["mModelID"]
         model_path = source / f"arc/weapon/w{tag}/{model:03}.arc"
-        model_arc = greatsword_materials(model_path, resident.parents[2]) if kind == 0 else model_path.read_bytes()
+        model_arc = greatsword_materials(model_path, resident.parents[2]) if kind == 0 and namespace=="abyssal-water" else model_path.read_bytes()
         models = {name.rsplit("\\", 1)[-1]: name for name, kind, *_ in members(model_arc)
                   if kind == 0x58A15856}
         primary, *offhand = [models[f"{prefix}{model:03}"] for prefix in prefixes]
@@ -255,7 +255,7 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
             entry["pwl"] = pwl
         if kind == 0 and namespace == "abyssal-water":
             greatsword_display(entry)
-        if len(entry["levels"]) != row["mMaxLv"] or not entry["creates"]:
+        if len(entry["levels"]) != row["mMaxLv"] or (not entry["creates"] and namespace!="dire_miralis"):
             raise ValueError(f"Incomplete recipe or level data for w{tag}")
         for i, key in enumerate(("name", "details", "final_name", "final_details", "limit_name", "limit_details")):
             entry[key] = formats.localized(localized, 6 * old - text_base + i)

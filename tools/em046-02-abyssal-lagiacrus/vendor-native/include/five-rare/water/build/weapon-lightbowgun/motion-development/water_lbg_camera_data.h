@@ -1,0 +1,8 @@
+/* JP96 executed static init2124AE0..2124D14; ordinary water table. */
+#ifndef WATER_LBG_CAMERA_DATA_H
+#define WATER_LBG_CAMERA_DATA_H
+#define WATER_LBG_CAMERA_DISTANCE 500.f
+#define WATER_LBG_CAMERA_HEIGHT 70.f
+#define WATER_LBG_CAMERA_Y_FACTOR 1.f
+#define WATER_LBG_CAMERA_FOLLOW_DEFAULT 0u
+#endif

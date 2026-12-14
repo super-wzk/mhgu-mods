@@ -1,0 +1,30 @@
+模块,起始RVA,字节数,方式,处理函数,依据,备注
+em046_02_abyssal_lagiacrus.nro,0x00043224,8,函数,attack_fx_tick_hook,native/ce_bind.inc,CE_HOST_ATTACK_FX_TICK。 原指令 0xe92d4830 / 0xe1a04000
+em046_02_abyssal_lagiacrus.nro,0x00049A84,8,函数,water_wall_query_hook,native/ce_bind.inc,CE_HOST_WALL_QUERY。 原指令 0xe92d4800 / 0xe24dd008
+em046_02_abyssal_lagiacrus.nro,0x00058A60,8,函数,ab_difficulty_load,WaterAbyssal.c,
+em046_02_abyssal_lagiacrus.nro,0x00068310,8,函数,ab_nando_hook,WaterAbyssal.c,被覆盖指令依赖 PC，检查跳板重定位。
+em046_02_abyssal_lagiacrus.nro,0x0007383C,8,函数,ce_horn_physics_hook,native/ce_bind.inc,CE_HOST_HORN_PHYSICS。 原指令 0xe92d4ff0 / 0xe28db01c
+em046_02_abyssal_lagiacrus.nro,0x00099F98,8,函数,runtime_part_break_hook,dire_native.py + dire_bind.inc,GU E92D4FF0 / E24DD02C
+em046_02_abyssal_lagiacrus.nro,0x0009A830,8,中段,dire_incoming_site,dire_native.py + dire_bind.inc,GU E1A04000 / E3010428
+em046_02_abyssal_lagiacrus.nro,0x000A0D10,8,函数,runtime_reaction_timer_hook,dire_native.py + dire_bind.inc,GU E92D48F0 / E1A05003
+em046_02_abyssal_lagiacrus.nro,0x000AD984,8,中段,dire_frame_call,dire_native.py + dire_bind.inc,GU E1A00004 / EB00006B
+em046_02_abyssal_lagiacrus.nro,0x000B3D5C,8,函数,source_point_hook,native/ce_bind.inc,CE_HOST_SOURCE_POINT。 原指令 0xe92d4bf0 / 0xe24dd008
+em046_02_abyssal_lagiacrus.nro,0x000BCB9C,8,函数,runtime_alert_hook,dire_native.py + dire_bind.inc,GU E92D4070 / E1A05000
+em046_02_abyssal_lagiacrus.nro,0x000BF348,8,中段,ce_floor_site,native/ce_camera.inc,紧接浮岳龙 0xBF340，按实例分派冥海龙022E(360*scale海底净空+俯仰回正)与双海龙，其余重放两条指令续行 0xBF350。 原指令 0xe3010428 / 0xe1a05004
+em046_02_abyssal_lagiacrus.nro,0x0016B164,8,中段,ce_wall_pass,native/ce_camera.inc,"紧接 SDK 0x16B15C，复现 mov r4,r0 和调用 0x17260C，返回 0x16B16C。 原指令 0xe1a04000 / 0xeb001d27"
+em046_02_abyssal_lagiacrus.nro,0x0016CF28,8,函数,wall_contact_hook,native/ce_bind.inc,CE_HOST_WALL_CONTACT。 原指令 0xe92d4ff0 / 0xe28db01c
+em046_02_abyssal_lagiacrus.nro,0x00181358,8,函数,stage_gate_hook,native/ce_bind.inc,CE_HOST_STAGE_GATE。 原指令 0xe5920000 / 0xe30f3fff
+em046_02_abyssal_lagiacrus.nro,0x00181F40,8,函数,engine_scene_hit_hook,dire_native.py + dire_bind.inc,GU E92D4BF0 / E1A09001
+em046_02_abyssal_lagiacrus.nro,0x001825DC,8,函数,engine_wall_predicate_hook,dire_native.py + dire_bind.inc,GU E92D4DF0 / E28DB018
+em046_02_abyssal_lagiacrus.nro,0x0018285C,8,函数,engine_wall_hit_hook,dire_native.py + dire_bind.inc,GU E92D4BF0 / E28DB018
+em046_02_abyssal_lagiacrus.nro,0x003FA3A4,8,函数,mixed_shell_mouth_update_hook,WaterAbyssal.c,
+em046_02_abyssal_lagiacrus.nro,0x00494188,8,中段,gun_base,dire_native.py + dire_bind.inc,GU E1A00005 / EBF2F9F3
+em046_02_abyssal_lagiacrus.nro,0x00494290,8,中段,gun_child,dire_native.py + dire_bind.inc,GU E1A00005 / EBF2F9B1
+em046_02_abyssal_lagiacrus.nro,0x004E34A4,8,函数,ce_music_play_hook,native/ce_bind.inc,CE_HOST_MUSIC_PLAY。 原指令 0xe92d4ff0 / 0xe24dd01c
+em046_02_abyssal_lagiacrus.nro,0x0050005C,8,函数,sis_exit_hook,native/ce_bind.inc,CE_HOST_SIS_EXIT。 原指令 0xe92d4ff0 / 0xe28db01c
+em046_02_abyssal_lagiacrus.nro,0x0066601C,8,函数,runtime_intro_hud_hook,dire_native.py + dire_bind.inc,GU E92D4830 / E1A04000
+em046_02_abyssal_lagiacrus.nro,0x00666128,8,函数,ce_demo_hud_hook,native/ce_bind.inc,CE_HOST_INTRO_HUD。 原指令 0xe92d4010 / 0xe1a04000
+em046_02_abyssal_lagiacrus.nro,0x00C25C48,8,函数,engine_wall_prepare_hook,dire_native.py + dire_bind.inc,GU E92D4FF0 / E28DB01C
+em046_02_abyssal_lagiacrus.nro,0x00C28A98,8,函数,engine_wall_response_hook,dire_native.py + dire_bind.inc,GU E92D4FF0 / E28DB01C
+em046_02_abyssal_lagiacrus.nro,0x00C3D3D0,8,函数,engine_scene_prepare_hook,dire_native.py + dire_bind.inc,GU E92D4BF0 / E28DB018
+em046_02_abyssal_lagiacrus.nro,0x00C47EF4,8,函数,route_gate_hook,native/ce_bind.inc,CE_HOST_ROUTE_GATE。 原指令 0xe5920000 / 0xe3110101

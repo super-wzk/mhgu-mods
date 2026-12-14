@@ -1,0 +1,23 @@
+/* Generated private variant ids; source collision geometry and rows. */
+#define AB_SHELL003_03 28u
+#define AB_SHELL003_03_ROW 14u
+#define AB_SHELL003_08 29u
+#define AB_SHELL003_08_ROW 15u
+#define AB_SHELL009_00 30u
+#define AB_SHELL009_00_ROW 16u
+#define AB_SHELL001_54 31u
+#define AB_SHELL001_54_ROW 17u
+#define AB_SHELL005_47 11u
+#define AB_SHELL005_47_ROW 3u
+#define AB_SHELL005_48 12u
+#define AB_SHELL005_48_ROW 4u
+#define AB_SHELL005_49 13u
+#define AB_SHELL005_49_ROW 5u
+#define AB_SHELL005_4E 14u
+#define AB_SHELL005_4E_ROW 6u
+#define AB_SHELL005_4F 15u
+#define AB_SHELL005_4F_ROW 7u
+#define AB_SHELL050_01 16u
+#define AB_SHELL050_01_ROW 8u
+#define AB_SHELL005_53 17u
+#define AB_SHELL005_53_ROW 9u

@@ -23,23 +23,60 @@ def omit_hooks(source, rvas):
     return "".join(lines)
 
 
+def bind_water_audio(source):
+    source = edit(source, "static Hook hooks[]={", '#include "water_audio_owner.h"\nstatic Hook hooks[]={')
+    for name in ("update", "clock", "command"):
+        source = edit(source, f",water_weapon_audio_{name}_hook}}", f",water_audio_{name}_site}}")
+    return source
+
+
+def bind_water_weapons(source):
+    # Two distinct GU entries per bowgun operation. Preserve their own fallback.
+    sites = {
+        0x1188b94: ("water_lbg_host_close_camera_hook", "water_hbg_close_site"),
+        0x1195498: ("water_lbg_host_close_camera_hook", "water_lbg_close_site"),
+        0x11891fc: ("water_lbg_muzzle_hook", "water_hbg_muzzle_site"),
+        0x1195e38: ("water_lbg_muzzle_hook", "water_lbg_muzzle_site"),
+        0x1189ee4: ("water_lbg_selection_gate_hook", "water_hbg_select_site"),
+        0x1196cd8: ("water_lbg_selection_gate_hook", "water_lbg_select_site"),
+        0x1720d4: ("water_room_hit_hook", "water_hit_owner_site"),
+        0x288738: ("water_weapon_attachment_hook", "water_attachment_owner_site"),
+        0x2a3018: ("water_hbg_host_ammo_flags_hook", "water_ammo_owner_site"),
+    }
+    source = edit(source, '#include "water_audio_owner.h"',
+                  '#include "water_weapon_owner.h"\n#include "water_audio_owner.h"')
+    for rva, (previous, current) in sites.items():
+        row = re.search(rf'\{{0x{rva:x},0,"[^"]+",{previous}\}}', source)
+        if not row:
+            raise ValueError(f"Missing GU water hook {rva:#x} ({previous})")
+        source = edit(source, row[0], row[0].replace("," + previous, "," + current))
+    return source
+
+
 def hunter(source):
     source = edit(source, "enum { MAIN=0x200000, QUEST=11503, GROUP=16, SLOT=0x81e0 };",
                   """enum { MAIN=0x200000, QUEST=11503, GROUP=16, SLOT=0x81e0 };
 typedef struct { uint32_t common[4],weapon[4]; uint16_t angle; int16_t strength; uint32_t auxiliary; } SwimInput;
 static const SwimInput *swim_input;
-extern void abyssal_music_release(void);
+extern void water_rt_on_quest_exit(void);
+extern bool water_rt_quest_is_ruins(uint32_t);
+extern bool water_rt_quest_is_tainted(uint32_t);
+extern bool water_rt_quest_active(void);
+extern uint8_t water_rt_quest_motion_bank(uint32_t);
+extern bool water_rt_quest_giant_hurt(uint32_t);
+extern bool water_rt_species_giant_camera(uint32_t);
 extern bool abyssal_water_weapon_allowed(void);
 extern uint32_t abyssal_equipped_weapon(void);""")
-    source = edit(source, "id==11582u || id==11586u || id==11583u", "id==10011582u || id==10011586u || id==10011583u")
-    source = edit(source, "swim_quest_id()==11582u", "swim_quest_id()==10011582u")
+    source = edit(source, "id==11582u || id==11586u || id==11583u", "water_rt_quest_is_ruins(id)")
+    source = edit(source, "return id==11503u || id==11584u;", "return water_rt_quest_is_tainted(id);")
+    source = edit(source,
+                  'const char *path=quest_is_m14()?"player\\\\mot\\\\water\\\\m_sw14":\n'
+                  '            (swim_quest_id()==11582u?"player\\\\mot\\\\water\\\\m_sw07":"player\\\\mot\\\\water\\\\m_swce");',
+                  'uint8_t mb=water_rt_quest_motion_bank(swim_quest_id());\n'
+                  '        const char *path=mb==3?"player\\\\mot\\\\water\\\\m_sw14":\n'
+                  '            (mb==1?"player\\\\mot\\\\water\\\\m_sw07":"player\\\\mot\\\\water\\\\m_swce");')
     source = edit(source, "return water_quest_id(id) && stage && (read32(stage+0x48)&255)==1;",
-                  """uint32_t live=read32(MAIN+0x188ad90);
-    uint32_t desc=live?read32(live+164):0;
-    if(id==10011582u || id==10011586u || id==10011583u)
-        return desc && u32(desc+8)==id && u8(desc+16)==62 &&
-               stage && (read32(stage+0x48)&255)==2;
-    return false;""")
+                  "return water_rt_quest_active();")
     source = edit(source, "static bool enter_water_state(bool idle) {\n    if(quest_is_m14() && !five_water_allowed(s.actor))return false;",
                   """static bool enter_water_clip(unsigned clip,float blend) {
     if(!abyssal_water_weapon_allowed())return false;""")
@@ -102,13 +139,33 @@ static void retained_update(Cpu *c) {
 """+source[source.index("/* Source212A22C",end):]
     source = edit(source, "        if(dragon.manager || dragon.camera)dragon_reset();",
                   "        if(!s.actor_valid){original(c,MAIN+0x29b8e8);active_cpu=old;return;}\n"
-                  "        abyssal_music_release();\n"
+                  "        water_rt_on_quest_exit();\n"
                   "        if(dragon.manager || dragon.camera)dragon_reset();")
     source = edit(source, '    const char registry_name[]="mhgu::WeaponRegistryV7";\n    memcpy((void*)(GB+scratch+1632),registry_name,sizeof registry_name);\n', '')
-    # HCM1 owns action dispatch. Item projectile observation is unnecessary.
+    source = edit(source,
+                  "if(water_gs_tick(tick) || water_gl_tick(tick) || water_ls_tick(tick) || water_sns_tick(tick) || water_db_tick(tick) || water_lance_tick(tick) || water_hm_tick(tick) || water_hh_tick(tick) || water_sa_tick(tick) || water_bow_tick(tick) || water_lbg_tick(tick))return;",
+                  "if(water_gs_tick(tick) || water_gl_tick(tick) || water_ls_tick(tick) || water_sns_tick(tick) || water_db_tick(tick) || water_lance_tick(tick) || water_hm_tick(tick) || water_hh_tick(tick) || water_sa_tick(tick) || water_bow_tick(tick) || water_lbg_tick(tick))return;\n"
+                  "    if((int32_t)u32(a+0x2898)>=50 && s.area && !s.hurt_active){if(!water_weapon_request_stun())water_set_fault(__FILE__,__LINE__);return;}")
+    source = bind_water_weapons(bind_water_audio(source))
+    # HCM1 owns action dispatch; water_shared_sites owns 0x22350 and 0x29B8E8 (R3).
+    # 0x29FEBC, 0x2E9720, 0x2E91FC are single-caller functions invoked only from
+    # 0x29B8E8; hunter_bridge.c guards their call sites (0x29C014, 0x29C200,
+    # 0x29C22C) plus 0x29BFEC (0x2806E0) to eliminate C02 interpreter bypasses
+    # when combined with Jhen Mohran's +8 hooks.
+    # Item projectile and pure diagnostic item-effect observation (0x2FAFC4) are omitted.
+    # WR06-A2: Family-36 hammer/HH wave (0x46991C, 0x469A18) uses private instance vtable.
+    # WR06-B1: Family-46 SA discharge shell (0x474A2C, 0x474D90) uses private instance vtable.
+    # WR06-B2: Family-52 bow ordinary/arc-parent arrow (0x4784B8, 0x47957C) uses private instance vtable.
+    # WR06-B3: Family-53 bow arc-child shell (0x47BBD0, 0x47BF88) uses private instance vtable.
     return omit_hooks(source, {
+        0x22350, 0x29B8E8,
+        0x29FEBC, 0x2E9720, 0x2E91FC,
+        0x46991C, 0x469A18,
+        0x474A2C, 0x474D90,
+        0x4784B8, 0x47957C,
+        0x47BBD0, 0x47BF88,
         0x48C4F0, 0x29B7D4, 0x282DA8, 0x2B8178, 0x1FED90, 0x1FF308, 0x2B2928,
-        0x2E846C, 0x2EE508, 0x94E2A4, 0x175FF4, 0x178B00,
+        0x2E846C, 0x2EE508, 0x94E2A4, 0x175FF4, 0x178B00, 0x2FAFC4,
         0x26E64, 0x255CC, 0x2A8A88, 0x282624, 0x32A104, 0x16DB68, 0x169548,
         0x53AAD8, 0x152960, 0x47C68C, 0x1F90,
         0x11BAD38, 0x11C11D0, 0x11C12EC, 0x6487CC, 0x11AA34C,
@@ -289,6 +346,13 @@ def flight_controller(source):
 
 
 def mouth_controller(source):
+    source = edit(source,
+                  'static bool source_mouth_owned(uint32_t object) {\n'
+                  '    uint32_t ref=read32(object+4972),variant=ref?(read32(ref+8)&255u):UINT32_MAX;\n'
+                  '    return read32(object)==MAIN+0x17cb9f0 && ref &&',
+                  'static bool source_mouth_owned(uint32_t object) {\n'
+                  '    uint32_t ref=read32(object+4972),variant=ref?(read32(ref+8)&255u):UINT32_MAX;\n'
+                  '    return ab_shell230_vtable_is_private(read32(object)) && ref &&')
     source = edit(source, '    if(u8(object+4)!=1)return;',
                   '    if(u8(object+4)!=1)return;\n    flight_end(object);')
     source = edit(source, '        original(c,MAIN+0x3fa3a4);', '''        original(c,MAIN+0x3fa3a4);
@@ -369,8 +433,7 @@ def action_routes(source):
     end = source.index("static void ab_tally_hook", start)
     source = source[:start] + '#include "abyssal_variants.h"\n' + source[end:]
     return edit(source, '    {0x68310,0,"mg001_abyssal_nando_141",ab_nando_hook},',
-                '''    {0xea28dc,0,"abyssal_fatigue_variant",ab_variant_hook},
-    {0x58a60,0,"abyssal_difficulty_load",ab_difficulty_load},
+                '''    {0x58a60,0,"abyssal_difficulty_load",ab_difficulty_load},
     {0x68310,0,"abyssal_difficulty_select",ab_nando_hook},''')
 
 
@@ -379,8 +442,10 @@ def monster(source):
     source = flight_controller(source)
     begin = source.index("static bool private_actor(uint32_t a) {")
     end = source.index("/* Same synchronous game-thread ABI bridge", begin)
-    source = source[:begin] + """static bool private_actor(uint32_t a) {
-    if(!read32(a) || (read32(a+0xb5f4)&65535)!=0x022eu)return false;
+    source = source[:begin] + """#include "abyssal_cl_helpers.h"
+#include "abyssal_shell_vtable.h"
+static bool private_actor(uint32_t a) {
+    if(!read32(a) || (read32(a+0xb5f4)&65535)!=0x022eu || !abyssal_vtable_bound(a))return false;
     uint32_t live=read32(MAIN+0x188ad90),desc=live?read32(live+164):0;
     if(!desc)return false;
     uint32_t quest=u32(desc+8);
@@ -388,6 +453,31 @@ def monster(source):
            (quest==11503u && u8(desc+16)==1);
 }
 """ + source[end:]
+    # Store Lagiacrus-tail timers in plugin state instead of out-of-bounds uFestaEnemy offsets.
+    source = edit(source, "    int32_t hp;\n} Abyssal;",
+                  "    float special220_timer, discovery_age;\n    int32_t hp;\n} Abyssal;")
+    source = source.replace("span(a,0xcb30)", "span(a,0xcac0)")
+    source = edit(source, "float value=900;memcpy((void*)(GB+a+AB220_GU_FIELD),&value,4);",
+                  "ab.special220_timer=900.0f;")
+    source = edit(source, "float age=f32(a+0xcad0);", "float age=ab.discovery_age;")
+    source = edit(source, "memcpy((void*)(GB+a+0xcad0),&age,4);", "ab.discovery_age=age;")
+    source = edit(source, "float value=ab_special220_source_decay(f32(a+AB220_GU_FIELD),f32(a+28),true,inhibited!=0);\n"
+                          "        memcpy((void*)(GB+a+AB220_GU_FIELD),&value,4);",
+                  "ab.special220_timer=ab_special220_source_decay(ab.special220_timer,f32(a+28),true,inhibited!=0);")
+    source = edit(source, "u8(a+0x73e0),u8(a+0x73e1),u8(ab.record+0x1ba),u8(ab.record+0x518),f32(a+0xcacc));",
+                  "u8(a+0x73e0),u8(a+0x73e1),u8(ab.record+0x1ba),u8(ab.record+0x518),ab.special220_timer);")
+    # CommonLarge slot 6 is 0xC9EB0 (b #0xAD59C); slot 116 is 0xA3E98; corpse cat 12 is 0xCA10C;
+    # no-motion reactions reach 0x76144 directly without Lagiacrus 0xEAA9EC.
+    source = edit(source, "if(!private_actor(a)){original(c,MAIN+0xea253c);return;}",
+                  "if(!private_actor(a)){original(c,MAIN+0xc9eb0);return;}")
+    source = edit(source, "boot_playback=true;original(c,MAIN+0xea253c);boot_playback=false;",
+                  "boot_playback=true;original(c,MAIN+0xc9eb0);boot_playback=false;")
+    source = edit(source, "invoke(0xeaa9ec,ab.actor,0,0,0,&r);",
+                  "invoke(0x76144,ab.actor,0,0,0,&r);")
+    source = edit(source, "        original(c,MAIN+0xeabc48);active_cpu=old;return;",
+                  "        {uint32_t r=0;invoke(0xca10c,a,0,0,0,&r);}c->r[0]=0;active_cpu=old;return;")
+    source = edit(source, "    original(c,MAIN+0xeacc98);\n}",
+                  "    if(c->r[1]<1000u)original(c,MAIN+0xa3e98);else c->r[0]=0;\n}")
     source = edit(source, "    if(u8(a+0x7652))*(uint8_t*)(GB+a+0xb5f5)=0;\n", "")
     source = action_routes(source)
     source = edit(source, """static void source_approach(void) {
@@ -431,11 +521,52 @@ static float source_approach_water_plane(void) {
     return isfinite(ground.water)?ground.water:TAINTED_SURFACE_Y;
 }
 #endif""")
+    # WR05-A: Private EMC VM for Abyssal Lagiacrus natural selection inside ai_hook_inner.
+    # Retires the 4 M03 natural-query global hooks (0x71164, 0x71190, 0x816F0, 0x81744)
+    # with zero new global hooks, keeping shared 0x82DDC scheduling and exact RNG/stack semantics.
+    source = edit(source,
+                  '#include "water_abyssal_natural_root.h"',
+                  '#include "water_abyssal_natural_root.h"\n#include "abyssal_script_vm.h"')
+    source = edit(source,
+                  '        Cpu *old=active_cpu;active_cpu=c;natural_ai_running=true;\n        original(c,MAIN+0x82ddc);',
+                  '        Cpu *old=active_cpu;active_cpu=c;natural_ai_running=true;\n        c->r[0]=abyssal_script_vm_run(c,a);')
+    # WR05-B: Bind private class230 vtable (slots 84/88) immediately after 0x48C4F0
+    # on Abyssal mouth orbs (47/48) and moving vortices (49/4F/4E/family-50).
+    # Blast 53 and all class231 objects keep their native vtables untouched.
+    source = edit(source,
+                  '    if(!invoke(0x48c4f0,manager,request,0,0,&object) || !span(object,5744))return false;\n'
+                  '    *s=(SpecialObject){.object=object,.owner=ab.actor,.ref=read32(object+4972),',
+                  '    if(!invoke(0x48c4f0,manager,request,0,0,&object) || !span(object,5744))return false;\n'
+                  '    if(!stationary && !ab_shell230_bind(object)){uint32_t e=read32(read32(object)+328);if(e>=MAIN)invoke(e-MAIN,object,1,0,0,&r);return false;}\n'
+                  '    *s=(SpecialObject){.object=object,.owner=ab.actor,.ref=read32(object+4972),')
+    source = edit(source,
+                  '    if(!invoke(0x48c4f0,manager,request,0,0,&object) || !span(object,5744))return false;\n'
+                  '    /* Source27CEE30',
+                  '    if(!invoke(0x48c4f0,manager,request,0,0,&object) || !span(object,5744))return false;\n'
+                  '    if(!ab_shell230_bind(object)){uint32_t e=read32(read32(object)+328);if(e>=MAIN)invoke(e-MAIN,object,1,0,0,&ignored);return false;}\n'
+                  '    /* Source27CEE30')
+    source = edit(source,
+                  '    if(read32(object)==MAIN+0x17cb9f0 && private_actor(owner) &&\n'
+                  '       (kind==AB_SHELL005_47 || kind==AB_SHELL005_48) && span(object,5744)) {',
+                  '    if(ab_shell230_vtable_is_private(read32(object)) && private_actor(owner) &&\n'
+                  '       (kind==AB_SHELL005_47 || kind==AB_SHELL005_48) && span(object,5744)) {')
     # SDK owns construction, the starting-area field and species statistics.
-    # The private destructor must use the registered actor's copied vtable.
+    # On CommonLarge, all 10 Lagiacrus vtable hooks + 0xEA2F84 are retired.
+    # In WR01, the 8 shared hooks (75224, 82DDC, 97DDC, AFDA4, BE010, C46C8,
+    # 3FBCB4, 4D74F8) are owned by mhgu-water-runtime.
+    # In WR05-A, the 4 natural-query hooks (71164, 71190, 816F0, 81744) are retired
+    # by abyssal_script_vm.h.
+    # In WR05-B, the 2 class230 shell hooks (3FA560, EAD998) are retired via
+    # ab_shell230_vtable_buf (slots 84 & 88); WaterAbyssal installs only 3 active
+    # (3FA3A4, 58A60, 68310) + 6 conditional five-wave hooks.
     return omit_hooks(source, {
+        0x75224, 0x82DDC, 0x97DDC, 0xAFDA4, 0xBE010, 0xC46C8, 0x3FBCB4, 0x4D74F8,
+        0x71164, 0x71190, 0x816F0, 0x81744,
+        0x3FA560, 0xEAD998,
         0x3AD988, 0x5D628, 0xEA24C0, 0xEA35B0, 0xBF340, 0x3A75C8,
         0xEA253C, 0x76154, 0x9A828, 0x1838FC, 0x4A1C84,
+        0xEA26E8, 0xEABC48, 0xEABDE4, 0xEAC3F4, 0xEACDF8, 0xEAD1D0,
+        0xEACB84, 0xEAC840, 0xEACC98, 0xEA28DC, 0xEA2F84,
     })
 
 
@@ -516,6 +647,12 @@ def mixed_progress(text):
                 '    if(mx.phase>=MX_PENDING)mixed_transition(c);')
     text = edit(text, 'mx.owned_request=false;\n    return ok;',
                 'mx.owned_request=false;\n    return ok && u8(mx.actor+0x73e0)==category && u8(mx.actor+0x73e1)==action;')
+    text = edit(text, 'MX_ROUTE(init_hook,0xea253c)', 'MX_ROUTE(init_hook,0xc9eb0)')
+    text = edit(text, 'MX_ROUTE(spawn_hook,0xea26e8)', 'MX_ROUTE(spawn_hook,0x6d6ec)')
+    text = edit(text, 'MX_ROUTE(species_hook,0xea35b0)', 'MX_ROUTE(species_hook,0x6d6f0)')
+    text = edit(text, 'MX_ROUTE(native_presentation_hook,0xeacc98)', 'MX_ROUTE(native_presentation_hook,0xa3e98)')
+    text = edit(text, 'if(mixed_water())natural_query_hook(c);else original(c,MAIN+0xeac840);',
+                'if(mixed_water())natural_query_hook(c);else c->r[0]=0;')
     return text
 
 
@@ -543,32 +680,110 @@ def prepare(legacy, output):
     coast.write_text(text, encoding="utf-8")
     access = output / "quest_access/WaterQuestAccess.c"
     text = access.read_text(encoding="utf-8")
-    text = text.replace("A033_QUEST=11582u", "A033_QUEST=10011582u")
-    text = text.replace("qid==11582u || qid==11586u || qid==11583u", "qid==A033_QUEST || qid==10011586u || qid==10011583u")
     begin = text.index("static bool supported_equipment(")
     end = text.index("static void quest_entry(", begin)
-    text = text[:begin] + "extern bool abyssal_water_weapon_allowed(void);\n" + text[end:]
-    text = edit(text, "    uint32_t equipment=word(actor+0x13c4);\n    if(!equipment){c->r[0]=0;return;}\n    uint32_t type=word(equipment+0x1c)&31;\n    c->r[0]=supported_equipment(type);", "    c->r[0]=abyssal_water_weapon_allowed();")
+    text = (
+        text[:begin]
+        + "extern bool water_rt_quest_is_registered(uint32_t);\n"
+        + "extern bool water_rt_quest_no_palico(uint32_t);\n"
+        + "extern bool water_rt_quest_allow_entry(uint32_t);\n"
+        + text[end:]
+    )
+    text = edit(text, "bool ours=(qid==11582u || qid==11586u || qid==11583u);", "bool ours=water_rt_quest_is_registered(qid);")
+    text = edit(
+        text,
+        "    uint32_t equipment=word(actor+0x13c4);\n    if(!equipment){c->r[0]=0;return;}\n    uint32_t type=word(equipment+0x1c)&31;\n    c->r[0]=supported_equipment(type);",
+        "    c->r[0]=water_rt_quest_allow_entry(qid);",
+    )
+    text = edit(
+        text,
+        "if(qid==11582u || qid==11586u || qid==11583u) { c->r[0]=0; return; }",
+        "if(water_rt_quest_no_palico(qid)) { c->r[0]=0; return; }",
+    )
     # Name localization belongs to the SDK species service.
     text = text.replace("detour[3], prev_owner[3]", "detour[2], prev_owner[2]")
     text = text.replace("hook_rvas[3] = { ENTRY_RVA, OTOMO_RVA, 0x55bc4cu }", "hook_rvas[2] = { ENTRY_RVA, OTOMO_RVA }")
     text = text.replace("handlers[3] = { quest_entry, quest_otomo, monster_msg_fallback }", "handlers[2] = { quest_entry, quest_otomo }")
     text = text.replace('names[3] = { "mg004_water_quest_entry", "mg004_water_quest_otomo", "mg004_monster_msg_fallback" }', 'names[2] = { "abyssal_water_quest_entry", "abyssal_water_quest_otomo" }')
     text = text.replace("i<3", "i<2")
-    text = edit(text, "static void quest_entry(Cpu *c)", "extern bool water_ready(uint32_t);\nstatic void quest_entry(Cpu *c)")
-    text = edit(text, "c->r[0]=abyssal_water_weapon_allowed();","c->r[0]=water_ready(qid) && abyssal_water_weapon_allowed();")
     access.write_text(text, encoding="utf-8")
+    import dire_native
+    dire_native.prepare(source,output)
     entry = output / "abyssal/mixed_entry_runtime.h"
     text = entry.read_text(encoding="utf-8")
     if text.count("ab_current_qid()==11582u") != 2:
         raise ValueError("Unexpected single-monster branches in 002 mixed controller")
     text = text.replace("ab_current_qid()==11582u", "ab_current_qid()==10011582u")
     text = edit(text, "    *(uint8_t*)(GB+a+0xb5f5)=0;\n", "")
+    # Route mixed_damage (0x97DDC) through WR01 shared next instead of legacy mixed_damage_previous.
+    text = edit(
+        text,
+        """static void mixed_damage(Cpu *c) {
+    if(!mixed_is_f001()){ if(mixed_damage_previous && !mg001_is_interp_stub(mixed_damage_previous, MAIN+0x97ddcu)){c->pc=mixed_damage_previous;mixed_runtime_dispatch(c);} else original(c,MAIN+0x97ddcu); return; }
+    uint32_t a=c->r[0];mixed_latch(a);
+    if(mixed_protected(a)){mx.blocked_hits++;c->r[0]=0;return;}
+    if(mixed_damage_previous && !mg001_is_interp_stub(mixed_damage_previous, MAIN+0x97ddcu)){c->pc=mixed_damage_previous;mixed_runtime_dispatch(c);}
+    else original(c,MAIN+0x97ddc);
+    mixed_latch(a);
+}""",
+        """extern void water_content_call_shared_next(uint32_t role, uint32_t layer, Cpu *c);
+static void mixed_damage(Cpu *c) {
+    if(!mixed_is_f001()){ water_content_call_shared_next(6u, 2u, c); return; }
+    uint32_t a=c->r[0];mixed_latch(a);
+    if(mixed_protected(a)){mx.blocked_hits++;c->r[0]=0;return;}
+    water_content_call_shared_next(6u, 2u, c);
+    mixed_latch(a);
+}""",
+    )
     entry.write_text(mixed_progress(text), encoding="utf-8")
+    # Update mixed_install.h: install and roll back ONLY Abyssal's exclusive hooks,
+    # gating the 6 five-wave-only hooks (979CC, 9A764, 9A7B8, 9CE9C, BC8B0, C2330)
+    # on ab_five_wave_enabled (WR02-A). Five-wave code stays intact and restores all
+    # 6 hooks automatically whenever quest 11503/10011503 is registered in content.
+    minst = output / "abyssal/mixed_install.h"
+    mtext = minst.read_text(encoding="utf-8")
+    mtext = edit(
+        mtext,
+        "static uint32_t ab_prev_owner[sizeof hooks/sizeof hooks[0]];",
+        """static uint32_t ab_prev_owner[sizeof hooks/sizeof hooks[0]];
+static bool ab_five_wave_enabled;
+static bool ab_is_five_wave_hook(uint32_t rva) {
+    return rva==0x979ccu || rva==0x9a764u || rva==0x9a7b8u ||
+           rva==0x9ce9cu || rva==0xbc8b0u || rva==0xc2330u;
+}""",
+    )
+    mtext = edit(
+        mtext,
+        "    for(unsigned i=0;i<COUNT;i++) {\n        uint32_t pc=MAIN+hooks[i].rva, owner=get_hook(pc);",
+        "    for(unsigned i=0;i<COUNT;i++) {\n        if(!ab_five_wave_enabled && ab_is_five_wave_hook(hooks[i].rva)) continue;\n        uint32_t pc=MAIN+hooks[i].rva, owner=get_hook(pc);",
+    )
+    mtext = edit(
+        mtext,
+        "if(owner && !is_interp && hooks[i].rva!=0x97ddcu) {",
+        "if(owner && !is_interp) {",
+    )
+    mtext = edit(
+        mtext,
+        "    for(unsigned i=0;i<COUNT;i++) {\n        uint32_t pc=MAIN+hooks[i].rva;\n        hooks[i].hle=reg_hle(hooks[i].name,hooks[i].fn);",
+        "    unsigned installed=0;\n    for(unsigned i=0;i<COUNT;i++) {\n        if(!ab_five_wave_enabled && ab_is_five_wave_hook(hooks[i].rva)) continue;\n        uint32_t pc=MAIN+hooks[i].rva;\n        hooks[i].hle=reg_hle(hooks[i].name,hooks[i].fn);",
+    )
+    mtext = edit(
+        mtext,
+        "        if(hooks[i].rva==0x97ddcu) mixed_damage_previous=owner;\n",
+        "",
+    )
+    mtext = edit(
+        mtext,
+        "            uninstall(); return false;\n        }\n    }\n    if(log_line)log_line(\"[WaterAbyssal] MG001 unified installed hooks=%u (11582 + 11503 + nando141)\\n\",(unsigned)COUNT);",
+        "            uninstall(); return false;\n        }\n        installed++;\n    }\n    if(log_line)log_line(\"[WaterAbyssal] MG001 unified installed hooks=%u five_wave=%u\\n\",installed,(unsigned)ab_five_wave_enabled);",
+    )
+    minst.write_text(mtext, encoding="utf-8")
 
 
 def compile_controllers(legacy, output, zig, include):
-    bridge = Path(__file__).resolve().parents[2] / "plugins/em046-02-abyssal-lagiacrus/native"
+    repo = Path(__file__).resolve().parents[2]
+    content_bridge = repo / "plugins/em046-02-abyssal-lagiacrus/native"
+    runtime_bridge = repo / "plugins/mhgu-water-runtime/native"
     import swim_recovery
     swim_recovery.prepare(output/"swim", include)
     root_name = "water_abyssal_natural_root.h"
@@ -580,12 +795,51 @@ def compile_controllers(legacy, output, zig, include):
     root = edit(root, """    /* FF reloads root0/0. Its PRIVATE type operand0 routes the host back
      * to source69's retained0/14 branch without changing actor identity. */""",
                 "    /* FF reloads root 0/0. The private EMC selects 0/14 using the registered variant. */")
+    root = edit(root, """static void natural_query_hook(Cpu *c) {
+    if(natural_query_owner(c->r[0]) && c->r[1]==7) {
+        /* Original24345D4: count(3)<3 AND electrical query !=0. */
+        uint32_t count=0,state=0;
+        bool ok=invoke(0x9d428,c->r[0],3,0,0,&count);
+        if(ok && count<3)ok=source_electrical_state(c->r[0],&state);
+        if(!ok)block("natural query7 service unavailable");
+        c->r[0]=ok && count<3 && state!=0;return;
+    }
+    original(c,MAIN+0xeac840);
+}""", """static void natural_query_hook(Cpu *c) {
+    uint32_t a=c->r[0], q=c->r[1];
+    if(!private_actor(a)) {c->r[0]=0;return;}
+    switch(q) {
+    case 0: {
+        uint32_t rec=read32(a+RECORD);
+        if(!rec){c->r[0]=0;return;}
+        float dy=f32(rec+0x1d4)-f32(rec+0x44);
+        c->r[0]=dy>=700.f?2u:dy>=200.f?1u:dy<=-700.f?4u:dy<=-200.f?3u:0u;
+        return;
+    }
+    case 1: c->r[0]=ab_direct_electrical_state(a); return;
+    case 2: c->r[0]=u8(a+0xb5f5)!=0?1u:0u; return;
+    case 4: c->r[0]=(a==ab.actor && ab.discovery_age>=900.f)?1u:0u; return;
+    case 7: c->r[0]=(ab_direct_part_breaks(a,3)<3u && ab_direct_electrical_state(a)!=0u)?1u:0u; return;
+    case 8: c->r[0]=(a==ab.actor && ab.special220_timer>0.f)?1u:0u; return;
+    case 10: c->r[0]=ab_direct_back_broken(a); return;
+    case 11: c->r[0]=((uint32_t(*)(uint32_t))(uintptr_t)(MAIN+0x95c8cu))(a); return;
+    default: c->r[0]=0; return;
+    }
+}""")
     (output / "abyssal" / root_name).write_text(root, encoding="utf-8")
     mouth_name = "water_abyssal_mouth_impact.h"
     mouth_path = next(path / mouth_name for path in (output / "abyssal", *include)
                       if (path / mouth_name).is_file())
     (output / "abyssal" / mouth_name).write_text(
         mouth_controller(mouth_path.read_text(encoding="utf-8")), encoding="utf-8")
+    models_name = "water_abyssal_native_models.h"
+    models_path = next(path / models_name for path in (output / "abyssal", *include)
+                       if (path / models_name).is_file())
+    (output / "abyssal" / models_name).write_text(
+        edit(models_path.read_text(encoding="utf-8"),
+             "if(read32(shell)!=MAIN+0x17cb9f0 || read32(shell+4972)!=model200[i].ref ||",
+             "if(!ab_shell230_vtable_is_private(read32(shell)) || read32(shell+4972)!=model200[i].ref ||"),
+        encoding="utf-8")
     area_name = "water_abyssal_area208.h"
     area_path = next(path / area_name for path in (output / "abyssal", *include)
                      if (path / area_name).is_file())
@@ -608,20 +862,22 @@ def compile_controllers(legacy, output, zig, include):
         "-DMHGU_GUEST_NRO=1", "-DMHGU_MONSTERS_NRO=1", "-Wno-macro-redefined",
         "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast",
     ]
-    for path in (bridge, legacy / "nro_port/include", legacy / "nro_port/build", legacy / "nro_port",
-                 legacy / "core", output / "swim", output / "ceadeus", output / "abyssal", output / "quest_access",
-                 output / "stage_alias", *include):
-        common.extend(("-I", str(path)))
-    jobs = (
-        *((output / "ceadeus" / (name+".c"), name, []) for name in ("CeadeusRuntime","ceadeus_actions","ceadeus_gu","ceadeus_ai")),
-        (bridge / "quest_access_bridge.c", "WaterQuestAccess", []),
-        (bridge / "hunter_bridge.c", "WaterSwim", ["-DWATER_GS_ENABLED=1", "-DWATER_NIGHT_HUNT=1"]),
-        (bridge / "monster_bridge.c", "WaterAbyssal", [
-            "-DWATER_ABYSSAL_TURN_DEVELOPMENT=1", "-DWATER_ABYSSAL_ATTACK_EXPANSION=1",
-            "-DWATER_ABYSSAL_NATURAL_ACTIONS=1", "-DWATER_ABYSSAL_NATURAL_ROOT=1",
-            "-DMIXED_TEST_START_HP_PERCENT=100",
-        ]),
-    )
+    shared_inc = [
+        legacy / "nro_port/include", legacy / "nro_port/build", legacy / "nro_port",
+        legacy / "core", output / "swim", output / "ceadeus", output / "abyssal",
+        output / "quest_access", output / "stage_alias", *include,
+    ]
+    runtime_common = [*common, "-I", str(runtime_bridge)]
+    content_common = [*common, "-I", str(content_bridge)]
+    for path in shared_inc:
+        runtime_common.extend(("-I", str(path)))
+        content_common.extend(("-I", str(path)))
+
+    rt_out = output / "runtime"
+    ct_out = output / "content"
+    rt_out.mkdir(parents=True, exist_ok=True)
+    ct_out.mkdir(parents=True, exist_ok=True)
+
     runtime = (legacy / "nro_port/guest_runtime.c").read_text(encoding="utf-8")
     libc = runtime[runtime.index("/* Small freestanding libc surface"):]
     runtime = '''#include "engine_module_api.h"
@@ -629,12 +885,10 @@ def compile_controllers(legacy, output, zig, include):
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
-''' + (bridge / "guest_runtime.inc").read_text(encoding="utf-8") + libc
+''' + (runtime_bridge / "guest_runtime.inc").read_text(encoding="utf-8") + libc
     runtime_path = output / "guest_runtime.c"
     runtime_path.write_text(runtime, encoding="utf-8")
     assembly = (legacy / "nro_port/arm_cpu_bridge.S").read_text(encoding="utf-8")
-    # The old table was linked at a fixed NRO address. Keep the existing
-    # 16-byte stubs and store relative offsets for the relocatable content NRO.
     tables = []
     for kind, count in (("hook", 512), ("lookup", 1024)):
         tables.extend(f"DEFINE_{kind.upper()}_STUB {i}" for i in range(count))
@@ -646,22 +900,69 @@ def compile_controllers(legacy, output, zig, include):
     assembly = assembly[:assembly.index('.include "hook_stubs.inc"')] + "\n".join(tables) + "\n"
     assembly_path = output / "arm_cpu_bridge.S"
     assembly_path.write_text(assembly, encoding="utf-8")
-    jobs += ((runtime_path, "guest_runtime", []), (assembly_path, "arm_cpu_bridge", []))
-    for source, name, features in jobs:
+
+    runtime_jobs = (
+        (runtime_bridge / "quest_access_bridge.c", "WaterQuestAccess", []),
+        (runtime_bridge / "hunter_bridge.c", "WaterSwim", ["-DWATER_GS_ENABLED=1", "-DWATER_NIGHT_HUNT=1"]),
+        (runtime_bridge / "water_shared_sites.c", "water_shared_sites", []),
+        (runtime_path, "guest_runtime", []),
+        (assembly_path, "arm_cpu_bridge", []),
+    )
+    content_jobs = (
+        (output/"dire_tree/dire-miralis/src/DireMiralisRuntime.c", "DireMiralisRuntime", ["-I", str(output/"dire_tree/dire-miralis/src")]),
+        *((output / "ceadeus" / (name + ".c"), name, []) for name in ("CeadeusRuntime", "ceadeus_actions", "ceadeus_gu", "ceadeus_ai")),
+        (content_bridge / "monster_bridge.c", "WaterAbyssal", [
+            "-DWATER_ABYSSAL_TURN_DEVELOPMENT=1", "-DWATER_ABYSSAL_ATTACK_EXPANSION=1",
+            "-DWATER_ABYSSAL_NATURAL_ACTIONS=1", "-DWATER_ABYSSAL_NATURAL_ROOT=1",
+            "-DMIXED_TEST_START_HP_PERCENT=100",
+        ]),
+        (content_bridge / "content_bridge.c", "content_bridge", []),
+    )
+    for source, name, features in runtime_jobs:
         subprocess.run([
-            *common, *features, f"-Dmhgu_engine_module_entry={name}_entry",
+            *runtime_common, *features, f"-Dmhgu_engine_module_entry={name}_entry",
             f"-Dmhgu_engine_module_api={name}_api", "-c", str(source),
-            "-o", str(output / f"{name}.o"),
+            "-o", str(rt_out / f"{name}.o"),
+        ], check=True)
+    for source, name, features in content_jobs:
+        subprocess.run([
+            *content_common, *features, f"-Dmhgu_engine_module_entry={name}_entry",
+            f"-Dmhgu_engine_module_api={name}_api", "-c", str(source),
+            "-o", str(ct_out / f"{name}.o"),
         ], check=True)
 
 
 if __name__ == "__main__":
+    import os
+    vendor = Path(__file__).resolve().parent / "vendor-native"
+    default_legacy = vendor / "legacy"
+    default_includes = [vendor / "include/compat", vendor / "include/five-rare/water/src"]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--legacy", required=True, type=Path)
+    parser.add_argument(
+        "--legacy",
+        type=Path,
+        default=default_legacy if default_legacy.is_dir() else None,
+        help="Legacy C/H/S source root (defaults to repo-local vendor-native/legacy).",
+    )
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--zig", type=Path)
+    parser.add_argument(
+        "--zig",
+        type=Path,
+        default=Path(os.environ["ZIG"]) if os.environ.get("ZIG") else None,
+        help="Path to zig 0.14.1 executable (or set ZIG env var).",
+    )
+    parser.add_argument(
+        "--gu-main",
+        type=Path,
+        help="Path to extracted GU 1.4 flat main binary (or set GU_MAIN env var).",
+    )
     parser.add_argument("--include", type=Path, action="append", default=[])
     args = parser.parse_args()
+    if args.legacy is None:
+        parser.error("--legacy is required when vendor-native/legacy is absent")
+    if args.gu_main is not None:
+        os.environ["GU_MAIN"] = str(args.gu_main)
+    includes = args.include if args.include else [p for p in default_includes if p.is_dir()]
     prepare(args.legacy, args.output)
     if args.zig:
-        compile_controllers(args.legacy, args.output, args.zig, args.include)
+        compile_controllers(args.legacy, args.output, args.zig, includes)

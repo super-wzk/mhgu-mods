@@ -8,12 +8,28 @@ def replace_block(s, start, stop, code):
     return s[:at] + code + s[s.index(stop, at):]
 
 def prepare(source, output):
-    for name in ('water_quest_ids.h','water_hurt_recovery.h','water_giant_camera.h'):
-        path=output/'swim'/name
-        data=re.sub(r'(?<![0-9])1158([236])u',r'1001158\g<1>u',path.read_text('utf8'))
-        data=data.replace('if((read32(e+0xb5f4)&65535u)!=58u)continue;',
-                          'uint32_t species=read32(e+0xb5f4)&65535u; if(species!=0x43a && species!=0x53a)continue;')
-        path.write_text(data,'utf8')
+    # Data-driven WR01 queries inside WaterSwim (no hardcoded quest or species IDs).
+    path = output / 'swim' / 'water_quest_ids.h'
+    path.write_text(
+        '#pragma once\n#include <stdbool.h>\n#include <stdint.h>\n'
+        'extern bool water_rt_quest_is_ruins(uint32_t);\n'
+        'static inline bool water_quest_id(uint32_t id){ return water_rt_quest_is_ruins(id); }\n',
+        'utf8',
+    )
+    path = output / 'swim' / 'water_hurt_recovery.h'
+    data = path.read_text('utf8')
+    data = data.replace(
+        'if(swim_quest_id()==11586u || swim_quest_id()==11583u)return 37;',
+        'if(water_rt_quest_giant_hurt(swim_quest_id()))return 37;',
+    )
+    path.write_text(data, 'utf8')
+    path = output / 'swim' / 'water_giant_camera.h'
+    data = path.read_text('utf8')
+    data = data.replace(
+        'if((read32(e+0xb5f4)&65535u)!=58u)continue;',
+        'uint32_t species=read32(e+0xb5f4)&65535u; if(!water_rt_species_giant_camera(species))continue;',
+    )
+    path.write_text(data, 'utf8')
     d = output/'ceadeus'
     shutil.copytree(source/'ceadeus', d, ignore=shutil.ignore_patterns("test_*","*.dll","*.pdb","*.lib"))
     def edit(name, f):
@@ -24,11 +40,12 @@ def prepare(source, output):
                   'CE_QUEST_PRIMARY=10011586, CE_QUEST_GOLDBEARD=10011583')
     s = s.replace(' || id==CE_QUEST_STORY','').replace(' || q==CE_QUEST_STORY','')
     s = s.replace('ce_quest_id()==11582u','ce_quest_id()==10011582u').replace('read8(world+0x48)==1u','read8(world+0x48)==2u')
-    s = replace_block(s,'    if(read32(a)!=MAIN+0x17d3094','/* Verbatim','''    if(!a || !read32(a) || read32(a)==MAIN+0x17d3094)return false;
+    s = replace_block(s,'    if(read32(a)!=MAIN+0x17d3094','/* Verbatim','''    if(!a || !ce_vtable_bound(a))return false;
     uint32_t kind=read32(a+0xb5f4)&65535u;
     return kind==0x43au || kind==0x53au;
 }
 ''')
+    s = s.replace('static bool private_actor(uint32_t a) {', 'static bool ce_vtable_bound(uint32_t a);\nstatic bool private_actor(uint32_t a) {', 1)
     s=s.replace('return ce_quest_id()==CE_QUEST_GOLDBEARD;', '''return ce.actor ? (read32(ce.actor+0xb5f4)&65535u)==0x53au :
                     ce_quest_id()==CE_QUEST_GOLDBEARD;''')
     s=s.replace('static Cpu *active_cpu;', '''static Cpu *active_cpu;
@@ -134,3 +151,80 @@ static void shell16_stop(void) {
     ceadeus_finish.apply(d)
     import ceadeus_lifecycle
     ceadeus_lifecycle.apply(d)
+
+    def patch_ce_music_bgm1(h):
+        h = h.replace(
+            'static void ce_music_sync(void) {',
+            'extern uint32_t water_bgm_resolve_vseq(uint32_t raw_id);\nstatic void ce_music_sync(void) {',
+            1,
+        )
+        old_desired = '    uint32_t desired=ce.demo.playing?((ce.demo.scene==50 || ce.demo.scene==62)?0x9e6:0x9e5):ce_music_battle();'
+        assert old_desired in h, 'ceadeus_music.h desired line changed'
+        h = h.replace(
+            old_desired,
+            '    uint32_t raw=ce.demo.playing?((ce.demo.scene==50 || ce.demo.scene==62)?0x9e6:0x9e5):ce_music_battle();\n'
+            '    uint32_t desired=raw?water_bgm_resolve_vseq(raw):0;',
+            1,
+        )
+        old_ctrl = '    uint32_t ctrl=read32(MAIN+0x1896f5c),result=0;\n    if(!ctrl || !read32(ctrl+0x1a84))return;'
+        assert old_ctrl in h, 'ceadeus_music.h ctrl check changed'
+        h = h.replace(
+            old_ctrl,
+            '    uint32_t ctrl=read32(MAIN+0x1896f5c),result=0;\n'
+            '    uint32_t stqr=ctrl?read32(ctrl+0x1a84):0,seq_ptr=0;\n'
+            '    if(!ctrl || !stqr || !invoke(0xb6d72c,stqr,desired,0,0,&seq_ptr) || !seq_ptr)return;',
+            1,
+        )
+        return h
+    edit('ceadeus_music.h', patch_ce_music_bgm1)
+
+    def patch_commonlarge_runtime(s):
+        # WR03 CommonLarge: cut all executable references to host 58 (0xF0xxxx/0xF1xxxx).
+        replacements = [
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_INIT);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x0c9eb0u);return;}'),
+            ('original(c,MAIN+CE_HOST_INIT);ce.native_result=c->r[0];',
+             'original(c,MAIN+0x0c9eb0u);ce.native_result=c->r[0];'),
+            ('if(!private_actor(c->r[0])){original(c,MAIN+CE_HOST_SPAWN);return;}',
+             'if(!private_actor(c->r[0])){original(c,MAIN+0x06d6ecu);return;}'),
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_DISPATCH);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x06d6f4u);return;}'),
+            ('        original(c,MAIN+CE_HOST_DISPATCH);active_cpu=old;return;',
+             '        /* CL slot 125 is bx lr; route cat 12 corpse terminal via generic 0x0CA10C -> vt+3DC (slot 247 / 0x75224). */\n'
+             '        original(c,MAIN+0x0ca10cu);active_cpu=old;return;'),
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_ACTION_ENTERED);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x0afc04u);return;}'),
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_SPECIES_UPDATE);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x06d6f0u);return;}'),
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_DONOR_POSE);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x06c01cu);return;}'),
+            ('if(!private_actor(c->r[0])){original(c,MAIN+CE_HOST_PARTS);return;}',
+             'if(!private_actor(c->r[0])){original(c,MAIN+0x06bf28u);return;}'),
+            ('if(!private_actor(actor)){original(c,MAIN+CE_HOST_FINAL_PART_PERMISSION);return;}',
+             'if(!private_actor(actor)){original(c,MAIN+0x06bf5cu);return;}'),
+            ('if(!private_actor(c->r[0])){original(c,MAIN+CE_HOST_REQUEST_FILTER);return;}',
+             'if(!private_actor(c->r[0])){original(c,MAIN+0x06d6f8u);return;}'),
+            ('if(!private_actor(c->r[0])){original(c,MAIN+CE_HOST_PRESENTATION);return;}',
+             'if(!private_actor(c->r[0])){original(c,MAIN+0x0a3e98u);return;}'),
+            ('if(!private_actor(c->r[0])){original(c,MAIN+CE_HOST_QUERY);return;}',
+             'if(!private_actor(c->r[0])){original(c,MAIN+0x06bf2cu);return;}'),
+            ('if(!private_actor(a)){original(c,MAIN+CE_HOST_AREA_COMMITTED);return;}',
+             'if(!private_actor(a)){original(c,MAIN+0x06bf48u);return;}'),
+            ('PRIVATE_POLICY(resources_ready_hook,CE_HOST_RESOURCES_READY)',
+             'PRIVATE_POLICY(resources_ready_hook,0x06be94u)'),
+            ('PRIVATE_POLICY(frame_hook,CE_HOST_FRAME_EVENTS)',
+             'PRIVATE_POLICY(frame_hook,0x06bf20u)'),
+            # Reset LUT visual cache & reaction flag across repeat spawns / Normal<->Goldbeard switches
+            ('    memset(&ce,0,sizeof ce);ce.actor=a;',
+             '    memset(&ce,0,sizeof ce);ce.actor=a;\n'
+             '    ce_visual_lut_actor=0;ce_visual_lut_phase=0;reaction_active=false;'),
+            ('        disable_walls();memset(&ce,0,sizeof ce);',
+             '        disable_walls();memset(&ce,0,sizeof ce);\n'
+             '        ce_visual_lut_actor=0;ce_visual_lut_phase=0;reaction_active=false;'),
+        ]
+        for old, new in replacements:
+            if s.count(old) != 1:
+                raise ValueError(f'WR03 CommonLarge patch mismatch ({s.count(old)}): {old!r}')
+            s = s.replace(old, new)
+        return s
+    edit('CeadeusRuntime.c', patch_commonlarge_runtime)
