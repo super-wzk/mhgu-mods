@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "mhgu-forge",
  "mhgu-sdk",
+ "mhgu-water-api",
 ]
 
 [[package]]
@@ -95,6 +96,13 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "mhgu-forge-sys",
+]
+
+[[package]]
+name = "mhgu-water-api"
+version = "0.1.0"
+dependencies = [
+ "mhgu-sdk",
 ]
 
 [[package]]

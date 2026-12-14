@@ -1,6 +1,6 @@
 use mhgu_sdk::{
+    particle::{self, DrawModel, ModelRenderer},
     sync::Shared,
-    weapon::style::particle::{self, DrawModel, ModelRenderer},
 };
 
 // Same upper bound as the GU shell manager. Only GU's accepted emitters
@@ -8,10 +8,12 @@ use mhgu_sdk::{
 static LIVE: Shared<[(u32, [f32; 3]); 144]> = Shared::new([(0, [0.; 3]); 144]);
 static RENDERER: ModelRenderer = ModelRenderer { matches, draw };
 
-pub(super) fn register() {
+pub(super) fn register() -> bool {
     if !particle::bind_model(&RENDERER) {
         forge::log::prelude::error!("abyssal-water: particle renderer unavailable");
+        return false;
     }
+    true
 }
 
 #[unsafe(no_mangle)]

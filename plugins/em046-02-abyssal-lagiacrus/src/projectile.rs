@@ -39,10 +39,22 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, _: ActionId) {
     }
 }
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
+static BOUND: AtomicBool = AtomicBool::new(false);
+
 extern "C" fn bind() {
-    let Some(registry) = BehaviorRegistry::current() else { return };
+    if BOUND.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let Some(registry) = BehaviorRegistry::current() else {
+        BOUND.store(false, Ordering::Release);
+        return;
+    };
     if let Err(error) = registry.register_hooks(&SELECTOR, &HOOKS) {
         forge::log::prelude::error!("abyssal-water behavior registration: {error:?}");
+    } else {
+        super::native::ready(1);
     }
 }
 

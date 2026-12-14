@@ -78,10 +78,11 @@ static void ce_move_return(uint32_t a){
     }
     ce_commit_route(a,destination);
 }
+extern void water_content_call_shared_next(uint32_t role, uint32_t layer, Cpu *c);
 static void target_command_hook(Cpu *c) {
     uint32_t a=c->r[0],operand=c->r[1];
     if(a!=ce.actor || !ce.ready || !private_actor(a) || read8(operand)!=CE_AI_ROUTE_TAG){
-        original(c,MAIN+CE_HOST_TARGET_COMMAND);return;
+        water_content_call_shared_next(5u, 1u, c);return;
     }
     uint32_t op=read8(operand+1),mode=read8(operand+2),value=read8(operand+3);
     c->r[0]=0;

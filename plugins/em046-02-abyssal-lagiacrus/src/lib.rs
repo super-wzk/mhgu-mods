@@ -1,53 +1,76 @@
+//! Four-monster water content plugin (`em046_02_abyssal_lagiacrus.nro` in WR01).
+//!
+//! Hosts Abyssal Lagiacrus (0x022E, CommonLarge), Ceadeus (0x043A, Native),
+//! Goldbeard Ceadeus (0x053A, Native), and Dire Miralis (0x050D, Native),
+//! consuming `mhgu-water-runtime.nro` through `mhgu-water-api`.
 #![no_std]
 
-use mhgu_sdk::{
-    monster::{
-        MonsterKind,
-        species::{ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName},
+use core::sync::atomic::{AtomicBool, Ordering};
+use mhgu_sdk::monster::{
+    MonsterKind,
+    species::{
+        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
     },
-    stage::{MapId, StageManager},
 };
+use mhgu_water_api::ShellResult;
 
-mod native;
-mod ceadeus;
+mod bgm;
 mod ce_resources;
+mod ceadeus;
+mod dire;
+mod dire_resources;
+mod native;
 mod projectile;
 mod resources;
 mod rewards;
 mod vortex;
 
-const RUINS: MapId = MapId(62);
 const ABYSSAL: MonsterKind = MonsterKind(0x022e);
 const LAGIACRUS: MonsterKind = MonsterKind(0x002e);
 
-extern "C" fn register_ruins() {
-    let Some(stage) = StageManager::current() else {
-        return;
-    };
-    let names = [
-        Some(c"海底遺跡"),
-        Some(c"Underwater Ruin"),
-        Some(c"Ruines sous-marines"),
-        Some(c"Ruinas submarinas"),
-        Some(c"Unterwasserruine"),
-        Some(c"Rovine sommerse"),
-        None,
-        Some(c"海底遺跡"),
-        Some(c"海底遗迹"),
-    ];
-    if let Err(error) = stage.register(RUINS, 4, names) {
-        forge::log::prelude::error!("abyssal-water map 62: {error:?}");
-    } else {
-        mhgu_sdk::monster::species::when_ready(register_abyssal);
-    }
+unsafe extern "C" {
+    fn abyssal_monster_install(enable_five_wave: bool) -> bool;
+    fn abyssal_monster_particle_released(unit: u32);
+    fn abyssal_shell_provider(actor: u32, family: u32, request: u32, out: *mut ShellResult);
 }
 
-extern "C" fn register_abyssal() {
-    let Some(manager) = SpeciesManager::current() else {
+static MAP62_OK: AtomicBool = AtomicBool::new(false);
+static MAP65_OK: AtomicBool = AtomicBool::new(false);
+static ABYSSAL_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+static CEADEUS_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+static DIRE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+
+fn register_abyssal(manager: SpeciesManager) {
+    if ABYSSAL_ATTEMPTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let Some(rt) = native::runtime() else {
         return;
     };
-    ceadeus::register(manager);
+    if !unsafe { abyssal_monster_install(native::five_wave_enabled()) } {
+        forge::log::prelude::error!("abyssal-water: 022E native install or shared role bind failed");
+        return;
+    }
+    if let Err(err) = rt.register_shell_provider(30, abyssal_shell_provider) {
+        forge::log::prelude::error!("abyssal-water: shell provider registration failed: {err:?}");
+        return;
+    }
+    if let Err(err) = rt.register_particle_release_observer(20, abyssal_monster_particle_released) {
+        forge::log::prelude::error!("abyssal-water: particle observer registration failed: {err:?}");
+        return;
+    }
+    if !vortex::register() {
+        forge::log::prelude::error!("abyssal-water: vortex model renderer bind failed");
+        return;
+    }
+
     let definition = SpeciesDefinition {
+        id: ABYSSAL,
+        base: MonsterBase::CommonLarge,
+        resources: ResourceSource::Native {
+            base: LAGIACRUS,
+            overrides: resources::RESOURCES,
+        },
         name: SpeciesName::Localized([
             Some(c"ラギアクルス希少種"),
             Some(c"Abyssal Lagiacrus"),
@@ -59,27 +82,60 @@ extern "C" fn register_abyssal() {
             Some(c"冥海龍"),
             Some(c"冥海龙"),
         ]),
-        resources: ResourceSource::Native {
-            base: LAGIACRUS,
-            overrides: resources::RESOURCES,
-        },
         icon: SpeciesIcon::Texture {
             code: 6003,
             path: c"GUI\\abyssal\\species\\em046_02",
         },
+        // Inherit HR points and awareness from resource_template (LAGIACRUS).
+        hunter_rank_points: None,
+        alerts_hunters: None,
         on_create: Some(native::on_create),
-        ..SpeciesDefinition::variant_of(ABYSSAL, LAGIACRUS)
     };
     if let Err(error) = manager.register(&definition) {
         forge::log::prelude::error!("abyssal-water species 0x022e: {error:?}");
         return;
     }
-    projectile::register();
     if !rewards::register() {
         forge::log::prelude::error!("abyssal-water: part rewards registration failed");
-    } else {
-        native::ready(1);
+        return;
     }
+    // Quest 10011582 opens inside projectile::bind() only after BehaviorRegistry succeeds.
+    projectile::register();
+}
+
+extern "C" fn register_pending_species() {
+    let Some(manager) = SpeciesManager::current() else {
+        return;
+    };
+    if MAP62_OK.load(Ordering::Acquire) {
+        register_abyssal(manager);
+        if !CEADEUS_ATTEMPTED.swap(true, Ordering::AcqRel) {
+            ceadeus::register(manager);
+        }
+    }
+    if MAP65_OK.load(Ordering::Acquire) {
+        if !DIRE_ATTEMPTED.swap(true, Ordering::AcqRel) {
+            dire::register(manager);
+        }
+    }
+}
+
+pub(crate) extern "C" fn on_map62_ready(_map_id: u8, ok: bool) {
+    if !ok {
+        forge::log::prelude::error!("water-content: map 62 unavailable; Abyssal/Ceadeus/Goldbeard closed");
+        return;
+    }
+    MAP62_OK.store(true, Ordering::Release);
+    mhgu_sdk::monster::species::when_ready(register_pending_species);
+}
+
+pub(crate) extern "C" fn on_map65_ready(_map_id: u8, ok: bool) {
+    if !ok {
+        forge::log::prelude::error!("water-content: map 65 unavailable; Dire Miralis closed");
+        return;
+    }
+    MAP65_OK.store(true, Ordering::Release);
+    mhgu_sdk::monster::species::when_ready(register_pending_species);
 }
 
 #[forge::entry]
