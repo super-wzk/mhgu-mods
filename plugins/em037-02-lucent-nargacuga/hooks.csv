@@ -1,0 +1,2 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+em037_02_lucent_nargacuga,0x000BD260,8,函数,lucent_boundary_19 → lc_challenge_stamina_c,0642 CL10 / src/native_hooks.rs + native,非月迅转原函数。原始 8 字节 f0412de90040a0e1

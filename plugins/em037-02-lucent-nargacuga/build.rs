@@ -1,6 +1,13 @@
 use std::{env, path::PathBuf, process::Command};
 fn run(mut cmd: Command) { assert!(cmd.status().expect("native tool").success(), "native compilation failed"); }
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(lucent_standalone)");
+    println!("cargo:rerun-if-env-changed=LUCENT_PATROL_OWNER");
+    match env::var("LUCENT_PATROL_OWNER").as_deref() {
+        Ok("lucent") => println!("cargo:rustc-cfg=lucent_standalone"),
+        Ok("molten") | Err(env::VarError::NotPresent) => (),
+        _ => panic!("choose molten (joint) or lucent (standalone)"),
+    }
     let manifest = env::var("CARGO_MANIFEST_DIR").unwrap();
     println!("cargo:rustc-link-arg=-T{manifest}/link/switch32.ld");
     println!("cargo:rustc-link-arg=--build-id=sha1");
@@ -31,7 +38,7 @@ fn main() {
     let zig = env::var("LUCENT_ZIG").expect("set LUCENT_ZIG to the existing Zig 0.14.1 executable");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut objects = Vec::new();
-    let units = ["lucent_lucent_fade", "lucent_lucent_services",
+    let units = ["ActionControl","ActionKernels","lucent_lucent_fade", "lucent_lucent_services",
         "lucent_svc_hitres", "lucent_svc_resources", "lucent_svc_segment", "sdk_adapter"];
     // lucent_quest.c implements old decimal-ID classification: QST4 owns it now.
     for unit in units {
@@ -41,7 +48,7 @@ fn main() {
             "-mfpu=neon-fp-armv8","-mfloat-abi=hard","-fPIC","-O2","-ffreestanding",
             "-fno-builtin","-fvisibility=hidden","-fno-stack-protector","-Inative",
             "-D__declspec(x)=","-c"])
-            .arg(format!("native/{unit}.c")).arg("-o").arg(&obj);
+            .arg(format!("native/{unit}.{}",if unit=="ActionKernels"{"s"}else{"c"})).arg("-o").arg(&obj);
         run(c); objects.push(obj);
     }
     let mut ar = Command::new(zig);

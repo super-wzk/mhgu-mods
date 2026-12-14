@@ -85,11 +85,15 @@ static int deps(LrResources*s){
 }
 static int registration_valid(LrResources*s){
     uint32_t cap,tab,handles,refs,p,idx,n;
-    if(!word(s,s->handle+4,&idx)||!word(s,s->effects+0x5c,&cap)||idx>=cap||
+    /* A deferred close must validate the current registry before reading
+     * the previous handle. No dereference of a retired handle array. */
+    if(!word(s,s->effects+0x5c,&cap)||
        !word(s,s->effects+0x60,&tab)||!word(s,s->effects+0x64,&handles)||
        !word(s,s->effects+0x68,&refs)||!tab||!handles||!refs||
+       s->handle<handles || (s->handle-handles)%8 ||
+       (idx=(s->handle-handles)/8)>=cap || (s->registered && idx!=s->index) ||
        idx>(UINT32_MAX-handles)/8||idx>(UINT32_MAX-tab)/4||idx>(UINT32_MAX-refs)/4||
-       s->handle!=handles+idx*8||
+       s->handle!=handles+idx*8||!word(s,s->handle+4,&p)||p!=idx||
        !word(s,tab+idx*4,&p)||p!=s->res[PEL]||!word(s,refs+idx*4,&n)||!n)
         return fail(s,LR_REGISTRY);
     s->index=idx;return 1;

@@ -1,0 +1,24 @@
+{
+  "species": "em037_02",
+  "base": "CommonLarge",
+  "reference": "CL10",
+  "sdk_sha256": "f435901226944cfbd56effeeee516c38b62a8736301e0a4a4f18cd83b3277dd3",
+  "reference_nro_sha256": "715882b9cd2774ffa3413744a19136d7493c409dd141e37102794086b371aa76",
+  "reference_arc_sha256": "674ac57db8fe2f561f0ef413224161c8f070ba637d02f40eb472cbed4a7d72d9",
+  "joint_hook": [
+    "0xBD260"
+  ],
+  "private_slots": {
+    "119": "before_ai",
+    "129": "on_transition",
+    "132": "on_parts",
+    "137": "on_arrival",
+    "140": "on_reaction",
+    "145": "on_flinch",
+    "146": "on_rage_gate",
+    "175": "on_can_change",
+    "241": "on_camera"
+  },
+  "other_patches": 0,
+  "standalone_extra_hook": "0x69C258"
+}

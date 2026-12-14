@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use core::{ffi::c_void, sync::atomic::{AtomicBool, Ordering}};
-use mhgu_sdk::{stage, sync::Shared, weapon::style::particle::{self, Anchor, Bank}};
+use mhgu_sdk::{scene::Scene, sync::Shared, weapon::style::particle::{self, Anchor, Bank}};
 
 // The sole LB024 flight record keeps its selector in the bank's world list.
 static FLIGHT: Bank = Bank::new(c"effect\\pel\\lucent\\lb024_flight", &[20, 0, 1, 0]);
@@ -8,7 +8,25 @@ static LIVE: Shared<Vec<(u32, u32)>> = Shared::new(Vec::new());
 static HAS_LIVE: AtomicBool = AtomicBool::new(false);
 static OBSERVING: AtomicBool = AtomicBool::new(false);
 
+unsafe extern "C" {
+    fn cl_unit_released(unit: u32);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lc_observing() -> i32 {
+    i32::from(OBSERVING.load(Ordering::Acquire))
+}
+
+pub(super) fn observe() -> bool {
+    if OBSERVING.load(Ordering::Acquire) { return true; }
+    if !particle::observe_release(released) { return false; }
+    OBSERVING.store(true, Ordering::Release);
+    true
+}
+
 extern "C" fn released(unit: u32) {
+    // The head effect and the world spike handles have separate owners.
+    unsafe { cl_unit_released(unit) };
     if !HAS_LIVE.load(Ordering::Acquire) {
         return;
     }
@@ -22,7 +40,7 @@ extern "C" fn released(unit: u32) {
 
 #[unsafe(no_mangle)]
 extern "C" fn lc_effect_active_area() -> i32 {
-    stage::active_area().map_or(-1, i32::from)
+    Scene::active_area().map_or(-1, i32::from)
 }
 
 #[unsafe(no_mangle)]
@@ -36,12 +54,7 @@ unsafe extern "C" fn lc_effect_update(
         lc_effect_stop(spike);
         return;
     }
-    if !OBSERVING.load(Ordering::Acquire) {
-        if !particle::observe_release(released) {
-            return;
-        }
-        OBSERVING.store(true, Ordering::Release);
-    }
+    if !observe() { return; }
 
     let key = spike as u32;
     let unit = LIVE.with(|live| live.iter().find(|&&(spike, _)| spike == key).map(|&(_, unit)| unit));

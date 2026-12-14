@@ -1,6 +1,6 @@
 /* Scoped adaptation only. Native handlers, reactions, parts and attacks run
  * exactly once. Source scalar update precedes native display, material overlay
- * follows native material animation. No per-frame allocation or log flush. */
+ * follows the display rows and the native 72718 material selection. No per-frame allocation or log flush. */
 #include "legacy_source_fade.h"
 #define MF_MAX_MATERIALS 64
 typedef struct MFMaterial {
@@ -46,8 +46,8 @@ static FadeState *mf_bind(uint32_t self) {
 }
 static void mf_sync(FadeState *mf){
  uint8_t active=(uint8_t)mf->state.active;
- fx_cpu_write(NULL,mf->owner+0xcbf1,&active,1);
- fx_cpu_write(NULL,mf->owner+0xcbf4,&mf->state.remaining,4);
+ ClState *s=cl_lookup(mf->owner);
+ if(s){s->visibility.active=active;s->visibility.remaining=mf->state.remaining;}
 }
 static int mf_color(uint32_t mat,float color[4],int write){
  uint32_t vt=m_word(mat),pc=m_word(vt+(write?0x24:0x28)),out=0;
@@ -144,33 +144,30 @@ static void mf_forget(uint32_t self) {
  FadeState *mf = mf_find(self);
  if (mf) memset(mf, 0, sizeof *mf);
 }
-static void m_fade_set(Cpu*c){
- uint32_t self=c->r[0],active=c->r[1],caller=c->r[14];float duration=c->v.f[0];
- m_original(c,hook_pc[21]);
+void cl_fade_set(U self,U active,float duration){
  FadeState *mf = mf_bind(self);
  if(!mf||!isfinite(duration))return;
  unsigned was=mf->state.active;
  if(active&&!mf->first_started)mf->first_started=1;
  sf_set(&mf->state,active,duration,m_byte(mf->record+0x518));mf_sync(mf);
  /* Native idle invokes stop repeatedly; keep real transitions in the log. */
- if(active||was)mf_log(mf, active?"source_start":"source_stop",caller-MB-4);
+ if(active||was)mf_log(mf, active?"source_start":"source_stop",0);
 }
 /* GU target-camera eligibility: 018E50 -> enemy vt+3C4 -> C0960.
  * Preserve every native gate, then supplement source 02569A9C (active^1).
  * Gate on the source activity flag, including the fade-in/out boundaries;
  * never change selection, target position, damage or the hunter camera. */
-static void m_fade_camera(Cpu*c){
- uint32_t self=c->r[0];
- m_original(c,hook_pc[24]);
- FadeState *mf = mf_find(self);
- if(!mf||mf->record!=m_word(self+0x1428)||!m_scope(self))return;
- uint32_t native=c->r[0];
- if(mf->state.active)c->r[0]=0;
+// Installed only on the SDK-owned Lucent species copy, slot 241.
+uint32_t on_camera(uint32_t self){
+ uint32_t native=((uint32_t(*)(uint32_t))MAIN(0xc0960))(self);
+ FadeState *mf=mf_find(self);
+ if(!mf||mf->record!=m_word(self+0x1428)||!m_scope(self))return native;
  uint32_t key=(native?1:0)|(mf->state.active?2:0);
  if(mf->camera_last!=key&&mf->camera_samples++<128&&m_log&&!m_checked.failed)
-  ll_printf(&m_checked,"{\"event\":\"fade_camera\",\"update\":%u,\"native_allowed\":%u,\"allowed\":%u,\"active\":%u,\"alpha\":%.9g}\n",mf->updates,native,c->r[0],mf->state.active,mf->state.alpha);
+  ll_printf(&m_checked,"{\"event\":\"fade_camera\",\"update\":%u,\"native_allowed\":%u,\"allowed\":%u,\"active\":%u,\"alpha\":%.9g}\n",mf->updates,native,mf->state.active?0u:native,mf->state.active,mf->state.alpha);
  mf->camera_last=key;
  if(native&&mf->state.active)mf->camera_denied++;
+ return mf->state.active?0u:native;
 }
 /* Source02568C48: Lucent's opened-spike masks are independent of rage.
  * GU72D34 writes group bits at uModel+110 + 4*(group/32).
@@ -185,8 +182,7 @@ static void mf_spike_parts(uint32_t self){
  if(a!=na)m_put(self+0x110,na);
  if(b!=nb)m_put(self+0x11c,nb);
 }
-static void m_fade_display(Cpu*c){
- uint32_t self=c->r[0];
+void lc_display(U self){
  FadeState *mf = mf_bind(self);
  if(mf){
   float dt=m_float(self+0x1c);
@@ -197,12 +193,9 @@ static void m_fade_display(Cpu*c){
    if(phase!=mf->phase||was!=mf->state.active){mf->phase=phase;mf_log(mf, was&&!mf->state.active?"source_restore":"source_alpha_phase",0);}
   }
  }
- m_original(c,hook_pc[22]);
- mf_spike_parts(self);
-}
-static void m_fade_request(Cpu*c){
- uint32_t self=c->r[0],cat=c->r[1];
- m_original(c,hook_pc[23]);
+ }
+void lc_overlay(U self){mf_spike_parts(self);}
+void lc_transition(U self,U cat){
  FadeState *mf = cat == 10 ? mf_bind(self) : NULL;
  if(mf){
   float dt=m_float(self+0x1c);if(!isfinite(dt)||dt<0)return;

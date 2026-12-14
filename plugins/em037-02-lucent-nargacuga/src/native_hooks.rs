@@ -10,15 +10,10 @@ struct Next {
 }
 
 // Entry indices match the original C dispatcher. The SDK owns the damage scan.
-const HOOKS: [(usize, u32); 16] = [
-    (0, 0xae3e8), (1, 0xe4a2e8), (2, 0xe4a354), (3, 0xe4a434),
-    (4, 0xe4b86c), (5, 0xe4a8c0), (6, 0xc0960), (11, 0xe53a34), (12, 0xe564d4),
-    (13, 0xe568cc), (14, 0xe55690), (15, 0xe56d24), (16, 0xe576e4),
-    (17, 0xe57f70), (18, 0xe57d2c), (19, 0xbd260),
-];
+const HOOKS: [(usize,u32);1]=[(19,0xbd260)];
 static mut ORIGINALS: [u32; 20] = [0; 20];
 unsafe extern "C" {
-    static lucent_boundary_entries: [u32; 16];
+    static lucent_boundary_entries: [u32; HOOKS.len()];
     fn lucent_boundary_call(frame: *mut Frame, original: u32);
     fn lc_sdk_dispatch(frame: *mut Frame, next: *const Next, index: usize);
 }
@@ -59,5 +54,33 @@ pub(super) fn install() -> bool {
         }
         unsafe { core::ptr::addr_of_mut!(ORIGINALS).cast::<u32>().add(index).write(original as u32) };
     }
+    #[cfg(lucent_standalone)]
+    if !standalone::install() { return false; }
     true
+}
+
+// The combined build never compiles this installer. Molten owns both rows.
+#[cfg(lucent_standalone)]
+mod standalone {
+    use super::*;
+    type Query = unsafe extern "C" fn(u32,u32)->u32;
+    static mut NEXT: u32 = 0;
+    unsafe extern "C" fn query(table:u32,row:u32)->u32 {
+        let resolve: unsafe extern "C" fn(u32)->u32 =
+            unsafe { core::mem::transmute(forge::mem::text_addr()+0x50b64) };
+        let mapped = if (137..255).contains(&row) && row==unsafe {resolve(crate::KIND.0.into())} {
+            31
+        } else { row };
+        let next: Query = unsafe { core::mem::transmute(NEXT) };
+        unsafe { next(table,mapped) }
+    }
+    pub(super) fn install()->bool {
+        let mut original=core::ptr::null();
+        unsafe {
+            forge::sys::hook::forge_hook_create((forge::mem::text_addr()+0x69c258) as *const c_void,
+                query as *const c_void,&mut original);
+            NEXT=original as u32;
+        }
+        !original.is_null()
+    }
 }

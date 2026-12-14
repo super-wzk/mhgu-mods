@@ -11,7 +11,8 @@ sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
     ACCEL_AXE, XR_WEAPONS_FOLDER, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER, MONSTERS_FOLDER,
-    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, WEAPONS, WEAPONS_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
+    VOLJANG, WEAPONS, WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -19,6 +20,19 @@ sys.path.insert(0, str(PLUGINS / "mhgu-sdk-runtime/tests"))
 from gu_replay import SDK_NRO
 from verify_item_registry import verify_item_manifests
 from verify_style import MANAGER, boot
+
+def verify_particle_alpha(name, data):
+    count, = struct.unpack_from("<I", data, 8)
+    table, = struct.unpack_from("<I", data, 24)
+    for index in range(count):
+        row = table + 60 * index
+        commands, = struct.unpack_from("<I", data, row + 24)
+        block, = struct.unpack_from("<I", data, row + 52)
+        params = struct.iter_unpack("<3I", data[block:block + 12 * (commands & 0xfff)])
+        features = {key: value for kind, value, key in params if kind & 15 == 0}
+        assert features.get(0x1c76e57d) == 0xa826a57e, (name, index, "FAlbedoMap")
+        assert features.get(0x171dd572) == 0x8e54a573, (name, index, "FTransparencyAlpha")
+
 
 def assets(path):
     b = path.read_bytes()
@@ -29,6 +43,8 @@ def assets(path):
         key = name.rstrip(b"\0").decode(), k
         v = zlib.decompress(b[p : p + cs])
         assert len(v) == ds & 0x1FFFFFFF and key not in result
+        if k == KINDS[".mrl"] and key[0].startswith(r"effect\frontier_"):
+            verify_particle_alpha(key[0], v)
         result[key] = v
     return result
 
@@ -93,16 +109,18 @@ def verify_monster_effects(native, plugin, species, banks):
 def verify_payloads(
     release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_frontier_maps=False,
+    include_voljang=False, include_frontier_maps=False, include_utilities=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
-    if include_howling_zinogre or include_supremacy_doragyurosu:
+    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang:
         folders.append(MONSTERS_FOLDER)
     if include_frontier_maps:
         folders.append(MAPS_FOLDER)
     if include_accel_axe:
         folders.append(XR_WEAPONS_FOLDER)
+    if include_utilities:
+        folders.append(UTILITIES_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / SDK_FOLDER
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
@@ -111,6 +129,11 @@ def verify_payloads(
     used = Counter()
     expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
     native = Path("romfs/nativeNX")
+    if include_utilities:
+        nro = native / "plugins/mhgu-utilities.nro"
+        source = PLUGINS / UTILITIES / "dist" / UTILITIES / nro
+        assert (release / UTILITIES_FOLDER / nro).read_bytes() == source.read_bytes()
+        expected_files += 1
     destination = release / MONSTERS_FOLDER / native
     monster_files = set()
     if include_howling_zinogre:
@@ -139,6 +162,23 @@ def verify_payloads(
         verify_monster_effects(destination, SUPREMACY_DORAGYUROSU, "em110_09",
                                {142: 28, 164: 27, 360: 19, 510: 35, 511: 20, 512: 14, 3504: 26, 3505: 24})
         for quest in (11000008, 11000009, 11000007):
+            files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
+                          f"loc/quest/questLink/questLink_{quest}.qdl"))
+            files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
+                         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
+        for relative in files:
+            assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
+        monster_files.update(files)
+    if include_voljang:
+        source = PLUGINS / VOLJANG / "dist" / VOLJANG / native
+        files = {
+            "plugins/em111_voljang.nro", "arc/enemy/em111_00.arc",
+            "GUI/frontier/species/em111_00.tex", "enemy/em111_00/main.emc",
+            "table/quest/voljang.json",
+            "table/item/voljang.json",
+        }
+        verify_monster_effects(destination, VOLJANG, "em111_00", {1310: 84})
+        for quest in (11000010, 11000011, 11000012):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
@@ -475,8 +515,10 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
+    parser.add_argument("--include-voljang", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))

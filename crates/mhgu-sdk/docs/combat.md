@@ -2,11 +2,21 @@
 
 [返回 SDK 首页](../README.md)
 
+## 猎人伤害事件
+
+事件沿用 `mhgu::HunterDamageV1`。结构末尾新增物理肉质 `hitzone`（未知时为 0）、属性会心 `elemental_crit` 和特殊会心 `status_crit`。这两个标记分别表示正属性伤害获得倍率加成和异常蓄积取整后增加。与物理会心倍率分别读取。使用本次构建的 SDK 与插件，避免混用不同布局。
+
+在 `scene::when_ready` 的初始化回调中调用 [`monster::hit::observe_hunter_damage`](../src/monster/hit.rs)，可订阅 `mhgu::HunterDamageV1`。无需登记风格或物种。缺少服务或不在 GU 游戏线程时返回 `false`。多个插件可以订阅，同一函数重复登记只触发一次。参见[实用插件](../../../plugins/mhgu-utilities/src/damage_numbers/overlay.rs)。
+
+回调接收 `&HunterDamage`，可复制命中位置、会心倍率、正伤害、物种、部位、猎人槽和本机标记。每次原生命中独立派发，含其他成员控制的怪物。位置为命中时的世界坐标。伤害值取 GU `9D6F8` 返回值，包含防御和唤醒修正，尚未按剩余体力截断。仅覆盖已关联到猎人命中的提交。需要按物种观察其他来源的部位伤害时，使用 `register_damage_queued`。
+
 ## 碰撞场景与怪物状态
+
+只读场景、任务等级或跨区怪物名单时，见[场景查询与旧接口迁移](scene.md)。以下接口用于碰撞回调中的实时对象操作。
 
 独立近战和世界判定可用 [bind_strike_contact](../src/weapon/style/action/melee.rs) 订阅本地命中。GU 的伤害入口确认对应武器判定后，回调提供动作值、会心倍率和可选的怪物出生标识。SDK 检查怪物存活且和猎人在同一区域后，才提供怪物类型、配置 ID 和复活序号，可复制后用于按出生实例记录积蓄。用 [bind_monster_strikes](../src/weapon/style/action/melee.rs) 可订阅当前客户端所控制怪物的本地与队友命中。按出招者的风格匹配回调，本地猎人可以装备任意武器。本地任务猎人初始化时收到清理回调，可重置上一场任务的累计数据。
 
-[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中提供当前任务等级和按 GU 怪物表顺序迭代的同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](../src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
+[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中按 GU 怪物表顺序迭代同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](../src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
 
 GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB4` 对应的槽表，并按当前区域和存活状态筛选。同一回调有多处使用名单时，可用 `HurtScene::snapshot_monsters` 在栈上采样一次。快照里的怪物借用只在该回调内有效。
 
@@ -23,6 +33,10 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 `Monster::stun_parts` 返回受击肉质含气绝系数的部位掩码，`part_has_cut_break` 读取当前破坏阶段是否使用 GU 的切断通道。`Monster::stagger_limit` 读取 GU 任务和怪物倍率计算后的部位硬直上限。`queue_cut_buildup` 调用怪物的切断积蓄入口。`grant_hit_stun` 为指定怪物开启限时零眩晕补值，由该怪物的模拟端结算。`hunter::apply_attack_bonus` 和 `restore_sharpness` 分别使用 GU 的限时攻击加成和斩味恢复入口。
 
 `Monster::hurt_part_joints` 遍历当前有效碰撞行的硬直部位与关节。`drop_material` 在指定世界坐标请求这只怪物的原版掉落物，由 GU 的 rHagi 表、剩余掉落次数和地面检测决定结果。
+
+本地或队员的怪物命中回调可以调用 [VolumeAnchor::from_hit](../src/combat/collision/hurt.rs)，取得命中点和可跨帧保存的受击行挂点。`position_for` 重新核对同区活体、出生身份和受击行，再按 GU 当前姿势展开形状。双关节胶囊按命中点在两端之间的比例跟随，径向偏移限制在当前半径内。挂点失效时返回 `None`。`restrict_contact` 通过 GU `169188` 将已构造的攻击限制到原怪物，部位相交和伤害仍由 GU 判定。
+
+提交世界坐标球体时，[HitShape::single_sphere_radius](../src/combat/collision/shapes.rs) 可读取首组唯一球体的有效半径。若要同步移动世界坐标特效，在绑定释放回调后用 [TrackedUnits::move_world](../src/weapon/style/particle.rs) 更新仍在跟踪的各层，保留发生器进度。
 
 ## 接触与停顿
 
@@ -71,6 +85,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 扩展武器可以在私有动作中使用 [`guard::Decision::InPlace`](../src/weapon/style/guard.rs)。风格提供格挡角度与窗口，GU 结算后通过 `GuardResult::on_block` 通知一次，当前动作继续播放，格挡免除伤害、耐力和斩味消耗。
 
 [guard::bind_sharpness](../src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。独立碰撞可用 [`Contact::prepare_fixed_damage`](../src/combat/collision/mod.rs) 提交已经计算的固定物理、属性类型和属性值，再由风格提供世界形状。GU 按当前目标的防御、肉质和猎人归属结算。
+
+独立判定初始化后可调用 [`Contact::set_art_gain`](../src/combat/collision/mod.rs) 设置基础狩技积累值。未设置时沿用构造器写入的值，固定伤害判定默认为 0。GU 在确认命中后计算倍率并检查猎人归属、狩技状态和槽位上限。
 
 `guard::bind_in_place` 让私有防御姿势在生效时提供格挡半角和确认格挡后的结算回调。回调收到相对正面的来袭角、GU 有效防御威力及命中伤害，可请求普通防御受击动作，并返回剩余的削血。攻击排除和防御强化资格由 GU 运行时检查。
 

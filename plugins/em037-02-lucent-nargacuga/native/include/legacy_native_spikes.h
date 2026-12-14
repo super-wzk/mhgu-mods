@@ -127,7 +127,7 @@ static void lc_present(LcSpike *spike, int *active_area) {
     if (*active_area == -2) *active_area = lc_effect_active_area();
     lc_effect_update(spike, spike->hit.current, spike->angles, *active_area == (int)spike->hit.area);
 }
-static void lc_birth(SpikeState *lc, const LcEmission*e, int *active_area){
+static void lc_birth(SpikeState *lc, const LcEmission*e, int *active_area, float power_scale){
     int slot=-1;for(int i=0;i<LC_CAP;i++)if(!lc->spikes[i].live){slot=i;break;}if(slot<0)return;
     LcSpike*p=lc->spikes+slot;memset(p,0,sizeof *p);
     uint32_t yaw=(m_word(lc->record+0x54)+e->yaw)&65535;
@@ -144,7 +144,7 @@ static void lc_birth(SpikeState *lc, const LcEmission*e, int *active_area){
     p->type=e->type;p->life=200;p->live=1;
     p->hit.object=slot+1;p->hit.generation=++lc->generations[slot];p->hit.tick=lc->tick;
     p->hit.area=q.area;p->hit.mode=1;p->hit.active=1;p->hit.contact=255;p->hit.mask=0xc0002;
-    p->hit.radius=100;p->hit.power=(e->type==81?20.f:40.f)*LC_SOURCE_ATTACK_SCALE*lc_challenge_spike_scale(lc->owner);
+    p->hit.radius=100;p->hit.power=(e->type==81?20.f:40.f)*LC_SOURCE_ATTACK_SCALE*power_scale;
     p->hit.amount=30;p->hit.window_start=e->type==81?14:0;p->hit.window_end=100;
     memcpy(p->hit.previous,p->hit.current,12);
     p->angles[0]=e->pitch;p->angles[1]=yaw;
@@ -154,20 +154,33 @@ static void lc_birth(SpikeState *lc, const LcEmission*e, int *active_area){
     p->velocity[0]=(speed*cx)*sy;p->velocity[1]=-speed*sx;p->velocity[2]=(speed*cx)*cy;
     lc_present(p, active_area);
 }
-static void lc_emit(Cpu*c,unsigned kind,unsigned arg,unsigned stage){
-    SpikeState *lc = lc_find(c->r[0]);
+static int lc_can_simulate(uint32_t self) {
+    uint32_t record=m_word(self+0x1428);
+    return record && m_byte(self+0x7420) && (int32_t)m_word(record+0x370)>0;
+}
+static int lc_same_binding(SpikeState *lc,uint32_t self) {
+    return lc->record==m_word(self+0x1428) && m_word(self+0x490)==41 &&
+           lc->bones==m_word(self+0x494);
+}
+static void lc_emit(U self,unsigned kind,unsigned arg,unsigned stage){
+    SpikeState *lc = lc_find(self);
     if(!lc||lc->draining||lc->fault||lc->busy||!lc->effects_ready||!lc->hts||lc->emitted_tick==lc->tick||
-       !m_scope(lc->owner)||m_byte(lc->record+0x1a1)!=stage||m_float(lc->owner+0x1c)<=0)return;
+       !lc_same_binding(lc,self)||!m_scope(lc->owner)||m_byte(lc->record+0x1a1)!=stage||m_float(lc->owner+0x1c)<=0)return;
     unsigned opened=m_byte(lc->record+0x5df3)!=0;if(!opened&&kind<4)return;
     lc->emitted_tick=lc->tick;lc->busy=1;
-    float fired=-1;int any=0;
+    // Sample SCN1 only on an actual emission, once per simultaneous volley.
+    float fired=-1,power_scale=1.f;int any=0;
     int active_area = -2;
     for(unsigned i=0;i<sizeof lc_emissions/sizeof *lc_emissions;i++){
         const LcEmission*e=lc_emissions+i;if(e->kind!=kind||e->arg!=arg||e->opened!=opened)continue;
         /* Preserve source slam-chain OR: at most one twelve-shot ring. */
         if (lc->draining) break;
         if(kind==3&&any&&fired!=e->threshold)continue;
-        if(motionCheck((void*)lc->owner,0,0,e->threshold,0)){lc_birth(lc, e, &active_area);fired=e->threshold;any=1;}
+        if(motionCheck((void*)lc->owner,0,0,e->threshold,0)){
+            if(!any)power_scale=lc_challenge_spike_scale(lc->owner);
+            lc_birth(lc,e,&active_area,power_scale);
+            fired=e->threshold;any=1;
+        }
     }
     lc->busy=0;
     lc_cleanup(lc);
@@ -238,7 +251,14 @@ static void lc_spike_update(uint32_t self){
     for (unsigned i = 0; i < LC_MONSTER_SLOTS; ++i)
         if (!spike_states[i].owner) lc_cleanup(&spike_states[i]);
     SpikeState *lc = lc_find(self);
-    if (!m_scope(self)) { if (lc) lc_spike_forget(self); return; }
+    if (!m_scope(self) || !lc_can_simulate(self)) {
+        if (lc) lc_spike_forget(self);
+        return;
+    }
+    if (lc && !lc_same_binding(lc,self)) {
+        lc_spike_forget(self);
+        lc=NULL;
+    }
     if (!lc) {
         uint32_t bones = m_word(self + 0x494), record = m_word(self + 0x1428);
         if (!bones || !record || m_word(self + 0x490) != 41) return;
@@ -284,16 +304,32 @@ static void lc_spike_update(uint32_t self){
     lc->busy = 0;
     lc_cleanup(lc);
 }
-#define LC_HANDLER(name,kind,arg,stage) extern void name##_original(void);void name##_c(Cpu*c){lc_emit(c,kind,arg,stage);lc_forward(c);}
-LC_HANDLER(lc_side,0,m_byte(c->r[0]+0xcac1),1)
-LC_HANDLER(lc_spin,1,m_byte(c->r[0]+0xcac1),1)
-LC_HANDLER(lc_slam,2,0,2)
-LC_HANDLER(lc_slam_chain,3,0,2)
-LC_HANDLER(lc_forward,4,c->r[1],2)
-LC_HANDLER(lc_forward_simple,5,0,2)
-extern void lc_slam_spin_original(void),lc_double_spin_original(void);
-void lc_slam_spin_c(Cpu*c){unsigned stage=m_byte(m_word(c->r[0]+0x1428)+0x1a1);if(stage==2)lc_emit(c,2,0,2);else if(stage==3)lc_emit(c,1,m_byte(c->r[0]+0xcac1),3);lc_forward(c);}
-void lc_double_spin_c(Cpu*c){unsigned stage=m_byte(m_word(c->r[0]+0x1428)+0x1a1),side=m_byte(c->r[0]+0xcac1);if(stage==1||stage==2)lc_emit(c,1,stage==2?!side:side,stage);lc_forward(c);}
+/* Invoked from the content attack plan before the phase consumes the frame. */
+void lc_attack7(U self){
+    U record=m_word(self+0x1428);
+    if (record && lc_can_simulate(self)) {
+        unsigned slot=m_byte(self+0x73e1);
+        unsigned stage=m_byte(record+0x1a1), side=cl_lookup(self)->movement.side;
+        switch (slot) {
+        case 1: lc_emit(self,0,side,1); break;
+        case 108: case 250: lc_emit(self,3,0,2); break;
+        case 110: lc_emit(self,1,side,1); break;
+        case 111: lc_emit(self,2,0,2); break;
+        case 112: case 251:
+            if (stage==2) lc_emit(self,2,0,2);
+            else if (stage==3) lc_emit(self,1,side,3);
+            break;
+        case 113:
+            if (stage==1 || stage==2) lc_emit(self,1,stage==2 ? !side : side,stage);
+            break;
+        case 115: case 116: lc_emit(self,5,0,2); break;
+        case 119: case 120: case 121: case 122:
+        case 123: case 124: case 125: case 126:
+            lc_emit(self,4,(slot-119)%4,2); break;
+        default: break;
+        }
+    }
+}
 /* Read-only offline ABI, keyed by the live monster. */
 uint32_t lc_spike_snapshot(uint32_t owner, uint32_t *out) {
     SpikeState *lc = lc_find(owner);

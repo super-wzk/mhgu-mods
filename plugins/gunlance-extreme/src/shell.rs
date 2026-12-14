@@ -1,10 +1,64 @@
 //! Use GU's ammunition storage and Wyvern Fire timer.
 use crate::{native, program, read, write};
+use alloc::vec::Vec;
 use mhgu_sdk::weapon::style::{action, hunter};
 
 const AMMO: u32 = 11138;
 const MAX_AMMO: u32 = 11140;
-const COOLDOWN: u32 = 13096;
+pub(super) const COOLDOWN: u32 = 13096;
+
+struct Afterblast {
+    area: u8,
+    age: f32,
+    position: [f32; 3],
+    angles: [u32; 3],
+    rounds: u8,
+}
+
+#[derive(Default)]
+pub(super) struct Afterblasts(Vec<Afterblast>);
+
+impl Afterblasts {
+    pub fn queue(&mut self, area: u8, position: [f32; 3], pose: &[f32; 16], rounds: u8) {
+        self.0.push(Afterblast {
+            area,
+            age: 0.,
+            position,
+            angles: mhfz_sdk::effects::world_pose_angles(pose).map(u32::from),
+            rounds,
+        });
+    }
+
+    pub unsafe fn advance(&mut self, actor: u32, dt: f32) {
+        // GU 476564 snapshots the first blast and fires shell 49 once age
+        // exceeds pl_w09_000 float 12. It survives recovery and buff expiry.
+        self.0.retain_mut(|blast| unsafe {
+            if hunter::area(actor) != blast.area {
+                return false;
+            }
+            blast.age += dt;
+            if blast.age <= 15. {
+                return true;
+            }
+            let manager = read::<u32>(forge::mem::text_addr(), 0x1892550);
+            if manager != 0 {
+                for _ in 0..blast.rounds {
+                    // GU allocates and initializes cSetupParamPl_w09_001.
+                    let params = native!(0x4770b8);
+                    if params == 0 {
+                        break;
+                    }
+                    write(params, 12, actor);
+                    write(params, 16, blast.position);
+                    write(params, 32, blast.angles);
+                    native!(0x48c4f0, manager, params, 0, 0);
+                }
+            }
+            false
+        });
+    }
+}
+
 pub unsafe fn ammo(actor: u32) -> u8 {
     unsafe { read(actor, AMMO) }
 }

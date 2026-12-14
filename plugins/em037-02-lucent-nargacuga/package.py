@@ -444,8 +444,8 @@ def source_fingerprint():
             h=((h^b)*0x100000001b3)&0xffffffffffffffff
     return f'{h:016x}'
 
-SDK_BASELINE='0f44c0a79360ea3d912150a7b3a06829c887182c'
-SDK_SHA256='a8256092576715b4c8b27f42c2bf2f7a69c33fdc7207b044fec01da09915fd33'
+SDK_BASELINE='9e4687b731daae0a5b5f4cafb984b624a8560f33'
+SDK_SHA256='f435901226944cfbd56effeeee516c38b62a8736301e0a4a4f18cd83b3277dd3'
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -456,7 +456,7 @@ def main():
     sys.path.insert(0,str(tools));import arcpack
     a=Assembly(args);raw=a.source(args.mt022);assert SHA(raw)==PIN,'MT022 input differs from released pinned artifact'
     sdk=a.source(args.sdk)
-    if SHA(sdk)!=SDK_SHA256:raise ValueError('Expected the reference runtime built from upstream 0f44c0a')
+    if SHA(sdk)!=SDK_SHA256:raise ValueError('Expected the official 0642 SDK runtime')
     ss=sections(raw);lay=layouts(tools/'weapons4u.py')
     rewards_source(a,ss);names_source(ss)
     if args.prepare_only:
@@ -480,7 +480,8 @@ def main():
             assert len(b) == 212 and struct.unpack_from('<3I', b, 8) == (0, 0, 1)
             b = b[:12] + b[16:] + bytes(4)
         out.append((n,t,patch_hagi(b) if t==0x33a84e14 else b))
-    a.emit('arc/enemy/em037_02.arc',arcpack.build(out),str(source))
+    from common_large import adapt
+    a.emit('arc/enemy/em037_02.arc',arcpack.build(adapt(out)),str(source))
     stage(a,arcpack);quests(a,arcpack)
     import armor
     armor.assemble(a,arcpack)

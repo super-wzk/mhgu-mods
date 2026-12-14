@@ -6,7 +6,15 @@
 
 ## SDK 依赖
 
-月迅使用 [官方 main 0f44c0a](https://github.com/super-wzk/mhgu-mods/commit/0f44c0a79360ea3d912150a7b3a06829c887182c) 的物种、地图、报酬、装备及毒棘扫掠接口。所有内容共用一个官方运行时。装配脚本只编译月迅，原样复制指定的官方运行时，核对参考构建 SHA-256。部位耐久见[任务难度记录](../../docs/lucent-difficulty.md)。
+月迅使用边境 0642 发行运行时。所有内容共用一份官方 SDK。装配工具核对 SDK SHA-256。部位耐久见[任务难度记录](../../docs/lucent-difficulty.md)。
+
+## CommonLarge 行为与装配
+
+CL10 使用 0642 发行 SDK。插件在 [ActionControl.c](native/ActionControl.c) 按实例独立接纳和推进动作，打断、换区或重复同一招时使旧动作失效。动作组槽及参数见 [ActionPlan.h](native/ActionPlan.h)，配套脚本由 [common_large.py](common_large.py) 从已核对的本地输入生成。装配时核对变更成员的输入和输出哈希。插件与怪物 ARC 一起更新，避免混用旧命令表。
+
+[联合版挂钩](hooks.csv) · [验收版指纹与私有槽](build-manifest.json)。指纹对应实测包，重新编译时工具链、源文件换行和生成的源码指纹会影响 NRO 哈希。游戏档案、NRO、存档和日志不入库。
+
+任务号通过 SDK 场景接口读取。高难任务 10011501 在 0xBD260 写入前过滤负向耐力变化。相机资格由月迅私有槽 241 在原始判断后处理，隐身状态按实例恢复。宏 188 与另外 13 处脚本条件由原生指令读取实例变量。
 
 ## 目录
 
@@ -32,7 +40,7 @@
 | `-Mt022` | 正式 MT022 的 MH4P 载荷文件 |
 | `-Icon` | 月迅图标 PNG |
 | `-Zig` | Zig 0.14.1 可执行文件，默认读取 `LUCENT_ZIG` |
-| `-OfficialSdk` | 官方 main 参考构建的 mhgu_sdk_runtime.nro，SHA-256 为 a8256092576715b4c8b27f42c2bf2f7a69c33fdc7207b044fec01da09915fd33 |
+| `-OfficialSdk` | 边境 0642 的 mhgu-sdk.nro，SHA-256 为 f435901226944cfbd56effeeee516c38b62a8736301e0a4a4f18cd83b3277dd3 |
 | `-Output` | 尚未创建的独立装配目录 |
 
 ### 月迅龙斩斧
@@ -58,7 +66,10 @@
 
 ### 夜塔巡逻
 
-本分支装配夜塔巡逻路线。地图注册号为 60，1 区路线 0、1、51 的内部地图号为 16。区域动作查表由大轰龙 Test-007 的 `0x69C258` 共用挂钩负责。它在查询时将月迅 `0x225` 的动态行映射到原版迅龙第 31 行，大轰 `0x220` 映射到第 27 行，其他物种沿用原参数。单独加载月迅 NRO 只包含地图资源修正。
+地图 60 使用载体 16，1 区有路线 0、1、51。编译前在 PowerShell 指定巡逻查询安装方，组合中只允许一份 0x69C258。
+
+- 仅装月迅时设置 $env:LUCENT_PATROL_OWNER = 'lucent'，由月迅查询巡逻行 31。
+- 与大轰合装时设置 $env:LUCENT_PATROL_OWNER = 'molten'（默认），由大轰统一查询两只怪物的巡逻行。
 
 双怪任务 10011502 由大轰龙插件登记。组合时在同一官方运行时下各加载一份编号插件和配套资源。月迅仅对 10011501 应用高难等待、耐力和毒棘加成。双怪中按物种启用隐身与毒棘，沿用双怪任务自己的难度行。
 
@@ -69,7 +80,7 @@
 - `<Output>/assembly.json` 记录资源来源与月迅内容的 SHA-256。游戏资源和测试存档从本地输入装配。
 - 用 `python tools/em037-02-lucent-nargacuga/prepare_runtime.py --help` 查看独立验收目录的装配参数。以干净存档为输入，省略 `--seed` 得到干净副本，提供对应测试种子则给副本中的六种月迅素材各放 99 份。从输出目录的 `launch.cmd` 进入。
 
-默认仅装 Forge Resources、官方 SDK 和月迅。按需选装 18:50 包内容，以下示例选取全部四组。省略 --frontier 和 --mods 可装配独立版。两个版本都从 --overlay 下读取已核对的 SDK。先在新目录运行 launch.cmd -CheckOnly 核对装配。
+默认仅装 Forge Resources、官方 SDK 和月迅。按需选装边境内容，以下示例选取四组。省略 --frontier 和 --mods 可装配独立版。两个版本都从 --overlay 下读取已核对的 SDK。先在新目录运行 launch.cmd -CheckOnly 核对装配。
 
 ~~~powershell
 python tools/em037-02-lucent-nargacuga/prepare_runtime.py --runtime $Runtime --save $Save --overlay $Output --output $Profile --frontier $Bundle --mods 1-frontier-weapons 2-frontier-monsters 3-frontier-maps 4-xr-weapons

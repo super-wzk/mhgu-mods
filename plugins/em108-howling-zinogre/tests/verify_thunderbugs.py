@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member
 from monster_effect_routes import effect_routes
+from monster_network import MonsterLink
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
 
@@ -24,12 +25,14 @@ def quest_game():
     return g
 
 
-def check_lightning_tiles(plugin, arc, sdk, core, children):
+def check_lightning_tiles(plugin, arc, sdk, core, children, dome):
     sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
     from verify_native_fx import SUBMIT_MODEL, emit_model_layer, model_renderer
 
     g = quest_game()
-    g.inline_hooks = g.inline_hooks | {SUBMIT_MODEL}
+    from verify_style import BIRTH_MODEL, ADVANCE_MODEL
+    g.inline_hooks = g.inline_hooks | {SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL}
+    g.grid_hooks = g.grid_hooks | {BIRTH_MODEL, ADVANCE_MODEL}
     for path, address in ((sdk, 0x9000000), (plugin, 0xA000000)):
         boot(g, ElfImage(path) if path.read_bytes().startswith(b"\x7fELF") else path, address)
     # The monster must install Frontier model draws even in a monster-only setup.
@@ -37,7 +40,8 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
     g.originals = {SUBMIT_MODEL: g.trampolines[SUBMIT_MODEL]}
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        for name in (f"tile{children.start}", "m13", "m32827", "m33052"):
+        for name in (f"tile{children.start}", "m13", "m32827", "m33052",
+                     "m25", "m29", "m34", "m35", "m36", "m37", "m32768"):
             mesh = root / f"effect/frontier_em057_11/{name}.mod"
             mesh.parent.mkdir(parents=True, exist_ok=True)
             mesh.write_bytes(member(arc, rf"effect\frontier_em057_11\{name}", 0x58A15856))
@@ -65,17 +69,26 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
         assert len(set(tiles)) == 4
         assert centers == [240, 192, 90, 193], centers
 
-        load, _, draw = model_renderer(g, root, depth_scene=True)
+        load, camera, draw = model_renderer(g, root, depth_scene=True)
         data = member(arc, rf"effect\frontier_em057_11\e{children.start}")
         expected = [(0., 0.), (.5, 0.), (.5, 0.), (0., .5),
                     (0., .5), (.5, .5), (.5, .5), (.5, .5)]
         for frame, uv in enumerate(expected, 1):
             packet, = draw(emit_model_layer(g, load, data, frame))
             assert math.dist(packet.uv, uv) < 1e-6, (frame, packet.uv, uv)
+        target = g.alloc(672)
+        depth = g.alloc(48)
+        g.put(draw.context + 480, target)
         for layer in (*core, *children):
             data = member(arc, rf"effect\frontier_em057_11\e{layer}")
-            packet, = draw(emit_model_layer(g, load, data, 6))
-            assert packet.flags & 0x18 == 0, (layer, packet.flags)
+            gen = emit_model_layer(g, load, data, 6)
+            g.put(target + 640, 0)
+            packet, = draw(gen)
+            assert packet.flags & 0x18 == 0 and packet.volume == 0, (layer, packet)
+            g.put(target + 640, depth)
+            soft, = draw(gen)
+            assert soft.volume == 250 and soft._replace(volume=0, category=packet.category) == packet
+        g.put(target + 640, 0)
 
         def moving_packets(layer, frames=18):
             data = member(arc, rf"effect\frontier_em057_11\e{layer}")
@@ -116,6 +129,40 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
             if frame <= 11 or frame >= 13:
                 assert len(packets) >= 1, (children.start + 3, frame, len(packets))
             assert all(abs(p.position[0] - x) < 25. for p in packets), (frame, packets, x)
+        # All 25 authored layers in 1233:0. Sample the same native unit
+        # at two camera distances. Keep alpha, blend, depth and fog separate.
+        g.put(target + 640, depth)
+        assert len(dome) == 25
+        seen, volumes, subtract = set(), 0, 0
+        for layer in dome:
+            data = member(arc, rf"effect\frontier_em057_11\e{layer}")
+            model = 48 + (struct.unpack_from("<I", data, 52)[0] >> 8)
+            mesh = int(data[model + 80:model + 116].split(b"\0")[0].split(b"\\m")[-1])
+            wait, = struct.unpack_from("<I", data, 48 + struct.unpack_from("<I", data, 64)[0] + 100)
+            gen = emit_model_layer(g, load, data, wait + 4)
+            frames = []
+            for distance in (500., 2400.):
+                g.cpu.mem_write(camera + 56, struct.pack("<f", distance))
+                g.cpu.mem_write(camera - 64 + 56, struct.pack("<f", -distance))
+                packets = draw(gen)
+                # The shared m0 is a transparent 6000-frame controller.
+                assert bool(packets) == (mesh != 32768), (layer, mesh, distance)
+                if mesh == 32768:
+                    assert g.get(g.get(gen + 176) + 260) >> 24 == 0
+                for packet in packets:
+                    assert not packet.flags & 0x18
+                    assert bool(packet.flags & 0x1000) == (mesh not in (29, 32768)), (mesh, packet)
+                    assert packet.volume == (250 if mesh in (25, 29) else 0)
+                    if packet.alpha == 255 and not packet.volume:
+                        assert packet.category == 17
+                frames.append([(p.rgb, p.alpha, p.blend, p.flags, p.volume) for p in packets])
+            assert frames[0] == frames[1], (layer, mesh, frames)
+            seen.add(mesh)
+            if packets:
+                volumes += bool(packets[0].volume)
+                subtract += packets[0].blend == 6
+        assert seen == {25, 29, 34, 35, 36, 37, 32768} and (volumes, subtract) == (8, 1)
+        print("GU 1233:0 dome: 25 layers at 500/2400, 8 volumes, 1 reverse subtract and per-mesh fog passed")
     print("GU ARM shell 7: four isolated mipmapped tiles, repeating attached children, and one draw per authored layer")
 
 
@@ -335,6 +382,8 @@ def check(plugin, arc, sdk, bindings):
         action(group, slot)
 
 
+    # Run the volley and GU's hunter HP checks on the non-AI console.
+    g.cpu.mem_write(actor + 29728, b"\0")
     volley(151, 72)
     launched = contacts()
     assert len(launched) == 8 and set(launched.values()) == {(100., 200., 300.)}
@@ -459,6 +508,39 @@ def check(plugin, arc, sdk, bindings):
     g.run(0x16BB38, manager, raw, hunter)
     assert g.half(hunter + 12828) == 0
 
+    # Scan the full volley with a fresh hunter history in player slot 1.
+    # Only the outer shot overlaps. Changing AI owner must not hit twice.
+    active = g.alloc(4)
+    g.stub(active, lambda *_: 1)
+    g.put(virtuals + 136, active)
+    g.put(virtuals + 176, g.get(0x174A354 + 176))
+    for pc in (0x258FFC, 0x5CEB4, 0x2A67F4):
+        g.stub(pc, lambda *_: 0)
+    g.stub(0x276748, lambda _, slot, *unused: hunter if slot == 1 else 0)
+    g.cpu.mem_write(hunter + 12776, bytes(2) + b"\xff" * 40)
+    outer = min(moved, key=lambda hit: moved[hit][0])
+    x, y, z = moved[outer]
+    capsule(x - 90., y, z)
+    shot_serial = g.half(outer + 52)
+    for owned, protection, expected in ((0, 1., 0), (0, 0., 28), (1, 0., 0)):
+        g.cpu.mem_write(actor + 29728, bytes([owned]))
+        g.put(hunter + 11072, bits(protection))
+        g.cpu.mem_write(hunter + 12768, b"\0")
+        g.cpu.mem_write(hunter + 12828, bytes(2))
+        assert contacts() == moved and g.half(outer + 52) == shot_serial
+        g.put(manager + 10288, 0)
+        for hit in moved:
+            assert g.run(g.hooks[0x1696FC], hit) == 1
+        g.run(0x16B15C, manager)
+        damage = g.half(hunter + 12828)
+        assert damage == expected, (owned, protection, damage)
+        assert g.run(0x16BA4C, manager, hunter + 12772, shot_serial) == int(not protection)
+        if damage:
+            hp = g.half(hunter + 5078)
+            g.run(0x2F0F04, hunter, damage, g.alloc(4))
+            assert g.half(hunter + 5078) == hp - expected
+    print("GU slot 1: guest invulnerability, 28 HP loss and no second hit after AI handoff verified")
+
     # The owner can leave the launching action without cancelling a live shell.
     g.cpu.mem_write(actor + 29664, bytes((1, 6)))
     tick(0.)
@@ -539,6 +621,41 @@ def check(plugin, arc, sdk, bindings):
     # Exercise both double-pass macros through em108's registered action hook.
     # They share 174 and 198, turning -180 degrees + homing on 198 before pass two.
     macros = ast.literal_eval("[" + re.search(r"SOURCE_MACROS: &\[u8\] = &\[(.*?)\];", binding)[1] + "]")
+    # The guest has no EMC PC. Feed only the decoded action metadata and
+    # no post-teleport position update. Both sides must submit identical contacts.
+    with MonsterLink(g, actor) as link:
+        bug_row = int(re.search(r"ATTACK_THUNDERBUG: .*?= \((\d+),", binding)[1])
+        bolt_row = int(re.search(r"ATTACK_THUNDERBUG_BOLT: .*?= \((\d+),", binding)[1])
+        for leaf, count_expected in ((52, 16), (58, 13)):
+            for owned in (True, False):
+                g.cpu.mem_write(actor + 4180, bytes([5 + int(owned)]))
+                g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))) if owned else bytes(2))
+                g.cpu.mem_write(status + 64, coords(0))
+                g.cpu.mem_write(status + 464, coords(3000))
+                g.put(status + 84, 0)
+                if owned:
+                    windup = link.pack(slots[174])
+                else:
+                    link.action(windup)
+                begin(174)
+                if owned:
+                    landing = link.pack(slots[182])
+                else:
+                    link.action(landing)
+                    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
+                before = len(emitted)
+                hits = []
+                hook = g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: hits.append(c.reg_read(arm.UC_ARM_REG_R3)),
+                                      begin=0x168BE8, end=0x168BE8)
+                begin(182)
+                for _ in range(107):
+                    tick(2.)
+                g.cpu.hook_del(hook)
+                points = {p for _, k, p in emitted[before:] if k in bugs}
+                assert points == {(0., 0., i * 300.) for i in range(count_expected)}, (leaf, owned, points)
+                for row in (bug_row, bolt_row):
+                    assert hits.count(rows + 16 + 32 * row) == count_expected
+    print("GU 174 to 182: peer without EMC matches all 16/13 planted points and delayed strikes")
     for leaf, final in [(52, 2000.), (58, 3500.)]:
         g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))
         g.cpu.mem_write(status + 64, coords(0))
@@ -631,7 +748,7 @@ def check(plugin, arc, sdk, bindings):
         g.put(0x1896F5C, 0)
     print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
     print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, clip 151 radius-100 sweep with the same HDE serial, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
-    check_lightning_tiles(plugin, arc, sdk, core, children)
+    check_lightning_tiles(plugin, arc, sdk, core, children, selectors(1233, 0))
 
 
 if __name__ == "__main__":
