@@ -31,13 +31,21 @@
 
 物种登记成功后，可用 `SpeciesManager::register_note(kind, &MonsterNote)` 将其加入「猎人笔记 → 怪物列表」。这个可选接口使用独立服务 `mhgu::MonsterNotes`（`MNT1`）。说明至少提供一种语言，狩猎提示可省略。文本按 GU 的九种语言排列，缺译时优先使用英语。支持立即公开（`Always`）或该角色首次讨伐／捕获后公开（`AfterHunt`）。原版列表有 123 条，扩展最多登记 132 条；重复登记相同资料可成功，冲突会返回错误。[接口定义](../src/monster/species/notes.rs) · [极吼登记示例](../../../plugins/em108-howling-zinogre/src/lib.rs)
 
+## 自定义战斗 BGM
+
+内容插件可在游戏线程通过 [`sound::bgm::BgmManager`](../src/sound/bgm.rs)（独立服务 `mhgu::BattleBgm`，标签 `BGM1`，配合 `sound::bgm::when_ready`）为独立物种或变种登记自定义 `.stqr`（`rSoundStreamRequest`）战斗配乐，而无需自行挂钩 GU 的选曲与音序函数：
+
+- **静态物种绑定**：调用 `BgmManager::register_species(kind, BgmTrack::new(path, sequence_id))`（路径相对 `romfs/nativeNX/`、使用反斜杠并省略 `.stqr`，例如 `c"sound\\bgm\\battle\\bgm_moru"`）。相同配置重复登记幂等，不同配置冲突返回 `Error::AlreadyRegistered`。
+- **动态选曲回调**：对于分阶段或水陆切曲的物种，先通过 `register_track` 获取互不冲突的 `TrackHandle`，再调用 `register_selector(kind, callback)` 在游戏线程返回 `BattleBgmDecision::Track(handle)`、`NativeSequence(seq)` 或 `Native`（回退 GU 原生选曲）。
+- **冲突隔离与线程边界**：`mhgu-sdk-runtime` 仅在首次有插件注册时懒安装 GU `0x4E60D4`（选曲）与 `0xB6D72C`（流表查找），并为每条自定义曲目分配独立的虚拟序列号（`0x4000..0x4040`），各插件的 `.stqr` 内部序列号互不冲突。`.stqr` 加载与校验只在游戏线程执行，音频线程进入 `0xB6D72C` 时仅读取无锁原子表，不查询场景或怪物对象。
+
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em108-howling-zinogre/README.md)。
 
 ## 怪物行为扩展
 
 [monster](../src/monster/mod.rs) 提供宿主机可编译的值类型（`MonsterKind`、`MonsterSelector`、`ActionId`、`TransitionMode`、`ActionDecision`）与纯 Rust 声明式规则引擎 [policy](../src/monster/policy.rs)（`BehaviorProfile`、`ActionRule`、`Condition`、`RuleOutcome`、`const` 链式构造器 `ActionRule::replace` / `replace_group` / `block` / `custom`、`validate_rules`、`evaluate_rules`），以及 Switch ARM32 运行时接口：
 
-[context](../src/monster/context.rs) 提供游戏线程上下文。`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，提供种类、变种、出生标识、区域、模型绑定状态（`has_model`）、三轴缩放（`scale`）、动画采样（`motion_sample`）、已发现猎人掩码（`detected_hunters`）、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
+[context](../src/monster/context.rs) 提供游戏线程上下文。`MonsterContext` 在游戏线程回调内借用活体 `uEnemy` 对象，通过 `character()` 借出共用 [`character::Character`](../src/character.rs) 视图查询区号、模型坐标、模型绑定状态（`has_model`）、三轴缩放（`scale`）、动画采样（`motion_sample`）、骨骼关节与地面高度（`floor_at`），并直接提供种类、变种、出生标识、模拟坐标/朝向、已发现猎人掩码（`detected_hunters`）、本地控制权（`locally_owned`）、血量、当前/上一动作与目标距离查询，以及受控制权保护的 `request_action`（调用 GU `76154`）。
 
 ### 选择行为接口
 
@@ -104,7 +112,7 @@
 
 需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2` 或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
 
-需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
+需要保留粒子句柄的物种可用 [`particle::observe_release`](../src/particle.rs) 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 
 对于 HTS 组只含一个球体的 HDE，物种可用 `sustain_world_attack_swept(id, position)` 移动并续时。每推进一刻提交一次球心。`MWH2` 将相邻两次位置连成原球半径的胶囊，在下一轮 GU 扫描中按提交顺序结算全部移动段。扫描完成后恢复当前位置的球体。沿用原接触体的拥有者、HDE、命中序号和来袭方向。旧运行时或不支持该形状的句柄会返回 `false`，调用方可改用 `sustain_world_attack`。[HDE 世界攻击接口](../src/monster/world.rs)
 
