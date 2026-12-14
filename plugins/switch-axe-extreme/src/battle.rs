@@ -419,6 +419,9 @@ impl Battle {
                 self.gauges.sword = true;
             }
             native!(0x282fd8, actor, 0, u32::from(sprint.is_none()), 0);
+            if matches!(id, AXE_BRAKE | SWORD_BRAKE) {
+                movement::keep_upright(actor);
+            }
             if let Some(form) = sprint {
                 self.sprint_form = form;
                 self.gauges.sword = form == SprintForm::Sword;
@@ -1299,7 +1302,8 @@ impl Battle {
                 return true;
             }
             if input.auxiliary_pressed != 0 {
-                return self.begin(actor, if self.gauges.sword { 91 } else { 89 });
+                let facing = drawn.then(|| mhfz_sdk::weapon::ground_facing(actor));
+                return self.begin_facing(actor, if self.gauges.sword { 91 } else { 89 }, facing);
             }
             // FZ 8121275E / 812128C0 bind the portable layout's X+A to
             // light-sword draw. GU 2A79CC snapshots presses before its sprint filter.

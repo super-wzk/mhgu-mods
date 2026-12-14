@@ -1,4 +1,6 @@
 #![no_std]
+use mhgu_sdk::{scene::Scene, monster::{MonsterSelector,species::MonsterBase,
+    behavior::{BehaviorHooks,BehaviorRegistry}}};
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}}, stage};
 mod native_hooks;
@@ -8,7 +10,11 @@ mod names;
 const KIND: MonsterKind = MonsterKind(0x220);
 unsafe extern "C" {
     static mut g_main_base: u32;
-    fn mt_created(actor:u32);
+    fn cl_birth(actor:u32,stamp:u32,slot:i32)->i32;
+    fn cl_tick(actor:u32,stamp:u32,slot:i32,local:u32,alive:u32)->u32;
+    fn cl_accepts(group:u32,slot:u32)->u32;
+    fn cl_area(actor:u32);
+    fn mt_request(actor:u32,group:u32,slot:u32,mode:u32)->u32;
 }
 #[unsafe(no_mangle)]
 extern "C" fn mt_note(event:u32, a:u32, b:u32, c:u32, d:u32) {
@@ -27,11 +33,51 @@ extern "C" fn mt_note(event:u32, a:u32, b:u32, c:u32, d:u32) {
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     mt_note(0,ctx.kind().0.into(),ctx.sub_kind().into(),ctx.actor_address(),0);
     if ctx.kind()==KIND && ctx.sub_kind()==2 {
-        let actor = ctx.actor_address();
-        unsafe { mt_created(actor) };
-        if !unsafe { native_hooks::bind_psl(actor) } {
-            forge::log::prelude::error!("molten: private PSL slot 75 mismatch, actor={actor:x}");
-        }
+        initialize(ctx);
+    }
+}
+use mhgu_sdk::monster::{ActionId,BehaviorEvent,TransitionMode,ActionDecision};
+fn identity(ctx:&MonsterContext<'_>)->(u32,i32) {
+    let spawn=ctx.spawn();
+    (u32::from(spawn.set_id)|(u32::from(spawn.revision)<<16),ctx.roster_slot().map_or(-1,|n|n as i32))
+}
+fn initialize(ctx:&MonsterContext<'_>){
+    let (stamp,slot)=identity(ctx);
+    if unsafe{cl_birth(ctx.actor_address(),stamp,slot)}==0 {
+        forge::log::prelude::error!("CommonLarge binding failed {:x}",KIND.0);
+    }
+}
+unsafe extern "C" fn event(ctx:&mut MonsterContext<'_>,event:BehaviorEvent) {
+    if matches!(event,BehaviorEvent::AreaChanged{..}){unsafe{cl_area(ctx.actor_address())}}
+}
+#[inline(never)]
+unsafe extern "C" fn request(ctx:&mut MonsterContext<'_>, requested:ActionId, mode:TransitionMode)->ActionDecision {
+    let plan = unsafe { mt_request(ctx.actor_address(), requested.group.into(), requested.slot.into(), mode as u32) };
+    // A producer that already committed its final choice consumes the request.
+    if plan == 0x1_0000 { return ActionDecision::Block; }
+    let action = ActionId::new((plan >> 8) as u8, plan as u8);
+    if action == requested {
+        ActionDecision::Native
+    } else {
+        ActionDecision::Replace { action, mode }
+    }
+}
+unsafe extern "C" fn tick(ctx:&mut MonsterContext<'_>,action:ActionId){
+    let (stamp,slot)=identity(ctx);
+    let done=unsafe{cl_tick(ctx.actor_address(),stamp,slot,ctx.locally_owned().into(),(ctx.health().0>0).into())};
+    if done!=0 && ctx.current_action()==action {
+        ctx.resume_into_next_action(|next|unsafe{cl_accepts(next.group.into(),next.slot.into())!=0});
+    }
+}
+static SELECTOR: MonsterSelector=MonsterSelector::for_species(KIND);
+static HOOKS: BehaviorHooks=BehaviorHooks{on_spawn:Some(spawned),on_action_request:Some(request),on_action_tick:Some(tick),on_event:Some(event),..BehaviorHooks::EMPTY};
+unsafe extern "C" fn spawned(ctx:&mut MonsterContext<'_>) {
+    if ctx.kind()!=KIND || ctx.sub_kind()!=2 { return; }
+    let id=ctx.spawn();
+    if let Some(Scene::Quest(q))=Scene::current() {
+        let slot=q.find_spawn(id).map(|m|m.local_slot());
+        forge::log::prelude::info!("Molten quest={} actor={:x} spawn={}/{} slot={:?} local={}",
+            q.number(),ctx.actor_address(),id.set_id,id.revision,slot,ctx.locally_owned());
     }
 }
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -43,13 +89,19 @@ extern "C" fn bind() {
         name: names::NAME,
         icon: SpeciesIcon::Texture { code:6400, path:c"GUI\\molten\\species\\em032_02" },
         on_create: Some(created),
-        ..SpeciesDefinition::variant_of(KIND,MonsterKind(0x20))
+        id: KIND, base: MonsterBase::CommonLarge,
+        hunter_rank_points: None, alerts_hunters: None,
     };
     if let Err(error)=manager.register(&definition) {
         forge::log::prelude::error!("molten species: {error:?}"); return;
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("molten capture/part rewards unavailable"); return;
+    }
+    if let Some(registry)=BehaviorRegistry::current() {
+        if registry.register_hooks(&SELECTOR,&HOOKS).is_err() {
+            forge::log::prelude::error!("Molten CommonLarge behavior unavailable");
+        }
     }
     if !native_hooks::install() { return; }
     REGISTERED.store(true,Ordering::Release);

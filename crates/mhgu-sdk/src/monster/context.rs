@@ -2,8 +2,9 @@
 
 use super::{ActionId, MonsterKind, TransitionMode, policy::RuleEvalState};
 use crate::{
-    combat::collision::hurt::MonsterSpawn,
-    memory::{Field, Object, entry, singleton},
+    entity::{MonsterSpawn, roster::MONSTER_ID},
+    memory::{Field, Object, entry},
+    scene::Scene,
 };
 
 const POSITION: Field<[f32; 3]> = Field::at(64);
@@ -18,7 +19,6 @@ const ACTION_SLOT: Field<u8> = Field::at(29665);
 const PREV_GROUP: Field<u8> = Field::at(29666);
 const PREV_SLOT: Field<u8> = Field::at(29667);
 const OWNED: Field<u8> = Field::at(29728);
-const MONSTER_ID: Field<u16> = Field::at(46576);
 const BASE_KIND: Field<u8> = Field::at(46580);
 const SUB_KIND: Field<u8> = Field::at(46581);
 
@@ -26,7 +26,6 @@ const STATUS_POS_X: Field<f32> = Field::at(64);
 const STATUS_POS_Y: Field<f32> = Field::at(68);
 const STATUS_POS_Z: Field<f32> = Field::at(72);
 const STATUS_YAW_U16: Field<u32> = Field::at(84);
-const SET_ID: Field<u16> = Field::at(438);
 const MOVE_MODE: Field<u8> = Field::at(442);
 const TARGET0_X: Field<f32> = Field::at(464);
 const TARGET0_Y: Field<f32> = Field::at(468);
@@ -40,7 +39,6 @@ const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
-const REVISION: Field<u8> = Field::at(23744);
 const QUEST_MAP: Field<u8> = Field::at(23734);
 const FEROCIOUS_STATE: Field<u8> = Field::at(24051);
 
@@ -165,11 +163,7 @@ impl<'a> MonsterContext<'a> {
     }
 
     pub fn spawn(&self) -> MonsterSpawn {
-        MonsterSpawn {
-            kind: self.actor.get(MONSTER_ID),
-            set_id: self.status.get(SET_ID),
-            revision: self.status.get(REVISION),
-        }
+        MonsterSpawn::from_live(self.actor, self.status)
     }
 
     pub fn area(&self) -> u8 {
@@ -177,19 +171,25 @@ impl<'a> MonsterContext<'a> {
     }
 
     /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
     pub fn active_area() -> Option<u8> {
-        crate::stage::active_area()
+        Scene::active_area()
     }
 
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).
     pub fn in_active_area(&self) -> bool {
         let area = self.area();
-        area == 255 || Self::active_area().is_none_or(|active| active == area)
+        area == 255 || Scene::active_area().is_none_or(|active| active == area)
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).
     pub fn locally_owned(&self) -> bool {
         self.actor.get(OWNED) != 0
+    }
+
+    /// GU network member controlling this spawn, when linked to a quest set.
+    pub fn network_controller(&self) -> Option<u8> {
+        self.spawn().controller(self.actor, self.status)
     }
 
     /// GU tracks completed cut/break stages independently of stagger counts (97DDC).
@@ -247,8 +247,7 @@ impl<'a> MonsterContext<'a> {
 
     /// Slot occupied by this exact actor in the current large monster roster.
     pub fn roster_slot(&self) -> Option<usize> {
-        let roster = unsafe { crate::memory::singleton(0x1851fe0) }?;
-        (0..10).find(|&i| roster.get::<u32>(Field::at(28 + 4 * i)) == self.actor_address())
+        crate::entity::roster::slot_of(self.actor_address())
     }
     /// World translation of a joint on the active monster model (uEnemy virtual +208).
     pub fn joint_position(&self, joint: u16) -> Option<[f32; 3]> {
@@ -582,7 +581,7 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
-    /// Open a primary HDE row on channel zero for this actor's simulation owner.
+    /// Open a primary HDE row on this console, including when following remote AI.
     pub fn open_attack(&mut self, row: u16) {
         self.open_attack_with_flags(row, 0);
     }
@@ -616,9 +615,8 @@ impl<'a> MonsterContext<'a> {
         a4: u32,
         elapsed: f32,
     ) {
-        if !self.locally_owned() {
-            return;
-        }
+        // GU checks hunter hits locally (16B15C). AI ownership only controls
+        // who chooses the action, not who plays its collision markers.
         let open: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
             unsafe { core::mem::transmute(entry(0x7dc2c)) };
         unsafe {
@@ -647,9 +645,6 @@ impl<'a> MonsterContext<'a> {
     }
 
     fn live_attack_channel(&self, channel: AttackChannel) -> Option<Object<'_>> {
-        if !self.locally_owned() {
-            return None;
-        }
         // AttackChannel only indexes GU's two embedded status contacts.
         let hit = unsafe { self.status.embedded(2456 + 184 * channel as usize) };
         (hit.get::<u8>(Field::at(5)) != 0).then_some(hit)
@@ -677,22 +672,16 @@ impl<'a> MonsterContext<'a> {
 
     /// GU 7E048 retires only this channel and clears its per-channel status word.
     pub fn close_attack_channel(&mut self, channel: AttackChannel) {
-        if self.locally_owned() {
-            let close: unsafe extern "C" fn(u32, u32) -> u32 =
-                unsafe { core::mem::transmute(entry(0x7e048)) };
-            unsafe { close(self.actor.addr(), channel as u32) };
-        }
+        let close: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x7e048)) };
+        unsafe { close(self.actor.addr(), channel as u32) };
     }
 
     /// Close the active attack channels using GU's action-switch cleanup.
     pub fn close_attacks(&mut self) {
-        if self.locally_owned() {
-            let close: unsafe extern "C" fn(u32) -> u32 =
-                unsafe { core::mem::transmute(entry(0x7e084)) };
-            unsafe {
-                close(self.actor.addr());
-            }
-        }
+        let close: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x7e084)) };
+        unsafe { close(self.actor.addr()) };
     }
 
     /// Run species code once per crossed marker in an ordered single-action track
@@ -864,14 +853,47 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    fn main_script(&self, state: u8) -> Option<u32> {
+        let tables = unsafe { Object::at(self.actor.get(Field::at(29428))) }?;
+        let main = unsafe { Object::at(tables.get(Field::at(0))) }?;
+        // GU script lists are null-terminated. Stop at the first missing row.
+        for i in 0..=state {
+            let pc = main.get::<u32>(Field::at(4 * usize::from(i)));
+            if pc == 0 {
+                return None;
+            }
+            if i == state {
+                return Some(pc);
+            }
+        }
+        None
+    }
+
+    /// Return to a main-table state after an interruption. Discard the macro
+    /// return stack and delay as GU 8282C does, without replaying spawn setup.
+    /// A missing state keeps the native continuation.
+    pub fn resume_emc_at_state(&mut self, state: u8) {
+        if !self.locally_owned() || self.status.get::<u8>(Field::at(417)) == 255 {
+            return;
+        }
+        if let Some(pc) = self.main_script(state) {
+            self.actor.set(Field::at(29432), pc);
+            self.actor.set(EMC_TABLE, 0);
+            self.actor.set(EMC_STATE, state);
+            self.actor.set(Field::at(29440), 0f32);
+            self.actor.set(Field::at(29444), 0u8);
+            self.actor.set(Field::at(29516), 0u8);
+        }
+        self.resume_emc();
+    }
+
     /// Complete a plugin-owned decision action without starting an animation.
     pub fn resume_emc(&mut self) {
         let phase = Field::<u8>::at(417);
-        if self.status.get(phase) != 255 {
+        // A replica may finish its recovery just before it becomes the owner.
+        // Only consume the phase when we can actually schedule GU's interpreter.
+        if self.locally_owned() && self.status.get(phase) != 255 {
             self.status.set(phase, 255);
-            if !self.locally_owned() {
-                return;
-            }
             let table = self.actor.get(Field::<*const usize>::at(0));
             let resume: unsafe extern "C" fn(u32) -> u32 =
                 unsafe { core::mem::transmute(*table.add(988 / 4)) };
@@ -942,6 +964,11 @@ impl<'a> MonsterContext<'a> {
         true
     }
 
+    /// Remaining GU frames on the active native rage timer (`status+1292`).
+    pub fn enrage_frames(&self) -> f32 {
+        self.status.get(ENRAGED_FRAMES)
+    }
+
     /// Extend the active native rage timer initialized by BD184. Pending and
     /// ending transitions are left to GU's state machine.
     pub fn extend_enrage(&mut self, remaining_frames: f32) {
@@ -952,6 +979,19 @@ impl<'a> MonsterContext<'a> {
         {
             self.status.set(ENRAGED_FRAMES, remaining_frames);
         }
+    }
+
+    /// Explicitly leave GU's native rage state via `BD184(actor, 0)` and clear
+    /// the remaining timer.
+    pub fn end_enrage(&mut self) {
+        if !self.locally_owned() {
+            return;
+        }
+        if self.status.get(ENRAGED_STATE) != 0 {
+            let end: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0xbd184)) };
+            unsafe { end(self.actor_address(), 0) };
+        }
+        self.status.set(ENRAGED_FRAMES, 0.0f32);
     }
 
     /// Whether the monster is currently fatigued (`sub_81744` for EMC 0x1C).
@@ -973,13 +1013,9 @@ impl<'a> MonsterContext<'a> {
     }
 
     /// Quest difficulty with zero-based rank values.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
     pub fn quest_rank_raw(&self) -> u8 {
-        let Some(quest) = (unsafe { singleton(0x188ad90) }) else {
-            return 0;
-        };
-        let rank: unsafe extern "C" fn(u32) -> u8 =
-            unsafe { core::mem::transmute(entry(0x3a8bdc)) };
-        unsafe { rank(quest.addr()) }.saturating_sub(1)
+        Scene::quest_rank().map_or(0, |rank| rank as u8)
     }
 
     /// Active `EMC` table index (`actor+29436`).
@@ -1043,7 +1079,7 @@ impl<'a> MonsterContext<'a> {
         RuleEvalState {
             area: self.area(),
             sub_kind: self.sub_kind(),
-            quest_rank: self.quest_rank_raw(),
+            quest_rank: Scene::quest_rank().map_or(0, |rank| rank as u8),
             part_broken_mask,
             target_valid_mask,
             target_kind: self.status.get(TARGET_KIND),

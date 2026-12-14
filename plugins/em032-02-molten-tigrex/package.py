@@ -609,7 +609,8 @@ def main():
     assert source.read_bytes()==(T/'romfs/nativeNX/arc/enemy/em032_02.arc').read_bytes()
     rows=[(n,h,patch_hagi(b) if h==0x33a84e14 else b) for n,h,b in arc(source)]
     rows=tower_dust(a,rows)
-    packed=arcpack.build(rows)
+    from common_large import adapt
+    packed=arcpack.build(adapt(rows))
     paths=bindings(a,ss,arcpack.read(packed)[1])
     name,rewards=regs(ss)
     for rel,data in [('names',name),('rewards',rewards),('resources',paths)]:

@@ -31,7 +31,7 @@ fn main() {
     let zig = env::var("MOLTEN_ZIG").expect("set MOLTEN_ZIG to the existing Zig 0.14.1 executable");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut objects = Vec::new();
-    let units = ["mt_native"];
+    let units = ["ActionControl","ActionKernels","mt_native"];
     for unit in units {
         let obj = out.join(format!("{unit}.o"));
         let mut c = Command::new(&zig);
@@ -39,7 +39,7 @@ fn main() {
             "-mfpu=neon-fp-armv8","-mfloat-abi=hard","-fPIC","-O2","-ffreestanding",
             "-fno-builtin","-fvisibility=hidden","-fno-stack-protector","-Inative",
             "-D__declspec(x)=","-c"])
-            .arg(format!("native/{unit}.c")).arg("-o").arg(&obj);
+            .arg(format!("native/{unit}.{}",if unit=="ActionKernels"{"s"}else{"c"})).arg("-o").arg(&obj);
         run(c); objects.push(obj);
     }
     let mut ar = Command::new(zig);

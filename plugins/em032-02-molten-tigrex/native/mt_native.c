@@ -1,10 +1,8 @@
-/* MT-001: keep GU's uEm032_00 constructor, dispatcher, motion, AI conditions,
- * state queries, damage and interruptions. No foreign frame loop/controller.
- * Forge bridge saves r0-r12, incoming sp and lr, then d0-d15 at +64.
- */
+#include "ActionState.h"
+extern void *part_rock(void*,uint32_t,uint32_t,uint32_t);
 #include <stdint.h>
 #include "game.h"
-#include "mt_smoke_rows.h"
+#include "Steam.inc"
 #include "mt4_events.h"
 
 #define MOLTEN_TIGREX_EM_ID 0x220
@@ -15,14 +13,16 @@ extern void molten_boundary_call(uint32_t *frame, uint32_t target);
 enum { R0, R1, R2, R3, R4, R5, R12, LR };
 typedef struct {
     void *self;
+    ClState *state;
     uint32_t generation, cut, material_state, last_action, lines, shots, shells;
 } Molten;
-static Molten instances[8];
+enum { MT_SLOTS = 10 };
+static Molten instances[MT_SLOTS];
 static uint32_t generation;
 
 static Molten *find(void *self)
 {
-    for (unsigned i = 0; i < 8; ++i)
+    for (unsigned i = 0; i < MT_SLOTS; ++i)
         if (instances[i].self == self) return &instances[i];
     return 0;
 }
@@ -32,22 +32,33 @@ void mt_created(uint32_t actor)
     void *self=(void *)actor;
     Molten *b=find(self);
     if (!b) {
-        for (unsigned i = 0; i < 8; ++i)
+        for (unsigned i = 0; i < MT_SLOTS; ++i)
             if (!instances[i].self) { b = &instances[i]; break; }
     }
     if (!b) {
-        b = &instances[0];
-        for (unsigned i = 1; i < 8; ++i)
-            if (instances[i].generation < b->generation) b = &instances[i];
+        /* Only compare addresses. Missing actors may have retired, so don't
+         * dereference their records. Never evict a current roster member. */
+        void *mgr = *(void **)MAIN(0x1851fe0);
+        if (!mgr) return;
+        uint32_t live = 0;
+        for (unsigned k=0;k<MT_SLOTS;k++) {
+            void *owner=FN(void *(*)(void *,uint32_t),0x5ceb4)(mgr,k);
+            if (!owner) continue;
+            for (unsigned j=0;j<MT_SLOTS;j++)
+                if (instances[j].self==owner) live |= 1u<<j;
+        }
+        for (unsigned j=0;j<MT_SLOTS;j++)
+            if (!(live & (1u<<j)) && (!b || instances[j].generation<b->generation))
+                b=&instances[j];
+        if (!b) return;
     }
-    b->self = self; b->generation = ++generation;
+    b->self = self; b->state=cl_lookup(actor); b->generation = ++generation;
     b->cut=0; b->material_state=b->last_action=~0u;
     b->lines=b->shots=b->shells=0;
 }
 
-void mt_parts_post(uint32_t *r)
+__attribute__((noinline)) void mt_parts_post(void *self)
 {
-    void *self = (void *)r[R4];
     if (!self || FIELD(uint16_t, self, EN_ID) != MOLTEN_TIGREX_EM_ID) return;
     void *rec = FIELD(void *, self, EN_RECORD);
     Molten *b = find(self);
@@ -79,7 +90,7 @@ void mt_parts_post(uint32_t *r)
         uint32_t bit = 1u << groups[i];
         *visible = (*visible & ~bit) | ((word & masks[i]) ? bit : 0);
     }
-    void *work = FIELD(void *, self, 0xcac0);
+    void *work = b->state->motion;
     void *material = work ? FIELD(void *, work, 0x30) : 0;
     if (material && rage <= 2 && b->material_state != rage) {
         void *set = FIELD(void *, material, 0x74);
@@ -94,13 +105,13 @@ void mt_parts_post(uint32_t *r)
 }
 
 static void *family_def(void *owner, uint32_t id);
-static void *private_def(void *req);
+void *mt_shell(void *,void *,uint32_t,uint32_t);
 static void *post_private_cloud(void *self, const float *p, uint32_t kind);
 
-/* MT-002: GU dispatches 7:58 -> E2D8E8(param=4), 7:59 ->
+/* MT-002: ActionPlan dispatches 7:58 -> E2D8E8(param=4), 7:59 ->
  * E3196C(param=2). Both retained special branches calculate aim but skip
  * every rock post, unlike their common branches. Restore ONLY those two
- * omissions, using recovered 4U special event times and GU's E2DC44.
+ * omissions, using recovered 4U special event times and local part_rock.
  * No action/phase/timer writes: original GU still runs the entire handler.
  * 4U 709C18 / 70D944 post one aimed rock, not the ordinary three-shot fan.
  */
@@ -109,7 +120,7 @@ static void restore_rocks(void *self, void *rec, Molten *b, uint32_t cat, uint32
     if (cat != 7 || (num != 58 && num != 59) ||
         FIELD(uint8_t, self, 0xb5f5) != 2 || FIELD(uint8_t, rec, 0x1a1) != 1)
         return;
-    void *work = FIELD(void *, self, 0xcac0);
+    void *work = b->state->motion;
     if (!work || FIELD(uint8_t,work,0x29)>3) return;
     uint32_t m = curMotion(self), reverse = 0;
     float base;
@@ -137,16 +148,9 @@ static void restore_rocks(void *self, void *rec, Molten *b, uint32_t cat, uint32
     if (!hit || !mgr) return;
     jointPos(self,reverse ? 40 : 50,(float *)work);
     FIELD(uint16_t,work,0x2c)=FN(uint32_t (*)(void *),0x16b920)(hit);
-    /* E2DEA0 reads the preloaded family at +CAC8. Restore MT's definition
-     * before GU's first cache read, including the synchronous water bridge. */
-    uint32_t id=FIELD(uint32_t,self,0xcac8);
-    void *def=id==0xbd ? family_def(self,id) : 0;
-    void **slot=(void **)((uint8_t *)mgr+0x1c+4*0xbd);
-    void *prev=*slot;
-    if (def) *slot=def;
-    void *shot=FN(void *(*)(void *,uint32_t,uint32_t,uint32_t),0xe2dc44)(self,1,0,reverse);
-    if (def) *slot=prev;
-    if (b->shots++<12) mt_note(2,m,FIELD(uint8_t,work,0x29),def!=0,shot!=0);
+    /* The same private constructor handles ordinary and special rock posts. */
+    void *shot=part_rock(self,1,0,reverse);
+    if (b->shots++<12) mt_note(2,m,FIELD(uint8_t,work,0x29),b->state->rock_id==0xbd,shot!=0);
 }
 
 /* 4U 7163F4: size, roll, pitch, yaw, then entity translation. Animated
@@ -172,7 +176,7 @@ void mt_smoke_world(void *self, const float *local, float *p)
 static void restore_red_smoke(void *self, void *rec, Molten *b,
                               uint32_t cat, uint32_t num, uint32_t phase)
 {
-    void *work=FIELD(void *,self,0xcac0);
+    void *work=b->state->motion;
     /* GU E23B08 retains the same state-2 snapshot as 4U 714EB4. */
     if (!work || FIELD(uint8_t,work,0x2e)!=1) return;
     uint32_t event_num=num;
@@ -196,42 +200,80 @@ static void restore_red_smoke(void *self, void *rec, Molten *b,
     }
 }
 
-/* Only our private contact cloud reaches this path. GU still owns the cloud's
- * attack, contact processing, expiry and disposal. 4U d38704 initializes speed
- * (0,0,8), acceleration zero; c86024 copies previous position before moving. */
-int mt_cloud_move_c(uint32_t *r)
+/* Only retain identities. GU owns both pointers. 48C6C8 uses 144 stable
+ * manager entries; never chase the previous shell unless it still occupies
+ * that entry. A new birth at the same address must not inherit the old cloud. */
+typedef struct {
+    void *shell,*request;
+    U owner, generation;
+} ContactCloud;
+static ContactCloud contacts[144];
+
+__attribute__((noinline)) static void *track_cloud(void *mgr,void *shell,void *req,void *owner)
 {
-    void *cloud=(void *)r[R0];
-    void *req=cloud ? FIELD(void *,cloud,0x136c) : 0;
-    if (!req || FIELD(uint32_t,req,4)!=0xbc || FIELD(uint32_t,req,8)!=0) return 0;
-    void *owner=FIELD(void *,req,0xc);
-    if (!owner || FIELD(uint16_t,owner,EN_ID)!=MOLTEN_TIGREX_EM_ID) return 0;
-    if (FIELD(uint8_t,cloud,4)==0xfe) return 0;
-    float angle=(float)(FIELD(uint32_t,cloud,0xfec)&0xffff)*0x1.921fb6p-14f;
-    float dt=FIELD(float,cloud,0x1c);
-    for (unsigned j=0;j<3;++j)
-        FIELD(float,cloud,0x1000+4*j)=FIELD(float,cloud,0x40+4*j);
-    FIELD(float,cloud,0x40)+=sinf_gu(angle)*8.0f*dt;
-    FIELD(float,cloud,0x48)+=cosf_gu(angle)*8.0f*dt;
-    /* 4U C860B0 refreshes attack active-time to 100 on every live update.
-     * GU's static donor only loads HDS duration 99 at spawn, shorter than
-     * our 240-tick cloud. Use GU's existing refresh (attack slot 0): retain
-     * its hit identity/history, blast handling and native expiry cleanup. */
-    FN(void (*)(void *,uint32_t),0x4a2a34)(cloud,0);
-    return 0;
+    if (!shell || FIELD(U,req,4)!=0xbc || FIELD(U,req,8)!=0) return shell;
+    ClState *s=cl_lookup((U)owner);
+    if (!s) return shell;
+    for (U i=0;i<144;i++) {
+        if (FIELD(void*,mgr,0x6d8c+4*i)!=shell) continue;
+        contacts[i]=(ContactCloud){shell,req,s->actor,s->generation};
+        break;
+    }
+    return shell;
+}
+
+/* Run from SDK actor simulation, after producing this frame's BC requests.
+ * C07640 computes the shell group's delta, not the shooter's action delta.
+ * Reuse its two inputs and scheduler gates; +1c on a new shell is still
+ * the constructor default until GU dispatches that group. Never invoke the
+ * shell update here: GU runs 40B428 -> E1E90C exactly once, including expiry. */
+__attribute__((noinline)) void mt_clouds(ClState *s)
+{
+    void *mgr=*(void**)MAIN(0x1892550);
+    void *scene=**(void***)MAIN(0x1838d2c);
+    void *clock=**(void***)MAIN(0x1838d84);
+    if (!mgr || !scene || !clock || (!FIELD(U,clock,0x60) && FIELD(B,clock,0x64))) return;
+    for (U i=0;i<144;i++) {
+        ContactCloud *c=contacts+i;
+        if (c->owner!=s->actor || c->generation!=s->generation) continue;
+        void *shell=FIELD(void*,mgr,0x6d8c+4*i);
+        if (shell!=c->shell || ((FIELD(U,shell,12)&7)-1u)>=2 ||
+            FIELD(void*,shell,0x136c)!=c->request || FIELD(B,shell,4)!=1) {
+            c->owner=0;
+            continue;
+        }
+        void *req=c->request;
+        if (FIELD(U,req,12)!=s->actor || FIELD(U,req,4)!=0xbc || FIELD(U,req,8)!=0) {
+            c->owner=0;
+            continue;
+        }
+        U flags=FIELD(U,shell,12);
+        U group=(flags>>3)&127;
+        U row=24*group;
+        if ((flags&0x400) || (FIELD(B,scene,row+0x24)&2) ||
+            (FIELD(U,shell,0x20)&~FIELD(U,scene,0xd28)) ||
+            (FIELD(U,shell,0x24)&~FIELD(U,scene,0xd2c))) continue;
+        float dt=FIELD(float,clock,0x68)*FIELD(float,scene,row+0x30);
+        float angle=(float)(FIELD(U,shell,0xfec)&0xffff)*0x1.921fb6p-14f;
+        // 4U D38704 / C86024: speed 8, zero acceleration, one prior position.
+        for (U j=0;j<3;j++) FIELD(float,shell,0x1000+4*j)=FIELD(float,shell,0x40+4*j);
+        FIELD(float,shell,0x40)+=sinf_gu(angle)*8.0f*dt;
+        FIELD(float,shell,0x48)+=cosf_gu(angle)*8.0f*dt;
+        // 4U C860B0. Refresh slot 0 without discarding hit history.
+        FN(void (*)(void *,U),0x4a2a34)(shell,0);
+    }
 }
 
 /* Original slot125 at main+E37570. Observe edges; execute native code exactly
  * once by returning zero. The two removed rock paths above are filled before
  * native execution. No setAction, phase writes or per-frame IO.
  */
-int mt_native_act_c(uint32_t *r)
+void mt_events(uint32_t actor)
 {
-    void *self = (void *)r[R0];
-    if (!self || FIELD(uint16_t, self, EN_ID) != MOLTEN_TIGREX_EM_ID) return 0;
+    void *self=(void *)actor;
     Molten *b = find(self);
     void *rec = FIELD(void *, self, EN_RECORD);
-    if (!b || !rec) return 0;
+    if (!b || !rec) return;
     uint32_t cat = FIELD(uint8_t, self, 0x73e0), num = FIELD(uint8_t, self, 0x73e1);
     uint32_t phase = FIELD(uint8_t, rec, 0x1a1);
     uint32_t key=(cat<<16)|(num<<8)|phase;
@@ -246,22 +288,34 @@ int mt_native_act_c(uint32_t *r)
         if (b->lines++<80 || (cat==7 && (num==58 || num==59) && b->shots<12))
             mt_note(1,cat,num,phase,curMotion(self));
     }
+    /* Only the owner creates contact clouds and rocks. No events on guests, in hit-stop or during death. */
+    if (!FIELD(uint8_t,self,0x7420) || FIELD(int32_t,rec,0x370)<=0 ||
+        !(FIELD(float,self,0x1c)>0)) return;
     restore_rocks(self, rec, b, cat, num);
     restore_red_smoke(self, rec, b, cat, num, phase);
-    return 0;
+    return;
 }
 
-static int smoke_index(uint32_t id)
+/* GU 53B7E0 constructs the request, including area, argument five and
+ * node context. Keep GU 70028 -> slot 78 selecting bank +B624, list 1.
+ * Only seven non-claw events remain here. GU owns all claw events. */
+__attribute__((noinline)) void mt_steam(void *a)
 {
-    for (unsigned i=0; i<MT_SMOKE_ROWS; ++i)
-        if (mt_smoke_rows[i].id==id) return (int)i;
-    return -1;
-}
-
-/* Native roar shockwaves remain intact; clouds use recovered handler events. */
-static int roar_smoke_event(void *self, uint32_t id)
-{
-    return (id == 2001 || id == 2002) && curMotion(self) == 0x20c;
+    void *rec=FIELD(void *,a,EN_RECORD);
+    if (!rec || !(FIELD(float,a,0x1c)>0)) return;
+    uint8_t rage=FIELD(uint8_t,rec,0x518);
+    if (rage!=1 && rage!=2) return;
+    U motion=curMotion(a);
+    unsigned lo=0,hi=sizeof steam/sizeof *steam;
+    while (lo<hi) {
+        unsigned mid=(lo+hi)/2;
+        if (steam[mid].motion<motion) lo=mid+1; else hi=mid;
+    }
+    for (unsigned i=lo;i<sizeof steam/sizeof *steam && steam[i].motion==motion;i++) {
+        const struct SteamEdge *e=&steam[i];
+        if (FN(int (*)(void *,float),0xb0a30)(a,(float)e->frame)==1)
+            FN(U (*)(U,void *,U,const U*,U,U),0x53b7e0)(0,a,1,steam_headers[e->table],e->bit,0);
+    }
 }
 
 static void *post_private_cloud(void *self, const float *p, uint32_t kind)
@@ -279,14 +333,7 @@ static void *post_private_cloud(void *self, const float *p, uint32_t kind)
     /* Disable Teostra's action-7/45-46 detonation observer. Molten's existing
      * explosion shells remain separate; no Teostra AI condition is imported. */
     FIELD(uint8_t,req,0x12)=0; FIELD(uint16_t,req,0x14)=0xffff;
-    /* BC is not preloaded by E234AC. Bind the private definition only for
-     * our own synchronous request. GU retains the instance before returning. */
-    void **slot=(void **)((uint8_t *)mgr+0x1c+4*0xbc);
-    void *previous=*slot;
-    void *def=private_def(req);
-    if (def) *slot=def;
-    void *shell=FN(void *(*)(void *,void *,uint32_t,uint32_t),0x48c4f0)(mgr,req,0,0);
-    if (def) *slot=previous;
+    void *shell=mt_shell(mgr,req,0,0);
     if (shell) for(unsigned j=0;j<4;++j) {
         FIELD(float,shell,0x40+4*j)=p[j];
         FIELD(float,shell,0x1000+4*j)=p[j];
@@ -294,34 +341,6 @@ static void *post_private_cloud(void *self, const float *p, uint32_t kind)
     return shell;
 }
 
-int mt_psl_gate(void *self, uint32_t id)
-{
-    if (!self || FIELD(uint16_t,self,EN_ID)!=MOLTEN_TIGREX_EM_ID) return 0;
-    if (roar_smoke_event(self,id)) {
-        return 0; /* 4U clouds now come from the handler's frame-130 event. */
-    }
-    if (smoke_index(id)>=0 || smoke_index(id+1200)>=0) {
-        /* b0 is a bit number, not a rage value. Source slot77 unconditionally
-         * enables bit 2 for Molten. Keep original PSL timings and PEL masks. */
-        return 0;
-    }
-    const uint32_t ids=(1u<<2)|(1u<<3)|(0x3fu<<10)|(1u<<17)|(1u<<18)|(1u<<27)|(1u<<28);
-    if (id>=32 || !(ids&(1u<<id))) return 0;
-    void *rec=FIELD(void *,self,EN_RECORD);
-    uint32_t rage=rec ? FIELD(uint8_t,rec,0x518) : 0;
-    if (rage==1 || rage==2) return 0;
-    return 1;
-}
-
-/* MT013's GU shells are created by GU, including their hit objects and PEL.
- * Never interpret these as an SDK WorldShellAttack or a custom particle. */
-static void *private_def(void *req)
-{
-    if (!req) return 0;
-    uint32_t id=FIELD(uint32_t,req,4);
-    if (id<0xbc || id>0xbe) return 0;
-    return family_def(FIELD(void *,req,12),id);
-}
 static void *family_def(void *owner, uint32_t id)
 {
     if (!owner || !find(owner)) return 0;
@@ -338,6 +357,54 @@ static void *family_def(void *owner, uint32_t id)
     uint32_t lookup=FIELD(uint32_t,*(uint32_t*)cache,0x38);
     return ((void *(*)(uint32_t,uint32_t,uint32_t,uint32_t))lookup)
         (cache,lookup,hashes[id-0xbc],0x4aa69872);
+}
+
+/* GU 48C4F0's allocation contract, scoped to the 13 local action call sites
+ * and the explicit cloud request. The only changed input is the definition:
+ * retain it directly instead of publishing a replacement to the manager.
+ * GU retains the initialized shell, its contacts, particles and destruction. */
+static U virtual_at(void *p,U off) { return FIELD(U,*(void**)p,off); }
+__attribute__((noinline)) void *mt_shell(void *mgr,void *req,U flags,U extra)
+{
+    if (!req) return 0;
+    U id=FIELD(U,req,4);
+    void *owner=FIELD(void*,req,12);
+    if (!owner || id<0xbc || id>0xbe || !find(owner))
+        return FN(void*(*)(void*,void*,U,U),0x48c4f0)(mgr,req,flags,extra);
+    if (((FIELD(U,owner,12)&7)-1u)>=2) goto reject;
+    void *definition=family_def(owner,id);
+    if (!definition) {
+        void *fallback=FN(void*(*)(void*,void*,U,U),0x48c4f0)(mgr,req,flags,extra);
+        return track_cloud(mgr,fallback,req,owner);
+    }
+    U occupied=0;
+    for (U i=0;i<144;i++) {
+        void *it=FIELD(void*,mgr,0x6d8c+4*i);
+        if (it && ((FIELD(U,it,12)&7)-1u)<2) occupied++;
+    }
+    if (occupied==144) goto reject;
+    void **row=*(void ***)MAIN(0x183d854)+3*id;
+    void *(*type)(void*)=(void*(*)(void*))virtual_at(req,0x14);
+    type(req); /* GU 48C5A8 and 48C5B8 both dispatch. */
+    {
+        void *desc=((void*(*)(void*))virtual_at(req,0x14))(req);
+        if (FIELD(U,desc,0x1c)!=FIELD(U,row[1],0x1c)) goto reject;
+    }
+    FN(void(*)(void*),0x887648)(definition);
+    void *dti=row[0];
+    void *shell=((void*(*)(void*))virtual_at(dti,8))(dti);
+    if (shell) FN(void(*)(void*,void*),0x4a1c84)(shell,definition);
+    FN(void(*)(void*),0x887660)(definition);
+    if (!shell) return 0;
+    int ok=((int(*)(void*,void*))virtual_at(shell,0x13c))(shell,req);
+    if (ok!=1) return 0;
+    void *scene=**(void ***)MAIN(0x1838d2c);
+    FN(void(*)(void*,U,void*,U,U,U),0xc067ec)(scene,18|(flags&1),shell,0,0,0);
+    FN(void(*)(void*,void*),0x48c6c8)(mgr,shell);
+    return track_cloud(mgr,shell,req,owner);
+reject:
+    ((void(*)(void*))virtual_at(req,4))(req);
+    return 0;
 }
 
 void molten_boundary_dispatch(uint32_t *r, uint32_t site)
@@ -362,39 +429,6 @@ void molten_boundary_dispatch(uint32_t *r, uint32_t site)
                         r[R0] ? FIELD(uint8_t,r[R0],0x15) : 0);
                 return;
             }
-        }
-    } else if (site==2) {
-        /* 3F97EC / 3FB104 / 40AF84 -> 43B4BC -> 4A24F8. Both arguments
-         * are live, and GU has not consumed the instance definition yet.
-         * The native setter retains this copy and releases the old one.
-         * Call the native 4A1C84 setter directly. */
-        void *def=private_def((void *)r[1]);
-        if (def && FIELD(void *,self,0x1384)!=def)
-            FN(void (*)(void *,void *),0x4a1c84)(self,def);
-        if (def) {
-            void *req=(void *)r[1];
-            Molten *b=find(FIELD(void *,req,12));
-            uint32_t id=FIELD(uint32_t,req,4),kind=FIELD(uint32_t,req,8);
-            uint32_t report=b && b->shells++<18;
-            molten_boundary_call(r,original);
-            if (report) mt_note(3,id,kind,r[0],0);
-            return;
-        }
-    } else if (site==4) {
-        mt_cloud_move_c(r);
-    } else if (self && FIELD(uint16_t,self,EN_ID)==MOLTEN_TIGREX_EM_ID) {
-        if (site==0) mt_native_act_c(r);
-        /* 6F634 applies the last parts mask. 6F638 loads self, 6F63C calls 723D4. */
-        if (site==1) { uint32_t frame[6]={[R4]=r[0]}; mt_parts_post(frame); }
-        /* Site 3 arrives only through the private +0x12C slot. */
-        if (site==3 && r[2] && r[3]<32 &&
-            FIELD(uint32_t,r[2],0x44+4*r[3])==4 &&
-            mt_psl_gate(self,FIELD(uint16_t,r[2],4+2*r[3]))) {
-            /* Preserve the original 70040 output before the no-post return. */
-            void *out=*(void **)r[13];
-            if (out) FIELD(uint32_t,out,8)=1;
-            r[0]=0;
-            return;
         }
     }
     molten_boundary_call(r,original);

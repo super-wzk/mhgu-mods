@@ -170,6 +170,15 @@ fn is_sprinting(state: u8) -> bool {
     matches!(state, SPRINT | 71 | 82)
 }
 
+unsafe fn configure_movement(actor: u32, state: u8) {
+    unsafe {
+        native!(0x282fd8, actor, 0, u32::from(!is_sprinting(state)), 0);
+        if state == BRAKE {
+            movement::keep_upright(actor);
+        }
+    }
+}
+
 // 8172C2D4: straight ahead, straight behind and neutral do not turn the hunter.
 fn side(yaw: i16) -> i16 {
     if yaw == i16::MIN { 0 } else { yaw.signum() }
@@ -201,16 +210,6 @@ unsafe fn clear_blade_color(actor: u32) {
     unsafe {
         write(actor, 13104, 0u32);
         write(actor, 13100, 0f32);
-    }
-}
-
-unsafe fn aim(actor: u32) -> u16 {
-    unsafe {
-        if native!(0x27e608, actor, 0) != 0 {
-            native!(0x27f5d0, actor) as u16
-        } else {
-            read(actor, 4076)
-        }
     }
 }
 
@@ -443,18 +442,17 @@ impl Battle {
             }
             write(actor, 5, 1u8);
             write(actor, BLADE_CONTACT + 176, 0u32);
-            let running = is_sprinting(state);
-            native!(0x282fd8, actor, 0, u32::from(!running), 0);
+            configure_movement(actor, state);
             if native!(0x2a2444, actor) == 0 {
                 native!(0x2a264c, actor, 1);
             } else {
                 native!(0x2a2560, actor, 1);
             }
-            if running {
+            if is_sprinting(state) {
                 native!(0x283238, actor, 0, 0x1180, 0);
                 native!(0x2e9b7c, actor, 2000, 0);
                 native!(0x2a25a8, actor, 1);
-                movement::set_facing(actor, aim(actor));
+                movement::set_facing(actor, mhfz_sdk::weapon::ground_facing(actor));
                 self.sprint_buffer = 0.;
                 self.spirit_hold = None;
             }
@@ -925,7 +923,7 @@ impl Battle {
                 }
                 self.cursor = Some(program::cursor(state));
                 write(actor, 5, 1u8);
-                native!(0x282fd8, actor, 0, u32::from(!is_sprinting(state)), 0);
+                configure_movement(actor, state);
                 if native!(0x2a2444, actor) == 0 {
                     native!(0x2a264c, actor, 1);
                 } else {
@@ -1304,7 +1302,8 @@ impl Battle {
             if bits & (1 << CMD_PARRY) != 0
                 && (ground || (!drawn && movement::sheathed_movement(current)))
             {
-                return self.begin(actor, 78);
+                let facing = drawn.then(|| mhfz_sdk::weapon::ground_facing(actor));
+                return self.begin_facing(actor, 78, facing);
             }
             if !drawn || !ground {
                 return false;
