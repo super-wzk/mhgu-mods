@@ -31,6 +31,14 @@
 
 物种登记成功后，可用 `SpeciesManager::register_note(kind, &MonsterNote)` 将其加入「猎人笔记 → 怪物列表」。这个可选接口使用独立服务 `mhgu::MonsterNotes`（`MNT1`）。说明至少提供一种语言，狩猎提示可省略。文本按 GU 的九种语言排列，缺译时优先使用英语。支持立即公开（`Always`）或该角色首次讨伐／捕获后公开（`AfterHunt`）。原版列表有 123 条，扩展最多登记 132 条；重复登记相同资料可成功，冲突会返回错误。[接口定义](../src/monster/species/notes.rs) · [极吼登记示例](../../../plugins/em108-howling-zinogre/src/lib.rs)
 
+## 自定义战斗 BGM
+
+内容插件可在游戏线程通过 [`sound::bgm::BgmManager`](../src/sound/bgm.rs)（独立服务 `mhgu::BattleBgm`，标签 `BGM1`，配合 `sound::bgm::when_ready`）为独立物种或变种登记自定义 `.stqr`（`rSoundStreamRequest`）战斗配乐，而无需自行挂钩 GU 的选曲与音序函数：
+
+- **静态物种绑定**：调用 `BgmManager::register_species(kind, BgmTrack::new(path, sequence_id))`（路径相对 `romfs/nativeNX/`、使用反斜杠并省略 `.stqr`，例如 `c"sound\\bgm\\battle\\bgm_moru"`）。相同配置重复登记幂等，不同配置冲突返回 `Error::AlreadyRegistered`。
+- **动态选曲回调**：对于分阶段或水陆切曲的物种，先通过 `register_track` 获取互不冲突的 `TrackHandle`，再调用 `register_selector(kind, callback)` 在游戏线程返回 `BattleBgmDecision::Track(handle)`、`NativeSequence(seq)` 或 `Native`（回退 GU 原生选曲）。
+- **冲突隔离与线程边界**：`mhgu-sdk-runtime` 仅在首次有插件注册时懒安装 GU `0x4E60D4`（选曲）与 `0xB6D72C`（流表查找），并为每条自定义曲目分配独立的虚拟序列号（`0x4000..0x4040`），各插件的 `.stqr` 内部序列号互不冲突。`.stqr` 加载与校验只在游戏线程执行，音频线程进入 `0xB6D72C` 时仅读取无锁原子表，不查询场景或怪物对象。
+
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em108-howling-zinogre/README.md)。
 
 ## 怪物行为扩展
