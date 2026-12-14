@@ -1,0 +1,23 @@
+use mhgu_sdk::monster::species::{Resource,ResourceSlot};
+pub const RESOURCES:&[Resource]=&[
+Resource { slot: ResourceSlot::Model, path: c"enemy\\em024\\em024_02\\mod\\em024_02" },
+Resource { slot: ResourceSlot::ModelProperties, path: c"enemy\\em024\\em024_02\\mod\\em024_02" },
+Resource { slot: ResourceSlot::Motion0, path: c"enemy\\em024\\em024_02\\mot\\em024_02_0" },
+Resource { slot: ResourceSlot::Motion1, path: c"enemy\\em024\\em024_02\\mot\\em024_02_1" },
+Resource { slot: ResourceSlot::Motion2, path: c"enemy\\em024\\em024_02\\mot\\em024_02_2" },
+Resource { slot: ResourceSlot::Motion3, path: c"enemy\\em024\\em024_02\\mot\\em024_02_3" },
+Resource { slot: ResourceSlot::SoundCall, path: c"sound\\call\\em\\emN24" },
+Resource { slot: ResourceSlot::SoundBank, path: c"sound\\se\\em\\em024_02\\snd_em024_02" },
+Resource { slot: ResourceSlot::EffectCommon, path: c"effect\\pel\\em\\em024_02c" },
+Resource { slot: ResourceSlot::EffectUnique, path: c"effect\\pel\\em\\em024_02u" },
+Resource { slot: ResourceSlot::EffectMotion0, path: c"effect\\psl\\enemy\\em024\\em024_02\\mot\\em024_02_0" },
+Resource { slot: ResourceSlot::EffectMotion2, path: c"effect\\psl\\enemy\\em024\\em024_02\\mot\\em024_02_2" },
+Resource { slot: ResourceSlot::Shell, path: c"arc\\shell\\em\\em024_02_shell" },
+Resource { slot: ResourceSlot::Attack, path: c"enemy\\hit_data\\em024_02_attackdata" },
+Resource { slot: ResourceSlot::HitSize, path: c"enemy\\hit_data\\em024_02_hitsize" },
+Resource { slot: ResourceSlot::Body, path: c"enemy\\body_data\\em024_02_bodydata" },
+Resource { slot: ResourceSlot::Tuning, path: c"enemy\\dt_tune\\em024_02_dttune" },
+Resource { slot: ResourceSlot::Parts, path: c"enemy\\dt_base\\em024_02_dtbparts" },
+Resource { slot: ResourceSlot::Commands, path: c"enemy\\cmd_tbl\\em024_02_cmdtbl" },
+Resource { slot: ResourceSlot::Carve4, path: c"enemy\\hagi\\hagi_s4_em024_02" },
+];

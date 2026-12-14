@@ -1,0 +1,2 @@
+use mhgu_sdk::monster::{MonsterKind,rewards::{self,Entry,Group}};
+pub fn register()->i32{unsafe{rewards::register(MonsterKind(0x218),4,&[Group{condition:20,count:6,entries:[Entry{chance:70,count:1,item:6103},Entry{chance:9,count:1,item:6103},Entry{chance:8,count:2,item:443},Entry{chance:4,count:1,item:6105},Entry{chance:5,count:1,item:444},Entry{chance:4,count:1,item:6105}].as_ptr()},Group{condition:30,count:3,entries:[Entry{chance:60,count:1,item:6102},Entry{chance:30,count:1,item:6104},Entry{chance:10,count:2,item:6104}].as_ptr()}])}}

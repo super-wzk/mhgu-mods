@@ -1,0 +1,7 @@
+slot,common_large_rva,nef_handler,caller_and_timing,isolation_and_fallback
+10,0x000C9F38,nef_on_late_move_10,"cUnit::lateMove; calls CommonLarge 0x0C9F38 first then applies Nef crystal-hold follow & suction shift","SDK cloned em024_02 CommonLarge vtable (table != 0x1734D44 && table[5] != parent[5]); non-Nef actors only run 0x0C9F38"
+11,0x000AE368,nef_on_post_move_11,"cUnit::postMove; calls CommonLarge 0x0AE368 first then samples hunter pre-move pos & retires on quest exit","SDK cloned em024_02 CommonLarge vtable; non-Nef actors only run 0x0AE368"
+119,0x0006D6F0,nef_on_update_119,"uEnemy::move (0x0ADE84) pre-0x0A59FC single per-frame clock for timers, MWS1 projectiles, crystal, vis mask","SDK cloned em024_02 CommonLarge vtable (CommonLarge slot 119 = 0x06D6F0 bx lr); zero Kushala calls"
+125,0x0006D6F4,nef_on_action_125,"uEnemy::move -> 0x0A59FC -> 0x0A5C40 (0x0A5CB8) pre-0x0A5E74/0x0A6084/0x0A649C outer & XR action dispatch with same-frame 0x082510 EMC handoff","SDK cloned em024_02 CommonLarge vtable (CommonLarge slot 125 = 0x06D6F4 bx lr); zero Kushala calls"
+195,0x0006C0D4,nef_on_post_reaction_195,"uEnemy::move (0x0ADE68) sole caller right after 0x097DDC with r1=reacted; commits XR pooled hirumi damage/count","SDK cloned em024_02 CommonLarge vtable (CommonLarge slot 195 = 0x06C0D4 bx lr)"
+218,0x000C0528,nef_on_pre_reaction_218,"0x0A590C right before 0x097DDC (gated by return address MAIN+0x0A5918); prepares XR pooled hirumi stocks","SDK cloned em024_02 CommonLarge vtable; calls CommonLarge 0x0C0528 first"

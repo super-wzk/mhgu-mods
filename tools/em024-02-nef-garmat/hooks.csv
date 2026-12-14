@@ -1,0 +1,11 @@
+模块,起始RVA,字节数,方式,处理函数,依据,备注
+nef,0x00174018,8,中段,hook_nef_hp_hit,em024-02-nef-garmat/src/native_hooks.rs [4] CL07,感应晶3倍HP增伤(猎人近战消费前0x9DD40);保留r6归属核对;非目标原样放行
+nef,0x001741FC,8,中段,hook_nef_part_hit,em024-02-nef-garmat/src/native_hooks.rs [7] CL07,感应晶3倍部位增伤+BDD关节号累计(猎人近战0x9D6F8前);非目标跳0x174204
+nef,0x001751A0,8,中段,hook_nef_hp_hit,em024-02-nef-garmat/src/native_hooks.rs [5] CL07,感应晶3倍HP增伤(猎猫/随从消费前0x9DD40);非目标原样放行
+nef,0x001752F4,8,中段,hook_nef_part_hit,em024-02-nef-garmat/src/native_hooks.rs [8] CL07,感应晶3倍部位增伤+BDD关节号累计(猎猫/随从0x9D6F8前);非目标跳0x1752FC
+nef,0x00177570,8,中段,hook_nef_hp_hit,em024-02-nef-garmat/src/native_hooks.rs [6] CL07,感应晶3倍HP增伤(猎人远程弹体消费前0x9DD40);非目标原样放行
+nef,0x00177770,8,中段,hook_nef_part_hit,em024-02-nef-garmat/src/native_hooks.rs [9] CL07,感应晶3倍部位增伤+BDD关节号累计(猎人远程弹体0x9D6F8前);非目标跳0x177778
+nef,0x002F0F04,8,函数,hook_nef_hunter_damage,em024-02-nef-garmat/src/native_hooks.rs [3] CL07,感应晶持晶防御后/扣血前/10(至少1)减伤;仅lr==0x2EEA94命中;非目标原调一次
+nef,0x00327BB4,8,中段,hook_nef_particle_color,em024-02-nef-garmat/src/native_hooks.rs [2] CL07,nef_fx沙尘粒子场地pec_m*土色染色;replay经0x327BBC回原函数一次
+nef,0x008826FC,8,函数,hook_nef_model_submit,em024-02-nef-garmat/src/native_hooks.rs [1] CL07,nef_fx模型FLighting(0x569)绑定避免退化TMaterialDummy;非目标原调一次
+nef,0x00C90B50,8,函数,hook_nef_model_draw,em024-02-nef-garmat/src/native_hooks.rs [0] CL07,感应晶em123_000/001防双层与矩阵跟随+nef_fx透明通道;非目标原调一次
