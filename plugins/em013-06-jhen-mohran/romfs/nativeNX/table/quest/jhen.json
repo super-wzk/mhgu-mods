@@ -1,0 +1,21 @@
+[
+  {
+    "quest_id": 10011498,
+    "star": 14,
+    "group": [
+      0,
+      0,
+      1
+    ],
+    "category": "hub",
+    "unlock": {
+      "kind": "always"
+    },
+    "required_species": 1549,
+    "required_map": 66,
+    "player_start_area": 0,
+    "icons": [
+      6066
+    ]
+  }
+]

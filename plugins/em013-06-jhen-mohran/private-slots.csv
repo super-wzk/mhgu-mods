@@ -1,0 +1,9 @@
+模块,物种,槽,CommonLarge原RVA,处理函数,职责
+em013_06_jhen_mohran.nro,0x060D,1,0x000C9E80,hook_em013_destroy,CommonLarge 析构前释放骑手/采矿/弹体/特效/设施/尸体剥取后交还 0xC9E80 一次
+em013_06_jhen_mohran.nro,0x060D,6,0x000C9EB0,hook_em013_init,门控 em013_06.arc 异步解压及 44 骨骼就绪，防双初始化后交还 0xC9EB0->0xAD59C
+em013_06_jhen_mohran.nro,0x060D,118,0x0006D6EC,hook_em013_spawn,首次绑定控制器并提交初始位姿与可见性（CommonLarge 原为空）
+em013_06_jhen_mohran.nro,0x060D,125,0x0006D6F4,hook_em013_dispatch,3U Stage1/2 EMC+动作+战斗主驱及纯 CommonLarge 决战死亡/双区剥取/尸体收尾（零黑龙回退）
+em013_06_jhen_mohran.nro,0x060D,132,0x0006BF28,hook_em013_presentation,提交真实部位破坏与背矿可见性掩码（CommonLarge 原为空）
+em013_06_jhen_mohran.nro,0x060D,187,0x0006C0A8,jhen_line_accept,拘束弹实际接触接纳判定（CommonLarge 原返回 0，非本物种返回 0）
+em013_06_jhen_mohran.nro,0x060D,188,0x0006C0B0,jhen_line_hold,拘束挣扎期保持与挣脱收绳判定（CommonLarge 原返回 0，非本物种返回 0）
+em013_06_jhen_mohran.nro,0x060D,213,0x0006C1AC,jhen_model_opacity,VFP 硬浮点透明度/绘制资格/比例维持，死亡与非本物种回退原生 0x6C1AC

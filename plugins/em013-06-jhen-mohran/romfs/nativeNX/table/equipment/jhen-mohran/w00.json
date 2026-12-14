@@ -1,0 +1,189 @@
+{
+  "weapon": 0,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w00\\model",
+      "model": "weapon\\w00\\two320\\two320",
+      "sound_request": 195,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6123,
+            6120,
+            6122,
+            6124
+          ],
+          "nums": [
+            4,
+            6,
+            4,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Sovereign Tarasque",
+        "fre": "Sovereign Tarasque",
+        "ger": "Sovereign Tarasque",
+        "ita": "Sovereign Tarasque",
+        "spa": "Sovereign Tarasque",
+        "chT": "霸王剑塔罗斯",
+        "chS": "霸王剑塔罗斯"
+      },
+      "details": {
+        "eng": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "fre": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ger": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ita": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "spa": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "chT": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。",
+        "chS": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。"
+      },
+      "final_name": {
+        "eng": "Sovereign Tarasque",
+        "fre": "Sovereign Tarasque",
+        "ger": "Sovereign Tarasque",
+        "ita": "Sovereign Tarasque",
+        "spa": "Sovereign Tarasque",
+        "chT": "霸王剑塔罗斯",
+        "chS": "霸王剑塔罗斯"
+      },
+      "final_details": {
+        "eng": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "fre": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ger": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ita": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "spa": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "chT": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。",
+        "chS": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。"
+      },
+      "limit_name": {
+        "eng": "Sovereign Tarasque",
+        "fre": "Sovereign Tarasque",
+        "ger": "Sovereign Tarasque",
+        "ita": "Sovereign Tarasque",
+        "spa": "Sovereign Tarasque",
+        "chT": "霸王剑塔罗斯",
+        "chS": "霸王剑塔罗斯"
+      },
+      "limit_details": {
+        "eng": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "fre": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ger": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "ita": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "spa": "An azure greatsword imbued with the sovereign might of the Great Desert.",
+        "chT": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。",
+        "chS": "蕴含着大沙漠霸者之力的苍蓝巨剑。宛如巨\r\n岩般厚重的剑身挥落之时，就连狂暴的沙海\r\n也会被一劈为二。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 310,
+          "defense": 20,
+          "affinity": 0,
+          "slots": 2,
+          "sharpness_type": 108,
+          "sharpness_level": 10,
+          "sharpness": [
+            80,
+            130,
+            220,
+            300,
+            370,
+            420,
+            450
+          ],
+          "element_value": 36,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

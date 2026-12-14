@@ -1,0 +1,1844 @@
+{
+  "equipments": [
+    {
+      "id": 6700,
+      "part": 0,
+      "slots": 3,
+      "skills": [
+        [
+          77,
+          2
+        ],
+        [
+          37,
+          1
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和【钵金】",
+        "chT": "大和【钵金】",
+        "eng": "Grand Yamato Kabuto",
+        "default": "Grand Yamato Kabuto"
+      },
+      "details": {
+        "chS": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "chT": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Yamato).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Yamato)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6123,
+            2
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6700\\helm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_helm_6700"
+      },
+      "sort_id": 6700,
+      "rarity": 9,
+      "price": 10800,
+      "levels": [
+        {
+          "defense": 120,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 126,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 132,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6120,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 140,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6121,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 148,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6122,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 158,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        4,
+        1,
+        0,
+        -5,
+        -5
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        101
+      ],
+      "female_color": [
+        0,
+        0,
+        101
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 6700,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          77,
+          1
+        ],
+        [
+          37,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          95,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和【胸甲】",
+        "chT": "大和【胸甲】",
+        "eng": "Grand Yamato Doate",
+        "default": "Grand Yamato Doate"
+      },
+      "details": {
+        "chS": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "chT": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Yamato).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Yamato)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            5
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6122,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6700\\body"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_body_6700"
+      }
+    },
+    {
+      "id": 6700,
+      "part": 2,
+      "slots": 2,
+      "skills": [
+        [
+          77,
+          2
+        ],
+        [
+          37,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          40,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和【护手】",
+        "chT": "大和【护手】",
+        "eng": "Grand Yamato Kote",
+        "default": "Grand Yamato Kote"
+      },
+      "details": {
+        "chS": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "chT": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Yamato).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Yamato)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6123,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6700\\arm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_arm_6700"
+      }
+    },
+    {
+      "id": 6700,
+      "part": 3,
+      "slots": 0,
+      "skills": [
+        [
+          77,
+          4
+        ],
+        [
+          37,
+          3
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          35,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和【腰甲】",
+        "chT": "大和【腰甲】",
+        "eng": "Grand Yamato Koshiate",
+        "default": "Grand Yamato Koshiate"
+      },
+      "details": {
+        "chS": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "chT": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Yamato).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Yamato)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            5
+          ],
+          [
+            6125,
+            1
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6700\\wst"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_wst_6700"
+      }
+    },
+    {
+      "id": 6700,
+      "part": 4,
+      "slots": 3,
+      "skills": [
+        [
+          77,
+          1
+        ],
+        [
+          37,
+          2
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和【战袴】",
+        "chT": "大和【战袴】",
+        "eng": "Grand Yamato Gusoku",
+        "default": "Grand Yamato Gusoku"
+      },
+      "details": {
+        "chS": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "chT": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Yamato).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Yamato)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6700\\leg"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_leg_6700"
+      }
+    },
+    {
+      "id": 6701,
+      "part": 0,
+      "slots": 3,
+      "skills": [
+        [
+          77,
+          2
+        ],
+        [
+          37,
+          1
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向【钵金】",
+        "chT": "日向【钵金】",
+        "eng": "Grand Hyuga Kabuto",
+        "default": "Grand Hyuga Kabuto"
+      },
+      "details": {
+        "chS": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "chT": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Hyuga).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Hyuga)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6123,
+            2
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6701\\helm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_helm_6701"
+      },
+      "sort_id": 6701,
+      "rarity": 9,
+      "price": 10800,
+      "levels": [
+        {
+          "defense": 120,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 126,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 132,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6120,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 140,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6121,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 148,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6122,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 158,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        4,
+        1,
+        0,
+        -5,
+        -5
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        101
+      ],
+      "female_color": [
+        0,
+        0,
+        101
+      ],
+      "male_sound": [
+        0,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        1,
+        113
+      ]
+    },
+    {
+      "id": 6701,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          77,
+          1
+        ],
+        [
+          37,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          95,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向【胸甲】",
+        "chT": "日向【胸甲】",
+        "eng": "Grand Hyuga Doate",
+        "default": "Grand Hyuga Doate"
+      },
+      "details": {
+        "chS": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "chT": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Hyuga).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Hyuga)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            5
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6122,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6701\\body"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_body_6701"
+      }
+    },
+    {
+      "id": 6701,
+      "part": 2,
+      "slots": 2,
+      "skills": [
+        [
+          77,
+          2
+        ],
+        [
+          37,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          40,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向【护手】",
+        "chT": "日向【护手】",
+        "eng": "Grand Hyuga Kote",
+        "default": "Grand Hyuga Kote"
+      },
+      "details": {
+        "chS": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "chT": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Hyuga).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Hyuga)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6123,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6701\\arm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_arm_6701"
+      }
+    },
+    {
+      "id": 6701,
+      "part": 3,
+      "slots": 0,
+      "skills": [
+        [
+          77,
+          4
+        ],
+        [
+          37,
+          4
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          35,
+          2
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向【腰甲】",
+        "chT": "日向【腰甲】",
+        "eng": "Grand Hyuga Koshiate",
+        "default": "Grand Hyuga Koshiate"
+      },
+      "details": {
+        "chS": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "chT": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Hyuga).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Hyuga)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            5
+          ],
+          [
+            6125,
+            1
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6701\\wst"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_wst_6701"
+      }
+    },
+    {
+      "id": 6701,
+      "part": 4,
+      "slots": 3,
+      "skills": [
+        [
+          77,
+          1
+        ],
+        [
+          37,
+          2
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向【战袴】",
+        "chT": "日向【战袴】",
+        "eng": "Grand Hyuga Gusoku",
+        "default": "Grand Hyuga Gusoku"
+      },
+      "details": {
+        "chS": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "chT": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Hyuga).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Hyuga)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6701\\leg"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_leg_6701"
+      }
+    },
+    {
+      "id": 6702,
+      "part": 0,
+      "slots": 2,
+      "skills": [
+        [
+          46,
+          3
+        ],
+        [
+          49,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥【钵金】",
+        "chT": "陆奥【钵金】",
+        "eng": "Grand Mutsu Eboshi",
+        "default": "Grand Mutsu Eboshi"
+      },
+      "details": {
+        "chS": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "chT": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Mutsu).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Mutsu)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6123,
+            2
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6702\\helm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_helm_6702"
+      },
+      "sort_id": 6702,
+      "rarity": 9,
+      "price": 10800,
+      "levels": [
+        {
+          "defense": 72,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 76,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 80,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6120,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 85,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6121,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 90,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6122,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 96,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        5,
+        2,
+        1,
+        -4,
+        -4
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        101
+      ],
+      "female_color": [
+        0,
+        0,
+        101
+      ],
+      "male_sound": [
+        0,
+        1,
+        114
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 6702,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          46,
+          1
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          32,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥【胸甲】",
+        "chT": "陆奥【胸甲】",
+        "eng": "Grand Mutsu Muneate",
+        "default": "Grand Mutsu Muneate"
+      },
+      "details": {
+        "chS": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "chT": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Mutsu).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Mutsu)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            5
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6122,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6702\\body"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_body_6702"
+      }
+    },
+    {
+      "id": 6702,
+      "part": 2,
+      "slots": 2,
+      "skills": [
+        [
+          46,
+          2
+        ],
+        [
+          49,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          67,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥【护手】",
+        "chT": "陆奥【护手】",
+        "eng": "Grand Mutsu Kote",
+        "default": "Grand Mutsu Kote"
+      },
+      "details": {
+        "chS": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "chT": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Mutsu).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Mutsu)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6123,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6702\\arm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_arm_6702"
+      }
+    },
+    {
+      "id": 6702,
+      "part": 3,
+      "slots": 0,
+      "skills": [
+        [
+          46,
+          3
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          102,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥【腰甲】",
+        "chT": "陆奥【腰甲】",
+        "eng": "Grand Mutsu Koshiate",
+        "default": "Grand Mutsu Koshiate"
+      },
+      "details": {
+        "chS": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "chT": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Mutsu).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Mutsu)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            5
+          ],
+          [
+            6125,
+            1
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6702\\wst"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_wst_6702"
+      }
+    },
+    {
+      "id": 6702,
+      "part": 4,
+      "slots": 3,
+      "skills": [
+        [
+          46,
+          1
+        ],
+        [
+          49,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥【战袴】",
+        "chT": "陆奥【战袴】",
+        "eng": "Grand Mutsu Hakama",
+        "default": "Grand Mutsu Hakama"
+      },
+      "details": {
+        "chS": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "chT": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Mutsu).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Mutsu)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6702\\leg"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_leg_6702"
+      }
+    },
+    {
+      "id": 6703,
+      "part": 0,
+      "slots": 2,
+      "skills": [
+        [
+          46,
+          3
+        ],
+        [
+          49,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城【钵金】",
+        "chT": "天城【钵金】",
+        "eng": "Grand Amagi Eboshi",
+        "default": "Grand Amagi Eboshi"
+      },
+      "details": {
+        "chS": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "chT": "极东名匠使用峯山龙甲壳打造的护额头冠。\r\n额前威严的立物装饰象征着大将之风，能守\r\n护穿戴者免受一切冲击。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Amagi).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Amagi)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6123,
+            2
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6703\\helm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_helm_6703"
+      },
+      "sort_id": 6703,
+      "rarity": 9,
+      "price": 10800,
+      "levels": [
+        {
+          "defense": 72,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 76,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 80,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6120,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 85,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6121,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 90,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6122,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 96,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        5,
+        2,
+        1,
+        -4,
+        -4
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        101
+      ],
+      "female_color": [
+        0,
+        0,
+        101
+      ],
+      "male_sound": [
+        0,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        1,
+        115
+      ]
+    },
+    {
+      "id": 6703,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          46,
+          1
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          32,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城【胸甲】",
+        "chT": "天城【胸甲】",
+        "eng": "Grand Amagi Muneate",
+        "default": "Grand Amagi Muneate"
+      },
+      "details": {
+        "chS": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "chT": "宛如岩石般坚不可摧的极东重型胸甲。层层\r\n叠叠的苍蓝甲片不仅防御惊人，更散发着令\r\n敌军不战而退的压倒性威严。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Amagi).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Amagi)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            5
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6122,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6703\\body"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_body_6703"
+      }
+    },
+    {
+      "id": 6703,
+      "part": 2,
+      "slots": 2,
+      "skills": [
+        [
+          46,
+          2
+        ],
+        [
+          49,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          67,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城【护手】",
+        "chT": "天城【护手】",
+        "eng": "Grand Amagi Kote",
+        "default": "Grand Amagi Kote"
+      },
+      "details": {
+        "chS": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "chT": "赋予穿戴者千钧神力的极东臂甲。即便挥舞\r\n沉重无比的巨刃或强弓，也能保持行云流水\r\n般的精准操控。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Amagi).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Amagi)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6121,
+            4
+          ],
+          [
+            6123,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6703\\arm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_arm_6703"
+      }
+    },
+    {
+      "id": 6703,
+      "part": 3,
+      "slots": 0,
+      "skills": [
+        [
+          46,
+          3
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          102,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城【腰甲】",
+        "chT": "天城【腰甲】",
+        "eng": "Grand Amagi Koshiate",
+        "default": "Grand Amagi Koshiate"
+      },
+      "details": {
+        "chS": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "chT": "保护腹部与腰际的极东草摺腰甲。以峯山龙\r\n坚韧的铠毛与厚鳞编织而成，在沙暴与刀剑\r\n交锋中稳如磐石。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Amagi).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Amagi)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            5
+          ],
+          [
+            6125,
+            1
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6703\\wst"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_wst_6703"
+      }
+    },
+    {
+      "id": 6703,
+      "part": 4,
+      "slots": 3,
+      "skills": [
+        [
+          46,
+          1
+        ],
+        [
+          49,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城【战袴】",
+        "chT": "天城【战袴】",
+        "eng": "Grand Amagi Hakama",
+        "default": "Grand Amagi Hakama"
+      },
+      "details": {
+        "chS": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "chT": "兼具厚重防御与机动性的极东战袴与胫甲。\r\n穿戴者踏足大地时步履沉稳，仿佛与大沙漠\r\n本身融为一体。",
+        "eng": "Armor crafted from Jhen Mohran materials (Grand Amagi).",
+        "default": "Armor crafted from Jhen Mohran materials (Grand Amagi)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6122,
+            4
+          ],
+          [
+            6120,
+            4
+          ],
+          [
+            6121,
+            3
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6703\\leg"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_leg_6703"
+      }
+    }
+  ]
+}

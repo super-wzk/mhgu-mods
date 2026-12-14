@@ -1,0 +1,277 @@
+{
+  "weapon": 4,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w04\\model",
+      "model": "weapon\\w04\\hbg320\\hbg320",
+      "sound_request": 143,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 0,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6120,
+            6122,
+            6123,
+            6124
+          ],
+          "nums": [
+            5,
+            4,
+            3,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Jhen Dracannon",
+        "fre": "Jhen Dracannon",
+        "ger": "Jhen Dracannon",
+        "ita": "Jhen Dracannon",
+        "spa": "Jhen Dracannon",
+        "chT": "峯山龙炮【富岳】",
+        "chS": "峯山龙炮【富岳】"
+      },
+      "details": {
+        "eng": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "fre": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ger": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ita": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "spa": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "chT": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。",
+        "chS": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。"
+      },
+      "final_name": {
+        "eng": "Jhen Dracannon",
+        "fre": "Jhen Dracannon",
+        "ger": "Jhen Dracannon",
+        "ita": "Jhen Dracannon",
+        "spa": "Jhen Dracannon",
+        "chT": "峯山龙炮【富岳】",
+        "chS": "峯山龙炮【富岳】"
+      },
+      "final_details": {
+        "eng": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "fre": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ger": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ita": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "spa": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "chT": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。",
+        "chS": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。"
+      },
+      "limit_name": {
+        "eng": "Jhen Dracannon",
+        "fre": "Jhen Dracannon",
+        "ger": "Jhen Dracannon",
+        "ita": "Jhen Dracannon",
+        "spa": "Jhen Dracannon",
+        "chT": "峯山龙炮【富岳】",
+        "chS": "峯山龙炮【富岳】"
+      },
+      "limit_details": {
+        "eng": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "fre": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ger": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "ita": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "spa": "A towering heavy bowgun whose barrage pierces even elder dragons.",
+        "chT": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。",
+        "chS": "宛如一座巍峨高山般的超重型弩炮。从漆黑\r\n与苍蓝交织的炮口轰出的弹丸，拥有连巨龙\r\n都能贯穿的惊人威力。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 350,
+          "defense": 20,
+          "affinity": 0,
+          "slots": 2,
+          "deviation": 0,
+          "reload_speed": 3,
+          "recoil": 5,
+          "special_shots": [
+            4,
+            7,
+            17,
+            0,
+            0
+          ],
+          "unique_shell": [
+            54,
+            47,
+            34,
+            74,
+            74
+          ],
+          "unique_have_shell_count": [
+            35,
+            12,
+            18,
+            0,
+            0
+          ],
+          "unique_shell_count": [
+            5,
+            3,
+            3,
+            0,
+            0
+          ],
+          "load_shell_count": [
+            6,
+            9,
+            9,
+            4,
+            5,
+            5,
+            4,
+            5,
+            5,
+            2,
+            2,
+            0,
+            2,
+            2,
+            0,
+            0,
+            5,
+            0,
+            0,
+            2,
+            0,
+            0,
+            2,
+            2,
+            0,
+            0,
+            2,
+            0,
+            2,
+            2,
+            0,
+            0,
+            0
+          ],
+          "load_enable_shell": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

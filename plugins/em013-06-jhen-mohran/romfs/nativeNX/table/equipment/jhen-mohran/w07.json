@@ -1,0 +1,189 @@
+{
+  "weapon": 7,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w07\\model",
+      "model": "weapon\\w07\\swo320\\ken320",
+      "sound_request": 183,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 101,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6123,
+            6121,
+            6120,
+            6124
+          ],
+          "nums": [
+            4,
+            6,
+            4,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Great Blade Susano",
+        "fre": "Great Blade Susano",
+        "ger": "Great Blade Susano",
+        "ita": "Great Blade Susano",
+        "spa": "Great Blade Susano",
+        "chT": "大豪刀【须佐之男】",
+        "chS": "大豪刀【须佐之男】"
+      },
+      "details": {
+        "eng": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "fre": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ger": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ita": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "spa": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "chT": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。",
+        "chS": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。"
+      },
+      "final_name": {
+        "eng": "Great Blade Susano",
+        "fre": "Great Blade Susano",
+        "ger": "Great Blade Susano",
+        "ita": "Great Blade Susano",
+        "spa": "Great Blade Susano",
+        "chT": "大豪刀【须佐之男】",
+        "chS": "大豪刀【须佐之男】"
+      },
+      "final_details": {
+        "eng": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "fre": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ger": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ita": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "spa": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "chT": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。",
+        "chS": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。"
+      },
+      "limit_name": {
+        "eng": "Great Blade Susano",
+        "fre": "Great Blade Susano",
+        "ger": "Great Blade Susano",
+        "ita": "Great Blade Susano",
+        "spa": "Great Blade Susano",
+        "chT": "大豪刀【须佐之男】",
+        "chS": "大豪刀【须佐之男】"
+      },
+      "limit_details": {
+        "eng": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "fre": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ger": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "ita": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "spa": "An Eastern great blade honed from a giant Jhen Mohran fang.",
+        "chT": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。",
+        "chS": "用峯山龙巨大獠牙打磨而成的极东大太刀。\r\n刀锋掠过之处能卷起如怒涛般的烈风，一闪\r\n便能斩断万千灾厄。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 310,
+          "defense": 20,
+          "affinity": 0,
+          "slots": 1,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            310,
+            340,
+            420,
+            450
+          ],
+          "element_value": 42,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,277 @@
+{
+  "weapon": 4,
+  "equipments": [
+    {
+      "id": 241,
+      "model_id": 321,
+      "archive": "arc\\weapon\\hallowed-jhen\\w04\\model",
+      "model": "weapon\\w04\\hbg321\\hbg321",
+      "sound_request": 143,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 10,
+      "price": 120000,
+      "price_change_level": 0,
+      "element": 0,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 241,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6133,
+            6134,
+            6135,
+            6124
+          ],
+          "nums": [
+            5,
+            4,
+            3,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Hallowed Dracannon",
+        "fre": "Hallowed Dracannon",
+        "ger": "Hallowed Dracannon",
+        "ita": "Hallowed Dracannon",
+        "spa": "Hallowed Dracannon",
+        "chT": "灵山龙炮【黑曜】",
+        "chS": "灵山龙炮【黑曜】"
+      },
+      "details": {
+        "eng": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "fre": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ger": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ita": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "spa": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "chT": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。",
+        "chS": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。"
+      },
+      "final_name": {
+        "eng": "Hallowed Dracannon",
+        "fre": "Hallowed Dracannon",
+        "ger": "Hallowed Dracannon",
+        "ita": "Hallowed Dracannon",
+        "spa": "Hallowed Dracannon",
+        "chT": "灵山龙炮【黑曜】",
+        "chS": "灵山龙炮【黑曜】"
+      },
+      "final_details": {
+        "eng": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "fre": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ger": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ita": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "spa": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "chT": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。",
+        "chS": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。"
+      },
+      "limit_name": {
+        "eng": "Hallowed Dracannon",
+        "fre": "Hallowed Dracannon",
+        "ger": "Hallowed Dracannon",
+        "ita": "Hallowed Dracannon",
+        "spa": "Hallowed Dracannon",
+        "chT": "灵山龙炮【黑曜】",
+        "chS": "灵山龙炮【黑曜】"
+      },
+      "limit_details": {
+        "eng": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "fre": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ger": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "ita": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "spa": "An obsidian-violet heavy bowgun inscribed with ancient sand-sea runes.",
+        "chT": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。",
+        "chS": "泛着黑曜石般深邃紫光的灵山龙重弩。炮身\r\n内铭刻着古代沙海的秘纹，轰出的炮火宛如\r\n流星坠地般摧枯拉朽。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 340,
+          "defense": 15,
+          "affinity": 15,
+          "slots": 2,
+          "deviation": 0,
+          "reload_speed": 3,
+          "recoil": 5,
+          "special_shots": [
+            2,
+            3,
+            5,
+            20,
+            0
+          ],
+          "unique_shell": [
+            47,
+            54,
+            34,
+            74,
+            74
+          ],
+          "unique_have_shell_count": [
+            15,
+            35,
+            18,
+            0,
+            0
+          ],
+          "unique_shell_count": [
+            3,
+            5,
+            3,
+            0,
+            0
+          ],
+          "load_shell_count": [
+            6,
+            10,
+            12,
+            6,
+            6,
+            6,
+            0,
+            4,
+            4,
+            2,
+            2,
+            0,
+            2,
+            2,
+            0,
+            0,
+            0,
+            0,
+            4,
+            3,
+            0,
+            0,
+            2,
+            2,
+            0,
+            0,
+            2,
+            0,
+            2,
+            2,
+            0,
+            0,
+            0
+          ],
+          "load_enable_shell": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

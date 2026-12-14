@@ -1,0 +1,189 @@
+{
+  "weapon": 8,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w08\\model",
+      "model": "weapon\\w08\\axe320\\axe320",
+      "sound_request": 155,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 1,
+      "color_index": 101,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 20,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6123,
+            6122,
+            6121,
+            6124
+          ],
+          "nums": [
+            4,
+            4,
+            6,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Great Axe Susano",
+        "fre": "Great Axe Susano",
+        "ger": "Great Axe Susano",
+        "ita": "Great Axe Susano",
+        "spa": "Great Axe Susano",
+        "chT": "大豪剑斧【须佐之男】",
+        "chS": "大豪剑斧【须佐之男】"
+      },
+      "details": {
+        "eng": "A mighty switch axe bearing the name of an Eastern war god.",
+        "fre": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ger": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ita": "A mighty switch axe bearing the name of an Eastern war god.",
+        "spa": "A mighty switch axe bearing the name of an Eastern war god.",
+        "chT": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。",
+        "chS": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。"
+      },
+      "final_name": {
+        "eng": "Great Axe Susano",
+        "fre": "Great Axe Susano",
+        "ger": "Great Axe Susano",
+        "ita": "Great Axe Susano",
+        "spa": "Great Axe Susano",
+        "chT": "大豪剑斧【须佐之男】",
+        "chS": "大豪剑斧【须佐之男】"
+      },
+      "final_details": {
+        "eng": "A mighty switch axe bearing the name of an Eastern war god.",
+        "fre": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ger": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ita": "A mighty switch axe bearing the name of an Eastern war god.",
+        "spa": "A mighty switch axe bearing the name of an Eastern war god.",
+        "chT": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。",
+        "chS": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。"
+      },
+      "limit_name": {
+        "eng": "Great Axe Susano",
+        "fre": "Great Axe Susano",
+        "ger": "Great Axe Susano",
+        "ita": "Great Axe Susano",
+        "spa": "Great Axe Susano",
+        "chT": "大豪剑斧【须佐之男】",
+        "chS": "大豪剑斧【须佐之男】"
+      },
+      "limit_details": {
+        "eng": "A mighty switch axe bearing the name of an Eastern war god.",
+        "fre": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ger": "A mighty switch axe bearing the name of an Eastern war god.",
+        "ita": "A mighty switch axe bearing the name of an Eastern war god.",
+        "spa": "A mighty switch axe bearing the name of an Eastern war god.",
+        "chT": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。",
+        "chS": "寄宿着极东武神之名的豪迈剑斧。斧刃沉重\r\n如山岳，变形为剑形态后则释放出如奔涌洪\r\n流般的破坏力。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 300,
+          "defense": 20,
+          "affinity": 5,
+          "slots": 1,
+          "sharpness_type": 60,
+          "sharpness_level": 10,
+          "sharpness": [
+            100,
+            130,
+            160,
+            260,
+            360,
+            420,
+            450
+          ],
+          "element_value": 48,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

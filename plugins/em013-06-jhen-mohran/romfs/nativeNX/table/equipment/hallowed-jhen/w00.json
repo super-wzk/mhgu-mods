@@ -1,0 +1,189 @@
+{
+  "weapon": 0,
+  "equipments": [
+    {
+      "id": 241,
+      "model_id": 321,
+      "archive": "arc\\weapon\\hallowed-jhen\\w00\\model",
+      "model": "weapon\\w00\\two321\\two321",
+      "sound_request": 195,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 10,
+      "price": 120000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 241,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6135,
+            6133,
+            6134,
+            6124
+          ],
+          "nums": [
+            3,
+            6,
+            4,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Blade of Tartarus",
+        "fre": "Blade of Tartarus",
+        "ger": "Blade of Tartarus",
+        "ita": "Blade of Tartarus",
+        "spa": "Blade of Tartarus",
+        "chT": "灵断剑塔罗斯",
+        "chS": "灵断剑塔罗斯"
+      },
+      "details": {
+        "eng": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "fre": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ger": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ita": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "spa": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "chT": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。",
+        "chS": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。"
+      },
+      "final_name": {
+        "eng": "Blade of Tartarus",
+        "fre": "Blade of Tartarus",
+        "ger": "Blade of Tartarus",
+        "ita": "Blade of Tartarus",
+        "spa": "Blade of Tartarus",
+        "chT": "灵断剑塔罗斯",
+        "chS": "灵断剑塔罗斯"
+      },
+      "final_details": {
+        "eng": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "fre": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ger": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ita": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "spa": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "chT": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。",
+        "chS": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。"
+      },
+      "limit_name": {
+        "eng": "Blade of Tartarus",
+        "fre": "Blade of Tartarus",
+        "ger": "Blade of Tartarus",
+        "ita": "Blade of Tartarus",
+        "spa": "Blade of Tartarus",
+        "chT": "灵断剑塔罗斯",
+        "chS": "灵断剑塔罗斯"
+      },
+      "limit_details": {
+        "eng": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "fre": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ger": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "ita": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "spa": "A greatsword wreathed in the mystic violet light of the deep sand sea.",
+        "chT": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。",
+        "chS": "缠绕着深层沙海神秘紫光的巨剑。在满月之\r\n夜觉醒的古老龙力寄宿于剑刃之中，一击便\r\n能粉碎世间一切邪祟。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 330,
+          "defense": 10,
+          "affinity": 0,
+          "slots": 2,
+          "sharpness_type": 108,
+          "sharpness_level": 10,
+          "sharpness": [
+            70,
+            120,
+            200,
+            280,
+            350,
+            410,
+            450
+          ],
+          "element_value": 20,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

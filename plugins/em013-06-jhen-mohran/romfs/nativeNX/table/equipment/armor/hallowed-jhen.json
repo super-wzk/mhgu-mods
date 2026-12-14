@@ -1,0 +1,1796 @@
+{
+  "equipments": [
+    {
+      "id": 6704,
+      "part": 0,
+      "slots": 0,
+      "skills": [
+        [
+          35,
+          3
+        ],
+        [
+          36,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和 极【钵金】",
+        "chT": "大和 极【钵金】",
+        "eng": "Yamato Prime Kabuto",
+        "default": "Yamato Prime Kabuto"
+      },
+      "details": {
+        "chS": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "chT": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6135,
+            2
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6704\\helm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_helm_6704"
+      },
+      "sort_id": 6704,
+      "rarity": 10,
+      "price": 12000,
+      "levels": [
+        {
+          "defense": 122,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 128,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 134,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6133,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 142,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6132,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 150,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6134,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 160,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        -7,
+        3,
+        -2,
+        3,
+        -2
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        120
+      ],
+      "female_color": [
+        0,
+        0,
+        120
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 6704,
+      "part": 1,
+      "slots": 3,
+      "skills": [
+        [
+          35,
+          1
+        ],
+        [
+          36,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和 极【胸甲】",
+        "chT": "大和 极【胸甲】",
+        "eng": "Yamato Prime Doate",
+        "default": "Yamato Prime Doate"
+      },
+      "details": {
+        "chS": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "chT": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            5
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6134,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6704\\body"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_body_6704"
+      }
+    },
+    {
+      "id": 6704,
+      "part": 2,
+      "slots": 0,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和 极【护手】",
+        "chT": "大和 极【护手】",
+        "eng": "Yamato Prime Kote",
+        "default": "Yamato Prime Kote"
+      },
+      "details": {
+        "chS": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "chT": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6704\\arm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_arm_6704"
+      }
+    },
+    {
+      "id": 6704,
+      "part": 3,
+      "slots": 3,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          1
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和 极【腰甲】",
+        "chT": "大和 极【腰甲】",
+        "eng": "Yamato Prime Koshiate",
+        "default": "Yamato Prime Koshiate"
+      },
+      "details": {
+        "chS": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "chT": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            5
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6704\\wst"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_wst_6704"
+      }
+    },
+    {
+      "id": 6704,
+      "part": 4,
+      "slots": 2,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          2
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "大和 极【战袴】",
+        "chT": "大和 极【战袴】",
+        "eng": "Yamato Prime Gusoku",
+        "default": "Yamato Prime Gusoku"
+      },
+      "details": {
+        "chS": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "chT": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Yamato Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6704\\leg"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_leg_6704"
+      }
+    },
+    {
+      "id": 6705,
+      "part": 0,
+      "slots": 0,
+      "skills": [
+        [
+          35,
+          3
+        ],
+        [
+          36,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向 极【钵金】",
+        "chT": "日向 极【钵金】",
+        "eng": "Hyuga Prime Kabuto",
+        "default": "Hyuga Prime Kabuto"
+      },
+      "details": {
+        "chS": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "chT": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6135,
+            2
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6705\\helm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_helm_6705"
+      },
+      "sort_id": 6705,
+      "rarity": 10,
+      "price": 12000,
+      "levels": [
+        {
+          "defense": 122,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 128,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 134,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6133,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 142,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6132,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 150,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6134,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 160,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        -7,
+        3,
+        -2,
+        3,
+        -2
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        120
+      ],
+      "female_color": [
+        0,
+        0,
+        120
+      ],
+      "male_sound": [
+        0,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        1,
+        113
+      ]
+    },
+    {
+      "id": 6705,
+      "part": 1,
+      "slots": 3,
+      "skills": [
+        [
+          35,
+          1
+        ],
+        [
+          36,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向 极【胸甲】",
+        "chT": "日向 极【胸甲】",
+        "eng": "Hyuga Prime Doate",
+        "default": "Hyuga Prime Doate"
+      },
+      "details": {
+        "chS": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "chT": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            5
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6134,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6705\\body"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_body_6705"
+      }
+    },
+    {
+      "id": 6705,
+      "part": 2,
+      "slots": 0,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向 极【护手】",
+        "chT": "日向 极【护手】",
+        "eng": "Hyuga Prime Kote",
+        "default": "Hyuga Prime Kote"
+      },
+      "details": {
+        "chS": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "chT": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6705\\arm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_arm_6705"
+      }
+    },
+    {
+      "id": 6705,
+      "part": 3,
+      "slots": 3,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          1
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向 极【腰甲】",
+        "chT": "日向 极【腰甲】",
+        "eng": "Hyuga Prime Koshiate",
+        "default": "Hyuga Prime Koshiate"
+      },
+      "details": {
+        "chS": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "chT": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            5
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6705\\wst"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_wst_6705"
+      }
+    },
+    {
+      "id": 6705,
+      "part": 4,
+      "slots": 2,
+      "skills": [
+        [
+          35,
+          2
+        ],
+        [
+          36,
+          2
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "日向 极【战袴】",
+        "chT": "日向 极【战袴】",
+        "eng": "Hyuga Prime Gusoku",
+        "default": "Hyuga Prime Gusoku"
+      },
+      "details": {
+        "chS": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "chT": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Hyuga Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6705\\leg"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_leg_6705"
+      }
+    },
+    {
+      "id": 6706,
+      "part": 0,
+      "slots": 0,
+      "skills": [
+        [
+          18,
+          4
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          5
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥 极【钵金】",
+        "chT": "陆奥 极【钵金】",
+        "eng": "Mutsu Prime Eboshi",
+        "default": "Mutsu Prime Eboshi"
+      },
+      "details": {
+        "chS": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "chT": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6135,
+            2
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6706\\helm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_helm_6706"
+      },
+      "sort_id": 6706,
+      "rarity": 10,
+      "price": 12000,
+      "levels": [
+        {
+          "defense": 74,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 78,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 82,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6133,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 87,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6132,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 92,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6134,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 98,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        -6,
+        4,
+        -1,
+        4,
+        -1
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        120
+      ],
+      "female_color": [
+        0,
+        0,
+        120
+      ],
+      "male_sound": [
+        0,
+        1,
+        114
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 6706,
+      "part": 1,
+      "slots": 3,
+      "skills": [
+        [
+          18,
+          1
+        ],
+        [
+          65,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥 极【胸甲】",
+        "chT": "陆奥 极【胸甲】",
+        "eng": "Mutsu Prime Muneate",
+        "default": "Mutsu Prime Muneate"
+      },
+      "details": {
+        "chS": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "chT": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            5
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6134,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6706\\body"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_body_6706"
+      }
+    },
+    {
+      "id": 6706,
+      "part": 2,
+      "slots": 0,
+      "skills": [
+        [
+          18,
+          5
+        ],
+        [
+          65,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥 极【护手】",
+        "chT": "陆奥 极【护手】",
+        "eng": "Mutsu Prime Kote",
+        "default": "Mutsu Prime Kote"
+      },
+      "details": {
+        "chS": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "chT": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6706\\arm"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_arm_6706"
+      }
+    },
+    {
+      "id": 6706,
+      "part": 3,
+      "slots": 3,
+      "skills": [
+        [
+          18,
+          1
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥 极【腰甲】",
+        "chT": "陆奥 极【腰甲】",
+        "eng": "Mutsu Prime Koshiate",
+        "default": "Mutsu Prime Koshiate"
+      },
+      "details": {
+        "chS": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "chT": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            5
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6706\\wst"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_wst_6706"
+      }
+    },
+    {
+      "id": 6706,
+      "part": 4,
+      "slots": 2,
+      "skills": [
+        [
+          18,
+          4
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          2
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "陆奥 极【战袴】",
+        "chT": "陆奥 极【战袴】",
+        "eng": "Mutsu Prime Hakama",
+        "default": "Mutsu Prime Hakama"
+      },
+      "details": {
+        "chS": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "chT": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Mutsu Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "male": "arc\\jhen\\armor\\m6706\\leg"
+      },
+      "model": {
+        "male": "player\\mod\\jhen\\m_leg_6706"
+      }
+    },
+    {
+      "id": 6707,
+      "part": 0,
+      "slots": 0,
+      "skills": [
+        [
+          18,
+          4
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          5
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城 极【钵金】",
+        "chT": "天城 极【钵金】",
+        "eng": "Amagi Prime Eboshi",
+        "default": "Amagi Prime Eboshi"
+      },
+      "details": {
+        "chS": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "chT": "镶嵌着神秘紫晶的极东至高头冠。在月光下\r\n闪烁的灵水晶能平息一切杂念，赋予穿戴者\r\n洞察战局的绝对冷静。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6135,
+            2
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6707\\helm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_helm_6707"
+      },
+      "sort_id": 6707,
+      "rarity": 10,
+      "price": 12000,
+      "levels": [
+        {
+          "defense": 74,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 78,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 82,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6133,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 87,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6132,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 92,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6134,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 98,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        -6,
+        4,
+        -1,
+        4,
+        -1
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        0,
+        0,
+        120
+      ],
+      "female_color": [
+        0,
+        0,
+        120
+      ],
+      "male_sound": [
+        0,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        1,
+        115
+      ]
+    },
+    {
+      "id": 6707,
+      "part": 1,
+      "slots": 3,
+      "skills": [
+        [
+          18,
+          1
+        ],
+        [
+          65,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城 极【胸甲】",
+        "chT": "天城 极【胸甲】",
+        "eng": "Amagi Prime Muneate",
+        "default": "Amagi Prime Muneate"
+      },
+      "details": {
+        "chS": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "chT": "历经极东秘传技法锻造的究极重甲。深紫色\r\n的灵山龙重壳犹如星辰铠甲般坚韧，能够弹\r\n开世间一切猛烈的攻势。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            5
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6134,
+            3
+          ],
+          [
+            6124,
+            1
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6707\\body"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_body_6707"
+      }
+    },
+    {
+      "id": 6707,
+      "part": 2,
+      "slots": 0,
+      "skills": [
+        [
+          18,
+          5
+        ],
+        [
+          65,
+          3
+        ],
+        [
+          20,
+          4
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城 极【护手】",
+        "chT": "天城 极【护手】",
+        "eng": "Amagi Prime Kote",
+        "default": "Amagi Prime Kote"
+      },
+      "details": {
+        "chS": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "chT": "蕴藏着灵山龙深邃龙力的至高护手。随着每\r\n一次拔刀与拉弓，紫晶甲片都会迸发出宛如\r\n流星般的璀璨光辉。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6132,
+            4
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6131,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6707\\arm"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_arm_6707"
+      }
+    },
+    {
+      "id": 6707,
+      "part": 3,
+      "slots": 3,
+      "skills": [
+        [
+          18,
+          1
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          3
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城 极【腰甲】",
+        "chT": "天城 极【腰甲】",
+        "eng": "Amagi Prime Koshiate",
+        "default": "Amagi Prime Koshiate"
+      },
+      "details": {
+        "chS": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "chT": "集结了最顶级锻造工艺的极东腰甲。以灵山\r\n龙豪铠毛与紫晶鳞片编织而成，宛如大将军\r\n披挂的华丽战裙。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            5
+          ],
+          [
+            6135,
+            2
+          ],
+          [
+            6130,
+            3
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6707\\wst"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_wst_6707"
+      }
+    },
+    {
+      "id": 6707,
+      "part": 4,
+      "slots": 2,
+      "skills": [
+        [
+          18,
+          4
+        ],
+        [
+          65,
+          2
+        ],
+        [
+          20,
+          2
+        ],
+        [
+          78,
+          -2
+        ]
+      ],
+      "name": {
+        "chS": "天城 极【战袴】",
+        "chT": "天城 极【战袴】",
+        "eng": "Amagi Prime Hakama",
+        "default": "Amagi Prime Hakama"
+      },
+      "details": {
+        "chS": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "chT": "踏破深层沙海的极东究极足具。穿戴者立于\r\n战场之上便如同不可撼动的灵山，散发着令\r\n万物臣服的王者之气。",
+        "eng": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime).",
+        "default": "Armor crafted from Hallowed Jhen Mohran materials (Amagi Prime)."
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6134,
+            4
+          ],
+          [
+            6133,
+            4
+          ],
+          [
+            6132,
+            3
+          ],
+          [
+            6123,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "archive": {
+        "female": "arc\\jhen\\armor\\f6707\\leg"
+      },
+      "model": {
+        "female": "player\\mod\\jhen\\f_leg_6707"
+      }
+    }
+  ]
+}

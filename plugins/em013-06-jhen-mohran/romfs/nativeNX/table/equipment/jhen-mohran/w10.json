@@ -1,0 +1,200 @@
+{
+  "weapon": 10,
+  "equipments": [
+    {
+      "id": 240,
+      "model_id": 320,
+      "archive": "arc\\weapon\\jhen-mohran\\w10\\model",
+      "model": "weapon\\w10\\bow320\\bow320",
+      "sound_request": 159,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 110000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 20,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6123,
+            6121,
+            6131,
+            6124
+          ],
+          "nums": [
+            4,
+            6,
+            4,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "offhand_model": "weapon\\w10\\bow320\\ya320",
+      "name": {
+        "eng": "Great Sandwave Bow",
+        "fre": "Great Sandwave Bow",
+        "ger": "Great Sandwave Bow",
+        "ita": "Great Sandwave Bow",
+        "spa": "Great Sandwave Bow",
+        "chT": "大漠浪弓【丰穰】",
+        "chS": "大漠浪弓【丰穰】"
+      },
+      "details": {
+        "eng": "A grand desert bow raining waves of blessing and devastation.",
+        "fre": "A grand desert bow raining waves of blessing and devastation.",
+        "ger": "A grand desert bow raining waves of blessing and devastation.",
+        "ita": "A grand desert bow raining waves of blessing and devastation.",
+        "spa": "A grand desert bow raining waves of blessing and devastation.",
+        "chT": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。",
+        "chS": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。"
+      },
+      "final_name": {
+        "eng": "Great Sandwave Bow",
+        "fre": "Great Sandwave Bow",
+        "ger": "Great Sandwave Bow",
+        "ita": "Great Sandwave Bow",
+        "spa": "Great Sandwave Bow",
+        "chT": "大漠浪弓【丰穰】",
+        "chS": "大漠浪弓【丰穰】"
+      },
+      "final_details": {
+        "eng": "A grand desert bow raining waves of blessing and devastation.",
+        "fre": "A grand desert bow raining waves of blessing and devastation.",
+        "ger": "A grand desert bow raining waves of blessing and devastation.",
+        "ita": "A grand desert bow raining waves of blessing and devastation.",
+        "spa": "A grand desert bow raining waves of blessing and devastation.",
+        "chT": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。",
+        "chS": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。"
+      },
+      "limit_name": {
+        "eng": "Great Sandwave Bow",
+        "fre": "Great Sandwave Bow",
+        "ger": "Great Sandwave Bow",
+        "ita": "Great Sandwave Bow",
+        "spa": "Great Sandwave Bow",
+        "chT": "大漠浪弓【丰穰】",
+        "chS": "大漠浪弓【丰穰】"
+      },
+      "limit_details": {
+        "eng": "A grand desert bow raining waves of blessing and devastation.",
+        "fre": "A grand desert bow raining waves of blessing and devastation.",
+        "ger": "A grand desert bow raining waves of blessing and devastation.",
+        "ita": "A grand desert bow raining waves of blessing and devastation.",
+        "spa": "A grand desert bow raining waves of blessing and devastation.",
+        "chT": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。",
+        "chS": "象征着大沙漠丰收与繁盛的巨大长弓。拉满\r\n弓弦射出的箭矢宛如呼啸而过的沙浪，将无\r\n尽的祝福与毁灭一同降下。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 280,
+          "defense": 10,
+          "affinity": 0,
+          "slots": 1,
+          "element_value": 32,
+          "arc_shot": 1,
+          "charge_levels": 3,
+          "charge_shots": [
+            3,
+            13,
+            15,
+            15
+          ],
+          "coatings": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+{
+  "weapon": 8,
+  "equipments": [
+    {
+      "id": 241,
+      "model_id": 321,
+      "archive": "arc\\weapon\\hallowed-jhen\\w08\\model",
+      "model": "weapon\\w08\\axe321\\axe321",
+      "sound_request": 155,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 10,
+      "price": 120000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 120,
+      "sort_id": 241,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 20,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6135,
+            6134,
+            6132,
+            6124
+          ],
+          "nums": [
+            3,
+            4,
+            6,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Celestial Demonbind",
+        "fre": "Celestial Demonbind",
+        "ger": "Celestial Demonbind",
+        "ita": "Celestial Demonbind",
+        "spa": "Celestial Demonbind",
+        "chT": "大灵剑斧【须佐之男】",
+        "chS": "大灵剑斧【须佐之男】"
+      },
+      "details": {
+        "eng": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "fre": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ger": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ita": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "spa": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "chT": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。",
+        "chS": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。"
+      },
+      "final_name": {
+        "eng": "Celestial Demonbind",
+        "fre": "Celestial Demonbind",
+        "ger": "Celestial Demonbind",
+        "ita": "Celestial Demonbind",
+        "spa": "Celestial Demonbind",
+        "chT": "大灵剑斧【须佐之男】",
+        "chS": "大灵剑斧【须佐之男】"
+      },
+      "final_details": {
+        "eng": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "fre": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ger": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ita": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "spa": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "chT": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。",
+        "chS": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。"
+      },
+      "limit_name": {
+        "eng": "Celestial Demonbind",
+        "fre": "Celestial Demonbind",
+        "ger": "Celestial Demonbind",
+        "ita": "Celestial Demonbind",
+        "spa": "Celestial Demonbind",
+        "chT": "大灵剑斧【须佐之男】",
+        "chS": "大灵剑斧【须佐之男】"
+      },
+      "limit_details": {
+        "eng": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "fre": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ger": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "ita": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "spa": "An amethyst switch axe radiating draconic violet flame from the abyssal sands.",
+        "chT": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。",
+        "chS": "寄宿着深渊沙海神力的紫晶剑斧。释放出的\r\n龙属性能量化作紫色烈焰缠绕刃身，将眼前\r\n的一切阻隔尽数焚毁。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 310,
+          "defense": 10,
+          "affinity": 10,
+          "slots": 2,
+          "sharpness_type": 60,
+          "sharpness_level": 10,
+          "sharpness": [
+            70,
+            120,
+            200,
+            280,
+            350,
+            410,
+            450
+          ],
+          "element_value": 32,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}

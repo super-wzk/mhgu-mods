@@ -1,0 +1,189 @@
+{
+  "weapon": 2,
+  "equipments": [
+    {
+      "id": 241,
+      "model_id": 321,
+      "archive": "arc\\weapon\\hallowed-jhen\\w02\\model",
+      "model": "weapon\\w02\\ham321\\ham321",
+      "sound_request": 189,
+      "sound_material": 0,
+      "limit_level": 0,
+      "rarity": 10,
+      "price": 120000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 241,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6133,
+            6134,
+            6135,
+            6124
+          ],
+          "nums": [
+            6,
+            5,
+            3,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Hallowed Mohran Hammer",
+        "fre": "Hallowed Mohran Hammer",
+        "ger": "Hallowed Mohran Hammer",
+        "ita": "Hallowed Mohran Hammer",
+        "spa": "Hallowed Mohran Hammer",
+        "chT": "灵山大锤",
+        "chS": "灵山大锤"
+      },
+      "details": {
+        "eng": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "fre": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ger": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ita": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "spa": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "chT": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。",
+        "chS": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。"
+      },
+      "final_name": {
+        "eng": "Hallowed Mohran Hammer",
+        "fre": "Hallowed Mohran Hammer",
+        "ger": "Hallowed Mohran Hammer",
+        "ita": "Hallowed Mohran Hammer",
+        "spa": "Hallowed Mohran Hammer",
+        "chT": "灵山大锤",
+        "chS": "灵山大锤"
+      },
+      "final_details": {
+        "eng": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "fre": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ger": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ita": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "spa": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "chT": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。",
+        "chS": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。"
+      },
+      "limit_name": {
+        "eng": "Hallowed Mohran Hammer",
+        "fre": "Hallowed Mohran Hammer",
+        "ger": "Hallowed Mohran Hammer",
+        "ita": "Hallowed Mohran Hammer",
+        "spa": "Hallowed Mohran Hammer",
+        "chT": "灵山大锤",
+        "chS": "灵山大锤"
+      },
+      "limit_details": {
+        "eng": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "fre": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ger": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "ita": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "spa": "A crushing hammer encrusted with violet Ghostly Quartz.",
+        "chT": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。",
+        "chS": "覆盖着紫色灵水晶的灵山龙刚锤。承受过深\r\n层沙海重压的甲壳重逾千钧，砸落之时能令\r\n整片大地为之战栗。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 320,
+          "defense": 15,
+          "affinity": 10,
+          "slots": 1,
+          "sharpness_type": 108,
+          "sharpness_level": 10,
+          "sharpness": [
+            70,
+            120,
+            200,
+            280,
+            350,
+            410,
+            450
+          ],
+          "element_value": 30,
+          "element_value2": 0
+        }
+      ]
+    }
+  ]
+}
