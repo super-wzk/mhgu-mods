@@ -1,5 +1,7 @@
 #![cfg_attr(all(target_arch = "arm", target_endian = "little"), no_std)]
 extern crate alloc;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod bgm;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod equipment;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -51,14 +53,19 @@ mod entry {
         crate::species::install();
         monster::install(base);
         crate::monster_rewards::install();
+        crate::bgm::install();
         item::install(base);
         equipment::install(base);
         unsafe {
+            if mhgu_sdk::scene::publish() {
+                mhgu_sdk::scene::finish_startup();
+            }
             mhgu_sdk::weapon::style::registry::finish_startup();
             mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
             mhgu_sdk::item::finish_startup();
             mhgu_sdk::equipment_effect::finish_startup();
+            mhgu_sdk::sound::bgm::finish_startup();
         }
         item::scan_romfs();
         equipment::scan_romfs();

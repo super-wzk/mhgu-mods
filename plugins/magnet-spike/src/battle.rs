@@ -16,11 +16,14 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
-    combat::collision::attack::AttackScene,
+    character::Character,
+    combat::{collision::attack::AttackScene, melee},
     geometry::Bearing,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
-        Input, PASS, action, guard, hunter,
+        Input, PASS, action, guard,
         input::{self, Pad, PadButton},
         movement,
     },
@@ -52,6 +55,15 @@ const RESERVED: u32 = (1 << REPEL)
     | (1 << MAGNET_ATTACK)
     | (1 << BOOST)
     | (1 << GUARD);
+
+pub(super) unsafe fn start_ground(actor: u32, state: u8) {
+    unsafe {
+        action::start_weapon_state(actor);
+        if matches!(state, 40..=42 | 44..=46) {
+            movement::keep_upright(actor);
+        }
+    }
+}
 
 fn ground_step(state: u8) -> bool {
     matches!(
@@ -317,7 +329,7 @@ impl StateTimers {
         unsafe { movement::set_facing(actor, facing) };
     }
 
-    unsafe fn update(&mut self, actor: u32, state: u8, sample: action::MotionFrame) -> Option<u16> {
+    unsafe fn update(&mut self, actor: u32, state: u8, sample: MotionFrame) -> Option<u16> {
         let elapsed = unsafe { ((actor + 28) as *const f32).read() }.max(0.);
         unsafe { GuardSuccessProtection::update(&mut self.guard_protection, actor, elapsed) };
         if self.poise {
@@ -470,7 +482,8 @@ impl Battle {
                 4 if value == 3 && state == 98 => magnet::begin_bind(actor, late),
                 39 if matches!(state, 105 | 157) => {
                     if let Some([x, _, z]) = magnet::bind_finisher_target(actor) {
-                        let [px, _, pz] = movement::position(actor);
+                        let [px, _, pz] =
+                            Character::from_raw(actor).expect("live hunter").position();
                         let facing = Bearing::between_xz((px, pz), (x, z));
                         if facing.distance > 0. {
                             movement::set_facing(actor, facing.yaw.units());
@@ -538,7 +551,7 @@ impl Battle {
                 flight.follow_up(id);
                 action::start_airborne_weapon_state(actor);
             } else {
-                action::start_weapon_state(actor);
+                start_ground(actor, id);
                 self.flight = None;
                 if let Some(range) = mark_range(id) {
                     let Some(aim) = aim else {
@@ -676,8 +689,14 @@ impl Battle {
         } else {
             None
         };
+        let guard_facing = (matches!(id, 14 | 112)
+            && !combo
+            && movement::ground_idle(unsafe { action::current(actor) }))
+        .then(|| unsafe { mhfz_sdk::weapon::ground_facing(actor) });
         if unsafe { action::accept_custom_start(actor, id) } {
-            if combo && let Some(yaw) = unsafe { movement::attack_turn_yaw(actor) } {
+            if let Some(yaw) = guard_facing {
+                unsafe { movement::set_facing(actor, yaw) };
+            } else if combo && let Some(yaw) = unsafe { movement::attack_turn_yaw(actor) } {
                 unsafe { movement::turn(actor, program::combo_turn(id, yaw)) };
             }
             return unsafe { self.start(actor, id, aim) };
@@ -694,7 +713,7 @@ impl Battle {
         stroke: Option<crate::controls::Stroke>,
     ) -> bool {
         let press_time = stroke.and_then(|s| s.time);
-        let sample = unsafe { action::MotionFrame::sample(actor) };
+        let sample = unsafe { MotionFrame::sample(actor) };
         let Some(cursor) = self.cursor.as_mut().filter(|cursor| cursor.state == state) else {
             let aim = mark_range(state).and_then(|range| unsafe { range.aim(actor) });
             return unsafe { self.start(actor, state, aim) };
@@ -873,10 +892,10 @@ impl Battle {
                 return true;
             }
         }
-        if unsafe { action::melee::take_deflection(actor) }
+        if unsafe { melee::take_deflection(actor) }
             && unsafe { self.branch(actor, self.mode.recoil()) }
         {
-            unsafe { action::melee::clear_hitstop(actor) };
+            unsafe { melee::clear_hitstop(actor) };
             return true;
         }
         if self.flight.is_none() && self.forward.moving() {
@@ -951,7 +970,7 @@ impl Battle {
         };
         if state.is_none() {
             if let Some(clip) = unsafe { motion::public_source(actor) } {
-                let sample = unsafe { action::MotionFrame::sample(actor) };
+                let sample = unsafe { MotionFrame::sample(actor) };
                 unsafe {
                     sound::sample(&mut self.audio, actor, clip, sample);
                     fx::motion(
@@ -970,7 +989,7 @@ impl Battle {
         if roll {
             self.cursor = None;
             self.flight = None;
-            let sample = unsafe { action::MotionFrame::sample(actor) };
+            let sample = unsafe { MotionFrame::sample(actor) };
             let execute = sample.blend <= 0. && sample.frame >= 40.;
             let allowed = commands & if execute { u32::MAX } else { !(1 << GUARD) };
             self.roll_pending |= allowed;
@@ -1092,7 +1111,7 @@ pub(super) fn press_time(actor: u32, id: u8) -> Option<mhfz_sdk::action::Time> {
             // advance() keeps the launch clock while displaying the separate coast loop.
             time.frame += unsafe { movement::motion_frames(actor) }.max(0.);
         } else {
-            let sample = unsafe { action::MotionFrame::sample(actor) };
+            let sample = unsafe { MotionFrame::sample(actor) };
             time.observe(sample.frame, sample.blend * 0.5);
         }
         Some(time)
@@ -1117,7 +1136,7 @@ pub extern "C" fn evade_contact(scene: &AttackScene<'_>) {
         // FZ 816F2F1E expands selector 11 at node 0, the hunter's world root.
         if elapsed <= *frames
             && scene.overlaps_monster_attack(
-                unsafe { movement::position(actor) },
+                unsafe { Character::from_raw(actor).expect("live hunter").position() },
                 program::EVADE_RADIUS,
             )
         {
@@ -1158,7 +1177,7 @@ pub unsafe extern "C" fn guard_policy(
             return guard::Decision::Reject;
         };
         if action::waiting_to_start(actor)
-            || !guard_open(actor, state, action::MotionFrame::sample(actor).frame)
+            || !guard_open(actor, state, MotionFrame::sample(actor).frame)
         {
             return guard::Decision::Reject;
         }

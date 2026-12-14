@@ -47,7 +47,9 @@ pub(super) unsafe fn emit(
         };
         let radiance = source == crate::program::RADIANCE;
         let mut flags = Attack::WEAPON_MODIFIERS;
-        if matches!(source, 164..=168) {
+        // GU w00 templates 6 and 5 lack the vertical slash's conditional
+        // KO. The registry applies it only while the draw flag is active.
+        if matches!(source, 2 | 164..=168) {
             flags |= Attack::PUNISHING_DRAW;
         }
         if radiance {
@@ -73,7 +75,7 @@ pub(super) unsafe fn emit(
                 Some(0..=2 | 5..=18 | 29..=32 | 37..=39 | 54..=58 | 64 | 68 | 69)
             ) {
                 let impact = if source == 247 { counter_impact } else { blade_impact };
-                mhgu_sdk::weapon::style::action::melee::first_impact(player, 0, impact);
+                mhgu_sdk::combat::melee::first_impact(player, 0, impact);
             }
         }
         shape_override
