@@ -32,6 +32,7 @@ enum {
 
 typedef struct MoruActorInputs {
     float dt;               /* Frame delta (defaults to 1.0f if <= 0) */
+    bool step_timers;       /* True ONLY on once-per-frame slot 119 tick; false on visual sync */
     bool enraged;           /* *(u8 *)(rec + 0x518) == 1 (0x08172c uEnemy::isAngry) */
     bool dead_or_sleep;     /* *(u8 *)(rec + 0x5d02) != 0 || cat == 11 || cat == 14 || (cat == 4 && act == 2) */
     bool wing_attack;       /* Active wing-mouth attack animation / action */
@@ -86,8 +87,8 @@ static inline void moru_state_step(MoruRuntimeState *st, uint32_t actor, const M
         st->init_hp = in->cur_hp;
     }
 
-    float dt = (in->dt > 0.0f && in->dt <= 4.0f) ? in->dt : 1.0f;
-    if (st->trans_frames_left > 0.0f) {
+    if (in->step_timers && st->trans_frames_left > 0.0f) {
+        float dt = (in->dt > 0.0f && in->dt <= 4.0f) ? in->dt : 1.0f;
         st->trans_frames_left -= dt;
         if (st->trans_frames_left <= 0.0f) {
             st->trans_frames_left = 0.0f;

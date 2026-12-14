@@ -2,13 +2,13 @@
 
 [插件与构建说明](../plugins/em072-02-morudomunto/README.md) · [物种注册](../plugins/em072-02-morudomunto/src/lib.rs) · [任务与装备装配](../tools/em072-02-morudomunto/overlay_moru.py) · [编号约定](content-ids.md)
 
-本表按官方 main `0f44c0a` 的 Moru-Main-001 与 Moru-Gear-002 装备增量登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
+本表按官方 `8bf57ae`（0642 SDK）基线的 CommonLarge 重构版本（CL02）更新，沿用原 `0f44c0a` 的 53 文件任务/武器/防具/爆速斧编号登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
 
 ## 对外编号
 
 | 编号域 | 登记值 | 合包时核对 |
 | --- | --- | --- |
-| 物种 | **em072_02 · 0x0248 · 584** | 基础号 72，变种 2。宿主天廻龙 0x0048，GU 原生行 60。MHXR 来源 em152 |
+| 物种 | **em072_02 · 0x0248 · 584** | 基础号 72，变种 2。生产基类 `MonsterBase::CommonLarge`（零天廻行为回退），仅静态资源按槽继承 `0x0048` 并叠加隔离 ARC。MHXR 来源 em152 |
 | 图标 | **6006** | `GUI/moru/species/em072_02.tex`，旧图集格 238。任务和物种共用 |
 | 任务 | **10011585** | 旧 11585，集会酒场 G4★《忌讳之狂王》 |
 | 地图 | **20** | 使用 GU 原生极圈，无新增地图编号 |
@@ -98,11 +98,10 @@ XR 腰腿根骨 13 映射到 GU 0。胸甲合并重合的 13 和 0，同步调�
 
 固定显示简体中文名「忌讳者之狂奔」。仅生产，稀有度 11（SDK 上限），攻击 330、冰 40、会心 +10%、两孔，斩味 108 / 10。消耗 6044×5、6045×4、6047×2、6048×1。price 为 120000，官方扩展武器 forge_price 换算为 180000z。复用 knivesphere 的 mhxr2mhgu 转换逻辑，保留 6 骨和 2472 个顶点。原模型的两层叠加辉光网格按主线转换规则过滤，过热表现使用爆速斧插件。未移植手游团队回复武技。
 
-## 怪物内部资源与挂钩
+## 怪物内部资源与挂钩（CL02 CommonLarge）
 
-- `arc/enemy/em072_02.arc` 含 795 个成员。继承第 60 行的资源键，51 个 FILES 槽中 40 个在黑冠龙档案内解析。空槽为 2、9、10、23、24、27、29、35、36、38、39。槽 17 为 `em072_00u`，28 为受击表，37 为 `em071_00_cmdtbl`，46–50 为五档剥取表。
-- [动作表](../plugins/em072-02-morudomunto/actions.csv)包含 70 项。半血转阶段请求 7/181，后续为 7/158。原生弹体沿用宿主发射器 309–312，黑冠龙主动使用 Shell00、01、11，抑制宿主 Shell03。
-- PEL List 2 局部编号 90、91、2303 分别用于焦油、硬化和退场。005 在硬化刺到期时先停止 PEL 91 长刺绘制，再在原位置请求碎裂，碎片由 +0x1630 独立管理。原生回收与接触结束见[地刺退场修订](../plugins/em072-02-morudomunto/README.md#地刺退场修订)。退场使用 `em152_004` 掩码 `0x02`。私有音效请求 10208、10209、10210、10213、10217、10222 分别对应黑雨、焦油、硬化、退场、开翼和转怒。保留私有音乐资源，当前分支未接管序列 `0x9E9`。
-- 2026-12-12，地刺退场修订 `Moru-Spike-005` 在 `All-Main-1212-02` 实机验收通过。碎裂时长刺同步消失，碎片继续播放。此次验收的 NRO SHA-256 为 `fcef9551e9f6ea23453722df4ee673f69f4813396e0d00110c7a3eb37db53d4d`。
-- [全局挂钩表](../tools/em072-02-morudomunto/Moru-Main-001.csv)登记 16 处代码区间。[物种私有槽表](../tools/em072-02-morudomunto/Moru-Main-001-private.csv)登记 0、1、78、107、119、125、132、133。两张表对应 [安装代码](../plugins/em072-02-morudomunto/src/native_hooks.rs)，合包时只把第一张计入全局覆盖。
-- `0xC9D98` 由官方运行时安装。黑冠龙不挂 `0x723D4`、`0x48C4F0`、`0x6FF74`、`0x4E60D4`、`0xB6D72C`、`0x4EFB98`、`0x4EFF24`。原生调用和插件安装范围分开统计。
+- `arc/enemy/em072_02.arc` 由 [build_moru_arc.py](../tools/em072-02-morudomunto/build_moru_arc.py) 隔离重打包，含 **671** 个成员，与冰麒麟/大轰/月迅/天廻/黑蚀零同键内容差异（移除了冲突的 `effect\base\em072_00_003_HQ_NOMIP` 等共用贴图并注入私有 `effect\pel\moru\projectiles` 与 `shell\em\moru\sh{00,01,11}_hitsize`）。51 个 FILES 槽均已核对就绪。
+- 动作分派与执行全部迁移至 `BehaviorHooks` + `MorudomuntoRuntime.c`（覆盖 15 组选择器 50 种直出请求及外围组，半血转阶段 `7/181 → 7/158`），彻底切断 `0xFBxxxx`/`0xFCxxxx` 天廻代码。
+- 弹体（黑雨 Shell00、焦油→地刺→爆散 Shell01、胸口喷发 Shell11）全面接入官方 `particle::Bank` 与 `MWS1` 扫掠受击，不再挂接原生 Shell 函数。阶段 0 焦油池 `0.25x` 拖曳迁入黑冠龙自有 `CommonLarge` 私有槽 `11`/`10`，彻底撤除 `0x29C368` 全局玩家挂钩。
+- [全局挂钩表](../plugins/em072-02-morudomunto/hooks.csv)（同步于 [Moru-Main-001.csv](../tools/em072-02-morudomunto/Moru-Main-001.csv)）仅登记 **2 处** 全局代码区间：`0x0012C2B0`（猎虫第 33 行）与 `0x00B839A8`（猎虫七语文本）。[物种私有槽表](../plugins/em072-02-morudomunto/Moru-Main-001-private.csv)登记 **6 个** 自有 `CommonLarge` 私有槽：`10`、`11`、`119`、`132`、`133`、`247`。
+- 2026-12-14，CL02 在 `Frontier-0642-CL10-Moru-CL02`（19 NRO、18 任务、1 SDK `0642`、442 挂钩区间零重叠）通过离线校验并获用户认可。本地实测包 NRO SHA-256 为 `0e2cd99a1443e2896943b5765018afefa222a1f0d459be14b8c0fe1825442d69`（指纹 `MORU_SRC_983180a01dfcaf60_END`），隔离 ARC SHA-256 为 `7c53be4860920eb12e6538acadffcbaf3549de0f183c50195ec1c7d009201fc3`。

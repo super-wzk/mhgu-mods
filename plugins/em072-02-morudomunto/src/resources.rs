@@ -1,2 +1,26 @@
-// All 51 slots use the same keys as GU row 60 inside em072_02.arc.
-pub const RESOURCES:&[mhgu_sdk::monster::species::Resource]=&[];
+// Isolated em072_02 resource overrides (zero same-key conflicts with em072_00, em071_00, em011_01).
+use mhgu_sdk::monster::species::{Resource, ResourceSlot};
+pub const RESOURCES: &[Resource] = &[
+    Resource { slot: ResourceSlot::Model, path: c"enemy\\em072\\em072_02\\mod\\em072_02" },
+    Resource { slot: ResourceSlot::ModelProperties, path: c"enemy\\em072\\em072_02\\mod\\em072_02" },
+    Resource { slot: ResourceSlot::Motion0, path: c"enemy\\em072\\em072_02\\mot\\em072_02_0" },
+    Resource { slot: ResourceSlot::Motion1, path: c"enemy\\em072\\em072_02\\mot\\em072_02_1" },
+    Resource { slot: ResourceSlot::Motion2, path: c"enemy\\em072\\em072_02\\mot\\em072_02_2" },
+    Resource { slot: ResourceSlot::Motion3, path: c"enemy\\em072\\em072_02\\mot\\em072_02_3" },
+    Resource { slot: ResourceSlot::Motion4, path: c"enemy\\em072\\em072_02\\mot\\em072_02_4" },
+    Resource { slot: ResourceSlot::SoundCall, path: c"sound\\call\\em\\em072_02" },
+    Resource { slot: ResourceSlot::SoundBank, path: c"sound\\se\\em\\em072_02\\snd_em072_02" },
+    Resource { slot: ResourceSlot::EffectCommon, path: c"effect\\pel\\em\\em072_02c" },
+    Resource { slot: ResourceSlot::EffectUnique, path: c"effect\\pel\\em\\em072_02u" },
+    Resource { slot: ResourceSlot::EffectMotion0, path: c"effect\\psl\\enemy\\em072\\em072_02\\mot\\em072_02_0" },
+    Resource { slot: ResourceSlot::EffectMotion1, path: c"effect\\psl\\enemy\\em072\\em072_02\\mot\\em072_02_1" },
+    Resource { slot: ResourceSlot::EffectMotion2, path: c"effect\\psl\\enemy\\em072\\em072_02\\mot\\em072_02_2" },
+    Resource { slot: ResourceSlot::EffectMotion3, path: c"effect\\psl\\enemy\\em072\\em072_02\\mot\\em072_02_3" },
+    Resource { slot: ResourceSlot::EffectMotion4, path: c"effect\\psl\\enemy\\em072\\em072_02\\mot\\em072_02_4" },
+    Resource { slot: ResourceSlot::Attack, path: c"enemy\\hit_data\\em072_02_attackdata" },
+    Resource { slot: ResourceSlot::HitSize, path: c"enemy\\hit_data\\em072_02_hitsize" },
+    Resource { slot: ResourceSlot::Body, path: c"enemy\\body_data\\em072_02_bodydata" },
+    Resource { slot: ResourceSlot::Tuning, path: c"enemy\\dt_tune\\em072_02_dttune" },
+    Resource { slot: ResourceSlot::Commands, path: c"enemy\\cmd_tbl\\em072_02_cmdtbl" },
+    Resource { slot: ResourceSlot::Carve4, path: c"enemy\\hagi\\hagi_s4_em072_02" },
+];

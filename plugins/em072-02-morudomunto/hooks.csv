@@ -1,0 +1,3 @@
+模块,起始RVA,字节数,方式,处理函数,依据,备注
+moru,0x0012C2B0,8,函数,hook_insect,em072-02-morudomunto/src/native_hooks.rs [0] 983180a01dfcaf60,仅承接猎虫第33行(模型033)，非目标原样回退一次。原指令 0xe92d41f0 0xe24dd018
+moru,0x00B839A8,8,函数,hook_text,em072-02-morudomunto/src/native_hooks.rs [1] 983180a01dfcaf60,仅承接猎虫32七语文本，非目标原样回退一次。原指令 0xe92d41f0 0xe24dd018

@@ -1,56 +1,29 @@
-# 黑冠龙 em072_02 · Moru-Main-001 + Moru-Gear-002
+# em072_02 黑冠龙（Morudomunto）
 
-[黑冠龙编号登记表](../../docs/morudomunto-ids.md) · [全局挂钩](../../tools/em072-02-morudomunto/Moru-Main-001.csv) · [物种私有槽](../../tools/em072-02-morudomunto/Moru-Main-001-private.csv)
+[编号与装备登记](../../docs/morudomunto-ids.md) · [全局挂钩表](hooks.csv) · [自有私有槽表](Moru-Main-001-private.csv) · [隔离档案生成器](../../tools/em072-02-morudomunto/build_moru_arc.py)
 
-官方 main 0f44c0a79360ea3d912150a7b3a06829c887182c。任务、物种、猎虫和原六把武器沿用 Moru-Main-001。Moru-Gear-002 仅新增 21 个装备档案和两份清单。
+本插件将 MHXR 黑冠龙（`em072_02`、物种 `0x0248` / `584`、图标 `6006`、任务 `10011585`）注册在纯 `MonsterBase::CommonLarge` 上，彻底切断天廻龙（`0x48`）运行时行为、虚表回退与狂龙地雷；仅在 `ResourceSource::Native(0x48)` 上按槽继承静态资源并配合隔离重打包后的 `em072_02.arc`（671 成员，零跨怪同键差异）。
 
-## 装备增量安装
+## 架构摘要（CL02）
 
-将 Moru-Gear-002 的 `9-em072-02-morudomunto` 整个内容目录放进总包 mods，沿用原来的加载位置。已安装装备增量 001 时更新 20 个防具 ARC、防具清单和 w18 清单，只保留一份黑冠龙。总包的模组编号以现有加载顺序为准。沿用总包官方 SDK、爆速斧插件及其风格资源。只装防具时可省去 `table/equipment/weapon/moru/w18.json` 和 `arc/xr/moru/acaxe015.arc`，两个路径均相对 romfs/nativeNX。
+- **注册与生命周期**（`src/lib.rs`）：使用 `MonsterBase::CommonLarge`、`ResourceSource::Native { base: MonsterKind(0x48), overrides: resources::RESOURCES }`，行为调度接入官方 `BehaviorHooks`（`on_spawn` / `on_action_request` / `on_action_tick` / `on_event`）。
+- **动作、条件与地空分流**（`native/MorudomuntoRuntime.c`、`native/moru_action_table.h`、`native/moru_state_logic.h`）：
+  - 完整独立动作执行器覆盖全部 15 组选择器直出动作（含补齐的 `2/1`、`2/14`）、外围组（0/1/2/3/10/11/12/13/14/16/17）与 `7/181 → 7/158` 大招链，零 `0xFBxxxx`/`0xFCxxxx` 调用。
+  - 保留普通 / 蓝怒 / 红怒、首怒与半血二次转段、头/双爪/断尾破坏、翼口显示、材质动画、8 行肉质、蓝红气场、吼波、震动与音效。
+- **SDK 弹体与焦油地刺**（`src/projectiles.rs`、`src/spikes.rs`、`src/sh00.hds`、`src/sh01.hds`、`src/sh11.hds`）：
+  - 黑雨落枪（Shell00，7/158 共 17 轮 / 75 枚，按帧跨过事件触发，打断不补发）、焦油→硬化地刺→爆散碎片（Shell01，75 帧焦油 + 150 帧硬化 = 225 帧，长刺 0x3064 到期立即停绘、碎片 0x1164 独立播放、位置音一次）与胸口喷发（Shell11）全部迁移至官方 `particle::Bank` 与 `MWS1` 扫掠受击，不挂接原生 `Shell00`/`Shell01` 钩子。
+- **最小入口（2 全局挂钩 + 6 自有私有槽）**：
+  - **2 处全局挂钩**（`src/native_hooks.rs`、`hooks.csv`）：仅保留 `0x12C2B0`（猎虫表第 33 行，模型 033）与 `0xB839A8`（`insectData` 七语第 33 行文本），非目标原样回退一次；不修改主线 SDK / Forge / 公共父虚表。
+  - **6 个自有 `CommonLarge` 私有槽**（`Moru-Main-001-private.csv`）：仅写入 SDK 为 `0x0248` 单独克隆的虚表（校验 `table != parent`、`table[5] != parent[5]`）：
+    - 槽 `11`（`on_post_move_11` → `0x0AE368`）与槽 `10`（`on_late_move_10` → `0x0C9F38`）：依托 `sMhUnit` 三段顺序（`vt[9] move` → `vt[11] postMove` → `vt[10] lateMove`，常规猎人 `move_line = 2` < 大怪 `move_line = 4`），在无任何全局玩家挂钩的前提下实现焦油池 `0.25x` 移动前后采样、骨骼同步偏移与类别 `4/5/6` 免疫。
+    - 槽 `119`（每帧状态/弹体/焦油/肉质/气场）、槽 `132`（部位显示与材质同步）、槽 `133`（EMC `0x6F` 条件）、槽 `247`（地空收招分流）。
+- **浮点 ABI**：C 单元使用 `vsqrt.f32` 内联指令与 `__attribute__((pcs("aapcs")))` 桥接 Rust `libm` 三角函数，无硬/软浮点错配。
 
-- 工房生产剑士 6600、射手 6601，各五件，男女独立外形。查看八孔、三项发动技能和 Lv6 满防 820 / 495。重点核对女剑士白毛肩与菱格胸甲、腰腿联动和头发遮挡。
-- 工房的爆速斧分类生产 4612「忌讳者之狂奔」，在扩展装备箱换装。固定中文名，稀有度 11，攻击 330、冰 40、会心 +10%、两孔。核对刃下缺口、三颗蓝色圆件、拔刀和过热，存档重进确认保留。
-- `gear.csv` 记录 21 个成品与 XR 定义的对应关系，`resources.csv` 为完整内容哈希。防具按 TEX → MRL → MOD 顺序加载，绘制标记、网格编号和包围球已按 GU 格式处理。增量不含启动器、存档、SDK 或第二份爆速斧风格。
-
-## 原独立包
-
-Moru-Main-001 独立包双击 launch.cmd，在首个角色的集会所 G4 选择《忌讳之狂王》，任务 10011585，极圈 20。存档位于同级 save/save_0。沿用 Test-002 的猎人回血金手指。要判断受击请观察击退、裂伤和减速。
-
-总包只取交付目录里的 9-em072-02-morudomunto 整个文件夹，加入 mods 和加载顺序。使用总包自己的同提交官方运行时。不要叠装旧黑冠龙、私有存档或第二份 SDK。Moru-Main-001.csv 只登记全局指令写入。Moru-Main-001-private.csv 单列物种虚表。resources.csv 按内容目录给出全部文件及 SHA-256，FILES.json 是 GU 第 60 行在成品内的逐槽解析。cross-check.csv 用于比较已有模块，不是总包的最终装载表。
-
-## 行为与资源
-
-- 物种 584（0x0248）继承天廻龙 72 的 51 个 FILES 槽，40 个非空键全部从 em072_02.arc 解析，11 个空槽。保留 62 骨模型、受击表、肉质、剥取与 G 级部位奖励。任务 EXT 两处物种均为 584，图标 6006。6 种素材 6043–6048，武器 01、03、06、07、08、13 的装备号为 227，模型号 305，猎虫 32 使用模型 033。
-- 沿用 Test-002 的 70 项动作、半血 7/181 和后续 7/158、原生 Shell00/01/11，保留焦油 75 帧与硬化 150 帧。地刺到期调用 PEL 2303、em152_004 掩码 2 和位置声 10213。原生 HP、硬直、死亡和结算续行不变。
-- 保留专属音库、开翼 10217、转怒 10222、黑雨 10208、地刺 10209/10210/10213。保留原有加 6 dB 的私有音乐文件。本版不请求 0x9E9，战斗配乐交给 GU 或总包现有选曲。没有全局音效拦截。沿用旧素材的已知限制，片段 2050 的请求 105 在原库中缺组 71 键 51。
-
-## 地刺退场修订
-
-合入已有 Moru-Gear-002 时，只更新本插件 NRO 和对应的哈希登记，继续使用已有的 PEL 2303。装备装配脚本的源目录是原 Moru-Main-001，使用它生成内容后须再替换成本次编译的 NRO。
-
-- GU 0x3FBCB4 每次只递增一次时钟。超过寿命由原生 slot 82 结束，恰好到期由 0x3FBB30 的原生更新返回后进入同一路径。接触猎人不会在最后一帧提前收走仍有效的硬化刺。
-- 退场请求复用冰麒麟的 GU 弹体请求方式。005 先处理常驻层，再按 XR 的顺序在原位置请求 0/2303。硬化时登记本地刺 +0x162C 的 PEL 91 实例，按砦蟹的方式匹配子对象，使用官方 ParticleObservers 和 ParticleModelV1，按原生释放通知清理记录。到期调用 SDK stop_unit，并在释放前拦下已停止子对象的长刺绘制。只筛选 em152_000 的 0x3064，退场碎片 0x1164 不参与。未匹配时保留 GU 普通绘制及原有停止路径。GU 撤销伤害并转入 0xFE，独立碎片句柄交给 +0x1630 播放至结束。36 次回收上限只用于非到期的普通停止。返回零时只在下一次 0xFE 更新前检查同一实例、请求和所属怪物，再补发一次。位置音只触发一次。
-- 强制清理、所属失效和其他怪物不触发爆散。实机比较无接触自然到期、最后一刻触碰和多根连续退场，另检查退场后无残留伤害、中止重进无残留。
-
-## 入口与回退
-
-1. 官方 0x6FB14 初始化完成后按完整身份绑定。只写 SDK 为本物种复制的虚表，拒绝原表 0x17EB25C。0/1 分别先调 moru_retired，再调用 FB0474/FB0568，保留返回值。前者 FB0560 尾跳 C9D98，后者 FB0650 调 C9D98 后经 FB0658 到 4D464。C9D98 只由官方 SDK 安装。每次创建都重置实例、动作、光环和吼声跟踪、地刺、弹体请求环、焦油池、阶段与音效触发状态。重复创建时不把桥地址当成原函数。GU 自己管理原生音效和效果对象。
-2. 119、125、132、133 使用物种私有槽。正常部位路径在 72D34 返回 6F638 前刷新，空控制器路径使用私有 107，原槽 6BEDC 仅 BX LR。随后 GU 在 6F63C 调用 723D4 一次。大轰龙可保留该入口。
-3. 48C4F0 仅调用。自定义发射保留真实发射器。仅在黑冠龙回退到天廻原动作的同步调用期间将当前实例的四个发射器暂置为 GU 无效号 413，返回即恢复。无效请求由 GU 走虚析构。FC520C 调 FC528C 会衍生天廻子弹体，按 4A1B6C 的实际归属在分配前拦截。随后继续 FC5224 的落地表现。冰麒麟使用的 3FBCB4 也未占用。
-4. 6FF74 仅调用。私有 78 只在 LR 为 70014 且非插件主动请求时屏蔽宿主特效，其他路径转 6FE48，保留栈上第 5、6 参数。冰麒麟的私有 78 属于另一张表。
-5. 4E60D4、B6D72C 留给砦蟹，浮岳的 B6D734 及 B6D73C/B6D770 续行未动。4EFB98 仅用于原生位置声请求，4EFF24 无挂钩。AFF40 回退按原指令清 r2 后进 AFDA4。其他入口先核对 GU 1.4 两条原指令，非本实例调用原函数一次。共用猎虫、文本表只追加第 33 行，属全局资源，整合时须保留该编号和两个加载入口。
-
-## 本地复现与验收
-
-工具位于 tools/em072-02-morudomunto。可通过环境变量 MHGU_PORT_LAB 指定本地 port-lab 根目录，通过 MOLTEN_ZIG 指定 Zig 0.14.1。仅编译插件可在插件目录运行 cargo forge build --release。资源生成和装配还依赖本地 port-lab 的 002 数据、ARM 编译器、GU 主程序和现有转换工具。运行 overlay_moru.py，再用 build.ps1 -Plugins @('mhgu-sdk-runtime','em072-02-morudomunto') 构建，最后运行 profile_moru.py。该脚本只装配到新目录。运行 launch.ps1 -CheckOnly 可离线核对哈希和路径。
-
-装备增量需原 Moru-Main-001 内容目录、MHXR 原始资源包、GU 原始档案和 002 的本地模型工具。使用主机 Rust 工具链在仓库根目录运行下列命令。脚本从同级 `delivery-0f44c0a` 取材，输出至同级 `delivery-gear-002-0f44c0a`，可用 `--source`、`--dest` 指定其他目录。目标必须为新目录。
+## 构建
 
 ```powershell
-$tool = "tools/em072-02-morudomunto"
-$target = "$HOME/MHGU-Moru-Main-0f44c0a/equipment-tools"
-cargo build --locked --release --manifest-path "$tool/Cargo.toml" --target-dir $target
-python "$tool/gear_moru.py" --converter "$target/release/moru-axe-model.exe"
+# 在本插件目录构建（需要已配置的 armv7a-none-eabi 工具链与 Zig 0.14.1）
+cargo forge build --release
 ```
 
-实机请测出生与部位破坏、地刺消失和黑雨、半血转阶段与收招、结算及中止重进。总包另核对天廻龙、冰麒麟、大轰龙、砦蟹、浮岳龙任务的正常回退和音乐。
+生成隔离后的 `em072_02.arc`（移除与冰麒麟/大轰/月迅/天廻/黑蚀冲突的同键资源并注入私有 `effect\pel\moru\projectiles` 与 `shell\em\moru\sh*_hitsize`）见 `tools/em072-02-morudomunto/build_moru_arc.py`。

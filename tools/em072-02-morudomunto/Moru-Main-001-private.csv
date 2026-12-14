@@ -1,9 +1,7 @@
-﻿物种,私有槽,表内偏移,原函数RVA,处理函数,桥编号
-0x0248,0,0x0,0xfb0474,hook_destroy,20
-0x0248,1,0x4,0xfb0568,hook_delete,21
-0x0248,78,0x138,0x6fe48,hook_post_efx,18
-0x0248,107,0x1ac,0x6bedc,hook_parts_end,5
-0x0248,119,0x1dc,0xfb199c,hook_uem072_update_119,0
-0x0248,125,0x1f4,0xfb28f8,hook_uem072_action_125,1
-0x0248,132,0x210,0xfc2af4,hook_uem072_parts_132,2
-0x0248,133,0x214,0xfc14b4,hook_uem072_aicond_133,3
+槽,公共基类原函数,黑冠龙CL02处理,职责与回退
+10,0x000C9F38,on_late_move_10,sUnit Pass 3 lateMove：先调原生0x0C9F38，再对 move_line < 本实例的猎人刷新焦油后置坐标 prev_x/prev_z
+11,0x000AE368,on_post_move_11,sUnit Pass 2 postMove：先调原生0x0AE368，再在全猎人 move 后/lateMove 前执行阶段0焦油 0.25x 位移拖曳、骨骼同步偏移与 +0x1040/+0x2FE0 缩放
+119,0x0006D6F0,on_update_119,每帧 EMC 调度前更新：0x0C833C 数据集选择、阶段与部位状态机、焦油池寿命、SDK 弹体/地刺推进、半血二段吼入队、8 行肉质切换、蓝/红气场与吼波回收
+132,0x0006BF28,on_parts_132,部位与材质同步：刷新 vis[4] 与材质动画并调用 0x071454(-1,-1,-1) 抑制原生覆盖
+133,0x0006BF2C,on_aicond_133,EMC 0x6F 条件求值（0x1E–0x22 红蓝阶段/双爪完好、0x02 空中标记等，兼容 0x9FDFC/0xA1634）
+247,0x00075224,on_end_action_247,收招地空分流：空中走 0x0BC8B0/0x0752EC/0x082510，地面回退 CommonLarge 原生 0x075224

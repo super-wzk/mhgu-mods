@@ -463,6 +463,9 @@ impl Battle {
                 u32::from(!matches!(state, DASH | DEFLECTION)),
                 0
             );
+            if state == BRAKE {
+                movement::keep_upright(p);
+            }
             native!(0x2a2560, p, 1);
             if matches!(state, 13 | 20 | 38 | 47) {
                 native!(0x2a264c, p, 1); // GU draw-attack bookkeeping/skills
@@ -1071,6 +1074,14 @@ impl Battle {
                 if phase == 0 {
                     self.guard_dash = false;
                     clear_guard_block();
+                    // Both the native command table and the style can select
+                    // 32:0. Align once before GU 2C5054 opens the guard.
+                    if act == 0
+                        && movement::ground_idle(action::previous(p))
+                        && action::weapon_drawn(p)
+                    {
+                        movement::set_facing(p, mhfz_sdk::weapon::ground_facing(p));
+                    }
                 }
                 if phase != 0 && motion::decode(p, u32::from(physical)) == GUARD_MOTION {
                     if let Some(block) = take_guard_block(p) {
@@ -1218,12 +1229,21 @@ pub(super) unsafe extern "C" fn request(p: u32, raw: *const ActionRequest) -> u3
             return PASS;
         }
         if commands & (1 << 1) != 0 {
-            47
-        } else if request.draw_route {
-            PASS
-        } else if commands & (1 << 2) != 0 && commands & (1 << 12) == 0 {
+            return 47;
+        }
+        if request.draw_route {
+            return PASS;
+        }
+        // FZ 811D88F2: the ordinary draw (22) starts 1447 -> 1406.
+        // GU 27CA28 resolves sprint (0) and the shoulder+X chord (15)
+        // for either shoulder layout, even when X is released before dispatch.
+        let x_pressed = commands & (1 << 12) != 0;
+        let x_held = commands & (1 << 5) != 0;
+        let sweep = commands & (1 << 2) != 0 && !x_pressed;
+        let dash = native!(0x285e2c, p, 0) != 0 || native!(0x285e2c, p, 15) != 0;
+        if sweep || (!dash && (x_pressed || x_held)) {
             38
-        } else if request.slot == 3 || commands & (1 << 5) == 0 {
+        } else if request.slot == 3 || !x_held {
             13
         } else {
             20

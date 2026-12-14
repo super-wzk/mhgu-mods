@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from monster_effect_routes import effect_routes
+from monster_network import MonsterLink
 from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 
 HOWLING = (11 << 8) | 57
@@ -551,6 +552,22 @@ def packaged(native):
     states = [struct.unpack_from("<2I", mrl, directory + i * 60 + 12) for i in range(40)]
     # FMOD objects 9..11 and 13..15 use SRC_ALPHA / ONE.
     assert {i for i, state in enumerate(states) if state == (0xd3b1d18e, 0x7d2f61bb)} == {30, 31, 32, 34, 35, 36}
+    assert [binding & 4095 for binding in bindings if binding >> 12 & 4095 == 36] == [14]
+    glow = directory + 36 * 60
+    block = struct.unpack_from("<I", mrl, glow + 52)[0]
+    commands = struct.unpack_from("<I", mrl, glow + 24)[0] & 4095
+    params = {key: (kind & 15, value) for kind, value, key in
+              struct.iter_unpack("<3I", mrl[block:block + commands * 12])}
+    assert params[0x1C76E57D] == (0, 0xA826A57E), "back glow must sample the albedo alpha channel"
+    assert params[0x171DD572] == (0, 0x8E54A573), "back glow must use texture transparency"
+    assert params[0xCD06F371] == (3, 10)
+    assert struct.unpack_from("<I", mrl, glow + 28)[0] == 0x8F900000
+    texture = member(ENEMY, r"enemy\em057\em057_11\tex\em057_11_09", 0x241F5DEB)
+    dimensions, = struct.unpack_from("<I", texture, 8)
+    assert (dimensions >> 6 & 8191, dimensions >> 19, texture[13]) == (128, 128, 7)
+    pixels = 20 + 4 * (dimensions & 63)
+    alphas = texture[pixels + 3:pixels + 128 * 128 * 4:4]
+    assert alphas.count(0) == 2756 and max(alphas) == 254
     lmt = member(ENEMY, r"enemy\em057\em057_11\mot\fz_pose")
     count = struct.unpack_from("<H", lmt, 6)[0]
     assert sum(bool(off) for off in struct.unpack_from(f"<{count}I", lmt, 8)) == 114
@@ -1423,10 +1440,12 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.stub(load, request)
     g.stub(0x3268D8, lambda _, p, *rest: handle if p == pel else 0)
     units, stopped = {}, []
-    from itertools import count
     pool = 0xD000000
-    g.cpu.mem_map(pool, 0x400000)
-    addresses = count(pool, 416)
+    # This fixture retains every historical unit across all actions,
+    # including child pulses. No engine pool recycling takes place here.
+    pool_size = 0x1000000
+    g.cpu.mem_map(pool, pool_size)
+    addresses = iter(range(pool, pool + pool_size - 415, 416))
     g.stub(0x3288C4, lambda size, *_: next(addresses) if size == 416 else 0)
     g.stub(0x32A104, lambda *_: 0)  # native pool retirement, after the release observer
     g.stub(0x328900, lambda *_: 0)
@@ -1536,7 +1555,14 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.cpu.mem_write(actor + 29728, b"\0")
     begin(131)
     sample(72)
-    assert len(hits) == 3
+    sample(72)
+    assert hits[3:] == [(actor, 0, 0, 5)]
+    assert g.cpu.mem_read(contact + 5, 1)[0] and g.half(contact + 56) == 80
+    expire_channel(contact, 18)
+    previous = len(resumes)
+    g.cpu.mem_write(actor + 1206, b"\x04")
+    sample(202)
+    assert len(resumes) == previous
     g.cpu.mem_write(actor + 29728, b"\1")
     # Vita 1:0 locks its bearing at entry. Check all four rows, the quiet cone,
     # a target crossing the monster during the turn, and a repeated sample.
@@ -1956,6 +1982,18 @@ def verify_lightning(
     sample(70)
     dome = set(units) - before_dome
     assert {units[u] for u in dome} == set(routes["1233_0"]), sorted(units[u] for u in dome)
+    # 1233:0 has two independent controllers with different starts and heights.
+    def pulses(start, name):
+        return [pos for sel, _, _, pos in effects[start:] if sel in routes[name]]
+
+    start = len(effects)
+    for step, first, second in ((19., 0, 0), (1., 1, 0), (149., 15, 0), (1., 16, 1), (8., 16, 2), (0., 16, 2)):
+        g.cpu.mem_write(clock + 104, struct.pack("<f", step))
+        sample(70)
+        assert len(pulses(start, "1233_2")) == first, (step, pulses(start, "1233_2"))
+        assert len(pulses(start, "1233_5")) == second, (step, pulses(start, "1233_5"))
+    x, y, z = pulses(start, "1233_2")[0]
+    assert pulses(start, "1233_5") == [(x, y + 20., z)] * 2
     released = min(dome)
     g.run(g.hooks[0x32A104], released)
     wall = contacts()
@@ -1966,8 +2004,17 @@ def verify_lightning(
     assert len(contacts()) == 36
     sample(19)
     assert len(contacts()) == 36 and dome.isdisjoint(stopped)
+    start = len(effects)
     sample(20)
     assert set(stopped) & dome == dome - {released}
+    assert len(pulses(start, "1233_8")) == len(routes["1233_8"])
+    assert not pulses(start, "1233_9")
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 50.))
+    sample(20)
+    g.put(clock + 104, 0)
+    assert len(pulses(start, "1233_8")) == 6 * len(routes["1233_8"])
+    assert len(pulses(start, "1233_9")) == len(routes["1233_9"])
+    assert not pulses(start, "1233_2") and not pulses(start, "1233_5")
     ring_29 = [h for h in contacts() if g.half(h + 56) == 80 and geometry(h)[0][:2] == (1, 2070.0)]
     assert len(ring_29) == 1 and len(contacts()) == 1
     contacts(True)
@@ -2069,10 +2116,25 @@ def verify_lightning(
     g.put(status + 880, 4000)
     assert not choose()
     g.put(status + 880, 3999)
-    g.cpu.mem_write(actor + 29728, bytes(1))
     phase_slot = g.cpu.mem_read(g.get(g.get(tables) + 12) + 2, 1)[0]
-    begin(phase_slot)
-    assert observed[-1] == (177, 0.)
+    with MonsterLink(g, actor) as link:
+        g.put(status + 84, 0x8000)
+        packet = link.pack(phase_slot)
+        # Target has already crossed the guest's quiet cone. Keep the turn
+        # picked by the controller, but never steer the replica's actor.
+        g.cpu.mem_write(status + 464, coords(-1000))
+        link.action(packet)
+        begin(phase_slot)
+        assert observed[-1] == (37, 0.)
+        sample(30)
+        assert g.get(status + 84) == 0x8000
+        g.cpu.mem_write(actor + 1206, bytes([4]))
+        sample(30)
+        g.cpu.mem_write(actor + 1206, bytes(1))
+        assert observed[-1] == (177, 0.)
+        g.cpu.mem_write(status + 464, coords(1000))
+        g.put(status + 84, 0)
+    g.cpu.mem_write(actor + 29728, bytes(1))
     sample(313)
     begin(128)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial

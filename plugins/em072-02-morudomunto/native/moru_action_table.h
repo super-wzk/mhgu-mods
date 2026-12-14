@@ -150,6 +150,25 @@ static const MoruActionSpec kMoruActionSpecs[] = {
 
     /* ---- Signature Ultimate 7:158: Standing Chest-Claw Black Spike Rain (B2[84], 756f) ---- */
     {7, 158, MORU_ACT_ULTIMATE,    1, 0x0254u, 0,      0,        0, 0x140u, 40, 131,   0, 178, 130, 132, 133,   0,   0},
+
+    /* ---- Flash-Bomb (T8/S0) & Secondary Table (T5/S1) Slots Mapped to Morudomunto Attacks (zero Shagaru fallback) ---- */
+    {7,   1, MORU_ACT_SINGLE,      1, 0x023Eu, 0,      0,        0, 0x100u, 25,  74,  75,   0,   0,   0,   0,   0,  94},
+    {7,   7, MORU_ACT_SINGLE,      0, 0x0214u, 0,      0,        0, 0x100u, 25,  50,  95, 136,  51,   0,   0,   0, 115},
+    {7,  17, MORU_ACT_SINGLE,      1, 0x023Cu, 0,      0,        0, 0x120u, 30,  68,  69, 140,  70,   0,   0,   0, 156},
+    {7,  19, MORU_ACT_SINGLE,      1, 0x023Du, 0,      0,        0, 0x120u, 30,  71,  72, 140,  73,   0,   0,   0, 156},
+    {7,  20, MORU_ACT_SINGLE,      1, 0x0241u, 0,      0,        0, 0x120u, 30,  82,  83,   0,   0,   0,   0,   0, 112},
+    {7,  25, MORU_ACT_SINGLE,      1, 0x0256u, 0,      0,        0, 0x120u, 30, 111, 112,   0,   0,   0,   0,   0,  78},
+    {7,  26, MORU_ACT_SINGLE,      1, 0x0257u, 0,      0,        0, 0x120u, 30, 113, 114,   0,   0,   0,   0,   0,  78},
+    {7,  27, MORU_ACT_SINGLE,      1, 0x0258u, 0,      0,        0, 0x120u, 30, 115, 116,   0,   0,   0,   0,   0,  78},
+    {7,  28, MORU_ACT_SINGLE,      1, 0x0259u, 0,      0,        0, 0x120u, 30, 117, 118,   0,   0,   0,   0,   0,  78},
+    {7,  36, MORU_ACT_SINGLE,      1, 0x023Eu, 0,      0,        0, 0x120u, 30,  74,  75,   0,   0,   0,   0,   0,  94},
+    {7,  37, MORU_ACT_SINGLE,      1, 0x0241u, 0,      0,        0, 0x120u, 30,  82,  83,   0,   0,   0,   0,   0, 112},
+    {7,  39, MORU_ACT_SINGLE,      1, 0x025Au, 0,      0,        0, 0x120u, 30, 119, 120,   0,   0,   0,   0,   0,  78},
+    {7,  40, MORU_ACT_SINGLE,      1, 0x025Bu, 0,      0,        0, 0x120u, 30, 121, 122,   0,   0,   0,   0,   0,  78},
+    {7,  41, MORU_ACT_SINGLE,      1, 0x0261u, 0,      0,        0, 0x140u, 35,  99, 135,   0,   0,   0,   0,   0,  68},
+    {7,  49, MORU_ACT_BREATH,      0, 0x0204u, 0,      0,        0, 0x140u, 30,   0,   0,   0,   0,   0,   0,   0,   0},
+    {7,  51, MORU_ACT_SINGLE,      1, 0x023Fu, 0,      0,        0, 0x140u, 35,  76,  77, 165,  78,   0,   0,   0, 172},
+    {7,  56, MORU_ACT_BREATH,      0, 0x0206u, 0,      0,        0, 0x140u, 30,   0,   0,   0,   0,   0,   0,   0,   0},
 };
 
 enum { MORU_ACTION_SPEC_COUNT = sizeof(kMoruActionSpecs) / sizeof(kMoruActionSpecs[0]) };
