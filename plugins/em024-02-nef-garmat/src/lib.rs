@@ -183,15 +183,14 @@ extern "C" fn register() {
         forge::log::prelude::error!("nef: species register failed: {err:?}");
         return;
     }
-    let rc = rewards::register();
-    if rc != 0 {
-        forge::log::prelude::error!("nef: rewards failed ({rc})");
+    if let Err(err) = rewards::register() {
+        forge::log::prelude::error!("nef: rewards failed: {err:?}");
         return;
     }
     bind_behavior();
     READY.store(true, Ordering::Release);
     forge::log::prelude::info!(
-        "em024-02-nef-garmat CL07 CommonLarge ready (10 global hooks, 6 private vtable slots, SDK BattleBgm, src={SOURCE_FINGERPRINT})"
+        "em024-02-nef-garmat CL08 CommonLarge ready (10 global hooks, 6 private vtable slots, SDK BattleBgm, XR Nando3 A05, src={SOURCE_FINGERPRINT})"
     );
 }
 

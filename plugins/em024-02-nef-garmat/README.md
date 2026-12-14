@@ -10,7 +10,8 @@ MHXR 冥晶龙（物种 `em024_02` / `0x0218` = `536`，图标 `6100`，任务 `
   - SDK `hit::register_attack_rate_bonus`：结晶强化 `1.2x` 攻击倍率（替代原 `0x169550` 挂钩）。
   - SDK `mhgu::BattleBgm`（`BGM1`）：绑定 `sound\bgm\battle\bgm_nef`（`0x09F3`），撤除旧 3 处全局 BGM 挂钩。
   - SDK `MWS1` 扫掠弹体 + `particle::Bank`：替代旧 Shell00 全部弹体挂钩。
-- **入口统计（旧 S9 31 全局 + 5 宿主槽 → CL07 10 全局 + 6 独立 CommonLarge 私有槽）**：
+- **入口统计（旧 S9 31 全局 + 5 宿主槽 → CL08 10 全局 + 6 独立 CommonLarge 私有槽）**：
+  - **AI 选招对齐 XR `em_cmd00.emc` 高难度档（`Nando == 3`）**：强化态远距大招（`burst_cd <= 0`、`band >= 3`、50% 概率）走原版宏 `72`（`Cat7:64` / `A05`，拉起 5 根雕刻遗址石柱并砸落弹跳，空中使用时先着陆，收招接 `1:11`）。
   - **10 处全局挂钩**（见 [hooks.csv](hooks.csv)）：
     - `0x002F0F04`（猎人持晶防御后 `/10` 至少 `1` 减伤）
     - `0x00174018 / 0x001751A0 / 0x00177570`（`0x9DD40` 消费前感应晶 3× HP 增伤）

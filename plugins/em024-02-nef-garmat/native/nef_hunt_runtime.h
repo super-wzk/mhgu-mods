@@ -25,6 +25,7 @@ static void nef_hunt_accept(uint8_t macro) {
 static NefCustomKind nef_kind_from_entry(unsigned entry,bool raised){
     if(entry==45)return NEF_CUST_CRYSTAL_BURST;
     if(entry==46)return NEF_CUST_CRYSTAL_LUNGE;
+    if(entry==64)return NEF_CUST_SOURCE_A05;
     switch (entry) {
     case 37: return NEF_CUST_SOURCE_TAIL08;
     case 59: g_a07_raised_selection=raised; return NEF_CUST_PREVIEW_224;
@@ -79,8 +80,10 @@ static NefCustomKind nef_hunt_select(uint32_t rec,uint16_t serial,uint8_t *chose
             *chosen=52;
             return air?NEF_CUST_ROUTE:NEF_CUST_CRYSTAL_LUNGE;
         }
+        /* XR em_cmd00.emc @69: Nando==3 (high/G-rank tier) routes 50% burst
+         * opportunity to macro 72 (0x48 -> Cat7:64 A05 rising ruins pillars). */
         if (raised && band>=3 && g_nef.burst_cd<=0.f && nef_roll(serial)<50u) {
-            *chosen=47;
+            *chosen=72;
             return NEF_CUST_ROUTE;
         }
     }
@@ -108,7 +111,7 @@ static NefCustomKind nef_hunt_select(uint32_t rec,uint16_t serial,uint8_t *chose
     }
     if(host_log) host_log("[NefHunt] serial=%u range=%u yaw=%04x roll=%u macro=%u entry=%u raised=%u\n",
                          serial,band,yaw,roll,macro,entry,raised);
-    if(macro<72 && kNefRoute[macro][0] &&
+    if(macro<73 && kNefRoute[macro][0] &&
        !((macro==42 || macro==67 || macro==68) && entry==255) &&
        !(macro==17 && entry==44))return NEF_CUST_ROUTE;
     return nef_kind_from_entry(entry,raised);

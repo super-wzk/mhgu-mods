@@ -93,5 +93,5 @@ static void tick_a05(Cpu *c,uint32_t actor) {
         return;
     }
     if(!(g_act.flags&4u) && move05_cross(c,actor,136.0f)) {g_act.flags|=4u;a05_release(c,actor);guest_call4(c,RVA_CAM_SHAKE_JOINT,actor,0xffffffffu,5u,0u);}
-    if(readf32(actor+0x500u)>=15.0f && guest_call4(c,RVA_IS_MOTION_END,actor,0,0,0)==1u) {a05_release(c,actor);end_nef_custom_action(c,actor);}
+    if(readf32(actor+0x500u)>=15.0f && guest_call4(c,RVA_IS_MOTION_END,actor,0,0,0)==1u) {a05_release(c,actor);nef_hunt_recover(c,actor);}
 }

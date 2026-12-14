@@ -2,7 +2,7 @@
  * The guest keeps one Cat7 serial. Interrupts discard its continuation.
  * Values 1..29 are Cat2 requests, the remainder are internal steps. */
 enum { NR_WAIT=30,NR_LIFT,NR_TURN_AIR,NR_HOVER,NR_STRIKE,NR_FORK,NR_AIR,NR_LAND };
-static const uint8_t kNefRoute[72][5]={
+static const uint8_t kNefRoute[73][5]={
  [1]={NR_LIFT,NR_AIR},[2]={3,NR_STRIKE},[6]={6},[8]={3,8},[9]={NR_WAIT},
  [12]={3,6,NR_STRIKE},[13]={3,18,NR_AIR},[17]={NR_TURN_AIR,NR_STRIKE},
  [18]={NR_TURN_AIR,NR_HOVER,NR_STRIKE},[19]={NR_TURN_AIR,NR_STRIKE},
@@ -11,7 +11,8 @@ static const uint8_t kNefRoute[72][5]={
  [56]={3,21,3,NR_STRIKE},[57]={3,21,3,NR_STRIKE},[58]={3,21,3,NR_STRIKE},
  [59]={3,21,3,NR_STRIKE},[61]={3,25,NR_FORK},[62]={3,24,NR_STRIKE},
  [63]={23,NR_FORK},[64]={27},[65]={3,NR_STRIKE},[67]={28,NR_STRIKE},
- [68]={29,NR_STRIKE},[69]={3,8,NR_STRIKE},[71]={3,8,NR_STRIKE}
+ [68]={29,NR_STRIKE},[69]={3,8,NR_STRIKE},[71]={3,8,NR_STRIKE},
+ [72]={3,NR_STRIKE}
 };
 
 /* sub_7A314 takes the offset in stack argument 5. All table reads are
@@ -80,6 +81,7 @@ static void nef_route_next(Cpu *c,uint32_t actor){
         else if(m==18)e=12;
         else if(m==19 || m==33)e=g_act.route_follow?35:11;
         else if(m==47)e=45;
+        else if(m==72)e=64;
         else if(m==52 || m==53)e=46;
         else if(m==42 || m==67 || m==68)e=g_act.route_entry;
         NefCustomKind kind=nef_kind_from_entry(e,g_nef.move05_raised);
@@ -159,10 +161,10 @@ static void nef_route_start(Cpu *c,uint32_t actor,uint8_t m,uint16_t serial,uint
         else if(m==59)g_act.route[0]=8;
         else if(m==65){g_act.route[0]=3;g_act.route[1]=8;}
         else g_act.route[0]=NR_WAIT;
-    }else if(air && (m==52 || m==53 || m==47)){
+    }else if(air && (m==52 || m==53 || m==47 || m==72)){
         g_act.route[0]=NR_LAND;
-        if(m==47)g_act.route[1]=3;
-        g_act.route[m==47?2:1]=NR_STRIKE;
+        if(m==47 || m==72)g_act.route[1]=3;
+        g_act.route[(m==47 || m==72)?2:1]=NR_STRIKE;
     }else memcpy(g_act.route,kNefRoute[m],sizeof(g_act.route));
     write8(rec+0x1a1u,1);
     nef_route_next(c,actor);
@@ -170,7 +172,7 @@ static void nef_route_start(Cpu *c,uint32_t actor,uint8_t m,uint16_t serial,uint
 static void nef_hunt_recover(Cpu *c,uint32_t actor){
     uint8_t m=g_act.hunt_macro;
     if(g_nef.ctrl_mode==NEF_CTRL_NORMAL_AI &&
-       (m==47 || m==54 || m==56 || m==58 || m==61 || (m==63 && g_act.source_a03) || m==59 || m==65 || m==33))
+       (m==47 || m==72 || m==54 || m==56 || m==58 || m==61 || (m==63 && g_act.source_a03) || m==59 || m==65 || m==33))
         nef_route_start(c,actor,m,g_act.serial,g_act.cat,g_act.act,true,false);
     else end_nef_custom_action(c,actor);
 }
