@@ -38,11 +38,22 @@ fn clip_rate(code: u8, sample: f32) -> f32 {
     if code == 80 && sample < 100. { 0.5 } else { 1. }
 }
 // 8269167C + 12*clip, entry +6, exit +7. 81695980/817315F8 select
-// the new entry or previous exit, skip an ended repeat, then count ticks.
+// the new entry or previous exit. GU 53A1DC adds 2 to positive inputs
+// before applying the live rate. Values here are AFF40 arguments.
 fn clip_blend(previous: Option<u8>, next: u8) -> f32 {
-    // 3:52 restarts at sample 60, before the end of the clip.
-    if previous == Some(next) && next != 52 {
-        return 0.;
+    // GU retargeting: use the existing 31->32 / 59->60 pose transition
+    // for dissimilar endpoints. Never seek into an attack to close a gap.
+    // 52@60 restarts and 57@110 changes clips before reaching the end.
+    match (previous, next) {
+        (_, 32)
+        | (Some(7..=9), 36)
+        | (Some(27), 81)
+        | (Some(52), 52)
+        | (Some(57), 58) => return 12.,
+        // 23 is the continuous run loop. Repeated attacks (51, 55,
+        // 56, or another decision) need their entry fade on GU.
+        (Some(23), 23) => return 0.,
+        _ => {}
     }
     let duration: u8 = match next {
         22 | 27 => 0,
@@ -54,7 +65,7 @@ fn clip_blend(previous: Option<u8>, next: u8) -> f32 {
         58 => 8,
         85 | 86 => 8,
         82 | 84 => 6,
-        33 | 80 | 83 => match previous {
+        31 | 33 | 80 | 83 => match previous {
             Some(41 | 82) => 0,
             Some(9 | 46) => 4,
             Some(80 | 84) => 8,
@@ -374,6 +385,7 @@ struct Descent {
 struct Instance {
     descent: Option<Descent>,
     roar_entry: Option<(u16, f32)>,
+    recovery_blend: f32,
     opening: Opening,
     actor: u32,
     record: u32,
@@ -499,6 +511,7 @@ extern "C" fn created(c: &mut Ctx) {
         table,
         descent: None,
         roar_entry: None,
+        recovery_blend: 0.,
         count: 0,
         seen: 0,
         traced_walk: false,
@@ -570,6 +583,7 @@ impl Instance {
     fn update(&mut self, c: &mut Ctx, second: bool) -> Route {
         let a = self.actor;
         let r = self.record;
+        let recovery_blend = core::mem::take(&mut self.recovery_blend);
         if ptr(a, 0x1428) != r || ptr(a, 0) != self.table || c.spawn() != self.spawn {
             self.descent = None;
             self.objects.clear(c);
@@ -676,17 +690,23 @@ impl Instance {
                         return Route::Orphan;
                     }
                     old.release(c, r);
-                    if matches!(old.code, 81 | 82) {
-                        // 81C38B60 / 81C37FF6 transfer rotation to actor yaw. GU
-                        // otherwise blends the baked 82 rotation a second
-                        // time. Rebase on the native combat pose immediately,
-                        // with no extra request or wait before slot 247.
-                        c.set_yaw(Angle::from_units(c.yaw().wrapping_add(if old.code == 81 {
-                            0x8000
+                    if matches!(old.code, 80..=84 | 86) {
+                        let blend = if matches!(old.code, 80 | 83 | 84 | 86) {
+                            // Long HC recoveries end in combat stance. Use
+                            // +7 into 31 (+6 = 0) before slot 247 selects GU or HC.
+                            // No yaw transfer, root correction or idle request.
+                            clip_blend(Some(old.code), 31)
                         } else {
-                            0x9555
-                        })));
-                        c.play_clip_blended(motion(31).0, 0, 0.);
+                            // 81C38B60 / 81C37FF6 transfer rotation to actor
+                            // yaw. Do not blend the baked rotation twice.
+                            c.set_yaw(Angle::from_units(c.yaw().wrapping_add(if old.code == 81 {
+                                0x8000
+                            } else {
+                                0x9555
+                            })));
+                            0.
+                        };
+                        c.play_clip_blended(motion(31).0, 0, blend);
                         if ptr(a, 0x1428) != r
                             || c.current_action() != req
                             || read::<u16>(a, 0x73e8) != serial
@@ -694,6 +714,7 @@ impl Instance {
                         {
                             return Route::Native;
                         }
+                        self.recovery_blend = blend;
                     }
                     return Route::Finish;
                 }
@@ -731,7 +752,7 @@ impl Instance {
         let (code, queue) = hc::chain(c, mac, attack, face);
         if (attack == 10 && !hc::air_ready(a))
             || queue.iter().any(|&k| ptr(clip(a, k), 0x34) == 0)
-            || (matches!(attack, 25 | 82) && ptr(clip(a, 31), 0x34) == 0)
+            || (matches!(attack, 25 | 80 | 82..=85) && ptr(clip(a, 31), 0x34) == 0)
         {
             return Route::Orphan;
         }
@@ -770,8 +791,14 @@ impl Instance {
             .iter()
             .find(|&&(_, id, _)| id == prior && c.character().motion_ended())
             .map(|x| x.0);
-        // 81C2F866: from combat idle (1031) enter 32 at sample 30.
-        let (start, blend) = if code == 32 && prior == motion(31).0 {
+        // A5BD0 can replace 31 before its first animation update. Carry
+        // the unused fade once. This is not an actual idle for 81C2F866.
+        let (start, blend) = if recovery_blend > 0.
+            && channel(a, 31)
+            && c.character().motion_sample() == 0.
+        {
+            (0, clip_blend(exit, code).max(recovery_blend))
+        } else if code == 32 && prior == motion(31).0 {
             (30, 12.)
         } else {
             (0, clip_blend(exit, code))
