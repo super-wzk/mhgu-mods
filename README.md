@@ -24,3 +24,9 @@
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+
+## 冰麒麟
+
+使用主线报酬分组接口，保留 G 位报酬 6051。
+
+[构建与安装](plugins/em011-01-oroshi-kirin/README.md) · [编号登记](docs/oroshi-kirin-ids.md)

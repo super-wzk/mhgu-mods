@@ -63,6 +63,62 @@ class ReleaseSelection(unittest.TestCase):
                 self.assertEqual((output / release.MONSTERS_FOLDER).is_dir(), howling)
                 self.assertEqual((output / release.MAPS_FOLDER).is_dir(), frontier_maps)
 
+    def test_voljang_overlay_and_material_uniqueness(self):
+        monster = self.overlay(release.VOLJANG)
+        quest = monster / "table/quest/voljang.json"
+        quest.parent.mkdir(parents=True)
+        quest.write_text('[{"quest_id":11000010,"required_species":111}]')
+        materials = '{"items":[{"id":33346},{"id":31714}]}\n'
+        (release.PLUGINS / release.VOLJANG / "materials.json").write_text(materials)
+        item = monster / "table/item/voljang.json"
+        item.parent.mkdir(parents=True)
+        item.write_text(materials)
+        output = release.package(include_voljang=True)
+        monsters = output / release.MONSTERS_FOLDER / "romfs/nativeNX"
+        self.assertEqual((monsters / "table/quest/voljang.json").read_bytes(), quest.read_bytes())
+        self.assertEqual((monsters / "table/item/voljang.json").read_bytes(), item.read_bytes())
+        self.assertFalse((output / release.MAPS_FOLDER).exists())
+
+        # Conflicting material IDs across co-packaged monsters must fail cleanly.
+        dora = self.overlay(release.SUPREMACY_DORAGYUROSU)
+        dora_quest = dora / "table/quest/supremacy_doragyurosu.json"
+        dora_quest.parent.mkdir(parents=True)
+        dora_quest.write_text('[{"quest_id":11000008,"required_species":2414}]')
+        (release.PLUGINS / release.SUPREMACY_DORAGYUROSU / "materials.json").write_text(materials)
+        dora_item = dora / "table/item/supremacy_doragyurosu.json"
+        dora_item.parent.mkdir(parents=True)
+        dora_item.write_text(materials)
+        with self.assertRaisesRegex(ValueError, "Conflicting monster material ID"):
+            release.package(include_supremacy_doragyurosu=True, include_voljang=True)
+
+    def test_dalamadur_and_mh4u_maps_independent_folders(self):
+        monster = self.overlay(release.DALAMADUR)
+        quest = monster / "table/quest/dalamadur.json"
+        quest.parent.mkdir(parents=True)
+        quest.write_text('[{"quest_id":14000001,"required_species":[90,91],"required_map":60}]')
+        materials = '{"items":[{"id":40677},{"id":41376}]}\n'
+        (release.PLUGINS / release.DALAMADUR / "materials.json").write_text(materials)
+        item = monster / "table/item/dalamadur.json"
+        item.parent.mkdir(parents=True)
+        item.write_text(materials)
+        rewards = '{"rewards":[{"species":90,"rank":2,"groups":[]}]}\n'
+        (release.PLUGINS / release.DALAMADUR / "rewards.json").write_text(rewards)
+        rew = monster / "table/monster_reward/dalamadur.json"
+        rew.parent.mkdir(parents=True)
+        rew.write_text(rewards)
+
+        stage = self.overlay(release.MH4U_MAPS) / "loc/arc/stage/map_com/m60.arc"
+        stage.parent.mkdir(parents=True)
+        stage.touch()
+
+        for dala, maps in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(dalamadur=dala, mh4u_maps=maps):
+                output = release.package(include_dalamadur=dala, include_mh4u_maps=maps)
+                self.assertEqual((output / release.MH4U_MONSTERS_FOLDER).is_dir(), dala)
+                self.assertEqual((output / release.MH4U_MAPS_FOLDER).is_dir(), maps)
+                self.assertFalse((output / release.MONSTERS_FOLDER).exists())
+                self.assertFalse((output / release.MAPS_FOLDER).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

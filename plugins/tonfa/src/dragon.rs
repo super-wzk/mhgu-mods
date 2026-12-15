@@ -2,14 +2,17 @@
 //! 816B1A7C arms every full group; a second fist must not arm it twice.
 use crate::{fx, gauge};
 use mhgu_sdk::{
-    combat::collision::hurt::{HurtScene, Monster, MonsterSpawn},
-    sync::Shared,
-    weapon::style::{
-        action::melee::{self, PartContact},
-        hunter, movement,
-        particle::{self, Anchor},
-        remote,
+    character::Character,
+    combat::{
+        collision::hurt::{HurtScene, Monster, MonsterSpawn},
+        damage::{self, DamageSource, HunterDamage},
+        melee::{self, PartContact},
     },
+    hunter,
+    monster::MonsterKind,
+    particle::Anchor,
+    sync::Shared,
+    weapon::style::remote,
 };
 
 const DATA: &[u8] = include_bytes!("../target/assets/dragon.bin");
@@ -34,6 +37,7 @@ struct Part {
     charge: u16,
     bursts: u8,
     joint: u16,
+    detonator: u8,
     received: Option<(u8, u16)>,
     remaining: f32,
     effect: Effect,
@@ -169,7 +173,7 @@ fn scatter(monster: &Monster<'_>, group: usize, flashes: u8, mut emit: impl FnMu
         let i = if count == 1 {
             0
         } else {
-            (unsafe { mhgu_sdk::weapon::style::sound::random_u32() as usize }) % count
+            (unsafe { mhgu_sdk::scene::random_u32() as usize }) % count
         };
         if let Some(position) = monster.joint_position(joints[i]) {
             emit(position);
@@ -199,7 +203,7 @@ fn hit_flash(
         unsafe {
             fx::FX.emit(
                 route,
-                mhgu_sdk::weapon::style::particle::Anchor::World(point, 0),
+                Anchor::World(point, 0),
             )
         };
     }
@@ -238,6 +242,40 @@ fn newer(last: &mut Option<(u8, u16)>, owner: u8, serial: u16) -> bool {
     *last = Some((owner, serial));
     true
 }
+fn report_burst(
+    monster: &Monster<'_>,
+    local: u32,
+    part: u8,
+    amount: u32,
+    position: [f32; 3],
+    hunter_slot: u8,
+) {
+    if amount == 0 || !monster.in_displayed_area() {
+        return;
+    }
+    let local_slot = unsafe { *((local + 4177) as *const u8) };
+    damage::report_hunter_damage(&HunterDamage {
+        position,
+        affinity: 1.,
+        amount,
+        kind: MonsterKind(monster.spawn().kind),
+        part,
+        hunter_slot,
+        local: hunter_slot == local_slot,
+        hitzone: 0,
+        elemental_crit: false,
+        status_crit: false,
+        source: DamageSource::NONE,
+    });
+}
+
+fn scaled_preview(monster: &Monster<'_>, part: u8, amount: u16) -> u32 {
+    if amount == 0 || part >= 8 {
+        return 0;
+    }
+    ((f32::from(amount.min(i16::MAX as u16)) * monster.defense_rate()) as u32).max(1)
+}
+
 fn resonance(monster: &Monster<'_>, mask: u16) {
     if monster.spawn().kind & 0x1000 == 0
         && mhgu_sdk::weapon::registry::WeaponRegistry::current().and_then(|r| r.equipped())
@@ -369,7 +407,9 @@ pub fn contact(actor: u32, hit: &PartContact) {
     if detonator(hit.tag) {
         let point = hit_flash(&monster, group, hit.joint, Some(hit.position), 4)
             .or_else(|| monster.joint_position(0))
-            .unwrap_or_else(|| unsafe { movement::position(actor) });
+            .unwrap_or_else(|| unsafe {
+                Character::from_raw(actor).expect("live hunter").position()
+            });
         crate::media::pierce_sound(false, point);
     }
     if !hit.owned {
@@ -396,8 +436,10 @@ pub fn contact(actor: u32, hit: &PartContact) {
                 return None;
             }
             let fresh = state.full & !state.armed;
-            for (i, part) in state.parts.iter().enumerate() {
+            let player = unsafe { *((actor + 4177) as *const u8) };
+            for (i, part) in state.parts.iter_mut().enumerate() {
                 if fresh & (1 << i) != 0 {
+                    part.detonator = player;
                     monster.emit_joint_particle(&fx::FX, 3, part.joint, |_| {});
                 }
             }
@@ -409,9 +451,14 @@ pub fn contact(actor: u32, hit: &PartContact) {
             }
             state.armed |= fresh;
             resonance(&monster, fresh);
+            let encoded_player = if player < 4 {
+                u32::from(player + 1) << 16
+            } else {
+                0
+            };
             (
                 ARM | u32::from(fresh),
-                [u32::from(hit.joint), state.delay.to_bits()],
+                [u32::from(hit.joint) | encoded_player, state.delay.to_bits()],
             )
         } else {
             let part = &mut state.parts[group];
@@ -521,6 +568,10 @@ pub extern "C" fn receive(event: &remote::MonsterState) {
                 return;
             }
             let mut fresh = 0;
+            let detonator = match ((event.detail[0] >> 16) & 0xff) as u8 {
+                1..=4 => ((event.detail[0] >> 16) as u8) - 1,
+                _ => event.controller,
+            };
             for (i, part) in state.parts.iter_mut().enumerate() {
                 let bit = 1 << i;
                 if mask & bit != 0
@@ -528,6 +579,7 @@ pub extern "C" fn receive(event: &remote::MonsterState) {
                     && state.armed & bit == 0
                 {
                     fresh |= bit;
+                    part.detonator = detonator;
                     if part.charge == 0 {
                         part.joint = event.detail[0] as u16;
                     }
@@ -582,7 +634,8 @@ impl Target {
                 // struck joint toward the hunter, at chest height.
                 burst.point = monster.joint_position(burst.joint).map(|point| {
                     let Some(caster) = caster else { return point };
-                    let mut chest = unsafe { movement::position(caster) };
+                    let mut chest =
+                        unsafe { Character::from_raw(caster).expect("live hunter").position() };
                     chest[1] += 100.;
                     let delta = core::array::from_fn::<_, 3, _>(|i| chest[i] - point[i]);
                     if delta.into_iter().map(|x| x * x).sum::<f32>() >= 100_000_000. {
@@ -600,7 +653,16 @@ impl Target {
                 let damage = (f32::from(crate::program::finishing_damage(burst.hits))
                     * unsafe { artillery_multiplier(caster.unwrap_or(0)) })
                     as u16;
-                monster.queue_part_damage(burst.part, damage);
+                let accepted = if monster.locally_owned() {
+                    monster.queue_part_damage(burst.part, damage)
+                } else {
+                    scaled_preview(monster, burst.part, damage)
+                };
+                let position = burst
+                    .point
+                    .or_else(|| monster.joint_position(0))
+                    .unwrap_or_else(|| monster.character().position());
+                report_burst(monster, local, burst.part, accepted, position, player as u8);
             }
             if heavy
                 && before > -60.
@@ -608,7 +670,9 @@ impl Target {
                 && monster.is_some_and(Monster::in_displayed_area)
                 && let Some(mut point) = burst.point
             {
-                if let Some((floor, _)) = unsafe { particle::ground_heights(local, point) } {
+                if let Some(floor) =
+                    unsafe { Character::from_raw(local) }.and_then(|c| c.floor_at(point))
+                {
                     point[1] = floor;
                 }
                 unsafe { fx::FX.emit(32, Anchor::World(point, 0)) };
@@ -636,7 +700,8 @@ impl Target {
             match (part.effect, monster) {
                 (Effect::Sharpen, Some(monster)) => {
                     let radius = 350.;
-                    let position = unsafe { movement::position(actor) };
+                    let position =
+                        unsafe { Character::from_raw(actor).expect("live hunter").position() };
                     let in_range = monster
                         .hurt_joints()
                         .filter_map(|id| monster.joint_position(id))
@@ -737,7 +802,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                                 if usize::from(part) == i {
                                     count += 1;
                                     if count == 1
-                                        || unsafe { mhgu_sdk::weapon::style::sound::random_u32() }
+                                        || unsafe { mhgu_sdk::scene::random_u32() }
                                             % count
                                             == 0
                                     {
@@ -784,14 +849,14 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 let point = monster
                     .joint_position(part.joint)
                     .or_else(|| monster.joint_position(0))
-                    .unwrap_or_else(|| unsafe { movement::position(scene.owner()) });
+                    .unwrap_or_else(|| scene.hunter().character().position());
                 crate::media::pierce_sound(true, point);
                 scatter(monster, i, 3, |point| unsafe {
                     fx::FX.emit(5, Anchor::World(point, 0));
                 });
                 let effect = Effect::for_part(monster, stun, i);
                 state.roles[i] = effect;
-                if monster.locally_owned() {
+                let accepted = if monster.locally_owned() {
                     // GU's native damage queue floors positive hits at one after defense.
                     // Preserve the hit when the percentage itself is below one HP.
                     let artillery = unsafe { artillery_multiplier(scene.owner()) };
@@ -799,8 +864,33 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                         ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
                             as u16)
                             .max(1);
-                    monster.queue_part_hit(i as u8, amount);
-                }
+                    monster.queue_part_hit(i as u8, amount)
+                } else if monster.max_health() > 0 {
+                    let controller = monster
+                        .network_controller()
+                        .and_then(|slot| unsafe {
+                            remote::Roster::current()?
+                                .peer(usize::from(slot))
+                                .filter(|&peer| hunter::area(peer) == hunter::area(scene.owner()))
+                        })
+                        .unwrap_or_else(|| scene.owner());
+                    let artillery = unsafe { artillery_multiplier(controller) };
+                    let amount =
+                        ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
+                            as u16)
+                            .max(1);
+                    scaled_preview(monster, i as u8, amount)
+                } else {
+                    0
+                };
+                report_burst(
+                    monster,
+                    scene.owner(),
+                    i as u8,
+                    accepted,
+                    point,
+                    part.detonator,
+                );
                 let (route, duration) = match effect {
                     Effect::Stun => {
                         monster.grant_hit_stun(crate::STYLE.id, 1, 1200.);

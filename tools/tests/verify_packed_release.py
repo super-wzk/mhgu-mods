@@ -10,9 +10,10 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
-    ACCEL_AXE, XR_WEAPONS_FOLDER, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER, MONSTERS_FOLDER,
+    ACCEL_AXE, DALAMADUR, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
+    MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
     PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
-    WEAPONS, WEAPONS_FOLDER,
+    VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -109,11 +110,12 @@ def verify_monster_effects(native, plugin, species, banks):
 def verify_payloads(
     release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_frontier_maps=False, include_utilities=False,
+    include_voljang=False, include_frontier_maps=False, include_utilities=False,
+    include_dalamadur=False, include_mh4u_maps=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
-    if include_howling_zinogre or include_supremacy_doragyurosu:
+    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang:
         folders.append(MONSTERS_FOLDER)
     if include_frontier_maps:
         folders.append(MAPS_FOLDER)
@@ -121,7 +123,11 @@ def verify_payloads(
         folders.append(XR_WEAPONS_FOLDER)
     if include_utilities:
         folders.append(UTILITIES_FOLDER)
-    assert sorted(path.name for path in release.iterdir()) == folders
+    if include_dalamadur:
+        folders.append(MH4U_MONSTERS_FOLDER)
+    if include_mh4u_maps:
+        folders.append(MH4U_MAPS_FOLDER)
+    assert sorted(path.name for path in release.iterdir()) == sorted(folders)
     sdk = release / SDK_FOLDER
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
     assert not (sdk / path / "common.arc").exists()
@@ -141,7 +147,8 @@ def verify_payloads(
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
-                 "table/quest/howling_zinogre.json"}
+                 "table/quest/howling_zinogre.json",
+                 "table/monster_reward/howling_zinogre.json"}
         verify_monster_effects(destination, HOWLING_ZINOGRE, "em057_11", {1230: 31, 1231: 43, 1232: 14, 1233: 16})
         for quest in ("11000001", "11000002", "11000003"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
@@ -158,10 +165,28 @@ def verify_payloads(
             "GUI/frontier/species/em110_09.tex", "enemy/em110_09/main.emc",
             "table/quest/supremacy_doragyurosu.json",
             "table/item/supremacy_doragyurosu.json",
+            "table/monster_reward/supremacy_doragyurosu.json",
         }
         verify_monster_effects(destination, SUPREMACY_DORAGYUROSU, "em110_09",
                                {142: 28, 164: 27, 360: 19, 510: 35, 511: 20, 512: 14, 3504: 26, 3505: 24})
         for quest in (11000008, 11000009, 11000007):
+            files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
+                          f"loc/quest/questLink/questLink_{quest}.qdl"))
+            files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
+                         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
+        for relative in files:
+            assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
+        monster_files.update(files)
+    if include_voljang:
+        source = PLUGINS / VOLJANG / "dist" / VOLJANG / native
+        files = {
+            "plugins/em111_voljang.nro", "arc/enemy/em111_00.arc",
+            "GUI/frontier/species/em111_00.tex", "enemy/em111_00/main.emc",
+            "table/quest/voljang.json",
+            "table/item/voljang.json",
+        }
+        verify_monster_effects(destination, VOLJANG, "em111_00", {1310: 84})
+        for quest in (11000010, 11000011, 11000012):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
@@ -186,6 +211,56 @@ def verify_payloads(
         assert {p.relative_to(maps).as_posix() for p in maps.rglob("*") if p.is_file()} == files
         for relative in files:
             assert (maps / relative).read_bytes() == (source / relative).read_bytes(), relative
+        expected_files += len(files)
+    if include_dalamadur:
+        source = PLUGINS / DALAMADUR / "dist" / DALAMADUR / native
+        mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
+        files = {
+            "plugins/em090_dalamadur.nro",
+            "arc/enemy/em090_00.arc",
+            "arc/enemy/em091_00.arc",
+            "GUI/mh4u/species/em090_00.tex",
+            "GUI/mh4u/species/em091_00.tex",
+            "enemy/em090_00/main.emc",
+            "enemy/em091_00/main.emc",
+            "sound/bgm/em/bgm_em090_00.stqr",
+            "sound/bgm/em/wav/bgm_em090_00_p1.opus",
+            "sound/bgm/em/wav/bgm_em090_00_p2.opus",
+            "table/quest/dalamadur.json",
+            "table/item/dalamadur.json",
+            "table/monster_reward/dalamadur.json",
+        }
+        for quest in (14000001, 14000002, 14000003):
+            files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
+                          f"loc/quest/questLink/questLink_{quest}.qdl"))
+            files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
+                         for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
+        assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == files
+        for relative in files:
+            assert (mh4u_mon / relative).read_bytes() == (source / relative).read_bytes(), relative
+        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
+        expected_files += len(files)
+    if include_mh4u_maps:
+        source = PLUGINS / MH4U_MAPS / "dist" / MH4U_MAPS / native
+        mh4u_maps = release / MH4U_MAPS_FOLDER / native
+        files = {
+            "plugins/mh4u_maps.nro",
+            "arc/stage/m60d/a00.arc",
+            "arc/stage/m60d/a01.arc",
+            "arc/stage/m60d/m60d.arc",
+            "loc/arc/stage/map_com/m60.arc",
+            "sound/bgm/map/m60d/wav/m60a00d.opus",
+            "sound/bgm/map/m60d/wav/m60a01d.opus",
+        }
+        for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"):
+            files.update((
+                f"{lang}/arc/stage/map_com/m60_{lang}.arc",
+                f"{lang}/arc/stage/mapUI/m60d/a00_ui_{lang}.arc",
+                f"{lang}/arc/stage/mapUI/m60d/a01_ui_{lang}.arc",
+            ))
+        assert {p.relative_to(mh4u_maps).as_posix() for p in mh4u_maps.rglob("*") if p.is_file()} == files
+        for relative in files:
+            assert (mh4u_maps / relative).read_bytes() == (source / relative).read_bytes(), relative
         expected_files += len(files)
     if include_accel_axe:
         source = PLUGINS / ACCEL_AXE / "dist" / ACCEL_AXE / native
@@ -501,7 +576,10 @@ if __name__ == "__main__":
     parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
+    parser.add_argument("--include-voljang", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
+    parser.add_argument("--include-dalamadur", action="store_true")
+    parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)

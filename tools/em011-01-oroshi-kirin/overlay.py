@@ -73,7 +73,7 @@ def bindings():
     write('src/names.rs',name)
     code=re.sub('static R2_.*\n|fn rank2.*\n','',code.replace('0x220','0x10b').replace('rank2() | ',''))
     assert 'condition:20' in code and 'item:6051' in code and '0x10b' in code
-    write('src/rewards.rs',code)
+    # The legacy formatter emits pre-mainline Group literals. Keep the checked-in Group::new binding.
 
 def enemy():
     path='arc/enemy/em011_01.arc'

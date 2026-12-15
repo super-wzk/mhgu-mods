@@ -1,11 +1,11 @@
 use crate::{Extensions, MonsterTables, Vita};
 use anyhow::{Context, Result, ensure};
-use mhf_resource::{fmod::Fmod, pac};
-use mhfz2mhgu::effects::{
+use mhfz_resource::effects::{
     half, mesh_bank_assets,
     native::{Compiler, MonsterEmitter, monster_child_keys, monster_emitters},
     particle_proof,
 };
+use mhfz_resource::{fmod::Fmod, pac};
 use mhgu_resource::arc::{self, Asset};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -126,7 +126,7 @@ fn motion_effects(
                 let bank = half(row, 20)?;
                 let flags = half(row, 22)?;
                 ensure!(
-                    matches!(flags, 1 | 2 | 3 | 8 | 9 | 0x29 | 0xc1 | 0xc9),
+                    matches!(flags, 0 | 1 | 2 | 3 | 8 | 9 | 0x12 | 0x29 | 0xc1 | 0xc9),
                     "unsupported motion effect flags {flags:#x}"
                 );
                 ensure!(
@@ -297,7 +297,7 @@ pub(super) fn convert(
             &mrl,
             &mut compiler,
             &ns,
-            false,
+            None,
             &mut String::new(),
             0..0x8000,
         )?);
@@ -313,7 +313,7 @@ pub(super) fn convert(
             &mrl,
             &mut compiler,
             &ns,
-            false,
+            None,
             &mut String::new(),
             0x8000..0x10000,
         )?);
@@ -323,7 +323,7 @@ pub(super) fn convert(
     let path = format!(r"effect\{ns}\particles");
     writeln!(
         names,
-        "pub static EFFECTS: mhgu_sdk::weapon::style::particle::Bank=mhgu_sdk::weapon::style::particle::Bank::new(c{path:?},&{routes:?});"
+        "pub static EFFECTS: mhgu_sdk::particle::Bank=mhgu_sdk::particle::Bank::new(c{path:?},&{routes:?});"
     )?;
     Ok(names)
 }

@@ -15,6 +15,10 @@
 
 ## 1. 确认身份与原版证据
 
+[公共配置](../../tools/monster-port/README.md)适用于边境和 [MH4U](../../tools/mh4u-monster-port/README.md)。`source` 是由各系列解释的非空字符串，目标使用 GU 数字编号。多个实体使用 `[entities.角色名]`，逐个生成 ARC 与资源绑定。任务依赖、EXT、QDL 及 BossSet 的顺序均为本体在前，其余角色按名称排序。共享血量、骨架挂接、阶段与销毁顺序在插件中验收。
+
+在有地图巡逻表的场地，检查物种资源槽 40–44。GU `4BEFC` 只在五槽齐全时调用 `70A6C` 绑定区域资源。出生登记 `5B454 → 5B508 → 69E6F0` 会先查物种巡逻表（`actor + 30220`），空指针会在 `69E6F4` 读取失败。MH4U 和配置战斗参数的边境单区任务自动写入五张 GU 空表，让 GU 继续查询地图路线。回放时应提供地图巡逻表并保留空闲登记位。
+
 按[本地环境](../build.md#本地输入和构建)准备两个游戏的输入。从对应版本的原任务取源物种、变种、等级和场地。沿 Vita 的加载器确认实际标准画质 PAC、身体描述符、EMD 行、攻击族、选招入口和音库分支。不要靠文件后缀推断全部选择条件。
 
 - **调查记录**放在新插件 `docs/`。记录源版本、文件成员、函数地址、表索引和单位。区分“存在记录”“某个分支引用”“离线实际请求”和“实机看见”。
@@ -48,9 +52,9 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 | 文件 | 负责内容 |
 | --- | --- |
-| `port.toml` | `target`、`target_variant`、`pac`。按需设置 `root_motion`、`[tail]` 和 `[quest]`。`rank` 取源 EMD 等级，`base_hp` 是施加 GU 任务倍率前的值 |
+| `port.toml` | `source`、`target`、可选 `target_variant` 和具名附属实体。主实体战斗参数写在 `[combat]`，附属实体写在 `[entities.<角色名>.combat]`。`base_hp` 覆盖 GU 任务倍率前的体力，边境另用 `rank` 选择 EMD 等级 |
 | `assets/src/main.rs` | 调用 `mhfz_monster_port::run`，通过 [Extensions](../../tools/mhfz-monster-port/src/lib.rs)登记所需构建回调。仅资源调查可使用默认扩展 |
-| `src/lib.rs` 和模块 | 包含生成的绑定，构造 `SpeciesDefinition` 和 [MonsterPort](../../crates/mhfz-sdk/src/monster.rs)。通过 `monster::when_ready` 在服务就绪后注册，再绑定需要的伤害、笔记等回调 |
+| `src/lib.rs` 和模块 | 每个物种用 `MonsterEntity` 声明行为、联机、伤害和笔记。将关联实体合入同一份 [MonsterDefinition](../../crates/mhgu-sdk/src/monster/registration.rs)，在 `monster::when_ready` 中调用 `monster::register`。边境使用 [register_port](../../crates/mhfz-sdk/src/monster.rs) 启用模型粒子。详见[迁移指南](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)。 |
 | `quest.json`、`gathering.json` | 柜台与任务依赖、主报酬、本体和尾部剥取。引用最终物品 ID |
 | `package.py` | 传入本物种的语言文本、地图和出生点，调用[共用打包脚本](../../tools/frontier_monster.py)。需要完整的行为构建入口生成命令成员 |
 | `tests/` 和 `docs/` | 原表对照、成品回放、实机复现步骤与适配差异 |
@@ -72,7 +76,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 1. **选表**。确定地图描述符、任务变种覆盖与 EMD 入口。用 `Extensions::behavior` 读取支持的结构。查[MHF-Z 指令对照](../reference/mhfz-monster-opcode-catalog.md)和[GU EMC](../reference/emc-opcode-catalog.md)，为每条可达分支记录条件、跳转、随机权重、调用与返回。
 2. **请求映射**。逐项列出源 `组:槽`、片段序列、起播帧、混合、提前交接、根位移和结束原因。区分空槽、不可达槽、条件未满足与跟踪上限。构建时验证所引用的片段存在。循环、转向和需要实时目标的动作由插件明确接管。
 3. **目标与朝向**。分开验证发现、保持、丢失、重选。对每个距离阈值测前、等于、后三点，并覆盖身后近距离、高低差、跨区、第二名猎人。收招前后记录目标槽、当前朝向、目标朝向、根轨和下一个请求，定位突然掉头发生在哪一刻。
-4. **阶段和中断**。依次引入怒态、特殊阶段、空地转换、硬直与死亡。跨帧事件按实际经过的时间段处理，提前退出清理上一招的攻击和持续效果。确认只有拥有模拟权的一端推动选招和结算，其他实例跟随正确的状态。
+4. **阶段和中断**。依次引入怒态、特殊阶段、空地转换、硬直与死亡。跨帧事件按实际经过的时间段处理，提前退出清理上一招的攻击和持续效果。控制端推动选招和怪物状态，客机跟随同步动作。各端按动作标记提交猎人受击判定，检查控制权交接时同一命中序号不会再次造成伤害。
 
 排查收招掉头时，给同一段回放连续记三行。表格中的观察项也适用于未发生掉头的对照站位。
 
@@ -106,6 +110,8 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | 用例 | 通过条件 | 可参考的检查 |
 | --- | --- | --- |
 | SDK 单独、插件先后加载、变种隔离 | 原版不变，登记一次，资源和笔记指向本个体 | [物种](../../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [任务与身份](../../plugins/em108-howling-zinogre/tests/verify_identity.py) |
+| 出生登记与首次更新 | 逐档核对区域槽、地图巡逻回退和首次仇恨计算。保留初始 EMC 表号 0，覆盖四个距离边界和范围外的同区猎人 | [共用出生回放](../../tools/tests/monster_replay.py) · [低地址检查](../../plugins/mhgu-sdk-runtime/tests/verify_low_memory.py) |
+| 同区多实体 | 以双方成品 DTB 回放 GU `17CBF0`，交换槽位。分别核对推挤球、特殊优先级和动作回调的逐帧标志，另测猎人侧面接触 | [蛇王龙验收](../../plugins/em090-dalamadur/docs/validation.md) |
 | 等待出场、锁定、连续换招与跨阶段 | 边界选招正确，目标变化有依据，无卡招或额外半圈转向 | [选招](../../plugins/em108-howling-zinogre/tests/verify_selection.py) · [霸种回放](../../plugins/em110-supremacy-doragyurosu/tests/verify_port.py) |
 | 身体、壳体与异常 | 命中窗口、伤害次数、硬直和状态与源记录相符，阶段退出无残留 | [扫掠](../../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) · [成品回放](../../plugins/em108-howling-zinogre/docs/validation.md) |
 | 可破坏部位和剥取 | 阈值前后、错误伤害类型、重复打击、尾部落点、次数与背包物品均正确 | [部位](../../plugins/em108-howling-zinogre/tests/verify_breaks.py) · [断尾](../../plugins/em108-howling-zinogre/tests/verify_tail.py) |
@@ -114,8 +120,11 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 从仓库根目录先跑公共检查，再用新插件自己的成品重放。`verify_monster_emc.py` 验证 GU 解释器，无法单独验证物种选表。
 
+GU 怪物回放使用 [StrictGame](../../plugins/mhgu-sdk-runtime/tests/gu_replay.py)。回放中的主程序从地址 0 开始，前 64 KiB 允许执行指令，ARM 数据读写会立即失败。报错给出访问方向、地址、字节数、回放入口、PC 和 LR。先从 PC 核对缺失的对象，再区分成品数据缺失和测试场景未初始化。直接用 Python 读写模拟内存不经过这项检查。
+
 ```sh
 python3 tools/tests/test_monster_rewards.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_low_memory.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
 ```

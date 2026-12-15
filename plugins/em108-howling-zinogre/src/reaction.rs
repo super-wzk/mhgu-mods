@@ -5,6 +5,10 @@ use mhgu_sdk::monster::{
     context::{MonsterContext, MotionSegment},
 };
 
+// main.emc state 1 reacquires the target before phase selection in state 3.
+// State 0 is the one-time entrance.
+const RETARGET: u8 = 1;
+
 #[derive(Default)]
 pub(super) struct Playback {
     thresholds: [u8; 8],
@@ -103,15 +107,15 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         }
         return true;
     }
-    sound::sample(ctx, ctx.motion_sample());
+    sound::sample(ctx, ctx.character().motion_sample());
     // The wake-up and paralysis recovery paths play 112 outside the
     // combat EMC. They still dispatch 81B4386C at sample 66.
-    if state.clip == 112 && !state.roar_fired && ctx.motion_sample() >= 66. {
+    if state.clip == 112 && !state.roar_fired && ctx.character().motion_sample() >= 66. {
         state.roar_fired = true;
         lightning::with_reaction(ctx, |s| s.control = Some(state));
-        crate::combat::body_marker(ctx, 112, 66, ctx.motion_sample());
+        crate::combat::body_marker(ctx, 112, 66, ctx.character().motion_sample());
     }
-    let ended = ctx.motion_ended();
+    let ended = ctx.character().motion_ended();
     let change = |ctx: &mut MonsterContext<'_>, next| {
         ctx.request_action(ActionId::new(10, next), TransitionMode::Interrupt);
     };
@@ -153,7 +157,7 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             return true;
         }
         (31 | 69, 112) | (32, 108) | (98, 120) if ended => {
-            ctx.resume_emc();
+            ctx.resume_emc_at_state(RETARGET);
             return true;
         }
         _ => return true,
@@ -207,6 +211,17 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         return true;
     }
     let track = match (action.group, action.slot) {
+        // Vita 816A0CDA selects body motion 111 for the species 146 sever.
+        (10, 114..=117) if ctx.break_reaction_part() == port::TAIL_PART && ctx.tail_detached() => {
+            ctx.tick_motion_sequence_with(
+                0,
+                &[motion(111)],
+                |_, _| 4.,
+                |_, _, _, _| {},
+                |ctx| ctx.resume_emc_at_state(RETARGET),
+            );
+            return true;
+        }
         (11, _) => {
             // GU A134C runs inside 0xADB3C before on_action_tick and flips
             // phase (status + 417) from 0 to 1 without starting the death motion.
@@ -248,7 +263,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     };
     let first = |clip| if matches!(clip, 100 | 101) { 7 } else { 0 };
     if !ctx.entering_action() {
-        sound::sample(ctx, ctx.motion_sample());
+        sound::sample(ctx, ctx.character().motion_sample());
     }
     if let Some(initial) = track.first() {
         ctx.tick_motion_sequence_with(
@@ -268,7 +283,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
                 // GU credits the actor on entry to group 11. Leave the corpse in
                 // its terminal pose and let the native quest timer run.
                 if action.group == 10 {
-                    ctx.resume_emc();
+                    ctx.resume_emc_at_state(RETARGET);
                 }
             },
         );

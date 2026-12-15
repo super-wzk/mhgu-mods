@@ -2,14 +2,15 @@
 
 import argparse
 import json
+import re
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import tomllib
 
 from frontier_package import REPO, build_forge, stage_overlay
 from frontier_quest import build_slay_quests, emit, members, reward_table
+from monster_port import actors, reward_manifest
 
 # GU Sanctuary templates and their difficulty adjustments (increase, HP index).
 DIFFICULTY = {10334: (4, 24), 10701: (5, 47), 11408: (None, 80)}
@@ -26,6 +27,8 @@ def material_ids(raw):
 
 
 def quest_data(config, species, icon, map_id, ids):
+    if "combat" in config:
+        raise ValueError("move combat to [combat] or [entities.<role>.combat] in port.toml")
     if set(config) != {"quests", "main_rewards"} or not config["quests"]:
         raise ValueError("quest.json requires quests and main_rewards")
     shared = reward_table(config["main_rewards"], ids)
@@ -49,6 +52,13 @@ def quest_data(config, species, icon, map_id, ids):
     return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
 
+def source_species(stem):
+    match = re.fullmatch(r"em([0-9]{3})(?:_[a-z0-9]+)*", stem)
+    if not match or int(match[1]) > 255:
+        raise ValueError(f"invalid Frontier PAC stem {stem!r}")
+    return int(match[1])
+
+
 def package_monster(root, titles, *, map_id=16, spawn=None):
     parser = argparse.ArgumentParser(description=f"Build the {root.name} overlay")
     parser.add_argument("romfs", type=Path)
@@ -61,11 +71,12 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
         parser.error("supply --dat or MHFZ_DAT")
 
     profile = root / "port.toml"
-    port = tomllib.loads(profile.read_text())
-    target, variant = port["target"], port.get("target_variant", 0)
-    tag = f"em{target:03}_{variant:02}"
-    species = (variant << 8) | target
-    source = int(Path(port["pac"]).stem[2:5])
+    roster = actors(profile)
+    primary = roster[0]
+    tag, species = primary.tag, primary.species
+    targets = [actor.species for actor in roster]
+    required_species = targets if len(targets) > 1 else species
+    source = source_species(primary.profile["source"])
     plugin = root.name.replace("-", "_")
     name = plugin.split("_", 1)[1]
     romfs, dat, vita = (path.resolve() for path in (args.romfs, args.dat, args.vita))
@@ -80,19 +91,26 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
             raw = materials.read_bytes()
             ids = material_ids(raw)
             emit(native, f"table/item/{name}.json", raw)
+        rewards = root / "rewards.json"
+        if rewards.exists():
+            raw = rewards.read_bytes()
+            reward_manifest(raw, targets, ids)
+            emit(native, f"table/monster_reward/{name}.json", raw)
         quests, manifest = quest_data(
-            json.loads((root / "quest.json").read_bytes()), species, 10000 + source, map_id, ids
+            json.loads((root / "quest.json").read_bytes()), required_species, 10000 + source, map_id, ids
         )
-        build_slay_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles)
+        build_slay_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles, additional=roster[1:])
         emit(native, f"table/quest/{name}.json", manifest)
 
-        icon = native / f"GUI/frontier/species/{tag}.tex"
-        icon.parent.mkdir(parents=True)
-        subprocess.run(
-            [*run, REPO / "tools/mhfz-monster-port/Cargo.toml", "--bin", "quest-icon", "--",
-             "--dat", dat, "--species", str(source), "--output", icon],
-            cwd=REPO, env=env, check=True,
-        )
+        for actor in roster:
+            source_id = source_species(actor.profile["source"])
+            icon = native / f"GUI/frontier/species/{actor.tag}.tex"
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [*run, REPO / "tools/mhfz-monster-port/Cargo.toml", "--bin", "quest-icon", "--",
+                 "--dat", dat, "--species", str(source_id), "--output", icon],
+                cwd=REPO, env=env, check=True,
+            )
         enemy = native / f"arc/enemy/{tag}.arc"
         enemy.parent.mkdir(parents=True)
         subprocess.run(
@@ -100,14 +118,17 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
              "--romfs", romfs, "--vita", vita, "--output", enemy],
             cwd=REPO, env=env, check=True,
         )
-        [commands] = [
-            unpack() for path, kind, _, _, unpack in members(enemy.read_bytes())
-            if path == rf"enemy\cmd_tbl\{tag}_cmdtbl" and kind == 0x3AABBA02
-        ]
-        emit(native, f"enemy/{tag}/main.emc", commands)
-        bindings = root / "target/assets/bindings.rs"
-        bindings.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(enemy.with_suffix(".bindings.rs"), bindings)
+        for actor in roster:
+            arc = enemy.with_name(f"{actor.tag}.arc")
+            [commands] = [
+                unpack() for path, kind, _, _, unpack in members(arc.read_bytes())
+                if path == rf"enemy\cmd_tbl\{actor.tag}_cmdtbl" and kind == 0x3AABBA02
+            ]
+            emit(native, f"enemy/{actor.tag}/main.emc", commands)
+            filename = "bindings.rs" if actor.role == "body" else f"bindings.{actor.role}.rs"
+            bindings = root / "target/assets" / filename
+            bindings.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(arc.with_suffix(".bindings.rs"), bindings)
         build_forge(root)
         emit(native, f"plugins/{plugin}.nro", (root / f"{plugin}.nro").read_bytes())
 

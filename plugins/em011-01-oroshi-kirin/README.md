@@ -12,7 +12,7 @@
 
 ## 构建 29 版
 
-从仓库根目录执行。使用官方 main `e062ae7` 这一版的 SDK、Rust nightly、Forge 1.5.0 和 Zig 0.14.1。运行时使用官方边境 2112。需准备本地 23 版冰麒麟档案、GU 1.4 的 main 平坦映像和普通麒麟原档。23 版输入档案 SHA-256 为 `b7bd6c1a8d14e941e76548714ebbaacade22a553cfbfa0f8bbce9b60f9af75a6`。
+从仓库根目录执行。使用官方 main `906780cd` 这一版的 SDK、Rust nightly、Forge 1.5.0 和 Zig 0.14.1。运行时使用 2026-12-15 11:30 边境包。需准备本地 23 版冰麒麟档案、GU 1.4 的 main 平坦映像和普通麒麟原档。23 版输入档案 SHA-256 为 `b7bd6c1a8d14e941e76548714ebbaacade22a553cfbfa0f8bbce9b60f9af75a6`。
 
 ```powershell
 $env:PYTHONPATH = $env:MHGU_DE_TOOLS

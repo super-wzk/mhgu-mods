@@ -43,8 +43,8 @@ SET_STYLE_HOOKS |= {0x26E964, 0x5B90A8, 0x143390, 0x1437E0, 0x143A14, 0x14426C, 
                     0x1450F0, 0x14526C, 0x1454A8, 0x1456BC, 0x148340, 0x72C7E0, 0x72CEC4}
 SET_STYLE_HOOKS |= {0x62A408, 0x62A7DC, 0x282624, 0x57EDAC}
 
-PROFILE_HOOKS = {0x202640, 0x202764, 0x202894, 0x274400, 0x2776D4, 0x273BE0}
-PROFILE_HOOKS |= {0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2861F0, 0x2875C0, 0x288D10, 0x288954, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
+PROFILE_HOOKS = {0x200A7C, 0x280548, 0x2806E0, 0x202640, 0x202764, 0x202894, 0x274400, 0x2776D4, 0x273BE0}
+PROFILE_HOOKS |= {0x62EB04, 0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2861F0, 0x2875C0, 0x288D10, 0x288954, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
                   0x1623B4, 0x5A41A0, 0x15FADC, 0x2744BC, 0x388AB4, 0x38EAE4,
                   0x162758, 0x5A7B00, 0x59EAA0, 0x59F560, 0x5A6CB4}
 HIT_ROW = 0x2A8A88
@@ -233,7 +233,7 @@ def save_character(g, slot=0, *, success=True, mode=2):
     g.run(g.hooks[0x3E6434], MANAGER)
 
 
-def boot(elf, config, order=("registry", "sword"), mount_ok=True):
+def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=None):
     g = Game(elf)
     # The fixture starts after class registration. Populate the real weapon
     # DTI parent links so GU's virtual type query can distinguish the lobby.
@@ -299,7 +299,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         g.files[SAVE] = config
     for name in order:
         path, base = (
-            (PROVIDER, PROVIDER_BASE) if name == "registry" else (CONTENT, 0x9200000)
+            (PROVIDER, PROVIDER_BASE) if name == "registry" else (content or CONTENT, 0x9200000)
         )
         ex = g.load(
             path, base, {} if mount_ok else {"forge_fs_mountSaveData": lambda *_: 0}
@@ -379,6 +379,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
     )
     if "registry" in order and "sword" in order:
         expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+    if "registry" in order and "content" in order:
+        expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],
@@ -1614,10 +1616,12 @@ def verify_battle(g, p, remote, resources):
     assert clip() == 1
     tick(58)
     assert clip() == 28 and value() == 60
-    # A release applies the source's single 22.5-degree adjustment, using
+    # A release corrects once by at most 22.5 degrees, using
     # GU's real camera-relative stick query (including wrap across zero).
     for facing, stick, expected in ((0, 0x8000, 0x1000), (0, 0, 0xF000),
-                                    (0xF000, 0x5000, 0), (0, 0x4000, 0)):
+                                    (0xF000, 0x5000, 0), (0, 0x4000, 0),
+                                    (0, 0x4800, 0x800), (0, 0x3800, 0xF800),
+                                    (0, 0xC000, 0)):
         h(5136, 0)
         neutral()
         g.put(p + 4076, facing)
@@ -1632,6 +1636,18 @@ def verify_battle(g, p, remote, resources):
         assert g.get(p + 5280) == expected
         tick(60)
         assert g.get(p + 4076) == expected  # no repeated rotation during swing
+    for stick, expected in ((0x4800, 0x800), (0x3800, 0xF800), (0x8000, 0x1000)):
+        h(5136, 0)
+        neutral()
+        g.put(p + 4076, 0)
+        g.put(p + 5280, 0)
+        tick(0, held=0x120, pressed=0x120)
+        tick(54, held=0x120)
+        h(5136, 120)
+        h(5132, stick)
+        tick(56)
+        assert g.half(p + 9482) == 0x8000 + 54
+        assert g.get(p + 4076) == g.get(p + 5280) == expected
     h(5136, 0)
     joints, lookup = g.alloc(13 * 160), g.alloc(256)
     g.cpu.mem_write(lookup, bytes(range(13)) + bytes([255]) * 243)

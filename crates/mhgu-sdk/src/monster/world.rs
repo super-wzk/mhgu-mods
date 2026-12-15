@@ -9,7 +9,30 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+mod dynamic_collision;
 mod sweep;
+pub use dynamic_collision::{CollisionResource, DynamicCollisionHandle, DynamicCollisionKind};
+#[doc(hidden)]
+#[deprecated(note = "use mhgu_sdk::gather::GatherNodeService")]
+pub type GatherNodeService = crate::gather::GatherNodeService;
+
+/// # Safety
+/// Only the resident runtime may publish the gather service.
+#[doc(hidden)]
+#[deprecated(note = "use mhgu_sdk::gather::publish_gather")]
+pub unsafe fn publish_gather(api: &'static crate::gather::GatherNodeService) -> bool {
+    unsafe { crate::gather::publish_gather(api) }
+}
+
+#[deprecated(note = "use mhgu_sdk::gather::GatherDropRow")]
+pub type GatherDropRow = crate::gather::GatherDropRow;
+#[deprecated(note = "use mhgu_sdk::gather::GatherNodeHandle")]
+pub type GatherNodeHandle = crate::gather::GatherNodeHandle;
+#[deprecated(note = "use mhgu_sdk::gather::GatherNodeSpec")]
+pub type GatherNodeSpec = crate::gather::GatherNodeSpec;
+/// Deprecated. Import from mhgu_sdk::gather. Preserve old variant imports.
+#[deprecated(note = "use mhgu_sdk::gather::GatherKind")]
+pub use crate::gather::GatherKind;
 pub use sweep::{WorldCapsuleSweep, WorldShellAttack};
 #[doc(hidden)]
 pub use sweep::{finish_sweeps, prepare_sweeps, sweep_monster_reaction};
@@ -56,8 +79,30 @@ const SWEEP_HDE_SERVICE: service::Endpoint<SweepHdeService> =
 #[repr(transparent)]
 struct SweepHdeService(unsafe extern "C" fn(u32, u32, &[f32; 3]) -> bool);
 
+#[repr(C)]
+struct MonsterWorldV1 {
+    world: &'static Service,
+    pitched: &'static PitchedService,
+    attached: &'static AttachedService,
+    handle: &'static AttachedHandleService,
+    swept: &'static SweepHdeService,
+    sweep: &'static sweep::ExtendedSweepService,
+}
+
+const WORLD: service::Endpoint<MonsterWorldV1> =
+    service::Endpoint::new(c"mhgu::MonsterWorldV1", *b"MWD1");
+
+fn lookup<T: 'static>(
+    field: fn(&MonsterWorldV1) -> &'static T,
+    legacy: &service::Endpoint<T>,
+) -> Option<&'static T> {
+    unsafe { WORLD.find_on_game_thread() }
+        .map(field)
+        .or_else(|| unsafe { legacy.find_on_game_thread() })
+}
+
 impl MonsterContext<'_> {
-    /// Spawn an owner-authoritative HDE attack at a fixed world coordinate.
+    /// Spawn a local HDE contact at a fixed world coordinate on any console.
     pub fn world_attack_at(
         &mut self,
         row: u16,
@@ -88,8 +133,7 @@ impl MonsterContext<'_> {
         attack: &WorldAttack,
         pitch: u16,
     ) -> Option<u32> {
-        if !self.locally_owned()
-            || !attack.position.iter().all(|v| v.is_finite())
+        if !attack.position.iter().all(|v| v.is_finite())
             || !attack.scale.is_finite()
             || attack.scale <= 0.
             || !attack.delay.is_finite()
@@ -100,10 +144,10 @@ impl MonsterContext<'_> {
             return None;
         }
         let id = if pitch == 0 {
-            let s = unsafe { SERVICE.find_on_game_thread() }?;
+            let s = lookup(|api| api.world, &SERVICE)?;
             unsafe { (s.create)(self.actor_address(), attack) }
         } else {
-            let s = unsafe { PITCHED_SERVICE.find_on_game_thread() }?;
+            let s = lookup(|api| api.pitched, &PITCHED_SERVICE)?;
             unsafe { (s.0)(self.actor_address(), attack, pitch) }
         };
         (id != 0).then_some(id)
@@ -111,26 +155,26 @@ impl MonsterContext<'_> {
     /// Spawn one independent native HDE contact. GU expands the owner's current
     /// animated HTS group each pass and advances its window on the scene clock.
     pub fn spawn_attached_attack(&mut self, row: u16, elapsed: f32) -> bool {
-        if !self.locally_owned() || !elapsed.is_finite() || elapsed < 0. {
+        if !elapsed.is_finite() || elapsed < 0. {
             return false;
         }
-        unsafe { ATTACHED_SERVICE.find_on_game_thread() }
+        lookup(|api| api.attached, &ATTACHED_SERVICE)
             .is_some_and(|s| unsafe { (s.0)(self.actor_address(), row, elapsed) })
     }
     /// Spawn a joint-bound contact whose lifetime the caller may shorten with
     /// cancel_world_attack. Returns None without spawning if MAA2 is unavailable.
     pub fn spawn_attached_attack_with_handle(&mut self, row: u16, elapsed: f32) -> Option<u32> {
-        if !self.locally_owned() || !elapsed.is_finite() || elapsed < 0. {
+        if !elapsed.is_finite() || elapsed < 0. {
             return None;
         }
-        let service = unsafe { ATTACHED_HANDLE_SERVICE.find_on_game_thread() }?;
+        let service = lookup(|api| api.handle, &ATTACHED_HANDLE_SERVICE)?;
         let id = unsafe { (service.0)(self.actor_address(), row, elapsed) };
         (id != 0).then_some(id)
     }
     /// Move a retained contact and renew its lifetime without changing its hit serial or delay.
     pub fn sustain_world_attack(&self, id: u32, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite())
-            && let Some(s) = unsafe { SERVICE.find_on_game_thread() }
+            && let Some(s) = lookup(|api| api.world, &SERVICE)
         {
             unsafe { (s.keep)(self.actor_address(), id, &position) }
         }
@@ -144,11 +188,11 @@ impl MonsterContext<'_> {
     /// HDE contact owned by this monster, or the runtime lacks this extension.
     pub fn sustain_world_attack_swept(&self, id: u32, position: [f32; 3]) -> bool {
         position.iter().all(|v| v.is_finite())
-            && unsafe { SWEEP_HDE_SERVICE.find_on_game_thread() }
+            && lookup(|api| api.swept, &SWEEP_HDE_SERVICE)
                 .is_some_and(|s| unsafe { (s.0)(self.actor_address(), id, &position) })
     }
     pub fn cancel_world_attack(&self, id: u32) {
-        if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
+        if let Some(s) = lookup(|api| api.world, &SERVICE) {
             unsafe { (s.cancel)(self.actor_address(), id) }
         }
     }
@@ -220,6 +264,15 @@ pub unsafe fn publish() {
         ATTACHED_HANDLE_SERVICE.publish(&ATTACHED_HANDLE);
         SWEEP_HDE_SERVICE.publish(&SWEEP_HDE);
         sweep::publish();
+        static API: MonsterWorldV1 = MonsterWorldV1 {
+            world: &SERVICE_API,
+            pitched: &PITCHED,
+            attached: &ATTACHED,
+            handle: &ATTACHED_HANDLE,
+            swept: &SWEEP_HDE,
+            sweep: &sweep::API,
+        };
+        WORLD.publish(&API);
     }
 }
 
@@ -380,10 +433,10 @@ fn next_id() -> u32 {
 }
 
 fn owner_is_live(owner: u32, spawn: MonsterSpawn, area: u8) -> bool {
+    // AI handoff leaves the same actor and its local hit history in play.
     crate::entity::roster::slot_of(owner).is_some()
-        && unsafe { MonsterContext::from_raw(owner) }.is_some_and(|c| {
-            c.spawn() == spawn && c.area() == area && c.locally_owned() && c.health().0 > 0
-        })
+        && unsafe { MonsterContext::from_raw(owner) }
+            .is_some_and(|c| c.spawn() == spawn && c.character().area() == area && c.health().0 > 0)
 }
 
 unsafe extern "C" fn create(actor: u32, attack: &WorldAttack) -> u32 {
@@ -434,7 +487,7 @@ fn spawn_contact(actor: u32, row: u16, elapsed: f32, world: Option<(&WorldAttack
         Geometry::Attached(count)
     };
     SLOTS.with(|slots| {
-        let index = allocate_slot(slots, next_id(), ctx.spawn(), ctx.area(), geometry);
+        let index = allocate_slot(slots, next_id(), ctx.spawn(), ctx.character().area(), geometry);
         let s = &mut slots[index];
         let hit = s.storage.iter().next().unwrap();
         let init: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32, u32) =
