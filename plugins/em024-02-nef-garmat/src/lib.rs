@@ -19,7 +19,7 @@ use mhgu_sdk::{
         },
     },
     scene::{self, Scene},
-    sound::bgm::{self, BgmManager, BgmTrack},
+    sound::bgm,
 };
 
 const KIND: MonsterKind = MonsterKind(0x218);
@@ -149,7 +149,6 @@ unsafe extern "C" fn on_event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent
 
 static READY: AtomicBool = AtomicBool::new(false);
 static BEHAVIOR_READY: AtomicBool = AtomicBool::new(false);
-static BGM_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn bind_behavior() {
     if BEHAVIOR_READY.load(Ordering::Acquire) {
@@ -190,29 +189,15 @@ extern "C" fn register() {
     bind_behavior();
     READY.store(true, Ordering::Release);
     forge::log::prelude::info!(
-        "em024-02-nef-garmat CL08 CommonLarge ready (10 global hooks, 6 private vtable slots, SDK BattleBgm, XR Nando3 A05, src={SOURCE_FINGERPRINT})"
+        "em024-02-nef-garmat CL08 CommonLarge ready (10 global hooks, 6 private vtable slots, SDK BBG1, XR Nando3 A05, src={SOURCE_FINGERPRINT})"
     );
 }
 
+extern "C" fn nef_track(_: u16) -> u32 { 0x09f3 }
+
 extern "C" fn bind_bgm() {
-    if BGM_READY.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(bgm) = BgmManager::current() else {
-        return;
-    };
-    let track = BgmTrack::new(c"sound\\bgm\\battle\\bgm_nef", 0x09f3);
-    match bgm.register_species(KIND, track) {
-        Ok(handle) => {
-            forge::log::prelude::info!(
-                "Nef 0218 battle BGM bound via SDK (virtual seq={:#x})",
-                handle.virtual_sequence()
-            );
-            BGM_READY.store(true, Ordering::Release);
-        }
-        Err(err) => {
-            forge::log::prelude::error!("nef battle BGM registration failed: {err:?}");
-        }
+    if !bgm::register(KIND, c"sound\\bgm\\battle\\bgm_nef", nef_track) {
+        forge::log::prelude::error!("Nef 0218 BBG1 registration failed");
     }
 }
 
@@ -226,6 +211,6 @@ extern "C" fn scene_check() {
 fn main() {
     species::when_ready(register);
     behavior::when_ready(bind_behavior);
-    bgm::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(bind_bgm);
     scene::when_ready(scene_check);
 }

@@ -1,17 +1,19 @@
 #![no_std]
 extern crate alloc;
 
+use crate::target::Target;
 use alloc::{collections::BTreeMap, vec::Vec};
-use mhfz_sdk::monster::{self, MonsterPort};
+use mhfz_sdk::monster::register_port;
+use mhfz_sdk::monster::target::{Targeting, Tracking};
 use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
     geometry::{Angle, Bearing},
     monster::{
-        ActionId, BehaviorEvent, MonsterSelector, TransitionMode,
+        ActionId, BehaviorEvent, TransitionMode,
         behavior::BehaviorHooks,
         context::{MonsterContext, MotionSegment},
-        hit,
         species::{SpeciesDefinition, SpeciesIcon, SpeciesName},
     },
     particle::Anchor,
@@ -71,7 +73,6 @@ static SPECIES: SpeciesDefinition = SpeciesDefinition {
         },
     )
 };
-static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
 static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
@@ -83,13 +84,20 @@ static AILMENTS: mhgu_sdk::monster::ailments::AilmentRules =
     mhgu_sdk::monster::ailments::AilmentRules {
         allow_capture: false,
         on_reaction_enter: Some(control::enter),
-        ..monster::EMD_AILMENTS
+        ..mhfz_sdk::monster::EMD_AILMENTS
     };
-static PORT: MonsterPort = MonsterPort {
-    ailments: Some(&AILMENTS),
-    hooks: Some((&SELECTOR, &HOOKS)),
-    directions: Some(&port::ATTACK_DIRECTIONS),
-    ..MonsterPort::new(&SPECIES)
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        ailments: Some(&AILMENTS),
+        hooks: Some(&HOOKS),
+        directions: Some(&port::ATTACK_DIRECTIONS),
+        replication: Some(Replication::Native(&network::CODEC)),
+        on_damage_queued: Some(damaged),
+        on_damage_credit: Some(credit_damage),
+        attack_rate_bonus: Some(attack_rate_bonus),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
 };
 static BASE: Bank = Bank::new(port::SOUND_BASE);
 static PLUS: Bank = Bank::new(port::SOUND_PLUS);
@@ -120,7 +128,7 @@ struct State {
     effects: discharge::Effects,
     rage_damage: u16,
     requests: &'static [(u8, u8)],
-    targeting: target::Tracking,
+    targeting: Tracking,
     turn_target: Option<Angle>,
     turn_clip: u16,
     turn_elapsed: f32,
@@ -246,7 +254,7 @@ fn interrupt(ctx: &mut MonsterContext<'_>) -> bool {
 }
 
 fn choose(ctx: &mut MonsterContext<'_>) {
-    let Some((bearing, height)) = target::choose(ctx) else {
+    let Some((bearing, height)) = Target::choose(ctx) else {
         return;
     };
     // 816ABB2E reads 8169C81C's 3D distance at actor +2740.
@@ -366,7 +374,7 @@ fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
     let heading = Angle::from_units(ctx.yaw());
     let entering = ctx.entering_action();
     let locked_yaw = entering
-        .then(|| target::current(ctx).map(|bearing| bearing.yaw))
+        .then(|| Target::current(ctx).map(|bearing| bearing.yaw))
         .flatten();
     let clip_for = |delta: i16| match delta {
         ..=-3642 => 5,
@@ -452,7 +460,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     let frames = scene_frames();
     if ctx.locally_owned() && ctx.health().0 > 0 {
-        target::update(ctx, frames);
+        Target::update(ctx, frames);
     }
     if ctx.entering_action() {
         // A new action may wait before playing its first motion.
@@ -890,18 +898,8 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
 }
 
 extern "C" fn bind() {
-    if let Err(error) = monster::register(&PORT) {
+    if let Err(error) = register_port(&DEFINITION) {
         forge::log::prelude::error!("em110-supremacy-doragyurosu: {error:?}");
-    } else {
-        if !mhgu_sdk::monster::network::register(port::SPECIES, &network::CODEC) {
-            forge::log::prelude::error!("em110 replication needs the SDK network service");
-        }
-        if !hit::register_damage_queued(port::SPECIES, damaged)
-            || !hit::register_damage_credit(port::SPECIES, credit_damage)
-            || !hit::register_attack_rate_bonus(port::SPECIES, attack_rate_bonus)
-        {
-            forge::log::prelude::error!("霸种冥雷龙的受击压制需要新版 MHGU SDK Runtime");
-        }
     }
 }
 

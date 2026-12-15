@@ -50,8 +50,8 @@ def items():
         chance,num,old=struct.unpack_from('<BBH',row,off);off+=4
         entries.append('Entry{chance:%d,count:%d,item:%d}'%(chance,num,item(old)))
     assert row[off]==255 and condition in (20,30);off+=4
-    groups.append('Group{condition:%d,count:%d,entries:[%s].as_ptr()}'%(condition,count,','.join(entries)))
- write('src/rewards.rs','use mhgu_sdk::monster::{MonsterKind,rewards::{self,Entry,Group}};\npub fn register()->i32{unsafe{rewards::register(MonsterKind(0x218),4,&['+','.join(groups)+'])}}\n')
+    groups.append('Group::new(%d,&[%s])'%(condition,','.join(entries)))
+ write('src/rewards.rs','use mhgu_sdk::monster::{MonsterKind,rewards::{self,Entry,Group}};\npub fn register()->Result<(),rewards::Error>{rewards::register(MonsterKind(0x218),4,&['+','.join(groups)+'])}\n')
 def nef_commands(data):
  # Private slot 37 only. GU 6FB14 publishes the variant nibble at +46581.
  # 82F80: 92 01 compares it, 20 calls g0, 14 calls g1, 00 submits cat/act.

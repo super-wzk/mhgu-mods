@@ -24,3 +24,9 @@
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+
+## 冥晶龙
+
+战斗音乐通过主线 BattleBgmV1 注册。
+
+[构建与安装](plugins/em024-02-nef-garmat/README.md)
