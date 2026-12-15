@@ -5,6 +5,8 @@ mod bgm;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod equipment;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod gather;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod gu;
@@ -16,7 +18,7 @@ mod monster;
 mod monster_ailments;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod monster_rewards;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod quest;
@@ -50,10 +52,11 @@ mod entry {
         ground_hold::install(base);
         crate::quest::install();
         crate::stage::install();
+        crate::bgm::install();
+        crate::gather::install();
         crate::species::install();
         monster::install(base);
         crate::monster_rewards::install();
-        crate::bgm::install();
         item::install(base);
         equipment::install(base);
         unsafe {
@@ -61,13 +64,15 @@ mod entry {
                 mhgu_sdk::scene::finish_startup();
             }
             mhgu_sdk::weapon::style::registry::finish_startup();
-            mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
             mhgu_sdk::item::finish_startup();
-            mhgu_sdk::equipment_effect::finish_startup();
-            mhgu_sdk::sound::bgm::finish_startup();
         }
         item::scan_romfs();
+        unsafe {
+            mhgu_sdk::monster::finish_startup();
+            mhgu_sdk::equipment_effect::finish_startup();
+        }
+        crate::monster_rewards::scan_romfs();
         equipment::scan_romfs();
         crate::quest::scan_romfs();
     }

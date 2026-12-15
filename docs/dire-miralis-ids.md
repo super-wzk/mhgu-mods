@@ -2,7 +2,7 @@
 
 [水战四怪编号总表](sea-dragons-ids.md) · [项目编号约定](content-ids.md) · [水战内容插件](../plugins/em046-02-abyssal-lagiacrus/README.md) · [炼黑龙注册源码](../plugins/em046-02-abyssal-lagiacrus/src/dire.rs) · [资源与装配工具](../tools/em046-02-abyssal-lagiacrus/dire_assets.py)
 
-本表按 **WR06-AB** 验收基线核对（`4a3e36d + e3b73c2` BattleBgm BGM1 SDK，水战双 NRO 架构：`mhgu-water-runtime.nro` + `em046_02_abyssal_lagiacrus.nro`）。四条水战编号分支指向同一提交，任选其一安装一次即可。
+本表使用主线 `906780cd`（BattleBgmV1 / BBG1，水战双 NRO 架构：`mhgu-water-runtime.nro` + `em046_02_abyssal_lagiacrus.nro`）。四条水战编号分支指向同一提交，任选其一安装一次即可。
 
 ## 对外编号
 
@@ -10,14 +10,14 @@
 | --- | --- | --- |
 | 物种 | **em013_05 · `0x050D` · `1293`** | 基类 `MonsterBase::CommonLarge`（WR04 迁移，零黑龙 `0xD8xxxx` 行为回退）；静态资源按槽继承宿主 `0x000D`（13）并叠加 `arc/enemy/em013_05.arc` |
 | 怪物图标 | **`6008`** | `GUI/abyssal/species/em013_05.tex` |
-| 地图 | **`MapId(65)`（`0x41` · 厄海）** | `loc/arc/stage/map_com/m65.arc`、`arc/stage/m65d/{m65d,a00,a01}.arc`；水陆混合场景、岸线扫掠、击龙枪与弩炮设施 |
-| 任务 | **`10011584`**（G4★） | 清单 `table/quest/dire_miralis.json`，`required_map=65`、`required_species=1293`、`icons=[6008]` |
+| 地图 | **`MapId(55)`（`0x37` · 厄海）** | `loc/arc/stage/map_com/m55.arc`、`arc/stage/m55d/{m55d,a00,a01}.arc`；水陆混合场景、岸线扫掠、击龙枪与弩炮设施 |
+| 任务 | **`10011584`**（G4★） | 清单 `table/quest/dire_miralis.json`，`required_map=55`、`required_species=1293`、`icons=[6008]` |
 | 素材（9 种） | **`6052–6060`** | 清单 `table/item/dire_miralis.json`（明细见下表） |
 | 原生武器（12 类 22 把） | **装备 ID `229` / `230`，模型 ID `307`** | `table/equipment/weapon/dire_miralis/w{00,01,02,03,04,06,07,08,09,10,11,12}.json`（明细见下表） |
 | 防具 | **本版未新增** | 暂未移植炼黑龙防具系列，后续分配须避开 `1436–1441` 与 `6600–6601` |
-| 战斗与过场音乐 | **`sound/bgm/battle/bgm_miralis.stqr`** | 经官方 SDK `mhgu::BattleBgm`（`BGM1`）注册：战斗曲 `0x09E7`（`sound/bgm/miralis/MQ_FIGHTLB.opus`）、`de067` 开场过场曲 `0x09E8`（`sound/bgm/miralis/de067_intro.opus`） |
+| 战斗与过场音乐 | **`sound/bgm/battle/bgm_miralis.stqr`** | 经官方 SDK `mhgu::BattleBgmV1`（`BBG1`）注册：战斗曲 `0x09E7`（`sound/bgm/miralis/MQ_FIGHTLB.opus`）、`de067` 开场过场曲 `0x09E8`（`sound/bgm/miralis/de067_intro.opus`） |
 | 弹体与特效 | 私有壳体虚表 `0x017CBB6C`（family 231） | 经共享 Role 13 `0x4A1C84` Layer 0 绑定私有壳体虚表；世界坐标发射点经 `register_world_origin_provider` 路由；火球拖尾/落水/落地/受击与双肩喷发特效接入官方粒子系统 |
-| 插件与共存 | `mhgu-water-runtime.nro` + `em046_02_abyssal_lagiacrus.nro` | 须先加载 `0-mhgu-sdk` → `7-mhgu-water-runtime` → `9-em046-02-abyssal-lagiacrus`，四怪共用同一内容目录 |
+| 插件与共存 | `mhgu-water-runtime.nro` + `em046_02_abyssal_lagiacrus.nro` | 须先加载 `0-mhgu-sdk` → `9-mhgu-water-runtime` → `11-em046-02-abyssal-lagiacrus`，四怪共用同一内容目录 |
 
 ## 九种素材（`6052–6060`）
 
@@ -54,7 +54,7 @@
 | `w11` 双刀 | 炼狱新星 | 赦罪之火天双掌 | 307 |
 | `w12` 狩猎笛 | 炼狱龙鳞 | 讴歌燃烧终焉之翼 | 307 |
 
-## 全局挂钩与私有虚表（WR06-AB）
+## 全局挂钩与私有虚表（主线 BBG1）
 
 - **炼黑龙独有全局挂钩（14 处）**：在 `em046_02_abyssal_lagiacrus.nro` 共 29 处内容挂钩中，炼黑龙占 14 处（`dire_sites.inc`：场景/墙体查询 6 处、受击/部位/警报/开场 HUD 4 处、帧与受击/设施中段 4 处）。WR04 已通过 `native/dire_script_vm.h` 撤除全部 9 处 EMC 解释器挂钩；WR06-A1 已将 `0x4A1C84` 移交至 `mhgu-water-runtime.nro` Role 13，炼黑龙仅以 Layer 0 订阅。
 - **共享入口订阅（10 处）**：经 `WaterCpuBridgeV1` 订阅 Role 0/1/2/4/5/7/9/10/12/13（Layer 0）。

@@ -1,4 +1,4 @@
-模块,起始RVA,字节数,方式,处理函数,依据,备注
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
 em046_02_abyssal_lagiacrus.nro,0x00043224,8,函数,attack_fx_tick_hook,native/ce_bind.inc,CE_HOST_ATTACK_FX_TICK。 原指令 0xe92d4830 / 0xe1a04000
 em046_02_abyssal_lagiacrus.nro,0x00049A84,8,函数,water_wall_query_hook,native/ce_bind.inc,CE_HOST_WALL_QUERY。 原指令 0xe92d4800 / 0xe24dd008
 em046_02_abyssal_lagiacrus.nro,0x00058A60,8,函数,ab_difficulty_load,WaterAbyssal.c,
@@ -20,7 +20,7 @@ em046_02_abyssal_lagiacrus.nro,0x0018285C,8,函数,engine_wall_hit_hook,dire_nat
 em046_02_abyssal_lagiacrus.nro,0x003FA3A4,8,函数,mixed_shell_mouth_update_hook,WaterAbyssal.c,
 em046_02_abyssal_lagiacrus.nro,0x00494188,8,中段,gun_base,dire_native.py + dire_bind.inc,GU E1A00005 / EBF2F9F3
 em046_02_abyssal_lagiacrus.nro,0x00494290,8,中段,gun_child,dire_native.py + dire_bind.inc,GU E1A00005 / EBF2F9B1
-em046_02_abyssal_lagiacrus.nro,0x004E34A4,8,函数,ce_music_play_hook,native/ce_bind.inc,CE_HOST_MUSIC_PLAY。 原指令 0xe92d4ff0 / 0xe24dd01c
+em046_02_abyssal_lagiacrus.nro,0x004E34A4,8,函数,ce_music_play_hook,native/ce_bind.inc #39 + ce_music.inc,只保护持有镜头和通道的双海龙 kind14，阻止通道0的普通战斗抢曲，其余原生一次
 em046_02_abyssal_lagiacrus.nro,0x0050005C,8,函数,sis_exit_hook,native/ce_bind.inc,CE_HOST_SIS_EXIT。 原指令 0xe92d4ff0 / 0xe28db01c
 em046_02_abyssal_lagiacrus.nro,0x0066601C,8,函数,runtime_intro_hud_hook,dire_native.py + dire_bind.inc,GU E92D4830 / E1A04000
 em046_02_abyssal_lagiacrus.nro,0x00666128,8,函数,ce_demo_hud_hook,native/ce_bind.inc,CE_HOST_INTRO_HUD。 原指令 0xe92d4010 / 0xe1a04000

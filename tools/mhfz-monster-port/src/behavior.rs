@@ -37,7 +37,7 @@ impl<'a> Source<'a> {
 
     /// 81699812 / 81699828 use the rank-specific pointer at descriptor +72.
     pub fn rage(&self) -> Result<Rage> {
-        let rank = self.rank.context("rage requires a quest rank")?;
+        let rank = self.rank.context("rage requires an EMD rank in [combat]")?;
         ensure!(rank < 12, "invalid rage rank");
         let directory = word(self.emd, 12)? as usize;
         ensure!(directory != 0, "missing species descriptors");
@@ -103,23 +103,7 @@ impl<'a> Source<'a> {
     }
 
     pub fn distances(&self, count: usize) -> Result<Vec<f32>> {
-        ensure!((1..=4).contains(&count), "unsupported FZ distance count");
-        let table = self
-            .vita
-            .at(self.vita.ptr(super::species_tables(self.species))?)?;
-        let mut limits = vec![0.; count];
-        for (i, value) in limits.iter_mut().enumerate() {
-            *value = f32::from_bits(word(table, 4 * i)?);
-            ensure!(
-                value.is_finite() && *value > 0.,
-                "invalid FZ distance threshold"
-            );
-        }
-        ensure!(
-            limits.windows(2).all(|p| p[0] < p[1]),
-            "unordered FZ distance thresholds"
-        );
-        Ok(limits)
+        self.vita.distances(self.species, count)
     }
 
     /// 82 03 slot refers to the descriptor's action script directory.

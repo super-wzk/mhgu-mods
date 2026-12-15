@@ -1,20 +1,8 @@
-//! Unified water monster battle & event BGM registration via official SDK `BGM1`.
-//!
-//! Replaces the retired `mhgu-water-runtime` mid-hooks at `0x4E60DC`, `0xB6D73C`, and
-//! `0xB6D770`. All 7 tracks across the 3 loose `.stqr` files (`romfs/nativeNX/sound/bgm/battle/`):
-//! - `bgm_em046_02`: `0x09E2` (Abyssal Lagiacrus battle)
-//! - `bgm_ceadeus`:  `0x09E3` (Ceadeus/Goldbeard Area 1/2), `0x09E4` (Area 3),
-//!                   `0x09E5` (intro/cutscene), `0x09E6` (scene 50/62 movie)
-//! - `bgm_miralis`:  `0x09E7` (Dire Miralis battle), `0x09E8` (de067 intro cutscene)
-
-use core::{
-    ffi::CStr,
-    sync::atomic::{AtomicBool, AtomicU16, Ordering},
-};
-use mhgu_sdk::{
-    monster::MonsterKind,
-    sound::bgm::{self, BattleBgmDecision, BgmManager, BgmTrack, RawDecision, TrackHandle},
-};
+//! BBG1 selection is read-only. Camera controllers prepare their own STQR references.
+use core::ffi::CStr;
+use mhgu_sdk::{monster::MonsterKind, sound::bgm};
+#[path = "../../quest_stqr.rs"]
+mod quest_stqr;
 
 const ABYSSAL: MonsterKind = MonsterKind(0x022e);
 const CEADEUS: MonsterKind = MonsterKind(0x043a);
@@ -25,139 +13,49 @@ const PATH_ABYSSAL: &CStr = c"sound\\bgm\\battle\\bgm_em046_02";
 const PATH_CEADEUS: &CStr = c"sound\\bgm\\battle\\bgm_ceadeus";
 const PATH_DIRE: &CStr = c"sound\\bgm\\battle\\bgm_miralis";
 
-static VSEQ_09E2: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E3: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E4: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E5: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E6: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E7: AtomicU16 = AtomicU16::new(0);
-static VSEQ_09E8: AtomicU16 = AtomicU16::new(0);
-
-static BOUND: AtomicBool = AtomicBool::new(false);
+static CE_BANK: quest_stqr::Bank = quest_stqr::Bank::new(PATH_CEADEUS);
+static DIRE_BANK: quest_stqr::Bank = quest_stqr::Bank::new(PATH_DIRE);
 
 unsafe extern "C" {
     fn ce_theme(kind: u32) -> u32;
 }
 
-fn slot_for_raw(raw_id: u32) -> Option<&'static AtomicU16> {
-    match raw_id {
-        0x09e2 => Some(&VSEQ_09E2),
-        0x09e3 => Some(&VSEQ_09E3),
-        0x09e4 => Some(&VSEQ_09E4),
-        0x09e5 => Some(&VSEQ_09E5),
-        0x09e6 => Some(&VSEQ_09E6),
-        0x09e7 => Some(&VSEQ_09E7),
-        0x09e8 => Some(&VSEQ_09E8),
-        _ => None,
+fn ce_track(kind: MonsterKind) -> u32 {
+    match unsafe { ce_theme(u32::from(kind.0)) } {
+        id @ (0x09e3 | 0x09e4) => id,
+        _ => bgm::NO_OVERRIDE,
     }
 }
 
-fn handle_for_raw(raw_id: u32) -> Option<TrackHandle> {
-    let raw = slot_for_raw(raw_id)?.load(Ordering::Acquire);
-    TrackHandle::from_raw(raw)
-}
+extern "C" fn ceadeus(_: u16) -> u32 { ce_track(CEADEUS) }
+extern "C" fn goldbeard(_: u16) -> u32 { ce_track(GOLDBEARD) }
+extern "C" fn abyssal(_: u16) -> u32 { 0x09e2 }
+extern "C" fn dire(_: u16) -> u32 { 0x09e7 }
 
-extern "C" fn select_ceadeus_bgm(kind: MonsterKind, _slot: u16) -> RawDecision {
-    let raw = unsafe { ce_theme(u32::from(kind.0)) };
-    match raw {
-        0x09e3 | 0x09e4 => handle_for_raw(raw)
-            .map_or(BattleBgmDecision::Native, BattleBgmDecision::Track)
-            .to_raw(),
-        _ => BattleBgmDecision::Native.to_raw(),
-    }
-}
+pub(super) fn prepare_ceadeus() { CE_BANK.prepare(); }
+pub(super) fn prepare_dire() { DIRE_BANK.prepare(); }
 
-fn preload_ids(ids: &[u32]) {
-    let Some(mgr) = BgmManager::current() else {
-        return;
-    };
-    for &id in ids {
-        if let Some(handle) = handle_for_raw(id) {
-            mgr.preload(handle);
-        }
-    }
-}
-
-pub(super) fn preload_abyssal() {
-    preload_ids(&[0x09e2]);
-}
-
-pub(super) fn preload_ceadeus() {
-    preload_ids(&[0x09e3, 0x09e4, 0x09e5, 0x09e6]);
-}
-
-pub(super) fn preload_dire() {
-    preload_ids(&[0x09e7, 0x09e8]);
-}
-
-/// Game-thread C bridge for Ceadeus (`ce_music_sync`) and Dire Miralis (`runtime_intro_audio_start`).
-/// Ensures the track's `.stqr` is preloaded/published in SDK BGM1 and returns its virtual sequence ID.
 #[unsafe(no_mangle)]
-pub extern "C" fn water_bgm_resolve_vseq(raw_id: u32) -> u32 {
-    let Some(handle) = handle_for_raw(raw_id) else {
-        return 0;
-    };
-    if let Some(mgr) = BgmManager::current() {
-        mgr.preload(handle);
-    }
-    u32::from(handle.virtual_sequence())
-}
+extern "C" fn ce_quest_bank(seq: u32) -> u32 { CE_BANK.mount(seq) }
 
-extern "C" fn bind_all() {
-    if BOUND.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let Some(mgr) = BgmManager::current() else {
-        BOUND.store(false, Ordering::Release);
-        forge::log::prelude::error!("water-bgm: SDK BGM1 service unavailable");
-        return;
-    };
+#[unsafe(no_mangle)]
+extern "C" fn ce_drop_bank() { CE_BANK.release(); }
 
-    // 1. Abyssal Lagiacrus (0x022E -> 0x09E2 static)
-    match mgr.register_species(ABYSSAL, BgmTrack::new(PATH_ABYSSAL, 0x09e2)) {
-        Ok(h) => VSEQ_09E2.store(h.virtual_sequence(), Ordering::Release),
-        Err(e) => forge::log::prelude::error!("water-bgm: abyssal 0x09e2 failed: {e:?}"),
-    }
+#[unsafe(no_mangle)]
+extern "C" fn dire_intro_bank() -> u32 { DIRE_BANK.track(0x09e8) }
 
-    // 2. Ceadeus & Goldbeard (0x043A / 0x053A -> dynamic selector 0x09E3/0x09E4 + event 0x09E5/0x09E6)
-    let ce_tracks = [
-        (0x09e3u16, &VSEQ_09E3),
-        (0x09e4u16, &VSEQ_09E4),
-        (0x09e5u16, &VSEQ_09E5),
-        (0x09e6u16, &VSEQ_09E6),
-    ];
-    let mut ce_ok = true;
-    for (seq, slot) in ce_tracks {
-        match mgr.register_track(BgmTrack::new(PATH_CEADEUS, seq)) {
-            Ok(h) => slot.store(h.virtual_sequence(), Ordering::Release),
-            Err(e) => {
-                ce_ok = false;
-                forge::log::prelude::error!("water-bgm: ceadeus {seq:#06x} failed: {e:?}");
-            }
+#[unsafe(no_mangle)]
+extern "C" fn dire_drop_bank() { DIRE_BANK.release(); }
+
+pub(super) extern "C" fn bind_all() {
+    for (kind, path, select) in [
+        (ABYSSAL, PATH_ABYSSAL, abyssal as extern "C" fn(u16) -> u32),
+        (CEADEUS, PATH_CEADEUS, ceadeus),
+        (GOLDBEARD, PATH_CEADEUS, goldbeard),
+        (DIRE, PATH_DIRE, dire),
+    ] {
+        if !bgm::register(kind, path, select) {
+            forge::log::prelude::error!("water BBG1 registration failed for {:#06x}", kind.0);
         }
     }
-    if ce_ok {
-        for species in [CEADEUS, GOLDBEARD] {
-            if let Err(e) = mgr.register_selector(species, select_ceadeus_bgm) {
-                forge::log::prelude::error!(
-                    "water-bgm: ceadeus selector {:#06x} failed: {e:?}",
-                    species.0
-                );
-            }
-        }
-    }
-
-    // 3. Dire Miralis (0x050D -> 0x09E7 static + de067 intro 0x09E8)
-    match mgr.register_species(DIRE, BgmTrack::new(PATH_DIRE, 0x09e7)) {
-        Ok(h) => VSEQ_09E7.store(h.virtual_sequence(), Ordering::Release),
-        Err(e) => forge::log::prelude::error!("water-bgm: dire 0x09e7 failed: {e:?}"),
-    }
-    match mgr.register_track(BgmTrack::new(PATH_DIRE, 0x09e8)) {
-        Ok(h) => VSEQ_09E8.store(h.virtual_sequence(), Ordering::Release),
-        Err(e) => forge::log::prelude::error!("water-bgm: dire 0x09e8 failed: {e:?}"),
-    }
-}
-
-pub(super) fn start() {
-    bgm::when_ready(bind_all);
 }

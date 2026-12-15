@@ -402,77 +402,15 @@ static struct {unsigned rva;GuestFn fn,previous;} shared_sites[]={
             if(!down)runtime_intro.skip_armed=true;
         }
         if(skip || !runtime_intro_sample(runtime_intro.clock,&p))''')
-    # WR02-C: route de067 intro track 0x09E8 through official SDK BGM1 virtual sequence.
-    s=edit(s,'unsigned level,record,action,event_frame,audio_stqr;',
-             'unsigned level,record,action,event_frame,audio_stqr,audio_seq;')
-    s=edit(s,'''static void runtime_intro_audio_start(void) {
-    if(runtime_intro.audio_playing)return;
-    unsigned mgr=read32(MAIN+0x1896f38),bgm=read32(MAIN+0x1896f5c);
-    unsigned stqr=bgm?read32(bgm+6788):0;
-    if(!mgr || !stqr)return;
-    unsigned seq_args[]={stqr,0x9e8u},seq_ptr=0;
-    if(!runtime_native(0xb6d72c,seq_args,2,&seq_ptr) || !seq_ptr)return;
-    unsigned play_args[]={mgr,stqr,0x9e8u,0xffffffffu,0,0},res=0;
-    if(runtime_native(0xbf1364,play_args,6,&res)) {
-        runtime_intro.audio_playing=true;
-        runtime_intro.audio_stqr=stqr;
-    }
-}
-static void runtime_intro_audio_stop(bool immediate) {
-    if(!runtime_intro.audio_playing)return;
-    unsigned mgr=read32(MAIN+0x1896f38),bgm=read32(MAIN+0x1896f5c);
-    unsigned stqr=bgm?read32(bgm+6788):0,res=0;
-    if(mgr && stqr && stqr==runtime_intro.audio_stqr) {
-        if(immediate) {
-            unsigned stop_args[]={mgr,stqr,0x9e8u,0xffffffffu,0};
-            runtime_native(0xbf178c,stop_args,5,&res);
-        } else {
-            unsigned fade_args[]={mgr,stqr,0x9e8u,0xffffffffu,500u,0};
-            runtime_native(0xbf1af8,fade_args,6,&res);
-        }
-    }
-    runtime_intro.audio_playing=false;
-    runtime_intro.audio_stqr=0;
-}''',
-'''extern unsigned water_bgm_resolve_vseq(unsigned raw_id);
-static void runtime_intro_audio_start(void) {
-    if(runtime_intro.audio_playing)return;
-    unsigned mgr=read32(MAIN+0x1896f38),bgm=read32(MAIN+0x1896f5c);
-    unsigned stqr=bgm?read32(bgm+6788):0;
-    if(!mgr || !stqr)return;
-    unsigned seq=water_bgm_resolve_vseq(0x9e8u);
-    if(!seq)return;
-    unsigned seq_args[]={stqr,seq},seq_ptr=0;
-    if(!runtime_native(0xb6d72c,seq_args,2,&seq_ptr) || !seq_ptr)return;
-    unsigned play_args[]={mgr,stqr,seq,0xffffffffu,0,0},res=0;
-    if(runtime_native(0xbf1364,play_args,6,&res)) {
-        runtime_intro.audio_playing=true;
-        runtime_intro.audio_stqr=stqr;
-        runtime_intro.audio_seq=seq;
-    }
-}
-static void runtime_intro_audio_stop(bool immediate) {
-    if(!runtime_intro.audio_playing)return;
-    unsigned mgr=read32(MAIN+0x1896f38),bgm=read32(MAIN+0x1896f5c);
-    unsigned stqr=bgm?read32(bgm+6788):0,res=0;
-    unsigned seq=runtime_intro.audio_seq;
-    if(mgr && stqr && stqr==runtime_intro.audio_stqr && seq) {
-        if(immediate) {
-            unsigned stop_args[]={mgr,stqr,seq,0xffffffffu,0};
-            runtime_native(0xbf178c,stop_args,5,&res);
-        } else {
-            unsigned fade_args[]={mgr,stqr,seq,0xffffffffu,500u,0};
-            runtime_native(0xbf1af8,fade_args,6,&res);
-        }
-    }
-    runtime_intro.audio_playing=false;
-    runtime_intro.audio_stqr=0;
-    runtime_intro.audio_seq=0;
-}''')
+    # de067 uses a private STQR even before the first BBG1 candidate.
+    s=edit(s,'bgm_bt STQR sequence 0x9e2', 'bgm_miralis STQR sequence 0x9e8')
+    s=cut(s,'static void runtime_intro_audio_start(void) {','static bool runtime_intro_active(void) {',
+          '#include "dire_music.inc"\n\n')
+    s=s.replace('audio_playing','audio_queued')
     # Consume no camera input and write no other owner's stack after loss.
     s=edit(s,'if(ours && runtime_intro_owned()) {',
              'if(ours && runtime_intro_owned() && read32(stack+0x39c)==runtime_intro.level) {\n'
-             '        if(!runtime_intro.audio_playing && runtime_intro.clock<15.f)runtime_intro_audio_start();')
+             '        if(!runtime_intro.audio_queued && runtime_intro.clock<15.f)runtime_intro_audio_start();')
     s=edit(s,'resident.actor.update.flow.action==0 &&\n           runtime_fx_poll() && runtime_shell001_poll()', 'resident.actor.update.flow.action==0')
     s='static bool intro_successor_pending;\n'+s.replace('engine.failed=true;runtime_intro_release(true);','runtime_intro_release(true);')
     f.write_text(s,'utf8')
@@ -498,7 +436,7 @@ static void runtime_intro_audio_stop(bool immediate) {
     unsigned next=MAIN+0x3f8344;memcpy(c->pad,&next,4);''')
     s=edit(s,'runtime_death_native=true;', 'runtime_death_native=true;\n        dire_cancel_attacks();')
     s=edit(s,'    *handled=true;\n    unsigned script=', '    *handled=true;\n    if(u8(engine.native.actor+0x73e0)==11)carve_points(engine.native.actor);\n    unsigned script=')
-    s=edit(s,'    memset(&runtime_intro,0,sizeof runtime_intro);','    intro_successor_pending=false;\n    memset(&runtime_intro,0,sizeof runtime_intro);')
+    s=edit(s,'    memset(&runtime_intro,0,sizeof runtime_intro);','    if(runtime_intro.audio_queued)runtime_intro_audio_stop(true);\n    intro_successor_pending=false;\n    memset(&runtime_intro,0,sizeof runtime_intro);')
     s=edit(s,'    if(runtime_intro_active() && resident.actor.update.flow.category!=13)', '''    if(intro_successor_pending) {
         DireBattleFlow *flow=&resident.actor.update.flow;
         intro_successor_pending=flow->category==13 && !flow->action && !runtime_intro_request(1);

@@ -2,7 +2,7 @@
 
 [三海龙总表](sea-dragons-ids.md) · [插件构建与安装](../plugins/em046-02-abyssal-lagiacrus/README.md) · [编号约定](content-ids.md)
 
-**在任务中引用皇海龙，填物种 `1338`、图标 `6005`。** 海底遗迹的 `required_map` 为 `62`。本表对应 `monster-port/em058-05-goldbeard-ceadeus`，三个分支共用同一编号插件。
+**在任务中引用皇海龙，填物种 `1338`、图标 `6005`。** 海底遗迹的 `required_map` 为 `52`。本表对应 `monster-port/em058-05-goldbeard-ceadeus`，四个分支共用同一编号插件。
 
 ## 已占用的对外编号
 
@@ -11,7 +11,7 @@
 | 怪物物种 | **`1338` = `0x053A`**，`em058_05` | [物种注册](../plugins/em046-02-abyssal-lagiacrus/src/ceadeus.rs)，任务清单 `"required_species": 1338` |
 | 宿主和变种 | `em058_00`，基础号 `58`，变种 `5` | `(5 << 8) \| 58`，敌人档案 `arc/enemy/em058_05.arc` |
 | 怪物图标 | **`6005`** | `"icons": [6005]`，贴图 `GUI/abyssal/species/em058_05.tex` |
-| 地图和猎人出生 | `62`（`0x3E`），三区 `3` | `m62`、`m62d`，`"player_start_area": 3` |
+| 地图和猎人出生 | `52`（`0x34`），三区 `3` | `m52`、`m52d`，`"player_start_area": 3` |
 | 集会所任务 | **`10011583`** | G4「渊底的王座」，`table/quest/ceadeus.json` |
 | 新增素材 | **`6038–6042`** | `table/item/goldbeard_ceadeus.json` |
 | 装备 / 模型 | `226` / `304`，按下表 5 个类别分别占用 | 按武器类别分别查重 |
@@ -23,7 +23,7 @@
 
 | 002 旧任务号 | 现行任务 ID | 成品简中目标 | EXT 地图 | 目标 / 首只出怪 | 柜台登记 |
 | --- | --- | --- | --- | --- | --- |
-| 11583 | **10011583** | 讨伐1头皇海龙 | 62 | 1338 / 1338 | `hub`，`star=14`，`group=[0,0,1]`，`prowler=false`，`unlock=always` |
+| 11583 | **10011583** | 讨伐1头皇海龙 | 52 | 1338 / 1338 | `hub`，`star=14`，`group=[0,0,1]`，`prowler=false`，`unlock=always` |
 
 - [任务装配器](../tools/em046-02-abyssal-lagiacrus/ceadeus.py)生成 `loc/arc/quest/q10011583.arc`。独立 EXT 路径为 `loc/quest/questData/questData_10011583.ext`，任务号、地图、讨伐目标与首只出怪分别位于 `+12`、`+20`、`+32`、`+100`。其余四个出怪位为空。
 - `questLink_10011583` 引用首个出生档 `b_ce005_00`，后四栏用 `b_m00em000_00`。补给档为 `supp_10011583`，附加任务档为 `questPlus_0000`。七种语言的任务文本使用 `questData_10011583_<语言>`。

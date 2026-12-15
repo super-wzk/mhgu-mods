@@ -31,9 +31,10 @@ unsafe extern "C" {
 }
 
 extern "C" fn create(ctx: &mut MonsterContext<'_>) {
-    super::bgm::preload_ceadeus();
     if !unsafe { ce_bind_actor(ctx.actor_address()) } {
         forge::log::prelude::error!("ceadeus private table mismatch");
+    } else {
+        super::bgm::prepare_ceadeus();
     }
 }
 
@@ -152,7 +153,7 @@ pub(super) fn register(manager: SpeciesManager) {
         };
         if let Err(e) = manager.register(&species) {
             forge::log::prelude::error!("ceadeus species {} {e:?}", kind.0);
-        } else if unsafe { rewards::register(kind, rank, parts) } != 0 {
+        } else if rewards::register(kind, rank, parts).is_err() {
             forge::log::prelude::error!("ceadeus rewards {}", kind.0);
         } else {
             ready_bits |= bit;

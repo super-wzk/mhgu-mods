@@ -132,7 +132,6 @@ pub extern "C" fn water_content_is_ballista_loading() -> bool {
 }
 
 pub(super) extern "C" fn on_create(context: &mut MonsterContext<'_>) {
-    super::bgm::preload_abyssal();
     let actor = context.actor_address();
     if !unsafe { abyssal_monster_bind_vtable(actor) } {
         forge::log::prelude::error!(
@@ -190,7 +189,7 @@ extern "C" fn on_water_runtime_ready() {
             QuestRuleDesc {
                 quest_id: 10011582,
                 species_id: 0x022e,
-                map_id: 62,
+                map_id: 52,
                 stage_mode: 2,
                 env_kind: WaterEnvKind::Ruins as u8,
                 start_area: 3,
@@ -205,7 +204,7 @@ extern "C" fn on_water_runtime_ready() {
             QuestRuleDesc {
                 quest_id: 10011586,
                 species_id: 0x043a,
-                map_id: 62,
+                map_id: 52,
                 stage_mode: 2,
                 env_kind: WaterEnvKind::Ruins as u8,
                 start_area: 0,
@@ -222,7 +221,7 @@ extern "C" fn on_water_runtime_ready() {
             QuestRuleDesc {
                 quest_id: 10011583,
                 species_id: 0x053a,
-                map_id: 62,
+                map_id: 52,
                 stage_mode: 2,
                 env_kind: WaterEnvKind::Ruins as u8,
                 start_area: 3,
@@ -239,7 +238,7 @@ extern "C" fn on_water_runtime_ready() {
             QuestRuleDesc {
                 quest_id: 10011584,
                 species_id: 0x050d,
-                map_id: 65,
+                map_id: 55,
                 stage_mode: 16,
                 env_kind: WaterEnvKind::TaintedSea as u8,
                 start_area: 0,
@@ -269,11 +268,12 @@ extern "C" fn on_water_runtime_ready() {
     }
 
     CONNECTED.store(true, Ordering::Release);
+    mhgu_sdk::monster::when_ready(super::bgm::bind_all);
 
-    // Register Map 62 and Map 65 independently through mhgu-water-runtime.
-    // Map 62 failure only closes Map 62 quests; Map 65 failure only closes Map 65.
+    // Register Map 52 and Map 55 independently through mhgu-water-runtime.
+    // Map 52 failure only closes Map 52 quests; Map 55 failure only closes Map 55.
     let ruins = MapDesc::new(
-        62,
+        52,
         4,
         [
             Some(c"海底遺跡"),
@@ -287,13 +287,13 @@ extern "C" fn on_water_runtime_ready() {
             Some(c"海底遗迹"),
         ],
     );
-    if let Err(err) = rt.register_map(&ruins, Some(super::on_map62_ready)) {
-        forge::log::prelude::error!("water-content: register_map 62 failed: {err:?}");
+    if let Err(err) = rt.register_map(&ruins, Some(super::on_map52_ready)) {
+        forge::log::prelude::error!("water-content: register_map 52 failed: {err:?}");
     }
 
     let sea = Some(c"Tainted Sea");
     let tainted = MapDesc::new(
-        65,
+        55,
         2,
         [
             Some(c"厄海"),
@@ -307,8 +307,8 @@ extern "C" fn on_water_runtime_ready() {
             Some(c"厄海"),
         ],
     );
-    if let Err(err) = rt.register_map(&tainted, Some(super::on_map65_ready)) {
-        forge::log::prelude::error!("water-content: register_map 65 failed: {err:?}");
+    if let Err(err) = rt.register_map(&tainted, Some(super::on_map55_ready)) {
+        forge::log::prelude::error!("water-content: register_map 55 failed: {err:?}");
     }
 }
 
@@ -318,6 +318,5 @@ extern "C" fn on_controller_ready() {
 }
 
 pub(super) fn start() {
-    super::bgm::start();
     controller::when_ready(on_controller_ready);
 }

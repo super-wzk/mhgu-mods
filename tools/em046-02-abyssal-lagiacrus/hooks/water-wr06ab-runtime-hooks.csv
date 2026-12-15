@@ -32,7 +32,6 @@ mhgu-water-runtime.nro,0x00182374,8,函数,tainted_wall_query_hook,WaterSwim.c,
 mhgu-water-runtime.nro,0x00259894,8,函数,quest_otomo,WaterQuestAccess.c,
 mhgu-water-runtime.nro,0x0027C354,8,函数,model_hook,WaterSwim.c,
 mhgu-water-runtime.nro,0x00280428,8,函数,u_water_integrate,WaterSwim.c,
-mhgu-water-runtime.nro,0x002806E0,8,函数,timed_hook,WaterSwim.c,
 mhgu-water-runtime.nro,0x002807A0,8,函数,yaw_hook,WaterSwim.c,
 mhgu-water-runtime.nro,0x00281998,8,函数,animation_camera_scope_hook,WaterSwim.c,
 mhgu-water-runtime.nro,0x00285E2C,8,函数,water_weapon_host_common_hook,WaterSwim.c,
@@ -40,7 +39,7 @@ mhgu-water-runtime.nro,0x002864D4,8,函数,water_gl_food_contact_hook,WaterSwim.
 mhgu-water-runtime.nro,0x00288738,8,函数,water_attachment_owner_site,native/water_weapon_owner.h,先核对水战任务与猎人归属，再访问装备。
 mhgu-water-runtime.nro,0x0029B8E8,8,函数,shared_entry_10,mhgu-water-runtime/native/water_shared_sites.c,WR02 R3 共用：Layer0 Dire runtime_intro_hunter_hook → Layer1 CE ce_demo_hunter_hook → Layer3 Swim main_hook → 原生
 mhgu-water-runtime.nro,0x0029BDA0,8,中段,water_incoming_site,hunter_bridge.c + Dev12日志,
-mhgu-water-runtime.nro,0x0029BFEC,8,中段,water_timed_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2806E0，水战跳过/非水战调MAIN+2806E0，续行0x29BFF4"
+mhgu-water-runtime.nro,0x0029BFEC,8,中段,water_timed_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2806E0，本地游泳或有效远端跳过，其余向主线独占的 MAIN+2806E0 转交一次，续行0x29BFF4"
 mhgu-water-runtime.nro,0x0029C014,8,中段,water_floor_site,hunter_bridge.c,"WR02 C02调用点守卫：保留NE条件覆盖movne r0,r4+blne 29FEBC，水战跳过/非水战调MAIN+29FEBC，续行0x29C01C"
 mhgu-water-runtime.nro,0x0029C200,8,中段,water_terrain_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2E9720，水战跳过/非水战调MAIN+2E9720，续行0x29C208"
 mhgu-water-runtime.nro,0x0029C22C,8,中段,water_slope_pitch_site,hunter_bridge.c,"WR02 C02调用点守卫：覆盖mov r0,r4+bl 2E91FC，水战跳过/非水战调MAIN+2E91FC，续行0x29C234"

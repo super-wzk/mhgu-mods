@@ -34,8 +34,8 @@ unsafe extern "C" {
     fn abyssal_shell_provider(actor: u32, family: u32, request: u32, out: *mut ShellResult);
 }
 
-static MAP62_OK: AtomicBool = AtomicBool::new(false);
-static MAP65_OK: AtomicBool = AtomicBool::new(false);
+static MAP52_OK: AtomicBool = AtomicBool::new(false);
+static MAP55_OK: AtomicBool = AtomicBool::new(false);
 static ABYSSAL_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static CEADEUS_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static DIRE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
@@ -107,34 +107,34 @@ extern "C" fn register_pending_species() {
     let Some(manager) = SpeciesManager::current() else {
         return;
     };
-    if MAP62_OK.load(Ordering::Acquire) {
+    if MAP52_OK.load(Ordering::Acquire) {
         register_abyssal(manager);
         if !CEADEUS_ATTEMPTED.swap(true, Ordering::AcqRel) {
             ceadeus::register(manager);
         }
     }
-    if MAP65_OK.load(Ordering::Acquire) {
+    if MAP55_OK.load(Ordering::Acquire) {
         if !DIRE_ATTEMPTED.swap(true, Ordering::AcqRel) {
             dire::register(manager);
         }
     }
 }
 
-pub(crate) extern "C" fn on_map62_ready(_map_id: u8, ok: bool) {
+pub(crate) extern "C" fn on_map52_ready(_map_id: u8, ok: bool) {
     if !ok {
-        forge::log::prelude::error!("water-content: map 62 unavailable; Abyssal/Ceadeus/Goldbeard closed");
+        forge::log::prelude::error!("water-content: map 52 unavailable; Abyssal/Ceadeus/Goldbeard closed");
         return;
     }
-    MAP62_OK.store(true, Ordering::Release);
+    MAP52_OK.store(true, Ordering::Release);
     mhgu_sdk::monster::species::when_ready(register_pending_species);
 }
 
-pub(crate) extern "C" fn on_map65_ready(_map_id: u8, ok: bool) {
+pub(crate) extern "C" fn on_map55_ready(_map_id: u8, ok: bool) {
     if !ok {
-        forge::log::prelude::error!("water-content: map 65 unavailable; Dire Miralis closed");
+        forge::log::prelude::error!("water-content: map 55 unavailable; Dire Miralis closed");
         return;
     }
-    MAP65_OK.store(true, Ordering::Release);
+    MAP55_OK.store(true, Ordering::Release);
     mhgu_sdk::monster::species::when_ready(register_pending_species);
 }
 

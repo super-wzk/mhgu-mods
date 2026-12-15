@@ -1,4 +1,4 @@
-//! Dire Miralis (0x050D) WR01 registration — independent of Map 62, Abyssal, and Ceadeus.
+//! Dire Miralis (0x050D) WR01 registration — independent of Map 52, Abyssal, and Ceadeus.
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::monster::{
     ActionDecision, ActionId, MonsterKind, MonsterSelector, TransitionMode,
@@ -26,9 +26,10 @@ unsafe extern "C" {
 }
 
 extern "C" fn create(ctx: &mut MonsterContext<'_>) {
-    super::bgm::preload_dire();
     if !unsafe { dire_bind_actor(ctx.actor_address()) } {
         forge::log::prelude::error!("Dire CommonLarge private vtable mismatch");
+    } else {
+        super::bgm::prepare_dire();
     }
 }
 
@@ -122,7 +123,7 @@ pub(super) fn register(manager: SpeciesManager) {
         alerts_hunters: None,
         on_create: Some(create),
     };
-    if manager.register(&species).is_ok() && unsafe { rewards::register(DIRE, 4, &BREAKS) } == 0 {
+    if manager.register(&species).is_ok() && rewards::register(DIRE, 4, &BREAKS).is_ok() {
         behavior::when_ready(bind);
     } else {
         forge::log::prelude::error!("Dire species/rewards registration failed");

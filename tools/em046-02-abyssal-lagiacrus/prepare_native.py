@@ -157,7 +157,10 @@ static void retained_update(Cpu *c) {
     # WR06-B1: Family-46 SA discharge shell (0x474A2C, 0x474D90) uses private instance vtable.
     # WR06-B2: Family-52 bow ordinary/arc-parent arrow (0x4784B8, 0x47957C) uses private instance vtable.
     # WR06-B3: Family-53 bow arc-child shell (0x47BBD0, 0x47BF88) uses private instance vtable.
+    # Main SDK owns 2806E0. Only the quest caller needs the 29BFEC guard.
+    # The other three calls belong to lobby companions, lobby players and preview.
     return omit_hooks(source, {
+        0x2806E0,
         0x22350, 0x29B8E8,
         0x29FEBC, 0x2E9720, 0x2E91FC,
         0x46991C, 0x469A18,
@@ -449,7 +452,7 @@ static bool private_actor(uint32_t a) {
     uint32_t live=read32(MAIN+0x188ad90),desc=live?read32(live+164):0;
     if(!desc)return false;
     uint32_t quest=u32(desc+8);
-    return (quest==10011582u && u8(desc+16)==62) ||
+    return (quest==10011582u && u8(desc+16)==52) ||
            (quest==11503u && u8(desc+16)==1);
 }
 """ + source[end:]
@@ -516,7 +519,7 @@ static void source_approach(void) {
     source = edit(source, '#include "mixed_entry_runtime.h"', """#include "mixed_entry_runtime.h"
 #if WATER_ABYSSAL_NATURAL_ACTIONS
 static float source_approach_water_plane(void) {
-    if(mixed_is_a033())return 0.0f; /* m62d surface mesh has Y=0. */
+    if(mixed_is_a033())return 0.0f; /* m52d surface mesh has Y=0. */
     TaintedGround ground=tainted_ground(f32(ab.record+64),f32(ab.record+68),f32(ab.record+72));
     return isfinite(ground.water)?ground.water:TAINTED_SURFACE_Y;
 }

@@ -17,7 +17,7 @@ static unsigned dire_destroying_actor;
 static bool dire_quest(void) {
     unsigned live=read32(MAIN+0x188ad90),desc=live?read32(live+164):0;
     unsigned stage=read32(MAIN+0x188ca48);
-    return desc && read32(desc+8)==10011584 && u8(desc+16)==65 && stage && u8(stage+0x48)==16;
+    return desc && read32(desc+8)==10011584 && u8(desc+16)==55 && stage && u8(stage+0x48)==16;
 }
 bool dire_music_active(void){return dire_quest();}
 static void resume_at(Cpu *c,unsigned pc){memcpy(c->pad,&pc,4);}
@@ -121,6 +121,7 @@ static void destroy_bound(Cpu *c){
         release_carves();
         bound_actor=0;
         destroy_hook(c);
+        dire_drop_bank();
     }
     forward_original(c,dtor);
     dire_destroying_actor=prev;

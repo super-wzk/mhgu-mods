@@ -111,7 +111,7 @@ def apply(d):
         return s.replace('ce.gu.failed=1;break;', 'continue;')
     edit('ceadeus_walls.h',walls)
     edit('ceadeus_wall_data.h',lambda s:s.replace('};\nstatic const unsigned char ce_wall_shapes','{0,0,9,0,{0}},\n{0,1,10,0,{0}},\n};\nstatic const unsigned char ce_wall_shapes'))
-    edit('ceadeus_wall_debris_data.h',lambda s:s.replace('m01','m62'))
+    edit('ceadeus_wall_debris_data.h',lambda s:s.replace('m01','m52'))
     def debris(s):
         s=s.replace('CE_WALL_COUNT','CE_VISUAL_COUNT')
         s=s.replace('#include "ceadeus_wall_fx_data.h"', '''#include "ceadeus_wall_fx_data.h"

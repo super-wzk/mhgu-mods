@@ -86,6 +86,10 @@ static uint32_t ce_model_methods[2+0x13c/4];
     s=replace_block(s,'typedef struct {unsigned long long calls','static Hook hooks[]=', '')
     s=s[:s.index('static void ceperf_report(void) {')]
     s=re.sub(r'ceperf_(\d+)',lambda m:names[m[1]],s)
+    assert names['38']=='ce_music_select_hook' and names['39']=='ce_music_play_hook'
+    s=s.replace('{CE_HOST_MUSIC_SELECT,0,"ceadeus_music_select",ce_music_select_hook}', '{0,0,NULL,NULL}')
+    assert 'ce_music_select_hook' not in s
+    s=s.replace('ce_root=0;ce_local=false;', 'ce_root=0;ce_local=false;ce_drop_bank();')
     s+='#define COUNT (sizeof hooks/sizeof hooks[0])\n_Static_assert(COUNT==44,"002 hook order");\n#include "ce_bind.inc"\n'
     (d/'CeadeusRuntime.c').write_text(s,'utf8')
     edit('ceadeus_music.h',lambda h:h.replace(' || id==CE_QUEST_STORY','').replace('read8(world+0x48)==1','read8(world+0x48)==2'))
@@ -152,32 +156,12 @@ static void shell16_stop(void) {
     import ceadeus_lifecycle
     ceadeus_lifecycle.apply(d)
 
-    def patch_ce_music_bgm1(h):
-        h = h.replace(
-            'static void ce_music_sync(void) {',
-            'extern uint32_t water_bgm_resolve_vseq(uint32_t raw_id);\nstatic void ce_music_sync(void) {',
-            1,
-        )
-        old_desired = '    uint32_t desired=ce.demo.playing?((ce.demo.scene==50 || ce.demo.scene==62)?0x9e6:0x9e5):ce_music_battle();'
-        assert old_desired in h, 'ceadeus_music.h desired line changed'
-        h = h.replace(
-            old_desired,
-            '    uint32_t raw=ce.demo.playing?((ce.demo.scene==50 || ce.demo.scene==62)?0x9e6:0x9e5):ce_music_battle();\n'
-            '    uint32_t desired=raw?water_bgm_resolve_vseq(raw):0;',
-            1,
-        )
-        old_ctrl = '    uint32_t ctrl=read32(MAIN+0x1896f5c),result=0;\n    if(!ctrl || !read32(ctrl+0x1a84))return;'
-        assert old_ctrl in h, 'ceadeus_music.h ctrl check changed'
-        h = h.replace(
-            old_ctrl,
-            '    uint32_t ctrl=read32(MAIN+0x1896f5c),result=0;\n'
-            '    uint32_t stqr=ctrl?read32(ctrl+0x1a84):0,seq_ptr=0;\n'
-            '    if(!ctrl || !stqr || !invoke(0xb6d72c,stqr,desired,0,0,&seq_ptr) || !seq_ptr)return;',
-            1,
-        )
-        return h
-    edit('ceadeus_music.h', patch_ce_music_bgm1)
-
+    def quest_music(h):
+        # Keep quest/terminal/area selection from the generated controller.
+        # Index 38 is skipped by ce_bind.inc. Only index 39 owns a play guard.
+        body = h[h.index('static bool ce_music_quest'):h.index('static bool ce_music_owned')]
+        return body + '#include "ce_music.inc"\n'
+    edit('ceadeus_music.h', quest_music)
     def patch_commonlarge_runtime(s):
         # WR03 CommonLarge: cut all executable references to host 58 (0xF0xxxx/0xF1xxxx).
         replacements = [

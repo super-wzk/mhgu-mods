@@ -110,18 +110,18 @@ def audit(dest,gu,source):
         assert collections.Counter(r['origin'] for r in report)==dict(override=35,inherited=2,empty=14)
         results[name]=report
     assert all(len(v)==51 for v in results.values())
-    assert (dest/'loc/arc/stage/map_com/m62.arc').is_file()
-    assert all((dest/f'arc/stage/m62d/a0{i}.arc').is_file() for i in range(4))
+    assert (dest/'loc/arc/stage/map_com/m52.arc').is_file()
+    assert all((dest/f'arc/stage/m52d/a0{i}.arc').is_file() for i in range(4))
     quests=[q for path in (dest/'table/quest').glob('*.json') for q in read(path)]
     assert len(quests)==3
     for qid,species,icon,area in [(10011582,558,6003,3),(10011583,1338,6005,3),(10011586,1082,6004,0)]:
         q=next(r for r in quests if r['quest_id']==qid)
-        assert (q['required_species'],q['icons'],q['required_map'],q['player_start_area'])==(species,[icon],62,area)
+        assert (q['required_species'],q['icons'],q['required_map'],q['player_start_area'])==(species,[icon],52,area)
         quest=(dest/f'loc/arc/quest/q{qid}.arc').read_bytes()
         rows=[(key,kind,get) for key,kind,_,_,get in members(quest)]
         ext=next(get() for _,kind,get in rows if kind==ce.water.EXT)
         assert ext==(dest/f'loc/quest/questData/questData_{qid}.ext').read_bytes()
-        assert ce.water.u32(ext,12)==qid and ext[20]==62 and ext[31]==1 and ce.water.u16(ext,34)==1
+        assert ce.water.u32(ext,12)==qid and ext[20]==52 and ext[31]==1 and ce.water.u16(ext,34)==1
         assert ce.water.u16(ext,32)==ce.water.u16(ext,100)==species
         if qid==10011586:
             messages=[get() for key,k,get in rows if k==ce.water.MESSAGE]

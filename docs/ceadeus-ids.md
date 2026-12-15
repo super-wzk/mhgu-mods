@@ -2,7 +2,7 @@
 
 [三海龙总表](sea-dragons-ids.md) · [插件构建与安装](../plugins/em046-02-abyssal-lagiacrus/README.md) · [编号约定](content-ids.md)
 
-**在任务中引用大海龙，填物种 `1082`、图标 `6004`。** 海底遗迹的 `required_map` 为 `62`。本表对应 `monster-port/em058-04-ceadeus`，三个分支共用同一编号插件。
+**在任务中引用大海龙，填物种 `1082`、图标 `6004`。** 海底遗迹的 `required_map` 为 `52`。本表对应 `monster-port/em058-04-ceadeus`，四个分支共用同一编号插件。
 
 ## 已占用的对外编号
 
@@ -11,7 +11,7 @@
 | 怪物物种 | **`1082` = `0x043A`**，`em058_04` | [物种注册](../plugins/em046-02-abyssal-lagiacrus/src/ceadeus.rs)，任务清单 `"required_species": 1082` |
 | 宿主和变种 | `em058_00`，基础号 `58`，变种 `4` | `(4 << 8) \| 58`，敌人档案 `arc/enemy/em058_04.arc` |
 | 怪物图标 | **`6004`** | `"icons": [6004]`，贴图 `GUI/abyssal/species/em058_04.tex` |
-| 地图和猎人出生 | `62`（`0x3E`），营地 `0` | `m62`、`m62d`，`"player_start_area": 0` |
+| 地图和猎人出生 | `52`（`0x34`），营地 `0` | `m52`、`m52d`，`"player_start_area": 0` |
 | 集会所任务 | **`10011586`** | ★7「最终决战，大海龙！」，`table/quest/ceadeus.json` |
 | 新增素材 | **`6031–6037`** | `table/item/ceadeus.json` |
 | 装备 / 模型 | 本物种没有新增武器或模型 | 按武器类别分别查重。本物种无新增防具系列 |
@@ -22,7 +22,7 @@
 
 | 002 旧任务号 | 现行任务 ID | 成品简中目标 | EXT 地图 | 目标 / 首只出怪 | 柜台登记 |
 | --- | --- | --- | --- | --- | --- |
-| 11586 | **10011586** | 讨伐1头大海龙 | 62 | 1082 / 1082 | `hub`，`star=7`，`group=[0,0,1]`，`prowler=false`，`unlock=always` |
+| 11586 | **10011586** | 讨伐1头大海龙 | 52 | 1082 / 1082 | `hub`，`star=7`，`group=[0,0,1]`，`prowler=false`，`unlock=always` |
 
 - [任务装配器](../tools/em046-02-abyssal-lagiacrus/ceadeus.py)生成 `loc/arc/quest/q10011586.arc`。独立 EXT 路径为 `loc/quest/questData/questData_10011586.ext`，任务号、地图、讨伐目标与首只出怪分别位于 `+12`、`+20`、`+32`、`+100`。其余四个出怪位为空。
 - `questLink_10011586` 引用首个出生档 `b_ce004_00`，后四栏用 `b_m00em000_00`。补给档为 `supp_10011586`，附加任务档为 `questPlus_0000`。七种语言的任务文本使用 `questData_10011586_<语言>`。

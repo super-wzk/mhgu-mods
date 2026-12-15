@@ -28,7 +28,7 @@ def quest():
             data=bytearray(get())
             assert u32(data,12)==11584 and u16(data,32)==u16(data,100)==13 and data[107]==141
             struct.pack_into('<I',data,12,10011584)
-            data[20]=65
+            data[20]=55
             for off in (32,100):struct.pack_into('<H',data,off,1293)
             data[214:219]=bytes(5)
             for i,lang in enumerate(p.LANGUAGES):
@@ -56,7 +56,7 @@ def quest():
     emit(dest,'loc/arc/quest/q10011584.arc',raw)
     gear.emit_json(dest,'table/quest/dire_miralis.json',[dict(quest_id=10011584,category='hub',
         star=14,prowler=False,group=[0,0,1],unlock=dict(kind='always'),required_species=1293,
-        required_map=65,player_start_area=1,icons=[ICON])])
+        required_map=55,player_start_area=1,icons=[ICON])])
     atlas=tex.decode_gu(tex.parse((src/'mhgu_002/micon_hd.tex').read_bytes()))
     y,x=divmod(237-196,7)
     tile=atlas[y*144:(y+1)*144,x*144:(x+1)*144]
@@ -76,7 +76,7 @@ def water_surface_sdl(data):
     model = strings + u32(data, fields[b'mpModel'][7])
     bias = fields[b'mPriorityBias']
     if (u32(data, model) != 0x58a15856 or
-            data[model+4:].split(b'\0', 1)[0] != rb'stage\m65d\m65a01d\m65a01d-suimen' or
+            data[model+4:].split(b'\0', 1)[0] != rb'stage\m55d\m55a01d\m55a01d-suimen' or
             bias[0] != 0x10006 or u32(data, bias[7]) != 2048):
         raise ValueError('Unexpected Dire water model or depth bias')
     # 893588 reads signed bias. Both transparent paths (893638, 893A50)
@@ -106,54 +106,13 @@ def dire_surface_fog(data):
     return sdl.build(env)
 
 
-def bind_water_to_area_environment(environment, props):
-    """The main SDK resolves -f but not the two areas' -aNN slots."""
-    import sdl
-    target = sdl.parse(environment)
-    if target['ver'] != 0x16 or len(target['ents']) != 118:
-        raise ValueError('Unexpected Dire environment')
-    # Preserve the environment root and every existing light index. The camp
-    # StageSet scale keys share a seven-frame schedule. Static props have no
-    # nonzero time keys, their texture and particle clocks are autonomous.
-    for data in props:
-        source = sdl.parse(data)
-        if source['ver'] != 0x16 or source['ents'][0]['kind'] != 1:
-            raise ValueError('Unexpected Dire prop scheduler')
-        remap = {}
-        for i, e in enumerate(source['ents'][1:], 1):
-            out = dict(e)
-            if e['kind'] not in (2, 5, 6, 8, 9, 11, 13):
-                raise ValueError('Unsupported Dire prop track')
-            if e['kind'] != 2:
-                out['parent'] = remap[e['parent']]
-            if any(t & 0xffffff for t in e['times'] or ()):
-                if target['frames'] not in (0, source['frames']):
-                    raise ValueError('Conflicting Dire prop schedules')
-                target['frames'] = source['frames']
-            out['name_off'] = sdl.add_string(target, e['name'].encode('ascii') + b'\0')
-            if e['kind'] == 13:
-                offsets = []
-                strings = source['strings']
-                for (off,) in struct.iter_unpack('<I', e['values']):
-                    if not off or u32(strings, off) not in (0x58a15856, 0x241f5deb, 0x6d5ae854):
-                        raise ValueError('Unknown Dire prop resource')
-                    end = strings.index(b'\0', off + 4) + 1
-                    offsets.append(sdl.add_string(target, strings[off:end]))
-                out['values'] = struct.pack(f'<{len(offsets)}I', *offsets)
-            remap[i] = len(target['ents'])
-            target['ents'].append(out)
-    if len(target['ents']) != {4: 288, 3: 197}[len(props)]:
-        raise ValueError('Incomplete Dire area')
-    return sdl.build(target)
-
-
 def stage():
-    paths=['arc/stage/m65d/m65d.arc','loc/arc/stage/map_com/m65.arc']
-    paths += [f'arc/stage/m65d/a0{i}.arc' for i in range(2)]
+    paths=['arc/stage/m55d/m55d.arc','loc/arc/stage/map_com/m55.arc']
+    paths += [f'arc/stage/m55d/a0{i}.arc' for i in range(2)]
     for lang in p.LANGUAGES:
-        paths += [f'{lang}/arc/stage/map_com/m65_{lang}.arc']
-        paths += [f'{lang}/arc/stage/mapUI/m65d/a0{i}_ui_{lang}.arc' for i in range(2)]
-    def rename(s):return p.stage_path(s).replace(b'm62',b'm65').replace(b'map62',b'map65').replace(b'map_62',b'map_65').replace(b'ase62',b'ase65')
+        paths += [f'{lang}/arc/stage/map_com/m55_{lang}.arc']
+        paths += [f'{lang}/arc/stage/mapUI/m55d/a0{i}_ui_{lang}.arc' for i in range(2)]
+    def rename(s):return p.stage_path(s).replace(b'm52',b'm55').replace(b'map52',b'map55').replace(b'map_52',b'map_55').replace(b'ase52',b'ase55')
     def convert(n,k,get):
         raw=get()
         data=p.PATH_FIELD.sub(lambda m:rename(m[0]),raw)
@@ -165,22 +124,16 @@ def stage():
             assert len(data)==len(raw) and end<=len(raw)
             data=data[:start]+raw[start:end]+data[end:]
         new=rename(n.encode()).decode()
-        if k == 0x4c0db839 and new == r'stage\m65d\m65a01d\sdl\m65a01d-a00':
+        if k == 0x4c0db839 and new == r'stage\m55d\m55a01d\sdl\m55a01d-a00':
             data = water_surface_sdl(data)
-        elif k == 0x4c0db839 and new in (r'stage\m65d\m65a00d\sdl\m65a00d-f',
-                                         r'stage\m65d\m65a01d\sdl\m65a01d-f'):
-            index = 0 if new.endswith('a00d-f') else 1
-            if index == 1:
-                data = dire_surface_fog(data)
-            area = (src / f'arc/stage/m65d/a{index:02}.arc').read_bytes()
-            prefix = rf'stage\m01d\m01a{index:02}d\sdl\m01a{index:02}d-a'
-            props = {name: convert(name, kind, unpack)[1]
-                     for name, kind, _, _, unpack in members(area)
-                     if kind == k and name.startswith(prefix)}
-            data = bind_water_to_area_environment(
-                data, [props[prefix + f'{i:02}'] for i in range(4 - index)])
+        # Main resolves each area prop SDL (-a00..-a04) independently.
+        # Keep the original lighting tracks and fog in -f without duplicating props.
+        elif k == 0x4c0db839 and new == r'stage\m55d\m55a01d\sdl\m55a01d-f':
+            data = dire_surface_fog(data)
         if data!=get() or new!=n:return new,data
-    for f in paths:emit(dest,f,archive(src/f,convert))
+    for f in paths:
+        data = archive(src/f.replace("m55","m65"),convert)
+        emit(dest, f, p.localized_ui(f, data, 55))
     for folder,pattern in [('miralis','*.opus'),('water','m14*.opus')]:
         for f in (src/'sound/bgm'/folder).glob(pattern):emit(dest,f.relative_to(src),f.read_bytes())
 def music(raw):
@@ -330,7 +283,7 @@ def enemy():
         assert body[j]==255
         j+=4
         lines.append(f'static PART{i}: [Entry;{len(entries)}]=['+','.join(entries)+'];')
-        groups.append(f'Group {{condition:{cond},count:{len(entries)},entries:PART{i}.as_ptr()}}')
+        groups.append(f'Group::new({cond},&PART{i})')
     lines.append('pub(super) static BREAKS: [Group;4]=['+','.join(groups)+'];')
     (ce.PLUGIN/'src/dire_resources.rs').write_text('\n'.join(lines)+'\n','utf8')
     gear.emit_json(profile,'dire-files.json',audit)

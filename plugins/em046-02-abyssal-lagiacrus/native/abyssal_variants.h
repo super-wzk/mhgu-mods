@@ -133,9 +133,9 @@ static void ab_nando_hook(Cpu *c) {
     original(c,MAIN+0x68310);
     if(column!=2 || c->r[0]!=140 || !ab_other_row)return;
     uint32_t live=read32(MAIN+0x188ad90), desc=live?read32(live+164):0;
-    if(desc && u32(desc+8)==10011582u && u8(desc+16)==62)
+    if(desc && u32(desc+8)==10011582u && u8(desc+16)==52)
         c->r[0]=ab_other_row;
-    if(desc && u32(desc+8)==10011584u && u8(desc+16)==65 && slot<=9999)
+    if(desc && u32(desc+8)==10011584u && u8(desc+16)==55 && slot<=9999)
         for(unsigned i=0;i<5;i++)if(read32(live+0x12d4+16*i)==slot){
             if(u16(desc+0x64+14*i)==0x50d && u8(desc+0x6b+14*i)==141 &&
                u8(live+0x14e5+8*i)==141)c->r[0]=ab_other_row;

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from custom_stage_ui import localized_ui
 from frontier_quest import EXT, LINK, MESSAGE, archive, emit, members
 from gear import build_gear
 
@@ -16,7 +17,7 @@ OLD_QUEST = "0011582"
 QUEST = "10011582"
 SPECIES = 0x022E
 HOST = 0x002E
-MAP = 62
+MAP = 52
 AREAS = 4
 ICON = 6003
 ITEMS = dict(zip(range(3919, 3925), range(6025, 6031)))
@@ -30,9 +31,9 @@ QUEST_SOURCE = {
 }
 
 SPAWN_NAMES = {
-    "b_wat046_00": "b_ab62_em046_02",
-    "b_ab11582": "b_ab62_empty",
-    "z_ab11582": "z_ab62_empty",
+    "b_wat046_00": "b_ab52_em046_02",
+    "b_ab11582": "b_ab52_empty",
+    "z_ab11582": "z_ab52_empty",
 }
 
 
@@ -60,7 +61,7 @@ def quest_name(name):
     if name in SPAWN_NAMES:
         return SPAWN_NAMES[name]
     if name.startswith("rem_ab11582"):
-        return name.replace("rem_ab11582", "rem_ab62_")
+        return name.replace("rem_ab11582", "rem_ab52_")
     return name.replace(OLD_QUEST, QUEST)
 
 
@@ -159,37 +160,38 @@ def build_quest(source, dest):
 
 STAGE_TOKEN = re.compile(rb"(?<![A-Za-z0-9])m01(?=[dan\\_]|$)")
 STAGE_ALIASES = {
-    b"map01": b"map62", b"map_01dn": b"map_62dn", b"pec_m01": b"pec_m62",
-    b"snd_m01": b"snd_m62", b"bgm_m01": b"bgm_m62", b"snd_fs_ase01": b"snd_fs_ase62",
-    b"HD_m01a": b"HD_m62a",
+    b"map01": b"map52", b"map_01dn": b"map_52dn", b"pec_m01": b"pec_m52",
+    b"snd_m01": b"snd_m52", b"bgm_m01": b"bgm_m52", b"snd_fs_ase01": b"snd_fs_ase52",
+    b"HD_m01a": b"HD_m52a",
 }
 PATH_FIELD = re.compile(rb"[A-Za-z0-9_\\/+.\-]{4,}\x00")
 
 
 def stage_path(path):
-    path = STAGE_TOKEN.sub(b"m62", path)
+    path = STAGE_TOKEN.sub(b"m52", path)
     for old, new in STAGE_ALIASES.items():
         path = path.replace(old, new)
     return path
 
 
 def build_stage(source, dest):
-    rels = ["arc/stage/m62d/m62d.arc", "loc/arc/stage/map_com/m62.arc"]
-    rels += [f"arc/stage/m62d/a{area:02}.arc" for area in range(AREAS)]
-    rels += [f"{lang}/arc/stage/map_com/m62_{lang}.arc" for lang in LANGUAGES]
-    rels += [f"{lang}/arc/stage/mapUI/m62d/a{area:02}_ui_{lang}.arc"
+    rels = ["arc/stage/m52d/m52d.arc", "loc/arc/stage/map_com/m52.arc"]
+    rels += [f"arc/stage/m52d/a{area:02}.arc" for area in range(AREAS)]
+    rels += [f"{lang}/arc/stage/map_com/m52_{lang}.arc" for lang in LANGUAGES]
+    rels += [f"{lang}/arc/stage/mapUI/m52d/a{area:02}_ui_{lang}.arc"
              for lang in LANGUAGES for area in range(AREAS)]
 
     def transform(name, kind, unpack):
         original = unpack()
-        data = PATH_FIELD.sub(lambda match: stage_path(match[0]), original)
+        data = original if kind == 0x167dbbff else PATH_FIELD.sub(lambda match: stage_path(match[0]), original)
         new_name = stage_path(name.encode("ascii")).decode("ascii")
         if new_name == name and data == original:
             return None
         return new_name, data
 
     for rel in rels:
-        emit(dest, rel, archive(source / rel, transform))
+        data = archive(source / rel.replace("m52","m62"), transform)
+        emit(dest, rel, localized_ui(rel, data, 52))
 
 
 def water_encounter(data):

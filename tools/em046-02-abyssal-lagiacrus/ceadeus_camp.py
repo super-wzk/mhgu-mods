@@ -78,7 +78,7 @@ def prepare(root, tools, water, plugin):
     header+='static const CeWallDebrisConfig ce_camp_debris[]={\n'+'\n'.join(rows)+'\n};\n'
     header+='static const char *const ce_camp_names[]={'+','.join(map(json.dumps,names))+'};\n'
     header+='static const __typeof__(ce_wall_fx_events[0]) ce_camp_fx[]={\n'+'\n'.join(events)+'\n};\n'
-    (plugin/'native/ce_camp.inc').write_text(header.replace('m01','m62'),'utf8')
+    (plugin/'native/ce_camp.inc').write_text(header.replace('m01','m52'),'utf8')
     print('camp',len(names),'models',len(events),'events',len(assets),'assets')
 
 if __name__=='__main__':

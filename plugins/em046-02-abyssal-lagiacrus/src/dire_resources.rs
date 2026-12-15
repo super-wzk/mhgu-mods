@@ -41,4 +41,4 @@ static PART0: [Entry;3]=[Entry {chance:80,count:1,item:6056},Entry {chance:4,cou
 static PART1: [Entry;3]=[Entry {chance:70,count:1,item:6059},Entry {chance:25,count:1,item:6058},Entry {chance:5,count:1,item:6060}];
 static PART2: [Entry;2]=[Entry {chance:70,count:1,item:6055},Entry {chance:30,count:1,item:6054}];
 static PART3: [Entry;3]=[Entry {chance:70,count:1,item:6057},Entry {chance:5,count:3,item:442},Entry {chance:25,count:1,item:6058}];
-pub(super) static BREAKS: [Group;4]=[Group {condition:20,count:3,entries:PART0.as_ptr()},Group {condition:30,count:3,entries:PART1.as_ptr()},Group {condition:40,count:2,entries:PART2.as_ptr()},Group {condition:50,count:3,entries:PART3.as_ptr()}];
+pub(super) static BREAKS: [Group<'static>;4]=[Group::new(20,&PART0),Group::new(30,&PART1),Group::new(40,&PART2),Group::new(50,&PART3)];

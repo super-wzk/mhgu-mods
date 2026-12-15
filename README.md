@@ -1,17 +1,5 @@
 # MHGU 边境移植
 
-## 海底遗迹与三海龙
-
-[三海龙编号登记总表](docs/sea-dragons-ids.md) · [单机验收与构建说明](plugins/em046-02-abyssal-lagiacrus/README.md) · [怪物动作全流程检查](docs/monster-action-progress.md)
-
-三个分支共享一个水战插件，任选一个构建即可。点击任务名可查该物种的编号明细。
-
-| 任务与编号登记表 | 分支 |
-| --- | --- |
-| [冥海龙 10011582](docs/abyssal-lagiacrus-ids.md) | `monster-port/em046-02-abyssal-lagiacrus` |
-| [大海龙 10011586](docs/ceadeus-ids.md) | `monster-port/em058-04-ceadeus` |
-| [皇海龙 10011583](docs/goldbeard-ceadeus-ids.md) | `monster-port/em058-05-goldbeard-ceadeus` |
-
 在 MHGU Switch 1.4 中使用 MHF-Z 的武器动作、怪物和场地。项目包含 6 种原生武器的极之型、磁斩锤与穿龙棍、极吼雷狼龙与霸种冥雷龙，以及古迹地图。另提供《怪物猎人 探险》的[爆速斧](plugins/accel-axe/README.md)。运行时通过 Forge 加载。
 
 **[按插件查操作和任务](plugins/README.md) · [开发文档](docs/README.md) · [构建与安装](docs/build.md) · [更新日志](CHANGELOG.md)**
@@ -36,3 +24,9 @@
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+
+## 水战四怪与猎人水战
+
+海底遗迹使用地图 52，厄海使用地图 55。冥海龙、大海龙、皇海龙和炼黑龙四条分支共享同一提交，只需安装一次。主线负责 0x2806E0 的联机位置插值。
+
+[构建与安装](plugins/em046-02-abyssal-lagiacrus/README.md) · [编号登记](docs/sea-dragons-ids.md)

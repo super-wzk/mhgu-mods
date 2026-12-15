@@ -189,7 +189,7 @@ def quest(source,dest,v,q):
             assert water.u16(data,32)==water.u16(data,100)==58
             struct.pack_into('<I',data,12,int(water.QUEST))
             for off in (32,100):struct.pack_into('<H',data,off,species)
-            data[20]=62
+            data[20]=52
             data[214:219]=bytes(5)
             for i,language in enumerate(water.LANGUAGES):
                 off=227+20*i
@@ -212,7 +212,7 @@ def quest(source,dest,v,q):
     assert any(k=='m_swce' for tt,k in assets)
     emit(dest,f'loc/arc/quest/q{water.QUEST}.arc',raw)
     return dict(quest_id=int(water.QUEST),category='hub',star=7 if v==4 else 14,prowler=False,
-        group=[0,0,1],unlock={'kind':'always'},required_species=species,required_map=62,
+        group=[0,0,1],unlock={'kind':'always'},required_species=species,required_map=52,
         player_start_area=0 if v==4 else 3,icons=[6000+v])
 
 def load_gear(a,dest,id,v,formats):
@@ -239,7 +239,7 @@ def load_gear(a,dest,id,v,formats):
         offset+=4
         lines.append(f'static PART{v}_{i}: [Entry;{count}]=['+','.join(entries)+'];')
     lines.append(f'pub(super) static BUI{v}: [Group;3]=['+','.join(
-        f'Group {{condition:{cond},count:PART{v}_{i}.len() as u8,entries:PART{v}_{i}.as_ptr()}}'
+        f'Group::new({cond},&PART{v}_{i})'
         for i,cond in enumerate((20,50,30)))+'];')
     return '\n'.join(lines)+'\n'
 
