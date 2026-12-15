@@ -38,6 +38,8 @@
 
 | 插件 | 原始资源 | GU 登记 | 入口 |
 | --- | --- | --- | --- |
+| [砦蟹](em019-02-shen-gaoren/README.md) | FU 旧砦 m51 | em019_02，0x0213，任务 10011580 | [编号登记](../docs/shen-gaoren-ids.md) |
+| [岩山龙](../tools/em012-09-ashen-lao/README.md) | FU 3127，边境 em050，GU em012_00 | em012_09，0x090C，任务 11003127 | [编号与配方](../docs/ashen-lao-ids.md) |
 | [极吼雷狼龙](em108-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em108-howling-zinogre/docs/behavior.md) · [攻击](em108-howling-zinogre/docs/combat.md) · [验收](em108-howling-zinogre/docs/validation.md) |
 | [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
 | [红莲狮子](em111-voljang/README.md) | 158，变种 0，`em158.pac` | `em111_00`，`0x006F` | [原版调查](em111-voljang/docs/research.md) · [验收](em111-voljang/README.md#验证) |

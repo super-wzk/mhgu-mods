@@ -1,5 +1,7 @@
 # G★4 接近！岩山龙
 
+[完整编号、模型与生产配方](../../docs/ashen-lao-ids.md) · [砦蟹共用编号](../../docs/shen-gaoren-ids.md)
+
 本分支以砦蟹分支 7d1b991 为基点，与 BBG1 All-02 使用同一套 906780c SDK。沿用 [砦插件](../../plugins/em019-02-shen-gaoren) 的加载位，在该插件中登记岩山龙。资源目录 19-ashen-lao 没有第二份 NRO。
 
 | 项目 | 分配 |
