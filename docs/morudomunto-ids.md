@@ -2,7 +2,7 @@
 
 [插件与构建说明](../plugins/em072-02-morudomunto/README.md) · [物种注册](../plugins/em072-02-morudomunto/src/lib.rs) · [任务与装备装配](../tools/em072-02-morudomunto/overlay_moru.py) · [编号约定](content-ids.md)
 
-本表按 `4a3e36d + e3b73c2`（含 `mhgu::BattleBgm` BGM1，对应 WR06-AB 合包 SDK `7b823a588444ecc6fdf4d855b0a053abe7542d43573b8e23d6e40d4b84fb26a7`）基线的 CommonLarge 重构版本（CL03）更新，沿用原 53 文件任务/武器/防具/爆速斧/战斗音乐编号登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
+本表按主线 `906780cd` 的 BattleBgmV1（BBG1）更新，沿用原 53 文件任务/武器/防具/爆速斧/战斗音乐编号登记。合包和存档使用 SDK 编号。旧 002 编号仅用于追溯转换，排序号只控制显示顺序。下文的资源路径相对各模组的 `romfs/nativeNX/`。
 
 ## 对外编号
 
@@ -17,7 +17,7 @@
 | 猎虫 | **类型 32，模型号 33** | 黑冠冥虫，`arc/weapon/bug/033.arc`。需单独核对全局猎虫数据和名称表 |
 | 防具 | **6600 剑士、6601 射手** | 各含 0–4 五个部位。男女分开绑定，模型号由官方运行时分配 |
 | 爆速斧 | **w18 · 4612** | 扩展装备序号 4，使用已有 [爆速斧风格](../plugins/accel-axe/README.md) |
-| 战斗音乐 | **`sound/bgm/battle/bgm_moru.stqr` · 序列 `0x09E9`** | 配套流 `sound/bgm/battle/wav/bgm_em072_moru.opus`，通过官方 SDK `mhgu::BattleBgm`（`BgmManager::register_species(0x0248)`）绑定，零额外全局 BGM 挂钩 |
+| 战斗音乐 | **`sound/bgm/battle/bgm_moru.stqr` · 序列 `0x09E9`** | 配套流 `sound/bgm/battle/wav/bgm_em072_moru.opus`，通过官方 SDK `mhgu::BattleBgmV1`（物种 `0x0248`）绑定，零额外全局 BGM 挂钩 |
 | 插件 | em072_02_morudomunto.nro | 只加载一份。装备与音乐增量不新增挂钩或武器风格 |
 
 ## 任务与主报酬

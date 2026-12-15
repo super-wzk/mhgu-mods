@@ -1,402 +1,177 @@
-//! Unified custom monster battle BGM service (`mhgu::BattleBgm`, tag `BGM1`).
+//! Generic GU-native battle BGM extension (`mhgu::BattleBgmV1`, `BBG1`).
 //!
-//! Installs GU 1.4's battle BGM selector (`0x4E60D4`) and `rSoundStreamRequest` lookup
-//! (`0xB6D72C`) lazily on the first plugin registration. `.stqr` resources are loaded and
-//! retained on GU's game thread and published into a lock-free atomic table so `0xB6D72C`
-//! serves audio-thread lookups with zero mutexes, allocations, or game-object queries.
-
-use alloc::{collections::BTreeMap, ffi::CString, vec::Vec};
+//! Lazily hooks `sSoundControl`'s battle track resolver (`0x4E60D4`) only when a
+//! content plugin registers a custom species `rSoundStreamRequest` (`STQR v8`) bank.
+//! Unregistered runs install zero hooks and execute GU's native code untouched.
+use alloc::{collections::BTreeMap, ffi::CString};
 use core::{
     ffi::{CStr, c_char},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use mhgu_sdk::{
     monster::MonsterKind,
-    sound::bgm::{
-        self, BattleBgmDecision, FIRST_VIRTUAL_SEQUENCE, MAX_TRACKS, Selector, Service,
-        TrackHandle, TrackRegistration,
-    },
+    service::on_game_thread,
+    sound::bgm::{BattleBgmSelectFn, NO_OVERRIDE, ServiceV1, publish},
     sync::Shared,
 };
 
-const RVA_SRESOURCE_SINGLETON: u32 = 0x2126a64;
-const RVA_RSTQR_DTI: u32 = 0x2125d40;
-const RVA_RESOURCE_RELEASE: u32 = 0x887660;
-
-const LOAD_SYNC: u32 = 1;
-const LOAD_ASYNC: u32 = 2;
+const DTI_SOUND_STREAM_REQUEST: u32 = 0x2125_d40;
 const RES_READY: u32 = 1;
 const RES_FAILED_OR_CANCELED: u32 = 0x50;
-const VIRTUAL_SEQ_BASE: u32 = FIRST_VIRTUAL_SEQUENCE as u32;
-const VIRTUAL_SEQ_END: u32 = VIRTUAL_SEQ_BASE + MAX_TRACKS as u32;
+const BANK_CUSTOM_SLOT: u8 = 4;
+const SOUND_MODE_OFFSET: usize = 6805;
+const SOUND_BANK4_OFFSET: usize = 6800;
 
-struct TrackEntry {
+struct BgmEntry {
     path: CString,
-    sequence_id: u16,
-    cached_res: u32,
+    select: BattleBgmSelectFn,
+    resource: u32,
 }
 
-#[derive(Clone, Copy)]
-enum SpeciesRule {
-    Static(TrackHandle),
-    Dynamic(Selector),
-}
+static ENTRIES: Shared<BTreeMap<MonsterKind, BgmEntry>> = Shared::new(BTreeMap::new());
+static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
-impl PartialEq for SpeciesRule {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Static(a), Self::Static(b)) => a == b,
-            (Self::Dynamic(a), Self::Dynamic(b)) => core::ptr::fn_addr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for SpeciesRule {}
-
-struct Registry {
-    tracks: Vec<TrackEntry>,
-    species: BTreeMap<MonsterKind, SpeciesRule>,
-}
-
-impl Registry {
-    const fn new() -> Self {
-        Self {
-            tracks: Vec::new(),
-            species: BTreeMap::new(),
-        }
-    }
-}
-
-static REGISTRY: Shared<Registry> = Shared::new(Registry::new());
-static INSTALLED: AtomicBool = AtomicBool::new(false);
-
-// Lock-free mirror read by `0xB6D72C` on both game and audio threads.
-// Game thread writes `AUDIO_INNER[idx]` before publishing `AUDIO_RES[idx]` with `Release`.
-static AUDIO_RES: [AtomicU32; MAX_TRACKS] = [const { AtomicU32::new(0) }; MAX_TRACKS];
-static AUDIO_INNER: [AtomicU32; MAX_TRACKS] = [const { AtomicU32::new(0) }; MAX_TRACKS];
-
-fn ensure_hooks() {
-    if !INSTALLED.swap(true, Ordering::AcqRel) {
-        let base = forge::mem::text_addr();
-        forge::install_hook!(base, select_battle_bgm);
-        forge::install_hook!(base, lookup_stream_sequence);
-    }
-}
-
-unsafe fn res_flags(resource: u32) -> u32 {
+unsafe fn resource_ready(resource: u32) -> bool {
     if resource == 0 {
-        return 0;
+        return false;
     }
-    unsafe { AtomicU32::from_ptr((resource + 80) as *mut u32) }.load(Ordering::Acquire)
+    let flags = unsafe { AtomicU32::from_ptr((resource + 80) as *mut u32) }.load(Ordering::Acquire);
+    flags & (RES_READY | RES_FAILED_OR_CANCELED) == RES_READY
 }
 
-unsafe fn res_ready(resource: u32) -> bool {
-    resource != 0
-        && (unsafe { res_flags(resource) } & (RES_READY | RES_FAILED_OR_CANCELED) == RES_READY)
-}
-
-unsafe fn release_resource(resource: u32) {
-    if resource == 0 {
-        return;
-    }
-    let release: unsafe extern "C" fn(u32) =
-        unsafe { core::mem::transmute(forge::mem::text_addr() + RVA_RESOURCE_RELEASE) };
-    unsafe { release(resource) };
-}
-
-unsafe fn request_stqr(path: &CStr, mode: u32) -> u32 {
+unsafe fn load_stqr(entry: &mut BgmEntry) -> Option<u32> {
     let base = forge::mem::text_addr();
-    let mgr = unsafe { *((base + RVA_SRESOURCE_SINGLETON) as *const u32) };
-    if mgr < 0x10000 {
-        return 0;
+    if entry.resource != 0 {
+        let flags = unsafe { AtomicU32::from_ptr((entry.resource + 80) as *mut u32) }
+            .load(Ordering::Acquire);
+        if flags & RES_FAILED_OR_CANCELED != 0 {
+            let release: unsafe extern "C" fn(u32) = unsafe { core::mem::transmute(base + 0x887660) };
+            unsafe { release(entry.resource) };
+            entry.resource = 0;
+        } else {
+            return (flags & RES_READY != 0).then_some(entry.resource);
+        }
     }
-    let vt = unsafe { *(mgr as *const *const u32) };
-    if vt.is_null() {
-        return 0;
+    let mgr = unsafe { *((base + 0x2126a64) as *const u32) };
+    if mgr == 0 {
+        return None;
+    }
+    let vtable = unsafe { *(mgr as *const *const usize) };
+    if vtable.is_null() {
+        return None;
     }
     let load: unsafe extern "C" fn(u32, u32, *const c_char, u32) -> u32 =
-        unsafe { core::mem::transmute(*vt.add(12)) };
-    unsafe { load(mgr, base + RVA_RSTQR_DTI, path.as_ptr(), mode) }
+        unsafe { core::mem::transmute(vtable.add(12).read()) };
+    let res = unsafe { load(mgr, base + DTI_SOUND_STREAM_REQUEST, entry.path.as_ptr(), 1) };
+    if res == 0 {
+        return None;
+    }
+    entry.resource = res;
+    unsafe { resource_ready(res) }.then_some(res)
 }
 
-/// Pure read-only mirror of GU `0xB6D72C` used on the game thread to verify that a newly
-/// loaded `.stqr` actually contains `seq_id` before advertising a virtual sequence handle.
-unsafe fn stqr_contains_sequence(res: u32, seq_id: u32) -> bool {
-    if res < 0x10000 {
-        return false;
-    }
-    let index_table = unsafe { *((res + 0xb4) as *const u32) };
-    if index_table != 0 {
-        let len = unsafe { *((res + 0xb8) as *const u16) } as u32;
-        if seq_id >= len {
-            return false;
-        }
-        let slot = unsafe { *((index_table + seq_id * 2) as *const u16) };
-        return slot != 0xffff;
-    }
-    let count = unsafe { *((res + 0x68) as *const u32) };
-    let entries = unsafe { *((res + 0x6c) as *const u32) };
-    if count == 0 || entries < 0x10000 {
-        return false;
-    }
-    for i in 0..count {
-        let id = unsafe { *((entries + i * 0x8c) as *const u16) } as u32;
-        if id == seq_id {
-            return true;
-        }
-    }
-    false
-}
-
-/// Ensure track `idx` has a ready, verified `.stqr` published in `AUDIO_RES[idx]`.
-/// Must only run on GU's game thread.
-fn prepare_track(idx: usize, mode: u32) -> bool {
-    if idx >= MAX_TRACKS {
-        return false;
-    }
-    if AUDIO_RES[idx].load(Ordering::Acquire) != 0 {
-        return true;
-    }
-
-    let (path, seq_id, cached, failed_to_release) = REGISTRY.with(|reg| {
-        let Some(track) = reg.tracks.get_mut(idx) else {
-            return (None, 0u16, 0u32, 0u32);
-        };
-        let mut release_old = 0u32;
-        if track.cached_res != 0
-            && (unsafe { res_flags(track.cached_res) } & RES_FAILED_OR_CANCELED != 0)
-        {
-            release_old = core::mem::take(&mut track.cached_res);
-        }
-        (
-            Some(track.path.clone()),
-            track.sequence_id,
-            track.cached_res,
-            release_old,
-        )
-    });
-
-    if failed_to_release != 0 {
-        unsafe { release_resource(failed_to_release) };
-    }
-    let Some(path) = path else {
-        return false;
-    };
-
-    let res = if cached != 0 {
-        if mode == LOAD_SYNC && !unsafe { res_ready(cached) } {
-            let synced = unsafe { request_stqr(&path, LOAD_SYNC) };
-            if synced != 0 {
-                unsafe { release_resource(synced) };
-            }
-        }
-        cached
-    } else {
-        let loaded = unsafe { request_stqr(&path, mode) };
-        if loaded == 0 {
-            return false;
-        }
-        let kept = REGISTRY.with(|reg| {
-            let Some(track) = reg.tracks.get_mut(idx) else {
-                return false;
-            };
-            if track.cached_res == 0 {
-                track.cached_res = loaded;
-                true
-            } else {
-                false
-            }
-        });
-        if !kept {
-            unsafe { release_resource(loaded) };
-            REGISTRY.with(|reg| reg.tracks.get(idx).map_or(0, |t| t.cached_res))
-        } else {
-            loaded
-        }
-    };
-
-    if !unsafe { res_ready(res) } {
-        return false;
-    }
-    if !unsafe { stqr_contains_sequence(res, u32::from(seq_id)) } {
-        return false;
-    }
-
-    AUDIO_INNER[idx].store(u32::from(seq_id), Ordering::Relaxed);
-    AUDIO_RES[idx].store(res, Ordering::Release);
-    true
+unsafe fn stqr_has_track(resource: u32, track: u32) -> bool {
+    let base = forge::mem::text_addr();
+    let find: unsafe extern "C" fn(u32, u32) -> u32 =
+        unsafe { core::mem::transmute(base + 0xb6d72c) };
+    unsafe { find(resource, track) != 0 }
 }
 
 #[forge::hook(offset = 0x4e60d4)]
-unsafe fn select_battle_bgm(mgr: u32, slot: u32, out_kind: u32, out_seq: u32) {
-    if slot >= 0x10000 && out_kind >= 0x10000 && out_seq >= 0x10000 {
-        let kind = MonsterKind(unsafe { *(slot as *const u16) });
-        let slot_index = unsafe { *((slot + 6) as *const u16) };
-        let rule = REGISTRY.with(|reg| reg.species.get(&kind).copied());
-        if let Some(rule) = rule {
-            let decision = match rule {
-                SpeciesRule::Static(handle) => BattleBgmDecision::Track(handle),
-                SpeciesRule::Dynamic(selector) => {
-                    BattleBgmDecision::from_raw(selector(kind, slot_index))
-                        .unwrap_or(BattleBgmDecision::Native)
-                }
-            };
-            match decision {
-                BattleBgmDecision::Native => {}
-                BattleBgmDecision::Track(handle) => {
-                    let idx = usize::from(handle.virtual_sequence() - FIRST_VIRTUAL_SEQUENCE);
-                    if prepare_track(idx, LOAD_SYNC) {
-                        unsafe {
-                            *(out_kind as *mut u8) = 1;
-                            *(out_seq as *mut u32) = u32::from(handle.virtual_sequence());
-                        }
-                        return;
-                    }
-                }
-                BattleBgmDecision::NativeSequence(seq) => {
-                    unsafe {
-                        *(out_kind as *mut u8) = 1;
-                        *(out_seq as *mut u32) = u32::from(seq);
-                    }
-                    return;
-                }
-            }
-        }
+unsafe fn resolve_battle_bgm(
+    sound: u32,
+    candidate: *const u8,
+    bank_out: *mut u8,
+    track_out: *mut u32,
+) -> u32 {
+    if !on_game_thread() || sound == 0 || candidate.is_null() || bank_out.is_null() || track_out.is_null() {
+        return original!(sound, candidate, bank_out, track_out);
     }
-    unsafe { original!(mgr, slot, out_kind, out_seq) }
-}
+    // Only intercept normal quest scenes where bank 4 (+6800) is otherwise unused.
+    if unsafe { *((sound as usize + SOUND_MODE_OFFSET) as *const u8) } != 1 {
+        return original!(sound, candidate, bank_out, track_out);
+    }
+    let kind = MonsterKind(unsafe { (candidate as *const u16).read_unaligned() });
+    let set_id = unsafe { (candidate.add(6) as *const u16).read_unaligned() };
 
-#[forge::hook(offset = 0xb6d72c)]
-unsafe fn lookup_stream_sequence(res: u32, seq_id: u32) -> u32 {
-    if (VIRTUAL_SEQ_BASE..VIRTUAL_SEQ_END).contains(&seq_id) {
-        let idx = (seq_id - VIRTUAL_SEQ_BASE) as usize;
-        let custom_res = AUDIO_RES[idx].load(Ordering::Acquire);
-        if custom_res != 0 {
-            let inner_seq = AUDIO_INNER[idx].load(Ordering::Acquire);
-            let entry = unsafe { original!(custom_res, inner_seq) };
-            if entry != 0 {
-                return entry;
-            }
+    let resolved = ENTRIES.with(|map| {
+        let entry = map.get_mut(&kind)?;
+        let track = (entry.select)(set_id);
+        if track == NO_OVERRIDE {
+            return None;
         }
-    }
-    unsafe { original!(res, seq_id) }
-}
-
-unsafe extern "C" fn register_track(raw: *const TrackRegistration, out_handle: *mut u16) -> i32 {
-    if !mhgu_sdk::service::on_game_thread() || raw.is_null() || out_handle.is_null() {
-        return 2;
-    }
-    let reg = unsafe { &*raw };
-    if reg.path.is_null() {
-        return 2;
-    }
-    let path = unsafe { CStr::from_ptr(reg.path) };
-    let bytes = path.to_bytes();
-    if bytes.is_empty() || bytes.len() > 255 {
-        return 2;
-    }
-    let Ok(owned) = CString::new(bytes) else {
-        return 2;
-    };
-
-    let result = REGISTRY.with(|state| {
-        if let Some(pos) = state
-            .tracks
-            .iter()
-            .position(|t| t.path.as_c_str() == owned.as_c_str() && t.sequence_id == reg.sequence_id)
-        {
-            return Ok(FIRST_VIRTUAL_SEQUENCE + pos as u16);
+        let resource = unsafe { load_stqr(entry) }?;
+        if !unsafe { stqr_has_track(resource, track) } {
+            return None;
         }
-        if state.tracks.len() >= MAX_TRACKS {
-            return Err(3);
-        }
-        let idx = state.tracks.len();
-        state.tracks.push(TrackEntry {
-            path: owned,
-            sequence_id: reg.sequence_id,
-            cached_res: 0,
-        });
-        Ok(FIRST_VIRTUAL_SEQUENCE + idx as u16)
+        Some((resource, track))
     });
 
-    match result {
-        Ok(handle) => {
-            ensure_hooks();
-            let _ = prepare_track(usize::from(handle - FIRST_VIRTUAL_SEQUENCE), LOAD_ASYNC);
-            unsafe { *out_handle = handle };
-            0
-        }
-        Err(code) => code,
-    }
-}
-
-extern "C" fn bind_species(species: MonsterKind, raw_handle: u16) -> i32 {
-    if !mhgu_sdk::service::on_game_thread() || !species.is_valid_large() {
-        return 2;
-    }
-    let Some(handle) = TrackHandle::from_raw(raw_handle) else {
-        return 2;
-    };
-    let idx = usize::from(handle.virtual_sequence() - FIRST_VIRTUAL_SEQUENCE);
-    let rule = SpeciesRule::Static(handle);
-    let rc = REGISTRY.with(|state| {
-        if idx >= state.tracks.len() {
-            return 2;
-        }
-        match state.species.get(&species) {
-            Some(&existing) if existing == rule => 0,
-            Some(_) => 1,
-            None => {
-                state.species.insert(species, rule);
-                0
+    if let Some((resource, track)) = resolved {
+        let bank4_ptr = (sound as usize + SOUND_BANK4_OFFSET) as *mut u32;
+        let current = unsafe { bank4_ptr.read() };
+        if current == 0 {
+            let add_ref: unsafe extern "C" fn(u32) =
+                unsafe { core::mem::transmute(forge::mem::text_addr() + 0x887648) };
+            unsafe {
+                add_ref(resource);
+                bank4_ptr.write(resource);
             }
+        } else if current != resource {
+            // Another STQR already occupies bank 4 for this quest; do not clobber it.
+            return original!(sound, candidate, bank_out, track_out);
         }
-    });
-    if rc == 0 {
-        ensure_hooks();
+        unsafe {
+            bank_out.write(BANK_CUSTOM_SLOT);
+            track_out.write(track);
+        }
+        return 1;
     }
-    rc
+
+    original!(sound, candidate, bank_out, track_out)
 }
 
-extern "C" fn bind_selector(species: MonsterKind, selector: Selector) -> i32 {
-    if !mhgu_sdk::service::on_game_thread() || !species.is_valid_large() {
-        return 2;
+unsafe extern "C" fn register_bgm(
+    kind: MonsterKind,
+    path_ptr: *const c_char,
+    select: BattleBgmSelectFn,
+) -> bool {
+    if !on_game_thread() || !kind.is_valid_large() || path_ptr.is_null() {
+        return false;
     }
-    let rule = SpeciesRule::Dynamic(selector);
-    let rc = REGISTRY.with(|state| match state.species.get(&species) {
-        Some(&existing) if existing == rule => 0,
-        Some(_) => 1,
-        None => {
-            state.species.insert(species, rule);
-            0
-        }
-    });
-    if rc == 0 {
-        ensure_hooks();
+    let cstr = unsafe { CStr::from_ptr(path_ptr) };
+    let bytes = cstr.to_bytes();
+    if bytes.is_empty() || bytes.len() >= 64 || !bytes.is_ascii() || bytes.contains(&b'/') {
+        return false;
     }
-    rc
-}
-
-extern "C" fn preload_track(raw_handle: u16) {
-    if !mhgu_sdk::service::on_game_thread() {
-        return;
-    }
-    let Some(handle) = TrackHandle::from_raw(raw_handle) else {
-        return;
+    let Ok(path) = CString::new(bytes) else {
+        return false;
     };
-    let _ = prepare_track(usize::from(handle.virtual_sequence() - FIRST_VIRTUAL_SEQUENCE), LOAD_ASYNC);
+    let ok = ENTRIES.with(|map| {
+        if let Some(existing) = map.get(&kind) {
+            return existing.path == path && existing.select as usize == select as usize;
+        }
+        map.insert(
+            kind,
+            BgmEntry {
+                path,
+                select,
+                resource: 0,
+            },
+        );
+        true
+    });
+    if ok && !HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), resolve_battle_bgm);
+    }
+    ok
 }
 
-static SERVICE: Service = Service {
-    register_track,
-    bind_species,
-    bind_selector,
-    preload_track,
-};
-
-pub fn install() {
+pub(crate) fn install() {
+    static SERVICE: ServiceV1 = ServiceV1 {
+        register: register_bgm,
+    };
     unsafe {
-        bgm::publish(&SERVICE);
+        publish(&SERVICE);
     }
 }

@@ -1,6 +1,6 @@
 //! Vita ELF and Frontier effect table readers used by content build tools.
 use anyhow::{Context, Result, ensure};
-use mhf_resource::rig::Rig;
+use mhfz_resource::rig::Rig;
 
 pub(super) fn word(data: &[u8], i: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(
@@ -44,6 +44,24 @@ impl<'a> Vita<'a> {
     }
     pub fn ptr(&self, addr: u32) -> Result<u32> {
         word(self.at(addr)?, 0)
+    }
+
+    pub(super) fn distances(&self, species: u8, count: usize) -> Result<Vec<f32>> {
+        ensure!((1..=4).contains(&count), "unsupported FZ distance count");
+        let table = self.at(self.ptr(super::species_tables(species))?)?;
+        let mut limits = vec![0.; count];
+        for (i, value) in limits.iter_mut().enumerate() {
+            *value = f32::from_bits(word(table, 4 * i)?);
+            ensure!(
+                value.is_finite() && *value > 0.,
+                "invalid FZ distance threshold"
+            );
+        }
+        ensure!(
+            limits.windows(2).all(|p| p[0] < p[1]),
+            "unordered FZ distance thresholds"
+        );
+        Ok(limits)
     }
 
     /// 81FF1CE8 vector tracks end at a floating-point frame of -1.

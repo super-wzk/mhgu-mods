@@ -1,17 +1,17 @@
 //! Convert FZ actor-local collision volumes, SDT strikes and EMD hitzone banks.
 use super::Vita;
 use anyhow::{Context, Result, bail, ensure};
-use mhf_resource::{pac, rig::Rig};
+use mhfz_resource::{pac, rig::Rig};
 use mhgu_resource::{arc::Asset, hts::ShapeGroups};
 use serde::Deserialize;
 use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
 
-/// Source rank and GU quest balance. All combat data comes from the original tables.
-#[derive(Deserialize)]
+/// Per-entity EMD rank and optional base HP before GU quest multipliers.
+#[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Quest {
+pub(super) struct Parameters {
     pub rank: usize,
-    base_hp: Option<i16>,
+    pub base_hp: Option<i16>,
 }
 
 /// The two GU states follow the banks selected by the monster's native hitzone callback.
@@ -525,10 +525,10 @@ fn append_ailments(
 
 fn tune_data(
     b: &[u8],
-    p: &Quest,
+    p: &Parameters,
     hitzones: [u8; 2],
     source: u8,
-    perception: [u8; 32],
+    vita: &Vita<'_>,
     cut_part: Option<u8>,
     used_parts: u8,
     common: &CommonParameters,
@@ -607,7 +607,14 @@ fn tune_data(
         }
         dtt.resize(dtt.len() + (8 - ZONES) * 10, 0);
     }
-    dtt.extend(perception);
+    let eye = vita.ptr(super::body_descriptor(source) + 12)?;
+    dtt.extend(perception_row(vita, eye)?);
+    // GU 57740: flags 19/20 allocate the targeting block and its four distances.
+    // BADAC dereferences both before the first EMC action. Flag 21 keeps GU weights.
+    dtt[19..=20].fill(0);
+    for limit in vita.distances(source, 4)? {
+        dtt.extend(limit.to_le_bytes());
+    }
     append_ailments(&mut dtt, b, source, p.rank, common, record)?;
     dtt.extend([0; 20]);
     Ok(dtt)
@@ -675,12 +682,12 @@ pub struct MonsterTables {
 
 impl MonsterTables {
     pub(super) fn load(
-        profile: &super::Profile,
+        combat_species: Option<u8>,
         dat: &Path,
         native: Option<&Combat>,
         needs_emd: bool,
     ) -> Result<Self> {
-        let emd = if profile.quest.is_some() || needs_emd {
+        let emd = if combat_species.is_some() || needs_emd {
             pac::decode(fs::read(dat.join("mhfemd.bin"))?)?
         } else {
             Vec::new()
@@ -688,8 +695,7 @@ impl MonsterTables {
         let mut base = None;
         let mut sdt = Vec::new();
         let mut family = None;
-        if profile.quest.is_some() {
-            let species = profile.source_species()?;
+        if let Some(species) = combat_species {
             base = action_base(&emd, species)?;
             if native.is_none_or(|c| c.attacks.iter().any(|a| a.legacy.is_none())) {
                 sdt = pac::decode(fs::read(dat.join("mhfsdt.bin"))?)?;
@@ -798,11 +804,11 @@ impl MonsterTables {
 
     /// Standalone resource export. Only bind complete source windows. Native
     /// callers explicitly request their attacks and always fail on invalid data.
-    fn standalone(&self, species: u8, quest: &Quest) -> Result<Combat> {
+    fn standalone(&self, species: u8, params: &Parameters) -> Result<Combat> {
         let meta = word(&self.emd, 12)? + 192 * usize::from(species);
         let count = *self
             .emd
-            .get(meta + 60 + quest.rank)
+            .get(meta + 60 + params.rank)
             .context("missing EMD hitzone count")?;
         let mut attacks = Vec::new();
         if let Some(family) = &self.family {
@@ -826,9 +832,7 @@ impl MonsterTables {
                     let has_shell = self
                         .shell_row(index)
                         .is_ok_and(|p| p.scale.is_finite() && p.scale > 0.);
-                    let has_aux = self
-                        .aux_scale(index)
-                        .is_ok_and(|s| s.is_finite() && s > 0.);
+                    let has_aux = self.aux_scale(index).is_ok_and(|s| s.is_finite() && s > 0.);
                     if !has_shell && !has_aux {
                         eprintln!("SDT {species}:{index} requires a shell callback");
                         continue;
@@ -1017,29 +1021,30 @@ fn hit_record(
 }
 
 pub(super) fn convert(
-    profile: &super::Profile,
+    monster: &super::Monster<'_>,
+    params: &Parameters,
     native: Option<Combat>,
-    em: &str,
-    rig: &Rig,
+    has_tail: bool,
     vita: &Vita<'_>,
     tables: &MonsterTables,
     assets: &mut Vec<Asset>,
 ) -> Result<String> {
-    let quest = profile.quest.as_ref().context("missing quest rank")?;
-    let species = profile.source_species()?;
-    ensure!(quest.rank < 12, "invalid EMD rank");
+    let species = monster.species;
+    let em = monster.tag;
+    let rig = monster.rig;
+    ensure!(params.rank < 12, "invalid EMD rank");
     let emd = &tables.emd;
     let common = CommonParameters::read(emd, species)?;
     let combat = match native {
         Some(combat) => combat,
-        None => tables.standalone(species, quest)?,
+        None => tables.standalone(species, params)?,
     };
     let mut bindings = String::new();
     tables.action_bindings(&mut bindings)?;
     let descriptor = super::body_descriptor(species);
     let body = shapes(vita.at(vita.ptr(descriptor)?)?, rig, true)?;
     let mut cut_part = None;
-    if profile.tail.is_some() {
+    if has_tail {
         let rule = vita
             .at(vita.ptr(super::species_tables(species) + 32)?)?
             .get(..2)
@@ -1083,10 +1088,10 @@ pub(super) fn convert(
         name: format!(r"enemy\data\{em}_dttune"),
         data: tune_data(
             emd,
-            quest,
+            params,
             combat.hitzones,
             species,
-            perception_row(vita, vita.ptr(descriptor + 12)?)?,
+            vita,
             cut_part,
             used_parts,
             &common,

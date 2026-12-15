@@ -11,7 +11,7 @@ use mhgu_sdk::{
         },
     },
     scene::Scene,
-    sound::bgm::{self, BgmManager, BgmTrack},
+    sound::bgm,
 };
 
 mod names;
@@ -168,7 +168,7 @@ extern "C" fn bind() {
         forge::log::prelude::error!("moru species: {error:?}");
         return;
     }
-    if rewards::register() != 0 {
+    if rewards::register().is_err() {
         forge::log::prelude::error!("moru capture/part rewards unavailable");
         return;
     }
@@ -189,28 +189,14 @@ extern "C" fn bind() {
     REGISTERED.store(true, Ordering::Release);
 }
 
-static BGM_REGISTERED: AtomicBool = AtomicBool::new(false);
+extern "C" fn moru_track(_: u16) -> u32 { 0x09e9 }
+
 extern "C" fn bind_bgm() {
-    if BGM_REGISTERED.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(bgm) = BgmManager::current() else {
-        return;
-    };
-    let track = BgmTrack::new(c"sound\\bgm\\battle\\bgm_moru", 0x09e9);
-    match bgm.register_species(KIND, track) {
-        Ok(handle) => {
-            forge::log::prelude::info!(
-                "Moru 0248 battle BGM bound (virtual seq={:#x})",
-                handle.virtual_sequence()
-            );
-            BGM_REGISTERED.store(true, Ordering::Release);
-        }
-        Err(error) => {
-            forge::log::prelude::error!("moru battle BGM registration failed: {error:?}");
-        }
+    if !bgm::register(KIND, c"sound\\bgm\\battle\\bgm_moru", moru_track) {
+        forge::log::prelude::error!("Moru 0248 BBG1 registration failed");
     }
 }
+
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
@@ -220,7 +206,7 @@ fn start() {
         g_main_base = forge::mem::text_addr();
     }
     species::when_ready(bind);
-    bgm::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(bind_bgm);
 }
 
 #[unsafe(no_mangle)]
