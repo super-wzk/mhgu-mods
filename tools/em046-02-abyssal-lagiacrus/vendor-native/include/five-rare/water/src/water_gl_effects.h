@@ -104,6 +104,52 @@ static void water_gl_fx_stop(void) {
  gl_fx.pulse_selector=0;gl_fx.pulse_age=0;
  if(unit && !invoke(0x32a400,unit,1,0,0,&r))gl_fx.failures++;
 }
+/* The SDK owns 282624. Submit the private PEL on the same synchronous
+ * actor frame, without changing the shell filter or installing a hook. */
+static void water_gl_fx_post(uint32_t proof,unsigned selector) {
+ uint32_t manager=read32(MAIN+0x188a0d4),handle=0,unit=0,r=0;
+ bool accepted=false;
+ if(manager && read32(MAIN+0x2126f48) && gl_fx.resource &&
+    invoke(0x3268d8,manager,gl_fx.resource,0,0,&handle) && handle) {
+  uint32_t id=read32(handle+4);
+  if(id!=UINT32_MAX && invoke(0x3288c4,416,16,0,0,&unit) && unit &&
+     invoke(0x328900,unit,0,0,0,&r)) {
+   /* virtual39C takes the effect request wrapper. Its embedded native
+    * anchor begins at+16 (40B10 ->31BE70);3267D0 wants that anchor. */
+   uint32_t args[]={manager,unit,id,WATER_GL_FX_LIST,selector,proof+16};
+   accepted=call(MAIN+0x3267d0,args,6,NULL,0,&r) && r;
+   if(!accepted) {
+    uint32_t destroy=read32(read32(unit)+4),arg[]={unit};
+    if(destroy)call(destroy,arg,1,NULL,0,&r);
+   }
+  }
+  invoke(0x326c78,manager,handle,0,0,&r);
+ }
+ gl_fx.posted=accepted?unit:0;
+ if(accepted)gl_fx.posts++;else gl_fx.failures++;
+}
+#ifdef MHGU_GUEST_NRO
+static void water_gl_fx_charge(unsigned selector) {
+ /* GU 11B0C54..11B0CD4 resolves the local position for this equipment.
+  * Its GOT entries point at the item manager and the 16-byte vector table.
+  * Only the final parent is needed: JP96 28795B4/287A768 use hunter joint 8. */
+ uint32_t gear=read32(s.actor+0x23a0),index=0,r=0;
+ if(!gear || !scratch || !water_gl_scope(s.actor))return;
+ uint32_t manager=read32(read32(MAIN+0x1838bcc));
+ if(!manager || !invoke(0x13f614,manager,9,read32(gear+0x1380),2,&index))return;
+ uint32_t offset=read32(MAIN+0x183d41c)+16*index;
+ /* Same synchronous request slot as water_ls_fx and water_db_fx. */
+ uint32_t proof=scratch+704;
+ if(!invoke(0x40b10,proof,0,0,0,&r))return;
+ put32(proof+0x14,u32(proof+0x14)|1);
+ put32(proof+0x1c,u32(proof+0x1c)|2);
+ memcpy((void*)(GB+proof+0x20),(const void*)(GB+offset),12);
+ put32(proof+0x2c,0);
+ if(water_gl_fx_prepare_pose(proof,selector))
+  water_gl_fx_post(proof,selector);
+ invoke(0x40b50,proof,0,0,0,&r);
+}
+#else
 static void water_gl_fx_anchor_hook(Cpu *c) {
  if(!gl_fx.borrowing || c->r[0]!=s.actor || !water_gl_scope(s.actor)) {
   original(c,MAIN+0x282624);return;
@@ -121,38 +167,28 @@ static void water_gl_fx_anchor_hook(Cpu *c) {
     !water_gl_fx_prepare_pose(c->r[2],gl_fx.selector)) {
   gl_fx.failures++;c->r[0]=0;active_cpu=before;in_call=outer_call;return;
  }
- uint32_t manager=read32(MAIN+0x188a0d4),handle=0,unit=0,r=0;
- bool accepted=false;
- if(manager && read32(MAIN+0x2126f48) && gl_fx.resource &&
-    invoke(0x3268d8,manager,gl_fx.resource,0,0,&handle) && handle) {
-  uint32_t id=read32(handle+4);
-  if(id!=UINT32_MAX && invoke(0x3288c4,416,16,0,0,&unit) && unit &&
-     invoke(0x328900,unit,0,0,0,&r)) {
-   /* virtual39C takes the effect request wrapper. Its embedded native
-    * anchor begins at+16 (40B10 ->31BE70);3267D0 wants that anchor. */
-   uint32_t args[]={manager,unit,id,WATER_GL_FX_LIST,gl_fx.selector,c->r[2]+16};
-   accepted=call(MAIN+0x3267d0,args,6,NULL,0,&r) && r;
-   if(!accepted) {
-    uint32_t destroy=read32(read32(unit)+4),arg[]={unit};
-    if(destroy)call(destroy,arg,1,NULL,0,&r);
-   }
-  }
-  invoke(0x326c78,manager,handle,0,0,&r);
- }
- gl_fx.posted=accepted?unit:0;
- if(accepted)gl_fx.posts++;else gl_fx.failures++;
+ water_gl_fx_post(c->r[2],gl_fx.selector);
  c->r[0]=gl_fx.posted;active_cpu=before;in_call=outer_call;
 }
+#endif
 static void water_gl_fx_emit(unsigned selector,unsigned anchor_kind,bool held) {
  /* PEL loading is prewarmed. A late optional effect never blocks attacks. */
- if(!gl_fx.resource || (read32(gl_fx.resource+0x50)&0x51)!=1)return;
+ if(held ? !water_gl_fx_ready() :
+    (!gl_fx.resource || (read32(gl_fx.resource+0x50)&0x51)!=1))return;
  if(held)water_gl_fx_stop();
  water_net_event(WATER_NET_GL_FX,(int)selector,anchor_kind|(held?8:0)|
   (gl_fx.body_pose?0x100:0)|(gl_fx.joint_pose?0x200:0));
- gl_fx.selector=selector;gl_fx.posted=0;gl_fx.borrowing=true;
- uint32_t r=0;
- if(!invoke(0x11b0c38,s.actor,anchor_kind,0,0,&r))gl_fx.failures++;
- gl_fx.borrowing=false;
+ gl_fx.posted=0;
+#ifdef MHGU_GUEST_NRO
+ if(held && (selector==4 || selector==7))water_gl_fx_charge(selector);
+ else
+#endif
+ {
+  gl_fx.selector=selector;gl_fx.borrowing=true;
+  uint32_t r=0;
+  if(!invoke(0x11b0c38,s.actor,anchor_kind,0,0,&r))gl_fx.failures++;
+  gl_fx.borrowing=false;
+ }
  if(held) {
   gl_fx.held=gl_fx.posted;
   if(gl_fx.held && (selector==4 || selector==7)) {
