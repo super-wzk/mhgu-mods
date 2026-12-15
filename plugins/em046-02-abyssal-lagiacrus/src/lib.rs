@@ -1,7 +1,7 @@
 //! Four-monster water content plugin (`em046_02_abyssal_lagiacrus.nro` in WR01).
 //!
-//! Hosts Abyssal Lagiacrus (0x022E, CommonLarge), Ceadeus (0x043A, Native),
-//! Goldbeard Ceadeus (0x053A, Native), and Dire Miralis (0x050D, Native),
+//! Hosts Abyssal Lagiacrus (0x022E, CommonLarge), Ceadeus (0x043A, CommonLarge),
+//! Goldbeard Ceadeus (0x053A, CommonLarge), and Dire Miralis (0x050D, CommonLarge),
 //! consuming `mhgu-water-runtime.nro` through `mhgu-water-api`.
 #![no_std]
 
@@ -21,6 +21,7 @@ mod dire;
 mod dire_resources;
 mod native;
 mod projectile;
+mod query;
 mod resources;
 mod rewards;
 mod vortex;

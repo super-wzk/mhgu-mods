@@ -1,7 +1,7 @@
 /* WR04: Dire Miralis (0x050D) CommonLarge binding + private EMC VM.
  * The SDK allocates a cloned uFestaEnemy (CommonLarge, 0x1734D44) vtable for 050D.
- * 13 private CL slots (0, 1, 6, 49, 118, 119, 125, 129, 132, 133, 161, 247, 264);
- * slot 5 (getDTI) remains SDK-owned; slots 79 (0xCA22C) and 130 (0x6BF20 bx lr)
+ * 12 private CL slots (0, 1, 6, 49, 118, 119, 125, 129, 132, 161, 247, 264);
+ * slots 5 and 133 remain SDK-owned; slots 79 (0xCA22C) and 130 (0x6BF20 bx lr)
  * use CL native implementations directly. Shell vtable (0x17CBB6C) stays separate. */
 extern int32_t water_content_register_shared(uint32_t role, uint32_t layer, GuestFn fn);
 extern GuestFn water_content_shared_next_tramp(uint32_t role, uint32_t layer);
@@ -269,4 +269,14 @@ bool dire_install(void) {
         }
     }
     return true;
+}
+
+/* The SDK owns vtable[133]. EMC 0x6f only consumes the selector and r0 result. */
+int32_t dire_emc_query(uint32_t actor, uint32_t selector) {
+    if (!managed(actor)) return 0;
+    Cpu frame = {0};
+    frame.r[0] = actor;
+    frame.r[1] = selector;
+    query_hook(&frame);
+    return (int32_t)frame.r[0];
 }

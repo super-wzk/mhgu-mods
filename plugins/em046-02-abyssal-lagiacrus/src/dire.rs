@@ -64,7 +64,7 @@ extern "C" fn bind() {
         BOUND.store(false, Ordering::Release);
         return;
     };
-    if reg.register_hooks(&SELECTOR, &HOOKS).is_ok() {
+    if reg.register_hooks(&SELECTOR, &HOOKS).is_ok() && super::query::bind(DIRE) {
         super::native::ready(8);
     } else {
         forge::log::prelude::error!("Dire behavior registration failed");

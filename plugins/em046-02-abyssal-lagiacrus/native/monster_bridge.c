@@ -1,7 +1,7 @@
 /* Abyssal Lagiacrus (0x022E) WR01 content bridge.
  *
  * - Owns CommonLarge private vtable slots (0, 1, 6, 116, 118, 119, 125, 127,
- *   130, 132, 133, 282), private shell_owner/shell_root[2], and 15 exclusive hooks.
+ *   130, 132, 282), private shell_owner/shell_root[2], and 15 exclusive hooks.
  * - Submits its 8 shared role callbacks (75224, 82DDC, 97DDC, AFDA4, BE010,
  *   C46C8, 3FBCB4, 4D74F8) to mhgu-water-runtime via LAYER_ABYSSAL (2).
  * - Does NOT install 0x48C5E8, 0x4E60DC, 0xB6D73C, or 0xB6D770 (owned by
@@ -52,7 +52,6 @@ static AbyssalPrivateSlot ab_cl_slots[] = {
     {127, 0x06d6f8u, "abyssal_cl_variant",      ab_variant_hook,                0},
     {130, 0x06bf20u, "abyssal_cl_frame",        mixed_frame_hook,               0},
     {132, 0x06bf28u, "abyssal_cl_parts",        mixed_parts_hook,               0},
-    {133, 0x06bf2cu, "abyssal_cl_query",        mixed_natural_query_hook,       0},
     {282, 0x0b1d1cu, "abyssal_cl_cond282",      ab_cl_slot282_hook,             0},
 };
 #define AB_CL_SLOT_COUNT (sizeof ab_cl_slots / sizeof ab_cl_slots[0])
@@ -296,4 +295,13 @@ bool abyssal_apply_water_floor(uint32_t actor) {
     }
 #endif
     return true;
+}
+
+/* The SDK owns vtable[133]. EMC 0x6f only consumes the selector and r0 result. */
+int32_t ab_emc_query(uint32_t actor, uint32_t selector) {
+    Cpu frame = {0};
+    frame.r[0] = actor;
+    frame.r[1] = selector;
+    mixed_natural_query_hook(&frame);
+    return (int32_t)frame.r[0];
 }

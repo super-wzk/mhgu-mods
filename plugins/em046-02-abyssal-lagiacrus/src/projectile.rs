@@ -53,7 +53,7 @@ extern "C" fn bind() {
     };
     if let Err(error) = registry.register_hooks(&SELECTOR, &HOOKS) {
         forge::log::prelude::error!("abyssal-water behavior registration: {error:?}");
-    } else {
+    } else if super::query::bind(super::ABYSSAL) {
         super::native::ready(1);
     }
 }

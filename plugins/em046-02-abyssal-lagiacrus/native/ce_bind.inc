@@ -1,8 +1,8 @@
 /* Ceadeus (0x043A) / Goldbeard (0x053A) WR03 CommonLarge binding.
  *
  * - Both species instantiate MonsterBase::CommonLarge (uFestaEnemy, 0x1734D44).
- * - Binds 15 private CL vtable slots per species (0, 1, 6, 116, 118, 119, 125,
- *   127, 129, 132, 133, 138, 141, 168, 220); slot 5 (getDTI) stays SDK-owned;
+ * - Binds 14 private CL vtable slots per species (0, 1, 6, 116, 118, 119, 125,
+ *   127, 129, 132, 138, 141, 168, 220); slots 5 and 133 stay SDK-owned;
  *   slots 86 (0x06BE94) and 130 (0x06BF20) are native CL no-ops and explicitly skipped.
  * - Keeps independent model vtable slot 9 (CE_MODEL_VT, 0x176BBE0 + 0x24).
  * - Keeps all 10 exclusive function hooks (incl. M12 0x43224) + 2 mid-hooks = 12 hooks.
@@ -28,7 +28,7 @@ static uint32_t private_stubs[COUNT];
  * hooks[5] (slot 130) and hooks[25] (slot 86) are retired and skipped in install(). */
 static const uint16_t virtual_slot[COUNT]={
     [0]=0x18,[2]=0x1d8,[3]=0x1f4,[4]=0x1dc,[6]=0x210,
-    [7]=0x234,[8]=0x1fc,[9]=0x1d0,[10]=0x214,[12]=0x228,[14]=0x204,
+    [7]=0x234,[8]=0x1fc,[9]=0x1d0,[12]=0x228,[14]=0x204,
     [28]=0x2a0,[36]=0x370
 };
 static const uint32_t cl_slot_rva[COUNT]={
@@ -40,7 +40,6 @@ static const uint32_t cl_slot_rva[COUNT]={
     [7]=0x06bf5cu,  /* slot 141: final part permission (CL mov r0,#1) */
     [8]=0x06d6f8u,  /* slot 127: request filter (CL bx lr) */
     [9]=0x0a3e98u,  /* slot 116: presentation */
-    [10]=0x06bf2cu, /* slot 133: EMC query (CL mov r0,#0) */
     [12]=0x06bf48u, /* slot 138: area committed (CL bx lr) */
     [14]=0x0afc04u, /* slot 129: action entered (CL bx lr) */
     [28]=0x06c01cu, /* slot 168: pose sync / goldbeard horns (CL bx lr) */
@@ -146,6 +145,7 @@ static bool install(void) {
          * (vt+158 / 0x06BE94) plus framework/SDK-owned entries so none ever fall
          * through to set_hook. */
         switch(i) {
+        case 10:continue; /* CE_HOST_QUERY is dispatched through the SDK, never set_hook. */
         case 1:case 5:case 16:case 19:case 23:case 25:case 29:case 32:case 37:case 38:case 41:case 42:continue;
         default: break;
         }
@@ -219,4 +219,14 @@ void ce_authority(uint32_t a,bool local) {
 }
 void ce_retire(uint32_t a) {
     if(a==ce.actor){beam.live=false;ce_cancel_beam();}
+}
+
+/* The SDK owns vtable[133]. EMC 0x6f only consumes the selector and r0 result. */
+int32_t ce_emc_query(uint32_t actor, uint32_t selector) {
+    if (!private_actor(actor)) return 0;
+    Cpu frame = {0};
+    frame.r[0] = actor;
+    frame.r[1] = selector;
+    query_hook(&frame);
+    return (int32_t)frame.r[0];
 }

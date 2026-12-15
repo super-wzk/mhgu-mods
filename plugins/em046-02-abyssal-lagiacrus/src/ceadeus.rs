@@ -67,13 +67,13 @@ extern "C" fn bind() {
         return;
     };
     let pending = PENDING_BITS.load(Ordering::Acquire);
-    for (selector, bit) in [(&SELECTORS[0], 2u32), (&SELECTORS[1], 4u32)] {
+    for (selector, kind, bit) in [(&SELECTORS[0], NORMAL, 2u32), (&SELECTORS[1], GOLD, 4u32)] {
         if pending & bit == 0 {
             continue;
         }
         if let Err(e) = reg.register_hooks(selector, &HOOKS) {
             forge::log::prelude::error!("ceadeus behavior registration bit={bit} {e:?}");
-        } else {
+        } else if super::query::bind(kind) {
             super::native::ready(bit);
         }
     }

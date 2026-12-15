@@ -1,14 +1,14 @@
 """Adapt the pinned 002 ARM/C controller to one official HCM1 plugin."""
 from pathlib import Path
 import os,shutil,struct,re,hashlib
-# WR04: CommonLarge (0x1734D44) private data slots (10 data slots + slots 0, 1, 264 = 13 private slots).
-# Slot 5 (getDTI) stays SDK-owned; slots 79 (0x0CA22C) and 130 (0x06BF20 bx lr) use CL native directly.
+# WR04: CommonLarge (0x1734D44) private data slots (9 data slots + slots 0, 1, 264 = 12 private slots).
+# Slots 5 and 133 stay SDK-owned; slots 79 (0x0CA22C) and 130 (0x06BF20 bx lr) use CL native directly.
 methods={
     0x18:(0x0c9eb0,'init_hook'),0x1d8:(0x06d6ec,'spawn_hook'),
     0x204:(0x0afc04,'action_start_hook'),
     0x1f4:(0x06d6f4,'dispatch_hook'),0x1dc:(0x06d6f0,'species_hook'),
     0x210:(0x06bf28,'presentation_hook'),
-    0x214:(0x06bf2c,'query_hook'),0x3dc:(0x075224,'runtime_reaction_finish_hook'),
+    0x3dc:(0x075224,'runtime_reaction_finish_hook'),
     0x284:(0x06bff0,'runtime_reaction_species_hook'),0xc4:(0x53a1dc,'runtime_reaction_model_hook')}
 shared={0x82ddc:'ai_hook',0x4201c:'runtime_fx_destroy_hook',0xafda4:'runtime_reaction_play_hook',
     0xc46c8:'runtime_target_hook',0x862cc:'runtime_target_command_hook',0x22350:'runtime_impact_camera_hook',

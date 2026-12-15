@@ -1,0 +1,70 @@
+﻿物种,物种ID,槽,偏移,CL原目标,处理器,说明
+冥海龙,0x022E,0,0x000,0x000C9D98,destroy_in_place,清实例与弹体后调保存的CL析构(经SDK enemy_dtor)
+冥海龙,0x022E,1,0x004,0x000C9E80,destroy_and_free,清实例与弹体后调保存的CL删除析构
+冥海龙,0x022E,6,0x018,0x000C9EB0,mixed_init_hook,校验6F250资源就绪后调CL 0xC9EB0(b #0xAD59C)
+冥海龙,0x022E,116,0x1D0,0x000A3E98,mixed_native_presentation_hook,屏蔽陆地吐息0/1，接4个破位特效，其余r1<1000回CL 0xA3E98
+冥海龙,0x022E,118,0x1D8,0x0006D6EC,mixed_spawn_hook,出生初始化可见组与材质，替代全局0xEA26E8
+冥海龙,0x022E,119,0x1DC,0x0006D6F0,mixed_species_hook,推进ab.discovery_age与ab.special220_timer(移出actor尾部越界偏移)
+冥海龙,0x022E,125,0x1F4,0x0006D6F4,mixed_dispatch_hook,3U水中动作分派；无动作受击走0x76144；死亡cat12走0xCA10C
+冥海龙,0x022E,127,0x1FC,0x0006D6F8,ab_variant_hook,无宿主EA28DC+3U 7/73->7/72低血/疲劳/怒态/带电变招
+冥海龙,0x022E,130,0x208,0x0006BF20,mixed_frame_hook,每帧电效/材质/口部模型推进，替代全局0xEABDE4
+冥海龙,0x022E,132,0x210,0x0006BF28,mixed_parts_hook,部位可见组更新，替代全局0xEAC3F4
+冥海龙,0x022E,282,0x468,0x000B1D1C,ab_cl_slot282_hook,先调CL 0xB1D1C，补0x4A带电与0x4C放电查询
+大海龙,0x043A,0,0x000,0x000C9D98,ce_drop,带重入保护清双海龙实例/镜头/水束/LUT后调保存的CL析构0
+大海龙,0x043A,1,0x004,0x000C9E80,ce_free,带重入保护清双海龙实例/镜头/水束/LUT后调保存的CL析构1
+大海龙,0x043A,6,0x018,0x000C9EB0,init_hook,校验资源表并调CL 0x0C9EB0(b #0xAD59C)，替代宿主0xF09964
+大海龙,0x043A,116,0x1D0,0x000A3E98,presentation_hook,3U表现/特效/断角/破墙事件，未接管项回CL 0x0A3E98
+大海龙,0x043A,118,0x1D8,0x0006D6EC,spawn_hook,3U出生与场景49初始化，支持早到延迟完成与重进重置(CL空实现0x06D6EC)
+大海龙,0x043A,119,0x1DC,0x0006D6F0,species_hook,双海龙物种帧推进/推进门/设施/过场与切歌同步(CL空实现0x06D6F0)
+大海龙,0x043A,125,0x1F4,0x0006D6F4,dispatch_hook,3U动作与水束状态机；死亡cat12交CL 0x0CA10C(原0xF0A6FC)；其余回CL 0x06D6F4
+大海龙,0x043A,127,0x1FC,0x0006D6F8,filter_hook,请求过滤与状态切换拦截(CL空实现0x06D6F8)
+大海龙,0x043A,129,0x204,0x000AFC04,action_entered_hook,动作进入回调并清ce.gu.pending等待(CL空实现0x0AFC04)
+大海龙,0x043A,132,0x210,0x0006BF28,parts_hook,须/角/断角可见组与发光控制(CL空实现0x06BF28)
+大海龙,0x043A,138,0x228,0x0006BF48,area_committed_hook,1/2->3区跨区提交与水束退休处理(CL空实现0x06BF48)
+大海龙,0x043A,141,0x234,0x0006BF5C,final_part_permission_hook,部位破坏最终许可判定(CL返回1: 0x06BF5C)
+大海龙,0x043A,168,0x2A0,0x0006C01C,donor_pose_hook,骨架姿态策略同步(CL空实现0x06C01C)
+大海龙,0x043A,220,0x370,0x000A3CB0,ce_horn_mask_hook,角部可见/碰撞掩码控制，其余回CL 0x0A3CB0
+皇海龙,0x053A,0,0x000,0x000C9D98,ce_drop,带重入保护清双海龙实例/镜头/水束/LUT后调保存的CL析构0
+皇海龙,0x053A,1,0x004,0x000C9E80,ce_free,带重入保护清双海龙实例/镜头/水束/LUT后调保存的CL析构1
+皇海龙,0x053A,6,0x018,0x000C9EB0,init_hook,校验资源表并调CL 0x0C9EB0(b #0xAD59C)，替代宿主0xF09964
+皇海龙,0x053A,116,0x1D0,0x000A3E98,presentation_hook,3U表现/特效/断角事件，未接管项回CL 0x0A3E98
+皇海龙,0x053A,118,0x1D8,0x0006D6EC,spawn_hook,3U三区直入出生与场景62初始化，不继承普通种推进门(CL空实现0x06D6EC)
+皇海龙,0x053A,119,0x1DC,0x0006D6F0,species_hook,皇海龙物种帧推进/三区设施/过场与切歌同步(CL空实现0x06D6F0)
+皇海龙,0x053A,125,0x1F4,0x0006D6F4,dispatch_hook,3U动作与水束状态机；死亡cat12交CL 0x0CA10C(原0xF0A6FC)；其余回CL 0x06D6F4
+皇海龙,0x053A,127,0x1FC,0x0006D6F8,filter_hook,请求过滤与状态切换拦截(CL空实现0x06D6F8)
+皇海龙,0x053A,129,0x204,0x000AFC04,action_entered_hook,动作进入回调并清ce.gu.pending等待(CL空实现0x0AFC04)
+皇海龙,0x053A,132,0x210,0x0006BF28,parts_hook,须/双角/断角可见组与发光控制(CL空实现0x06BF28)
+皇海龙,0x053A,138,0x228,0x0006BF48,area_committed_hook,区域提交状态回调(CL空实现0x06BF48)
+皇海龙,0x053A,141,0x234,0x0006BF5C,final_part_permission_hook,部位破坏最终许可判定(CL返回1: 0x06BF5C)
+皇海龙,0x053A,168,0x2A0,0x0006C01C,donor_pose_hook,皇海龙双角与骨架姿态策略同步(CL空实现0x06C01C)
+皇海龙,0x053A,220,0x370,0x000A3CB0,ce_horn_mask_hook,皇海龙双角可见/碰撞掩码控制，其余回CL 0x0A3CB0
+炼黑龙,0x050D,0,0x000,0x000C9D98,destroy_in_place,带重入保护清实例/弹体/厄海状态后调保存的CL析构0(仅1次，无黑龙D807F0)
+炼黑龙,0x050D,1,0x004,0x000C9E80,destroy_and_free,带重入保护清实例/弹体/厄海状态后调保存的CL删除析构1(仅1次，无黑龙D80844)
+炼黑龙,0x050D,6,0x018,0x000C9EB0,init_hook,校验6F250资源就绪并重置实例状态，调CL 0x0C9EB0(b #0xAD59C)，替代黑龙0xD80888
+炼黑龙,0x050D,49,0x0C4,0x0053A1DC,runtime_reaction_model_hook,炼黑龙受击模型/核心状态更新，未接管项回CL 0x53A1DC
+炼黑龙,0x050D,118,0x1D8,0x0006D6EC,spawn_hook,3U炼黑龙出生/厄海开场初始化，支持早到延迟完成与二次进入重置(CL空实现0x06D6EC)
+炼黑龙,0x050D,119,0x1DC,0x0006D6F0,species_hook,双肩喷发/核心温度/水陆态与物种帧同步(CL空实现0x06D6F0)
+炼黑龙,0x050D,125,0x1F4,0x0006D6F4,dispatch_hook,3U动作与私人EMC执行器驱动；无宿主D8xxxx回落(CL空实现0x06D6F4)
+炼黑龙,0x050D,129,0x204,0x000AFC04,action_start_hook,动作进入回调并同步3U控制器与待命状态(CL空实现0x0AFC04)
+炼黑龙,0x050D,132,0x210,0x0006BF28,presentation_hook,部位发光/可见组/肩部核心与演出同步(CL空实现0x06BF28)
+炼黑龙,0x050D,161,0x284,0x0006BFF0,runtime_reaction_species_hook,受击/破位物种响应，未接管项回CL 0x06BFF0
+炼黑龙,0x050D,247,0x3DC,0x00075224,runtime_reaction_finish_hook,反应结束置completed=true；死亡/尸体态(runtime_death_native/cat11/cat12)直接返回0防递归；其余活体转发原生0x75224(禁用CA10C/CA118)
+炼黑龙,0x050D,264,0x420,0x000AC6C4,dire_carve_slot,厄海三点独立剥取(每点基础3次，陆/水/岸边)，非目标或常规路径转发CL 0x0AC6C4
+冥海龙弹体(class230),0x022E(shell230),84,0x150,0x00EAD998,abyssal_shell230_contact,WR05-B克隆class230私有虚表(0x017CB9F0)槽84，仅绑定口部球47/48与移动漩涡49/4F/4E/50族；命中猎人保留或口部爆裂，墙壁碰撞经original回原生0xEAD998
+冥海龙弹体(class230),0x022E(shell230),88,0x160,0x003FA560,abyssal_shell230_motion,WR05-B克隆class230私有虚表(0x017CB9F0)槽88，仅绑定口部球47/48与移动漩涡49/4F/4E/50族；推进3U弹道运动；爆裂53与class231保持原生虚表
+猎人弹体-锤波/笛音波(family 36),uShellPl(0x0175FF94),0,0x000,0x004698E8,water_hm_wave_dtor_hook (drop),WR06-A2私有虚表槽0：清hm_waves记录、恢复0x0175FF94后转发原生0x4698E8->0x47C68C->0x4A18B4(峯山链)
+猎人弹体-锤波/笛音波(family 36),uShellPl(0x0175FF94),1,0x004,0x004698EC,water_hm_wave_dtor_hook (free),WR06-A2私有虚表槽1：清hm_waves记录、恢复0x0175FF94后转发原生0x4698EC->0x47C68C->0x4A18B4+释放对象
+猎人弹体-锤波/笛音波(family 36),uShellPl(0x0175FF94),9,0x024,0x00469A18,water_hm_wave_priv_update_hook,WR06-A2私有虚表槽9：替代全局0x469A18；保留两阶段ending到期、切区清理及直接转发原生0x469A18
+猎人弹体-锤波/笛音波(family 36),uShellPl(0x0175FF94),79,0x13C,0x0046991C,water_hm_wave_priv_init_hook,WR06-A2私有虚表槽79：替代全局0x46991C；保留大锤/狩猎笛4槽上限、倾角/时钟配置，失败立即恢复0x0175FF94
+猎人弹体-斩斧解放弹(family 46),uShellPl(0x01760E4C),0,0x000,0x004749F8,water_sa_shell_dtor_hook (drop),WR06-B1私有虚表槽0：清+0x15A4标签防对象池串用、恢复0x01760E4C后转发原生0x4749F8->0x47C68C->0x4A18B4
+猎人弹体-斩斧解放弹(family 46),uShellPl(0x01760E4C),1,0x004,0x004749FC,water_sa_shell_dtor_hook (free),WR06-B1私有虚表槽1：清+0x15A4标签、恢复0x01760E4C后转发原生0x4749FC->0x47C68C->0x4A18B4+0x7AA47C释放
+猎人弹体-斩斧解放弹(family 46),uShellPl(0x01760E4C),9,0x024,0x00474D90,water_sa_shell_priv_update_hook,WR06-B1私有虚表槽9：替代全局0x474D90；按+0x15A4标签推进持续命中/计时/到期回收，非目标回原生0x474D90
+猎人弹体-斩斧解放弹(family 46),uShellPl(0x01760E4C),79,0x13C,0x00474A2C,water_sa_shell_priv_init_hook,WR06-B1私有虚表槽79：替代全局0x474A2C；仅匹配family46 kind3/5本地及远端水战斩斧，失败清+0x15A4并恢复0x01760E4C
+猎人弹体-弓直射/曲射父箭(family 52),uShellPlArrow(0x01761870),0,0x000,0x00478400,water_bow_parent_dtor_hook (drop),WR06-B2私有虚表槽0：幂等移除bow_native_arrows节点、恢复0x01761870后转发原生0x478400(释放+0x160C特效->0x47C68C->0x4A18B4)
+猎人弹体-弓直射/曲射父箭(family 52),uShellPlArrow(0x01761870),1,0x004,0x0047844C,water_bow_parent_dtor_hook (free),WR06-B2私有虚表槽1：幂等移除节点、恢复0x01761870后转发原生0x47844C(释放+0x160C特效->0x47C68C->0x4A18B4+0x7AA47C释放)
+猎人弹体-弓直射/曲射父箭(family 52),uShellPlArrow(0x01761870),9,0x024,0x0047957C,water_bow_parent_priv_update_hook,WR06-B2私有虚表槽9：替代全局0x47957C；保留连射/贯通重装/扩散/曲射父箭转子弹与离区清理，不牵连独立子弹节点
+猎人弹体-弓直射/曲射父箭(family 52),uShellPlArrow(0x01761870),79,0x13C,0x004784B8,water_bow_parent_priv_init_hook,WR06-B2私有虚表槽79：替代全局0x4784B8；先挂节点再调原生0x4784B8确保0x168E98取几何体，失败清节点并恢复0x01761870
+猎人弹体-弓曲射子弹(family 53),uShellPl(0x01761A08),0,0x000,0x0047BB9C,water_bow_child_dtor_hook (drop),WR06-B3私有虚表槽0：幂等移除子弹独立节点、恢复0x01761A08后转发原生0x47BB9C->0x47C68C->0x4A18B4
+猎人弹体-弓曲射子弹(family 53),uShellPl(0x01761A08),1,0x004,0x0047BBA0,water_bow_child_dtor_hook (free),WR06-B3私有虚表槽1：幂等移除子弹独立节点、恢复0x01761A08后转发原生0x47BBA0->0x47C68C->0x4A18B4+0x7AA47C释放
+猎人弹体-弓曲射子弹(family 53),uShellPl(0x01761A08),9,0x024,0x0047BF88,water_bow_child_priv_update_hook,WR06-B3私有虚表槽9：替代全局0x47BF88；独立推进子弹寿命与连续孵化(保留外层pending/root)，不受父箭销毁影响
+猎人弹体-弓曲射子弹(family 53),uShellPl(0x01761A08),79,0x13C,0x0047BBD0,water_bow_child_priv_init_hook,WR06-B3私有虚表槽79：替代全局0x47BBD0；精确匹配WATER_BOW_ARC_CHILD、挂独立节点后调原生0x47BBD0，失败恢复0x01761A08
