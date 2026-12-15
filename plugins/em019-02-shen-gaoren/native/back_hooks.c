@@ -100,6 +100,24 @@ unsigned shen_back_original_bomb(unsigned hunter, unsigned *owner, unsigned *joi
 }
 
 unsigned shen_sdk_back_bomb(unsigned hunter, unsigned *owner, unsigned *joint, float *local) {
+    /* GU 504D00 -> 5B19C resolves attribute 51 to exact kind 12 and
+     * joint 1. Resolve the private kind through the same live roster. */
+    if ((unsigned)__builtin_return_address(0) == shen_game_base + 0x45fa50u && hunter) {
+        unsigned q=*(unsigned *)(shen_game_base+0x188ad90u);
+        if(q && *(unsigned *)(q+0xe0)==ASH_QUEST_ID && *(unsigned char *)(hunter+11991)==51) {
+            unsigned family=*(unsigned short *)(hunter+9478),act=*(unsigned short *)(hunter+9482);
+            if((family==1 && (act==343 || act==345)) || (family==0x4000 && (act==15 || act==16))) {
+                unsigned list=*(unsigned *)(shen_game_base+0x1851fe0);
+                unsigned a=list?((unsigned(*)(unsigned,unsigned))(shen_game_base+0x5d108))(list,0x090c):0;
+                if(a && *(unsigned char *)(a+51904) && *(unsigned char *)(a+4180)==*(unsigned char *)(hunter+4180)) {
+                    *owner=a;*joint=1;
+                    for(unsigned i=0;i<3;i++)local[i]=*(float *)(hunter+12304+4*i);
+                    local[3]=0;
+                    return 1;
+                }
+            }
+        }
+    }
     if ((unsigned)__builtin_return_address(0) == shen_game_base + 0x45fa50u)
         return shen_back_bomb_attachment(hunter, owner, joint, local);
     return original_bomb(hunter, owner, joint, local);

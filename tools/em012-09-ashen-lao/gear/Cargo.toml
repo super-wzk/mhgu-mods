@@ -1,0 +1,10 @@
+[package]
+name="ashen-gear"
+version="0.1.0"
+edition="2024"
+[workspace]
+[dependencies]
+anyhow="1"
+mhfz-resource={path="../../bbg1/mhgu-mods/tools/mhfz-resource"}
+mhgu-resource={path="../../bbg1/mhgu-mods/crates/mhgu-resource"}
+glam="0.33"

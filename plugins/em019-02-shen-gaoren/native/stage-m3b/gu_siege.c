@@ -9,7 +9,7 @@ static void fortress_gu_reset(void) {
 }
 static void *fortress_gu_quest(unsigned base) {
     void *p=(void *)FIELD(unsigned,base+0x1838d28,0);p=p?(void *)FIELD(unsigned,p,0):0;
-    return p && FIELD(unsigned,p,0xe0)==SHEN_QUEST_ID?p:0;
+    return p && old_fort_quest(FIELD(unsigned,p,0xe0))?p:0;
 }
 static int fortress_gu_bind(unsigned base) {
     FortressGuState *s=&shen_fortress_gu;void *q=fortress_gu_quest(base);

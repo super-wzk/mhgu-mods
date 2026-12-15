@@ -15,6 +15,15 @@ typedef struct {
 } ShenRegionHpLog;
 ShenRegionHpLog shen_m2_region_hp;
 static void region_floor(void *obj,unsigned site) {
+    if(ash_identity(obj)) {
+        unsigned q=HP_F(unsigned,HP_MAIN,0x188ad90);
+        unsigned area=HP_F(unsigned char,obj,0x1054);
+        unsigned rec=HP_F(unsigned,obj,0x1428);
+        if(q && HP_F(unsigned,q,0xe0)==ASH_QUEST_ID && rec && area==1 &&
+           HP_F(unsigned char,obj,29664)!=11 && HP_F(int,rec,0x370)<1000)
+            HP_F(int,rec,0x370)=1000;
+        return;
+    }
     if(!shen_module_ready || HP_F(unsigned,shen_module_runtime,496)!=(unsigned)obj ||
        !shen_sdk_identity(obj))return;
     /* A normal/native action can release the animation controller without

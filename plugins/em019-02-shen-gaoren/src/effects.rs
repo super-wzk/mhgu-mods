@@ -7,6 +7,9 @@ use mhgu_sdk::{
 
 const ROUTES: &[u8] = &[0, 0, 1, 0, 1, 0, 1, 0, 2, 0, 1, 0,
     3, 0, 1, 0, 4, 0, 1, 0, 5, 0, 1, 0];
+static FORT: Bank = Bank::new(c"effect\\pel\\ash3\\fort_event", ROUTES);
+// A native emitter address can be reused before its former owner's next tick.
+static SCENERY: Shared<[(u32, u32); 8]> = Shared::new([(0, 0); 8]);
 static PRIMARY: Bank = Bank::new(c"effect\\pel\\shen\\projectile", ROUTES);
 static SECONDARY: Bank = Bank::new(c"effect\\pel\\shen\\secondary", ROUTES);
 
@@ -39,6 +42,11 @@ fn forget(unit: u32) -> bool {
 }
 
 extern "C" fn released(unit: u32) {
+    SCENERY.with(|slots| {
+        for (current, _) in slots {
+            if *current == unit { *current = 0; }
+        }
+    });
     forget(unit);
 }
 
@@ -49,6 +57,7 @@ unsafe fn read<T: Copy>(address: u32, offset: u32) -> T {
 unsafe extern "C" fn matches(params: u32) -> bool {
     const PREFIX: &[u8] = b"effect\\mod\\shen\\";
     let path = unsafe { core::slice::from_raw_parts((params + 80) as *const u8, 64) };
+    if path.starts_with(b"effect\\mod\\ash3\\fort_event_") { return true; }
     path.strip_prefix(PREFIX)
         .is_some_and(|name| name.starts_with(b"projectile_") || name.starts_with(b"secondary_"))
 }
@@ -74,7 +83,7 @@ unsafe extern "C" fn draw(native: DrawModel, generator: u32, _: u32, context: u3
     unsafe {
         let sample = packet_for(generator);
         let particle: u32 = read(generator, 0xb0);
-        if !TRACED_CALLBACK.swap(true, Ordering::Relaxed) {
+        if TRACED_UNIT.load(Ordering::Relaxed) != 0 && !TRACED_CALLBACK.swap(true, Ordering::Relaxed) {
             let child: u32 = read(generator, 8);
             let emitter = sample.map_or(0, |(unit, _)| unit);
             let count: u16 = read(generator, 0xd0);
@@ -148,14 +157,24 @@ unsafe extern "C" fn shen_fx_draw_packet(
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn shen_fx_preload() {
+fn bind_renderer() {
     if !OBSERVING.load(Ordering::Acquire) && particle::observe_release(released) {
         OBSERVING.store(true, Ordering::Release);
     }
     if !RENDERING.load(Ordering::Acquire) && particle::bind_model(&RENDERER) {
         RENDERING.store(true, Ordering::Release);
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn ash_fx_preload() {
+    bind_renderer();
+    unsafe { FORT.preload(); }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn shen_fx_preload() {
+    bind_renderer();
     unsafe {
         PRIMARY.preload();
         SECONDARY.preload();
@@ -167,7 +186,7 @@ unsafe extern "C" fn shen_fx_emit(bank: u32, route: u32, position: *const [f32; 
     let observing = OBSERVING.load(Ordering::Acquire);
     let rendering = RENDERING.load(Ordering::Acquire);
     let primary = bank == 0;
-    let bank = if primary { &PRIMARY } else { &SECONDARY };
+    let bank = match bank { 0 => &PRIMARY, 2 => &FORT, _ => &SECONDARY };
     if primary && !TRACED_REQUEST.swap(true, Ordering::Relaxed) {
         let pel = unsafe { bank.resource() };
         forge::log::prelude::info!(
@@ -227,4 +246,30 @@ extern "C" fn shen_fx_stop(unit: u32) {
     if forget(unit) {
         unsafe { particle::stop_unit(unit) };
     }
+}
+
+// Slots 0..3 belong to the gate, slots 4..7 to independent falling stones.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ash_model(slot: usize, route: u32, matrix: *const [f32; 16]) {
+    let (unit, old) = SCENERY.with(|s| s[slot]);
+    if unit != 0 && (matrix.is_null() || old != route) {
+        SCENERY.with(|s| s[slot].0 = 0);
+        shen_fx_stop(unit);
+    }
+    if matrix.is_null() { return; }
+    let uv = [0., 0.];
+    unsafe {
+        if unit != 0 && old == route &&
+            shen_fx_publish(unit, matrix, 0xffffffff, &uv, 0) != 0 { return; }
+        let pos = [(*matrix)[12], (*matrix)[13], (*matrix)[14]];
+        let next = shen_fx_emit(2, route, &pos);
+        if next != 0 && shen_fx_publish(next, matrix, 0xffffffff, &uv, 0) != 0 {
+            SCENERY.with(|s| s[slot] = (next, route));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ash_plume(position: *const [f32; 3]) {
+    unsafe { FORT.emit(5, Anchor::World(position.read(), 0)); }
 }

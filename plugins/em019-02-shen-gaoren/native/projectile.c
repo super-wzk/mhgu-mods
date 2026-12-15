@@ -203,3 +203,5 @@ void shen_shot_update(unsigned actor, unsigned update, unsigned view) {
         shen_sdk_attack_sweep(actor, shot->attack, &sweep);
     }
 }
+
+#include "ashen_environment.c"

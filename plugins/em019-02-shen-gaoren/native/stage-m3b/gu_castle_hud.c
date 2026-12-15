@@ -22,7 +22,7 @@ static unsigned single_fort(void) {
     unsigned q=hud_global(0x1838d28);
     return q && shen_facility_scope() &&
         shen_fortress_gu.status==1 && shen_fortress_gu.quest==q &&
-        HF(unsigned,q,0xe0)==SHEN_QUEST_ID && HF(unsigned char,q,0x1776)==3?q:0;
+        old_fort_quest(HF(unsigned,q,0xe0)) && HF(unsigned char,q,0x1776)==3?q:0;
 }
 static void show(unsigned ui,unsigned layer,unsigned yes) {
     ((void (*)(unsigned,unsigned,unsigned))(HUD_MAIN+0x56e528))(ui,layer,yes);
@@ -103,7 +103,7 @@ unsigned shen_castle_hud_hook(void *unused,ShenNativeHookFrame *f) {
     unsigned quest=f->r[0],result=f->r[1];
     shen_castle_hud_calls++;
     if(f->r[2]==1 && quest && shen_fortress_gu.status==1 &&
-       shen_fortress_gu.quest==quest && HF(unsigned,quest,0xe0)==SHEN_QUEST_ID &&
+       shen_fortress_gu.quest==quest && old_fort_quest(HF(unsigned,quest,0xe0)) &&
        HF(unsigned char,quest,0x1776)==3) {
         result=1;shen_castle_hud_eligible++;
     }

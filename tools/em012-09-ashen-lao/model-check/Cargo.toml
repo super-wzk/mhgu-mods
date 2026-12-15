@@ -1,0 +1,10 @@
+[package]
+name="ashen-read"
+version="0.1.0"
+edition="2024"
+[dependencies]
+mhf-resource={path="../../abyssal-water-sdk-20261211/mhgu-mods/tools/mhfz2mhgu/crates/mhf-resource"}
+anyhow="1"
+glam="0.33"
+mhgu-resource={path="../../abyssal-water-sdk-20261211/mhgu-mods/crates/mhgu-resource"}
+[workspace]

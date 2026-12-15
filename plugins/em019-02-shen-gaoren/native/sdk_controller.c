@@ -274,7 +274,10 @@ unsigned shen_sdk_reaction(void *actor, unsigned kind) {
         ? main_base + 0x9a9c0u : main_base + 0x9a84cu;
 }
 
+#include "ashen_route.c"
 unsigned shen_sdk_timeout(void *quest) {
+    if(quest && FIELD(unsigned,quest,0xe0)==ASH_QUEST_ID)
+        return main_base+(ash_repel(quest)?0x3a0668u:0x3a0830u);
     return shen_m1_runtime_timeout(&runtime, quest)
         ? main_base + 0x3a0668u : main_base + 0x3a0830u;
 }
@@ -338,7 +341,7 @@ int shen_facility_scope(void) {
     u32 quest = FIELD(u32, main_base, 0x188ad90);
     u32 desc = quest ? FIELD(u32, quest, 164) : 0;
     u32 scene = FIELD(u32, main_base, 0x188ca48);
-    return quest && FIELD(u32, quest, 0xe0) == SHEN_QUEST_ID && desc &&
+    return quest && old_fort_quest(FIELD(u32, quest, 0xe0)) && desc &&
         FIELD(u8, desc, 16) == 51u && scene && FIELD(u8, scene, 0x48) == 2u;
 }
 

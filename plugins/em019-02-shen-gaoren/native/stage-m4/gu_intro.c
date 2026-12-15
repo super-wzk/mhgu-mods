@@ -93,14 +93,18 @@ static void intro_place(GuQ3 *g,void *obj) {
     FIELD(unsigned,rec,0x54)=shen_intro.source.yaw;
     g->motion.yaw=shen_intro.source.yaw;
 }
-static int intro_submit(GuQ3 *g,void *obj) {
-    unsigned cam=intro_camera(g),res=FIELD(unsigned,obj,0x75f8);
+static __attribute__((noinline)) unsigned fort_intro_submit(unsigned base,unsigned cam,void *obj) {
+    unsigned res=FIELD(unsigned,obj,0x75f8);
     if(!cam || !res)return 0;
     typedef unsigned (__attribute__((pcs("aapcs-vfp"))) *Submit)(void *,void *,unsigned,
         void *,void *,unsigned,unsigned,unsigned,const float *,float);
     /* Owner is retained for native cancellation. World tracks have no target
      * actor, so GU must not add actor transform/position a second time. */
-    unsigned ok=((Submit)(g->config.game_base+0x1d4a0))((void *)cam,obj,4,0,(void *)res,70,0,0,0,0.f);
+    return ((Submit)(base+0x1d4a0))((void *)cam,obj,4,0,(void *)res,70,0,0,0,0.f);
+}
+static int intro_submit(GuQ3 *g,void *obj) {
+    unsigned cam=intro_camera(g);
+    unsigned ok=fort_intro_submit(g->config.game_base,cam,obj);
     if(ok){shen_intro.camera=cam;shen_intro.requested=1;}
     return ok;
 }

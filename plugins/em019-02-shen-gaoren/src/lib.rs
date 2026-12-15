@@ -286,10 +286,12 @@ extern "C" fn scene_check() {
     }
 }
 
+mod ashen;
 #[forge::entry]
 fn start() {
     stage::when_ready(register_fortress);
     species::when_ready(register_species);
+    ashen::start();
     behavior::when_ready(bind_behavior);
     scene::when_ready(scene_check);
 }
