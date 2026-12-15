@@ -23,9 +23,9 @@ enum {
     JHEN_QUEST_ID            = 10011498u,
     JHEN_HALLOWED_QUEST_ID   = 10011499u,
     JHEN_HALLOWED_SPECIES    = 0x070Du,
-    JHEN_HOST_STAGE          = 66u,
-    JHEN_HALLOWED_STAGE      = 67u,
-    JHEN_STAGE_FOLDER        = 66u,    /* private arc/stage/m66d & map_com/m66.arc (0 arcmerge!) */
+    JHEN_HOST_STAGE          = 56u,
+    JHEN_HALLOWED_STAGE      = 57u,
+    JHEN_STAGE_FOLDER        = 56u,    /* private arc/stage/m56d & map_com/m56.arc (0 arcmerge!) */
     JHEN_HOST_SPEC           = 13u,    /* em013 */
     JHEN_ENEMY_SUB           = 6u,     /* private arc/enemy/em013_06.arc */
     JHEN_BONE_COUNT          = 44u,    /* 3U em025 skeletal bone count */
@@ -430,9 +430,9 @@ static inline bool is_jhen_quest(void) {
 // stage scheduler. Leave its facility vtable and the shared lookup alone.
 // CRC32 without final xor, over the actual day ARC member path, no extension.
 static const uint32_t jhen_prop_crc[3][5] = {
-    {0x009e9fffu, 0u, 0u, 0u, 0u},
-    {0x2490fabbu, 0x5397ca2du, 0xca9e9b97u, 0xbd99ab01u, 0x23fd3ea2u},
-    {0x48825577u, 0x3f8565e1u, 0xa68c345bu, 0xd18b04cdu, 0u},
+    {0x6145a47fu, 0u, 0u, 0u, 0u},
+    {0x454bc13bu, 0x324cf1adu, 0xab45a017u, 0xdc429081u, 0x42260522u},
+    {0x29596ef7u, 0x5e5e5e61u, 0xc7570fdbu, 0xb0503f4du, 0u},
 };
 extern void jhen_prop_report(uint32_t area, uint32_t slot, uint32_t hit);
 static uint32_t jhen_cached_asset(uint32_t hash,uint32_t type);
@@ -754,7 +754,7 @@ static bool query_jhen_bone_pos(Cpu *cpu, uint32_t owner, uint32_t bone_id, floa
     return isfinite(out_pos[0]) && isfinite(out_pos[1]) && isfinite(out_pos[2]);
 }
 
-/* SDK mhgu::BattleBgm (BGM1) dynamic phase query on game thread.
+/* SDK mhgu::BattleBgmV1 (BBG1) dynamic phase query on game thread.
  * 0 = Native (non-Jhen quest), 1 = Ship (0x09F4), 2 = Showdown (0x09F5), 3 = Hero (0x09F6).
  * GU's sSound update (0x4E5ABC -> 0x4E5B00 -> 0x4E60D4 -> 0x4E5C5C) polls this callback
  * every frame while battle BGM is active and stops/switches the track when the sequence changes. */
@@ -888,7 +888,7 @@ static void jhen_service_showdown_transfer(Cpu *cpu) {
         pending!=0xFFu || previous!=0xFFu || (read32(stage+0x1A4u)&14u)) return;
     uint8_t from=read8(world+0x49u);
     if (from>1u || read8(player+0x1054u)!=from) return;
-    /* Installed m66 SIS has variant0 arrivals in area2 from both cabin0 and
+    /* Installed m56 SIS has variant0 arrivals in area2 from both cabin0 and
      * deck1. Check the actual loaded destination, not merely its ARC file. */
     uint32_t info=read32(stage+0x388u+2u*4u), count=info?read32(info+0xCCu):0u;
     bool arrival=false;
@@ -1037,7 +1037,7 @@ static void hook_em013_destroy(Cpu *cpu) {
         jhen_instance = 0u;
     }
     /* Hand back to CommonLarge deleting dtor (0xC9E80 -> 0xC9D98 + free) exactly once.
-     * BGM1 .stqr resources are owned by mhgu-sdk-runtime and must never be released here. */
+     * BBG1 .stqr resources are owned by mhgu-sdk-runtime and must never be released here. */
     call_prev_or_orig(cpu, 9u);
 }
 
@@ -2239,7 +2239,7 @@ static void jhen_nando_hook(Cpu *c) {
         c->r[0]=jhen_other_row;
 }
 
-// Map 66 is carried by aMap02. Copy the live table, including the
+// Map 56 is carried by aMap02. Copy the live table, including the
 // predecessor's facility callbacks, only for this quest's own map.
 extern const uint32_t jhen_boundary_entries[92];
 void jhen_map_instance(uint32_t obj,uint32_t vt) {

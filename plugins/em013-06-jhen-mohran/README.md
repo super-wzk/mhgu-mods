@@ -1,6 +1,6 @@
 # em013-06-jhen-mohran（峯山龙 & 灵山龙 · 双物种 CommonLarge）
 
-MH3U 峯山龙（`em013_06`）与灵山龙（`em013_07`）的纯 `MonsterBase::CommonLarge` 双物种内容插件，基于最新主分支 SDK（`0556a73`）+ `mhgu::BattleBgm`（`BGM1` PR #7 `5393d50`），接入 `MWS1` 弹体与 `PUR1` 粒子释放观察器，并附带峯山龙 7 把 + 灵山龙 7 把终阶武器、8 套（40 件）G 位防具及灵山龙专属满月夜大砂漠地图（`m67d`）。
+MH3U 峯山龙（`em013_06`）与灵山龙（`em013_07`）的纯 `MonsterBase::CommonLarge` 双物种内容插件，基于最新主分支 SDK（`906780cd`）+ `mhgu::BattleBgmV1`（`BBG1`），接入 `MWS1` 弹体与 `PUR1` 粒子释放观察器，并附带峯山龙 7 把 + 灵山龙 7 把终阶武器、8 套（40 件）G 位防具及灵山龙专属满月夜大砂漠地图（`m57d`）。
 
 ## ID 登记总览
 
@@ -10,9 +10,9 @@ MH3U 峯山龙（`em013_06`）与灵山龙（`em013_07`）的纯 `MonsterBase::C
 |---|---|---|---|
 | 物种 ID | `0x060D`（十进制 `1549`）`em013_06` | `0x070D`（十进制 `1805`）`em013_07` | `src/lib.rs` |
 | 任务 ID | `10011498`（集会所 G★4《砂之国的风物诗》） | `10011499`（集会所 G★4《沙海的大游宴！！》） | `table/quest/jhen.json` / `hallowed_jhen.json` |
-| 地图 ID | `66`（大砂漠昼 `m66d`：船舱 0 → 甲板 1 → 决战 2） | `67`（满月夜大砂漠 `m67d`：3U `m20` 夜间光照/银白沙海） | `table/quest/*.json`、`src/lib.rs` |
+| 地图 ID | `56`（大砂漠昼 `m56d`：船舱 0 → 甲板 1 → 决战 2） | `57`（满月夜大砂漠 `m57d`：3U `m20` 夜间光照/银白沙海） | `table/quest/*.json`、`src/lib.rs` |
 | 怪物图标 ID | `6066` | `6067` | `table/quest/*.json`、`src/lib.rs` |
-| 专属 BGM（SDK `BGM1`） | `0x09F4` / `0x09F5` / `0x09F6`（船战 / 决战 / 英雄之证） | 同组曲库（`sound/bgm/jhen/bgm_jhen_sdk.stqr`） | `src/lib.rs` |
+| 专属 BGM（SDK `BBG1`） | `0x09F4` / `0x09F5` / `0x09F6`（船战 / 决战 / 英雄之证） | 同组曲库（`sound/bgm/jhen/bgm_jhen_sdk.stqr`） | `src/lib.rs` |
 
 ### 2. 素材 ID（`6120–6135`，共 16 项）
 
@@ -94,17 +94,17 @@ MH3U 峯山龙（`em013_06`）与灵山龙（`em013_07`）的纯 `MonsterBase::C
 
 ## 架构与挂钩摘要
 
-- **纯 `MonsterBase::CommonLarge` 双物种复用**：`0x060D`（峯山龙）与 `0x070D`（灵山龙）共用同一套纯 `CommonLarge` 运行时，**0 新增全局挂钩**。灵山龙通过 `jhen_hallowed_gen.h` 挂载 3U `em085` 专属数值（1.05× HP、反转冰/火肉质、前鳍硬化、3U 亚种行为权重、紫晶碎石特效）与 `MapId(67)`（`m67d` 3U `m20` 满月夜光照/银白沙海/无营地帐篷）。
-- **全局挂钩（61 处）**：见 [hooks.csv](hooks.csv)（BGM 迁入 SDK `BGM1`、弹体迁入 `MWS1`、粒子释放迁入 `PUR1`，与水战 WR06-AB 全合包 25 NRO / 765 区间零交叠）。
+- **纯 `MonsterBase::CommonLarge` 双物种复用**：`0x060D`（峯山龙）与 `0x070D`（灵山龙）共用同一套纯 `CommonLarge` 运行时，**0 新增全局挂钩**。灵山龙通过 `jhen_hallowed_gen.h` 挂载 3U `em085` 专属数值（1.05× HP、反转冰/火肉质、前鳍硬化、3U 亚种行为权重、紫晶碎石特效）与 `MapId(57)`（`m57d` 3U `m20` 满月夜光照/银白沙海/无营地帐篷）。
+- **全局挂钩（61 处）**：见 [hooks.csv](hooks.csv)（BGM 迁入 SDK `BBG1`、弹体迁入 `MWS1`、粒子释放迁入 `PUR1`）。
 - **物种私有虚表槽（8 处）**：见 [private-slots.csv](private-slots.csv)（槽 `1, 6, 118, 125, 132, 187, 188, 213`）。
 
 ## 构建与资源生成
 
-- 插件编译（依赖含 `BGM1` 的主分支 SDK `5393d50` 与 Zig 0.14.1）：
+- 插件编译（依赖含 `BBG1` 的主分支 SDK `906780cd` 与 Zig 0.14.1）：
   ```powershell
   tools\em013-06-jhen-mohran\build.ps1
   ```
-- 灵山龙本体、夜地图 `m67d`、任务与素材生成：
+- 灵山龙本体、夜地图 `m57d`、任务与素材生成：
   ```powershell
   python tools\em013-06-jhen-mohran\build_hallowed_jhen.py
   ```

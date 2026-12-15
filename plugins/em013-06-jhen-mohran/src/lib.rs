@@ -1,7 +1,7 @@
 #![no_std]
 extern crate alloc;
 
-use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     monster::{
         MonsterKind,
@@ -12,7 +12,7 @@ use mhgu_sdk::{
     },
     particle,
     scene::{self, Scene},
-    sound::bgm::{self, BattleBgmDecision, BgmManager, BgmTrack, RawDecision, TrackHandle},
+    sound::bgm,
     stage::{self, MapId, StageManager},
     weapon::{
         controller::{self, ControllerGroup, ExitReason, HunterController},
@@ -29,9 +29,9 @@ mod shells;
 const KIND: MonsterKind = MonsterKind(0x060d);
 const HALLOWED_KIND: MonsterKind = MonsterKind(0x070d);
 const BGM_STQR_PATH: &core::ffi::CStr = c"sound\\bgm\\jhen\\bgm_jhen_sdk";
-const BGM_SEQ_SHIP: u16 = 0x09f4;
-const BGM_SEQ_SHOWDOWN: u16 = 0x09f5;
-const BGM_SEQ_HERO: u16 = 0x09f6;
+const BGM_SEQ_SHIP: u32 = 0x09f4;
+const BGM_SEQ_SHOWDOWN: u32 = 0x09f5;
+const BGM_SEQ_HERO: u32 = 0x09f6;
 
 unsafe extern "C" {
     static mut g_main_base: u32;
@@ -112,7 +112,6 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static FX_OBSERVER_READY: AtomicBool = AtomicBool::new(false);
-static BGM_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_fx_release(unit: u32) {
     unsafe { jhen_fx_on_release(unit) };
@@ -123,79 +122,29 @@ fn ensure_fx_observer() {
         FX_OBSERVER_READY.store(true, Ordering::Release);
     }
 }
-static BGM_SHIP_HANDLE: AtomicU16 = AtomicU16::new(0);
-static BGM_SHOWDOWN_HANDLE: AtomicU16 = AtomicU16::new(0);
-static BGM_HERO_HANDLE: AtomicU16 = AtomicU16::new(0);
 
-extern "C" fn select_jhen_bgm(kind: MonsterKind, _slot: u16) -> RawDecision {
-    let valid = match Scene::current() {
-        Some(Scene::Quest(q)) => {
-            (kind == KIND && q.number() == 10011498)
-                || (kind == HALLOWED_KIND && q.number() == 10011499)
-        }
-        _ => false,
-    };
-    if !valid {
-        return BattleBgmDecision::Native.to_raw();
+fn select_jhen_bgm(quest: u32) -> u32 {
+    if !matches!(Scene::current(), Some(Scene::Quest(q)) if q.number() == quest) {
+        return bgm::NO_OVERRIDE;
     }
-    let raw = match unsafe { jhen_bgm_phase() } {
-        1 => BGM_SHIP_HANDLE.load(Ordering::Acquire),
-        2 => BGM_SHOWDOWN_HANDLE.load(Ordering::Acquire),
-        3 => BGM_HERO_HANDLE.load(Ordering::Acquire),
-        _ => return BattleBgmDecision::Native.to_raw(),
-    };
-    match TrackHandle::from_raw(raw) {
-        Some(handle) => BattleBgmDecision::Track(handle).to_raw(),
-        None => BattleBgmDecision::Native.to_raw(),
+    match unsafe { jhen_bgm_phase() } {
+        1 => BGM_SEQ_SHIP,
+        2 => BGM_SEQ_SHOWDOWN,
+        3 => BGM_SEQ_HERO,
+        _ => bgm::NO_OVERRIDE,
     }
 }
 
+extern "C" fn ship(_: u16) -> u32 { select_jhen_bgm(10011498) }
+extern "C" fn hallowed(_: u16) -> u32 { select_jhen_bgm(10011499) }
+
 extern "C" fn bind_bgm() {
-    if BGM_READY.load(Ordering::Acquire) {
-        return;
+    if !bgm::register(KIND, BGM_STQR_PATH, ship) {
+        forge::log::prelude::error!("Jhen 060D BBG1 registration failed");
     }
-    let Some(bgm) = BgmManager::current() else {
-        return;
-    };
-    let ship = match bgm.register_track(BgmTrack::new(BGM_STQR_PATH, BGM_SEQ_SHIP)) {
-        Ok(h) => h,
-        Err(e) => {
-            forge::log::prelude::error!("jhen BGM ship track failed: {e:?}");
-            return;
-        }
-    };
-    let showdown = match bgm.register_track(BgmTrack::new(BGM_STQR_PATH, BGM_SEQ_SHOWDOWN)) {
-        Ok(h) => h,
-        Err(e) => {
-            forge::log::prelude::error!("jhen BGM showdown track failed: {e:?}");
-            return;
-        }
-    };
-    let hero = match bgm.register_track(BgmTrack::new(BGM_STQR_PATH, BGM_SEQ_HERO)) {
-        Ok(h) => h,
-        Err(e) => {
-            forge::log::prelude::error!("jhen BGM hero track failed: {e:?}");
-            return;
-        }
-    };
-    BGM_SHIP_HANDLE.store(ship.virtual_sequence(), Ordering::Release);
-    BGM_SHOWDOWN_HANDLE.store(showdown.virtual_sequence(), Ordering::Release);
-    BGM_HERO_HANDLE.store(hero.virtual_sequence(), Ordering::Release);
-    if let Err(e) = bgm.register_selector(KIND, select_jhen_bgm) {
-        forge::log::prelude::error!("jhen BGM selector failed: {e:?}");
-        return;
+    if !bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed) {
+        forge::log::prelude::error!("Hallowed Jhen 070D BBG1 registration failed");
     }
-    if let Err(e) = bgm.register_selector(HALLOWED_KIND, select_jhen_bgm) {
-        forge::log::prelude::error!("hallowed jhen BGM selector failed: {e:?}");
-        return;
-    }
-    BGM_READY.store(true, Ordering::Release);
-    forge::log::prelude::info!(
-        "Jhen 060D+070D BGM1 ready (ship={:#x}, showdown={:#x}, hero={:#x})",
-        ship.virtual_sequence(),
-        showdown.virtual_sequence(),
-        hero.virtual_sequence(),
-    );
 }
 
 extern "C" fn bind() {
@@ -223,7 +172,7 @@ extern "C" fn bind() {
     }
     ensure_fx_observer();
     forge::log::prelude::info!(
-        "Jhen 060D+070D CommonLarge ready (61 global hooks, 8 CommonLarge private slots each, BGM1+MWS1+PUR1) [Jhen-CL04]"
+        "Jhen 060D+070D CommonLarge ready (61 global hooks, 8 CommonLarge private slots each, BBG1+MWS1+PUR1) [Jhen-CL04]"
     );
     REGISTERED.store(true, Ordering::Release);
 }
@@ -250,14 +199,14 @@ fn start() {
     stage::when_ready(register_map);
     controller::when_ready(register_sand);
     species::when_ready(bind);
-    bgm::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(bind_bgm);
     scene::when_ready(scene_check);
 }
 
 extern "C" fn register_map() {
     if let Some(mgr) = StageManager::current() {
         if let Err(e) = mgr.register(
-            MapId(66),
+            MapId(56),
             3,
             [
                 Some(c"大砂漠"),
@@ -271,10 +220,10 @@ extern "C" fn register_map() {
                 Some(c"大沙漠"),
             ],
         ) {
-            forge::log::prelude::error!("Jhen map 66 {e:?}");
+            forge::log::prelude::error!("Jhen map 56 {e:?}");
         }
         if let Err(e) = mgr.register(
-            MapId(67),
+            MapId(57),
             3,
             [
                 Some(c"大砂漠〈夜〉"),
@@ -288,7 +237,7 @@ extern "C" fn register_map() {
                 Some(c"大沙漠（夜）"),
             ],
         ) {
-            forge::log::prelude::error!("Hallowed Jhen map 67 {e:?}");
+            forge::log::prelude::error!("Hallowed Jhen map 57 {e:?}");
         }
     }
 }

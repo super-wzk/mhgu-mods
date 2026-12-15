@@ -33,7 +33,7 @@ def pack(n,r):
     assert arc(out/n)==r,n
 def quest():
     q=10011498
-    names={'b_m01em013_05':'b_m66em013_06','11498':str(q),'questPlus_11498':'questPlus_'+str(q),
+    names={'b_m01em013_05':'b_m56em013_06','11498':str(q),'questPlus_11498':'questPlus_'+str(q),
            'supp_0011454':'supp_'+str(q)}
     final=[]
     for n,k,d in arc(nx/'loc/arc/quest/q0011498.arc'):
@@ -41,7 +41,7 @@ def quest():
         b=bytearray(d)
         if k==quest4u.T_QD:
             assert U(b,12)==11498 and b[20]==1 and b[22]==50 and b[31:36]==bytes([1,13,0,1,0]) and b[105:109]==bytes([60,100,141,0])
-            struct.pack_into('<I',b,12,q);b[20]=66
+            struct.pack_into('<I',b,12,q);b[20]=56
             for i in (32,100):struct.pack_into('<H',b,i,1549)
             b[214:219]=bytes(5)
             for i,l in enumerate(quest4u.QLANGS):
@@ -81,7 +81,7 @@ def quest():
         final.append((n,k,bytes(b)))
     assert len(final)==26
     pack('loc/arc/quest/q10011498.arc',final)
-    save('table/quest/jhen.json',[dict(quest_id=q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},required_species=1549,required_map=66,player_start_area=0,icons=[6066])])
+    save('table/quest/jhen.json',[dict(quest_id=q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},required_species=1549,required_map=56,player_start_area=0,icons=[6066])])
 def enemy(bank_data):
     bindings=rows(4);overrides={}
     for slot,path in re.findall(r'ResourceSlot::(\w+)\s*,\s*path:\s*c"([^"]+)"',(plugin/'src/resources.rs').read_text()):
@@ -126,43 +126,44 @@ def enemy(bank_data):
         csv.writer(f).writerows([['槽','SDK','类型','实际键','宿主对比','载体','SHA256'],*audit])
 def stage():
     # Substitute only stage-owned resource names and embedded path strings.
-    rules={a[2]:a[3] for a in rows(6)}
+    to56=lambda s:s.replace('m66','m56').replace('map66','map56').replace('ase66','ase56').replace('j66','j56').replace('map_66','map_56')
+    rules={a[2]:to56(a[3]) for a in rows(6)}
     def new(k):
         # The stage bank is private. Its thirteen external streams are
         # retail ROMFS assets and are not members of any J001 map ARC.
         if k.startswith('sound\\bgm\\map\\m01d\\wav\\'):return k
         if k in rules:return rules[k]
         if k[3:].startswith(r'\GUI\99_texture\map\HD_'):
-            return k.replace('HD_map_01dn','HD_map_66dn').replace('HD_m01a','HD_m66a').replace('HD_map_mask_ID','HD_j66_mask_ID')
+            return k.replace('HD_map_01dn','HD_map_56dn').replace('HD_m01a','HD_m56a').replace('HD_map_mask_ID','HD_j56_mask_ID')
         if k[3:].startswith(r'\GUI\01_quest\map\m01'):
-            return k.replace('m01','m66').replace('map01','map66')
+            return k.replace('m01','m56').replace('map01','map56')
         if k.startswith(('stage\\m01d\\','sound\\se\\map\\m01d\\','sound\\bgm\\map\\m01d\\','sound\\call\\map\\m01d\\')):
-            return k.replace('m01','m66').replace('map01','map66')
+            return k.replace('m01','m56').replace('map01','map56')
         return k
     pattern=re.compile(rb'(?:stage\\m01d\\|sound\\(?:se|bgm|call)\\map\\m01d\\|[a-zA-Z]{3}\\GUI\\99_texture\\map\\HD_|[a-zA-Z]{3}\\GUI\\01_quest\\map\\m01\\|effect\\pel\\st\\m01_|table\\stage\\setItemData\\m01d|table\\snd_fs_ase01)[A-Za-z0-9_\\.\-]*')
     hits=collections.defaultdict(list);audit=[]
     for path in nx.glob('**/stage/**/*.arc'):
-        rel=path.relative_to(nx);final=[]
+        rel=Path(to56(path.relative_to(nx).as_posix()));final=[]
         for n,k,d in arc(path):
             b=pattern.sub(lambda m:new(m[0].decode()).encode(),d)
             assert len(b)==len(d)
             final.append((new(n),k,b))
-            if n[:3] in ('fre','ita','ger','spa') and new(n)[3:].startswith(r'\GUI\01_quest\map\m66'):
+            if n[:3] in ('fre','ita','ger','spa') and new(n)[3:].startswith(r'\GUI\01_quest\map\m56'):
                 final.append(('eng'+new(n)[3:],k,b.replace(new(n).encode(),('eng'+new(n)[3:]).encode())))
         pack(rel,final)
         for n,k,d in arc(out/rel):hits[n,k].append(str(rel))
     for a in rows(6):
         if not a[4]:continue
-        files=hits[a[3],int(a[0],16)]
+        files=hits[to56(a[3]),int(a[0],16)]
         for rel in a[4].split(' | '):
             langs=quest4u.QLANGS if rel.startswith('chS') else ['']
             for lang in langs:
-                target=rel.replace('chS',lang)
+                target=to56(rel.replace('chS',lang))
                 assert target in files,(a[3],target,files)
-                audit.append([a[0],a[1],a[3],target])
+                audit.append([a[0],a[1],to56(a[3]),target])
     assert sum('\\collision\\' in a[2]for a in audit)==15
     from bridge import GU_ROMFS
-    stqr=next(d for n,t,d in arc(out/'arc/stage/m66d/m66d.arc')if t==0x167dbbff)
+    stqr=next(d for n,t,d in arc(out/'arc/stage/m56d/m56d.arc')if t==0x167dbbff)
     streams=set(re.findall(rb'sound\\bgm\\map\\m01d\\wav\\[\w-]+',stqr))
     assert len(streams)==13 and all((GU_ROMFS/(s.decode()+'.opus')).is_file()for s in streams)
     with (work/'stage.csv').open('w',encoding='utf-8-sig',newline='')as f:csv.writer(f).writerows([['类型','区','键','载体'],*audit])

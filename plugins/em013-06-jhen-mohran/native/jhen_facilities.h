@@ -305,7 +305,7 @@ static void hook_jhen_ballista_setup(Cpu *cpu) {
     call_prev_or_orig(cpu,74u);
     g_facility.ballista_scope=previous;g_facility.ballista_lookup=index;
 }
-/* m66.arc, base then upper for each side. Same retained cache lookup as
+/* m56.arc, base then upper for each side. Same retained cache lookup as
  * the area props. jhen_facility_close releases the four owned references. */
 static uint32_t jhen_ballista_asset(unsigned index) {
     static const uint32_t crc[]={0x6d107fb0u,0x4d2476d2u,0x600666aau,0xb04b99b1u};

@@ -24,3 +24,9 @@
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+
+## 峯山龙与灵山龙
+
+共用一个内容插件。大砂漠和满月大砂漠分别使用地图 56、57。
+
+[构建与安装](plugins/em013-06-jhen-mohran/README.md)

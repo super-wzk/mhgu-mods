@@ -1,7 +1,7 @@
-"""Build Hallowed Jhen Mohran (em013_07 / 0x070D, 3U em085) monster archive, Night Great Desert (m67d, 3U m20),
+"""Build Hallowed Jhen Mohran (em013_07 / 0x070D, 3U em085) monster archive, Night Great Desert (m57d, 3U m20),
 G★4 quest 10011499《沙海的大游宴！！》, icon 6067, items 6132-6135, and C header jhen_hallowed_gen.h.
 
-Reuses the proven Jhen Mohran (em013_06 / m66d) conversion pipeline.
+Reuses the proven Jhen Mohran (em013_06 / m56d) conversion pipeline.
 """
 
 import copy
@@ -386,17 +386,17 @@ def build_hallowed_enemy(wua):
 
 
 def m20_resource_name(path: str) -> str:
-    """Map 3U m06n / m20 resource paths into dedicated custom MapId 67 (m67d) namespace.
+    """Map 3U m06n / m20 resource paths into dedicated custom MapId 57 (m57d) namespace.
     mhgu-sdk 1559 strips the +100 night flag in quest_map_id (0x3a30f4), so a dedicated
-    custom map ID (67) guarantees GU loads authentic 3U m20 Night Great Desert natively."""
+    custom map ID (57) guarantees GU loads authentic 3U m20 Night Great Desert natively."""
     p = path.replace('/', '\\')
-    p = p.replace('stage\\m06n\\', 'stage\\m67d\\')
-    p = p.replace('stage\\m06d\\', 'stage\\m67d\\')
-    p = p.replace('stage\\m20\\', 'stage\\m67d\\')
-    p = re.sub(r'm06a(\d\d)[dn]', r'm67a\1d', p)
-    p = p.replace('m06n-set', 'm67d-set').replace('m06d-set', 'm67d-set')
-    p = p.replace('m06n-s', 'm67d-s').replace('m06d-s', 'm67d-s')
-    p = p.replace('m06-item', 'm67-item').replace('m06-ana', 'm67-ana')
+    p = p.replace('stage\\m06n\\', 'stage\\m57d\\')
+    p = p.replace('stage\\m06d\\', 'stage\\m57d\\')
+    p = p.replace('stage\\m20\\', 'stage\\m57d\\')
+    p = re.sub(r'm06a(\d\d)[dn]', r'm57a\1d', p)
+    p = p.replace('m06n-set', 'm57d-set').replace('m06d-set', 'm57d-set')
+    p = p.replace('m06n-s', 'm57d-s').replace('m06d-s', 'm57d-s')
+    p = p.replace('m06-item', 'm57-item').replace('m06-ana', 'm57-ana')
     p = re.sub(r'^effect\\', r'jhen\\effect\\', p)
     return p
 
@@ -554,10 +554,10 @@ def build_night_desert_environment(host_f_bytes: bytes, src_f_bytes: bytes, ligh
     return out_bytes
 
 
-def build_night_stage_m66n(wua):
-    """Convert 3U m20 (Night Great Desert) into GU arc/stage/m67d/{m67d,a00,a01,a02}.arc
-    plus map_com/m67.arc, <lang>/map_com/m67_<lang>.arc, and <lang>/mapUI/m67d/*."""
-    # Patch bs & cv resource mapper to map m06n -> m66n directly!
+def build_night_stage_m56n(wua):
+    """Convert 3U m20 (Night Great Desert) into GU arc/stage/m57d/{m57d,a00,a01,a02}.arc
+    plus map_com/m57.arc, <lang>/map_com/m57_<lang>.arc, and <lang>/mapUI/m57d/*."""
+    # Patch bs & cv resource mapper to map m06n -> m56n directly!
     orig_bs_rn = bs.jhen_resource_name
     orig_cv_rn = cv.resource_name
     orig_cv_ma = cv.material_animation
@@ -601,7 +601,7 @@ def build_night_stage_m66n(wua):
         cv.model3u.encode = orig_m3u_enc
 
     # Deduplicate (n, t) preferring authentic 3U m06n night entries (later in archive) over
-    # leftover m06d references, and sync m67a01d-{03,26,27,28,29}_BM with their m67d-set night twins!
+    # leftover m06d references, and sync m57a01d-{03,26,27,28,29}_BM with their m57d-set night twins!
     all_src_map = {}
     for tag, rows in converted.items():
         dedup = {}
@@ -614,8 +614,8 @@ def build_night_stage_m66n(wua):
         # authentic night m06n/m06n-set/m06a01n-{03,26,27,28,29}_BM twins: never let DAY overwrite NIGHT!
         if tag == 'm20a01':
             for num in ('03', '26', '27', '28', '29'):
-                night_twin = (f'stage\\m67d\\m67d-set\\m67a01d-{num}_BM', cv.TEX)
-                main_key = (f'stage\\m67d\\m67a01d\\m67a01d-{num}_BM', cv.TEX)
+                night_twin = (f'stage\\m57d\\m57d-set\\m57a01d-{num}_BM', cv.TEX)
+                main_key = (f'stage\\m57d\\m57a01d\\m57a01d-{num}_BM', cv.TEX)
                 if night_twin in dedup and main_key in dedup:
                     dedup[main_key] = dedup[night_twin]
         converted[tag] = [(n, t, dedup[(n, t)]) for n, t in order]
@@ -627,16 +627,16 @@ def build_night_stage_m66n(wua):
     light_witness_doc = sdl.parse(next(d for n, t, d in camp_host_n if t == cv.SDL and n.endswith('-f')))
     prop_witness_doc = sdl.parse(next(d for n, t, d in camp_host_n if t == cv.SDL and n.endswith('-a00')))
 
-    # Rename helper for GU m01n host audio/sound paths -> m67d (leaving sound\bgm\map\m01n\wav\* external streams intact!)
+    # Rename helper for GU m01n host audio/sound paths -> m57d (leaving sound\bgm\map\m01n\wav\* external streams intact!)
     pat_m01n = re.compile(rb'(?:stage\\m01n\\|sound\\(?:se|bgm|call)\\map\\m01n\\|table\\snd_fs_ase01)[A-Za-z0-9_\\.\-]*')
     def rename_m01n(k: str) -> str:
         if k.startswith('sound\\bgm\\map\\m01n\\wav\\'):
             return k
         if k == 'table\\snd_fs_ase01':
-            return 'table\\snd_fs_ase67'
-        return re.sub(r'm01a(\d\d)n', r'm67a\1d', k.replace('m01n', 'm67d'))
+            return 'table\\snd_fs_ase57'
+        return re.sub(r'm01a(\d\d)n', r'm57a\1d', k.replace('m01n', 'm57d'))
 
-    # 1. Global m67d.arc (strip Ancient Forest visuals + pec_m01n, inject m20 visuals + neutral_white)
+    # 1. Global m57d.arc (strip Ancient Forest visuals + pec_m01n, inject m20 visuals + neutral_white)
     _, host_g = arcpack.read((GU_ROMFS / 'arc/stage/m01n/m01n.arc').read_bytes())
     g_rows = []
     for n, t, d in host_g:
@@ -652,8 +652,8 @@ def build_night_stage_m66n(wua):
     g_rows = ordered(g_rows)
     g_blob = arcpack.build(g_rows)
     assert arcpack.read(g_blob)[1] == g_rows
-    emit('arc/stage/m67d/m67d.arc', g_blob)
-    print(f'[M67D]  arc/stage/m67d/m67d.arc ({len(g_rows)} entries, {len(g_blob)} B)')
+    emit('arc/stage/m57d/m57d.arc', g_blob)
+    print(f'[M57D]  arc/stage/m57d/m57d.arc ({len(g_rows)} entries, {len(g_blob)} B)')
 
     # 2. Area ARCs a00, a01, a02 + extract 3U m20 night actor lights & prop CRCs!
     night_prop_crc = [[0] * 5 for _ in range(3)]
@@ -662,7 +662,7 @@ def build_night_stage_m66n(wua):
         _, host_rows = arcpack.read((GU_ROMFS / f'arc/stage/m01n/a{area_num:02d}.arc').read_bytes())
         src_rows = converted[f'm20a{area_num:02d}']
 
-        # Keep only GU audio members from m01n/aXX.arc (renamed m01n -> m66n)
+        # Keep only GU audio members from m01n/aXX.arc (renamed m01n -> m56n)
         out_rows = []
         for n, t, d in host_rows:
             if t in astg.KEEP_AUDIO_TYPES:
@@ -674,14 +674,14 @@ def build_night_stage_m66n(wua):
         visual_rows = [(n, t, d) for n, t, d in src_rows if t in (cv.TEX, cv.MRL, cv.MOD, 0x4E397417)]
         out_rows.extend(visual_rows)
 
-        # Ensure all MRL-referenced textures exist in area or global m66n.arc
+        # Ensure all MRL-referenced textures exist in area or global m56n.arc
         existing = {(n, t) for n, t, _ in out_rows} | {(n, t) for n, t, _ in g_rows}
-        # Area 0 (Cabin): alias m67a00d-a04 (main Cabin interior at origin) to stage\m67d\m67a00d\m67a00d!
+        # Area 0 (Cabin): alias m57a00d-a04 (main Cabin interior at origin) to stage\m57d\m57a00d\m57a00d!
         if area_num == 0:
             for typ in (cv.MRL, cv.MOD):
-                src_cabin = next((d for n, t, d in visual_rows if t == typ and n.lower().endswith('m67a00d-a04')), None)
-                assert src_cabin is not None, f'Missing cabin m67a00d-a04 {hex(typ)}'
-                base_key = (r'stage\m67d\m67a00d\m67a00d', typ)
+                src_cabin = next((d for n, t, d in visual_rows if t == typ and n.lower().endswith('m57a00d-a04')), None)
+                assert src_cabin is not None, f'Missing cabin m57a00d-a04 {hex(typ)}'
+                base_key = (r'stage\m57d\m57a00d\m57a00d', typ)
                 if base_key not in existing:
                     out_rows.append((base_key[0], typ, src_cabin))
                     existing.add(base_key)
@@ -713,8 +713,8 @@ def build_night_stage_m66n(wua):
             for role in range(2)
         ])
 
-        g_prefix = f'stage\\m67d\\m67a{area_num:02d}d\\'
-        out_rows.append((g_prefix + f'sdl\\m67a{area_num:02d}d-f', cv.SDL, env_sdl))
+        g_prefix = f'stage\\m57d\\m57a{area_num:02d}d\\'
+        out_rows.append((g_prefix + f'sdl\\m57a{area_num:02d}d-f', cv.SDL, env_sdl))
 
         # Scene prop schedulers (-(?:a|s|c)\d\d$), identical to assemble_stage_m26d.py!
         src_scheds = sorted(
@@ -726,11 +726,11 @@ def build_night_stage_m66n(wua):
             assert slot < 5, f'Exceeded 5 native scheduler slots in area {area_num}'
             if area_num == 0:
                 sdoc = sdl.parse(sd)
-                sdl.remove_objects(sdoc, lambda c, on: on in ('m06a00n-a04', 'm66a00n-a04', 'm67a00d-a04'))
+                sdl.remove_objects(sdoc, lambda c, on: on in ('m06a00n-a04', 'm56a00n-a04', 'm57a00d-a04'))
                 sd = sdl.build(sdoc)
             converted_sdl, detail = astg.set_scheduler(sd, all_src_map)
             if detail.get('objects', 0) > 0:
-                target_sdl = g_prefix + f'sdl\\m67a{area_num:02d}d-a{slot:02d}'
+                target_sdl = g_prefix + f'sdl\\m57a{area_num:02d}d-a{slot:02d}'
                 out_rows.append((target_sdl, cv.SDL, converted_sdl))
                 night_prop_crc[area_num][slot] = crc32_raw(target_sdl)
                 slot += 1
@@ -739,25 +739,25 @@ def build_night_stage_m66n(wua):
         extra_models = []
         if area_num == 1:
             extra_models = [
-                (r'stage\m67d\m67a01d\m67a01d-s00', (0.0, 0.0, 0.0, 0.0)),
-                (r'stage\m67d\m67a01d\m67a01d-s01', (0.0, 0.0, 0.0, 0.0)),
+                (r'stage\m57d\m57a01d\m57a01d-s00', (0.0, 0.0, 0.0, 0.0)),
+                (r'stage\m57d\m57a01d\m57a01d-s01', (0.0, 0.0, 0.0, 0.0)),
             ]
         elif area_num == 2:
             extra_models = [
-                (r'stage\m67d\m67a02d\m67a02d-s00', (9750.0, 120.0, 735.0, 0.0)),
+                (r'stage\m57d\m57a02d\m57a02d-s00', (9750.0, 120.0, 735.0, 0.0)),
             ]
         if extra_models:
             for mp, _ in extra_models:
                 assert (mp, cv.MOD) in existing, f'Missing extra night model {mp} in area {area_num}'
             assert slot < 5
-            target_sdl = g_prefix + f'sdl\\m67a{area_num:02d}d-a{slot:02d}'
+            target_sdl = g_prefix + f'sdl\\m57a{area_num:02d}d-a{slot:02d}'
             out_rows.append((target_sdl, cv.SDL, astg.make_explicit_models_sdl(prop_witness_doc, extra_models)))
             night_prop_crc[area_num][slot] = crc32_raw(target_sdl)
             slot += 1
 
-        # Copy Jhen ship facility & ballista/cannon/gong/dragonator sound assets from verified m66d/a01.arc!
+        # Copy Jhen ship facility & ballista/cannon/gong/dragonator sound assets from verified m56d/a01.arc!
         if area_num == 1:
-            _, day_a01_rows = arcpack.read((WR06_JHEN / 'arc/stage/m66d/a01.arc').read_bytes())
+            _, day_a01_rows = arcpack.read((WR06_JHEN / 'arc/stage/m56d/a01.arc').read_bytes())
             for dn, dt, dd in day_a01_rows:
                 dl = dn.lower()
                 if dl.startswith('jhen\\facility\\') or dl.startswith('sound\\se\\map\\m25d\\') or dl.startswith('sound\\se\\map\\m26d\\'):
@@ -766,22 +766,22 @@ def build_night_stage_m66n(wua):
         out_rows = ordered(out_rows)
         arc_bytes = arcpack.build(out_rows)
         assert arcpack.read(arc_bytes)[1] == out_rows
-        emit(f'arc/stage/m67d/a{area_num:02d}.arc', arc_bytes)
-        print(f'[M67D]  arc/stage/m67d/a{area_num:02d}.arc ({len(out_rows)} entries, {len(arc_bytes)} B, prop_slots={slot})')
+        emit(f'arc/stage/m57d/a{area_num:02d}.arc', arc_bytes)
+        print(f'[M57D]  arc/stage/m57d/a{area_num:02d}.arc ({len(out_rows)} entries, {len(arc_bytes)} B, prop_slots={slot})')
 
-    # 3. Clone map_com/m66.arc -> map_com/m67.arc, <lang>/map_com/m67_<lang>.arc, <lang>/mapUI/m67d/*
-    def clone_m66_arc_to_m67(src_rel: str, dst_rel: str, replace_payload: bool = True, use_night_tex: bool = False):
+    # 3. Clone map_com/m56.arc -> map_com/m57.arc, <lang>/map_com/m57_<lang>.arc, <lang>/mapUI/m57d/*
+    def clone_m56_arc_to_m57(src_rel: str, dst_rel: str, replace_payload: bool = True, use_night_tex: bool = False):
         _, rows = arcpack.read((WR06_JHEN / src_rel).read_bytes())
         out = []
         night_tex_swaps = 0
         for n, t, d in rows:
-            nn = n.replace('m66', 'm67').replace('map66', 'map67').replace('66dn', '67dn').replace('j66', 'j67')
+            nn = n.replace('m56', 'm57').replace('map56', 'map57').replace('56dn', '57dn').replace('j56', 'j57')
             nd = d
             if use_night_tex and t == cv.TEX and (nn, cv.TEX) in all_src_map:
                 nd = all_src_map[(nn, cv.TEX)]
                 night_tex_swaps += 1
             elif replace_payload and t != cv.TEX:
-                nd = d.replace(b'm66', b'm67').replace(b'map66', b'map67').replace(b'66dn', b'67dn').replace(b'j66', b'j67')
+                nd = d.replace(b'm56', b'm57').replace(b'map56', b'map57').replace(b'56dn', b'57dn').replace(b'j56', b'j57')
                 assert len(nd) == len(d)
             out.append((nn, t, nd))
         blob = arcpack.build(out)
@@ -789,32 +789,32 @@ def build_night_stage_m66n(wua):
         emit(dst_rel, blob)
         return night_tex_swaps
 
-    swapped = clone_m66_arc_to_m67('loc/arc/stage/map_com/m66.arc', 'loc/arc/stage/map_com/m67.arc', replace_payload=True, use_night_tex=True)
-    assert swapped >= 20, f'Expected >=20 night texture swaps in map_com/m67.arc, got {swapped}'
+    swapped = clone_m56_arc_to_m57('loc/arc/stage/map_com/m56.arc', 'loc/arc/stage/map_com/m57.arc', replace_payload=True, use_night_tex=True)
+    assert swapped >= 20, f'Expected >=20 night texture swaps in map_com/m57.arc, got {swapped}'
     for lang in quest4u.QLANGS:
-        clone_m66_arc_to_m67(f'{lang}/arc/stage/map_com/m66_{lang}.arc', f'{lang}/arc/stage/map_com/m67_{lang}.arc', replace_payload=True)
+        clone_m56_arc_to_m57(f'{lang}/arc/stage/map_com/m56_{lang}.arc', f'{lang}/arc/stage/map_com/m57_{lang}.arc', replace_payload=True)
         for a in range(3):
-            clone_m66_arc_to_m67(
-                f'{lang}/arc/stage/mapUI/m66d/a{a:02d}_ui_{lang}.arc',
-                f'{lang}/arc/stage/mapUI/m67d/a{a:02d}_ui_{lang}.arc',
+            clone_m56_arc_to_m57(
+                f'{lang}/arc/stage/mapUI/m56d/a{a:02d}_ui_{lang}.arc',
+                f'{lang}/arc/stage/mapUI/m57d/a{a:02d}_ui_{lang}.arc',
                 replace_payload=True,
             )
-    print(f'[M67D]  Cloned map_com/m67.arc ({swapped} night textures swapped!) + 7x map_com_<lang>.arc + 21x mapUI/m67d/a0X_ui_<lang>.arc')
+    print(f'[M57D]  Cloned map_com/m57.arc ({swapped} night textures swapped!) + 7x map_com_<lang>.arc + 21x mapUI/m57d/a0X_ui_<lang>.arc')
 
-    # Verify all 4 m67d ARCs using mh3u-kit/verify.py!
+    # Verify all 4 m57d ARCs using mh3u-kit/verify.py!
     spec = importlib.util.spec_from_file_location('mh3u_kit_verify', str(MH3U_KIT / 'verify.py'))
     kit_verify = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kit_verify)
-    for fn in ('m67d.arc', 'a00.arc', 'a01.arc', 'a02.arc'):
-        v = kit_verify.verify_arc(str(OUT_STAGE / 'arc/stage/m67d' / fn))
+    for fn in ('m57d.arc', 'a00.arc', 'a01.arc', 'a02.arc'):
+        v = kit_verify.verify_arc(str(OUT_STAGE / 'arc/stage/m57d' / fn))
         assert v.get('status') == 'PASS', (fn, v)
-        print(f'[VERIF] m67d/{fn}: PASS (0 issues)')
+        print(f'[VERIF] m57d/{fn}: PASS (0 issues)')
 
     return night_prop_crc, night_actor_lights
 
 
 def build_hallowed_quest():
-    """Clone verified q10011498.arc -> q10011499.arc with species=0x070D, time_of_day=1 (Night m66n),
+    """Clone verified q10011498.arc -> q10011499.arc with species=0x070D, time_of_day=1 (Night m56n),
     Hallowed Jhen rewards, and user's《沙海的大游宴！！》localization."""
     src_arc = arcpack.read((WR06_JHEN / 'loc/arc/quest/q10011498.arc').read_bytes())[1]
     rem_item_map = {
@@ -828,15 +828,15 @@ def build_hallowed_quest():
     }
     final = []
     for n, k, d in src_arc:
-        new_n = n.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m66em013_06', 'm67em013_07').replace('em013_06', 'em013_07')
+        new_n = n.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_06', 'm57em013_07').replace('em013_06', 'em013_07')
         b = bytearray(d)
         if k == quest4u.T_QD:
             # Verify base offsets from questData_10011498.ext
             assert struct.unpack_from('<I', b, 12)[0] == 10011498
-            assert b[20] == 66 and b[21] == 0
+            assert b[20] == 56 and b[21] == 0
             assert struct.unpack_from('<H', b, 32)[0] == 1549 and struct.unpack_from('<H', b, 100)[0] == 1549
             struct.pack_into('<I', b, 12, QID)
-            b[20] = 67  # Dedicated Night Great Desert custom MapId 67 (arc/stage/m67d/*)!
+            b[20] = 57  # Dedicated Night Great Desert custom MapId 57 (arc/stage/m57d/*)!
             b[21] = 0   # start type (0 = base camp / cabin)
             for off in (32, 100):
                 struct.pack_into('<H', b, off, SPECIES_ID)
@@ -847,7 +847,7 @@ def build_hallowed_quest():
         elif k == quest4u.T_LINK:
             for i in range(12, len(b), 20):
                 key = d[i : i + 16].split(b'\0')[0].decode()
-                nk = key.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m66em013_06', 'm67em013_07').replace('em013_06', 'em013_07')
+                nk = key.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_06', 'm57em013_07').replace('em013_06', 'em013_07')
                 assert len(nk) < 16, nk
                 b[i : i + 16] = nk.encode().ljust(16, b'\0')
         elif k == quest4u.T_GMD:
@@ -881,12 +881,12 @@ def build_hallowed_quest():
         category='hub',
         unlock={'kind': 'always'},
         required_species=SPECIES_ID,
-        required_map=67,
+        required_map=57,
         player_start_area=0,
         icons=[ICON_ID],
     )]
     emit('table/quest/hallowed_jhen.json', (json.dumps(qjson, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
-    print(f'[QUEST] loc/arc/quest/q{QID}.arc + questData/questLink + table/quest/hallowed_jhen.json (species={SPECIES_ID}, map=66 Night)')
+    print(f'[QUEST] loc/arc/quest/q{QID}.arc + questData/questLink + table/quest/hallowed_jhen.json (species={SPECIES_ID}, map=57 Night)')
 
 
 def write_hallowed_header(night_prop_crc, night_actor_lights, hallowed_clips):
@@ -935,7 +935,7 @@ def write_hallowed_header(night_prop_crc, night_actor_lights, hallowed_clips):
 #pragma once
 #include <stdint.h>
 
-/* Night Great Desert (m66n) SDL prop CRCs (CRC32 without final xor over stage\\m66n\\m66aXXn\\sdl\\...). */
+/* Night Great Desert (m56n) SDL prop CRCs (CRC32 without final xor over stage\\m56n\\m56aXXn\\sdl\\...). */
 static const uint32_t jhen_prop_crc_night[3][5] = {fmt_arr(night_prop_crc)};
 
 /* 3U m20 Night Great Desert actor lights: [area][main/sub][ground class 0..2][RGB + dir]. */
@@ -975,7 +975,7 @@ def main():
     build_hallowed_items()
     build_icon()
     hallowed_clips = build_hallowed_enemy(wua)
-    night_prop_crc, night_actor_lights = build_night_stage_m66n(wua)
+    night_prop_crc, night_actor_lights = build_night_stage_m56n(wua)
     build_hallowed_quest()
     write_hallowed_header(night_prop_crc, night_actor_lights, hallowed_clips)
     print('\nALL HALLOWED JHEN ASSETS & HEADER GENERATED SUCCESSFULLY!')

@@ -1,5 +1,5 @@
 //! The assembly table indexes are shared with jhen_boundary_dispatch.
-//! Global hooks: 61 sites (removed #2/#7 -> BGM1, #31/#32/#59/#72 passthrough,
+//! Global hooks: 61 sites (removed #2/#7 -> BBG1, #31/#32/#59/#72 passthrough,
 //! #30 folded into #29 @ 0x29b65c entry, #45 folded into #29/#61 to avoid 0x2e846c->0x18192c bypass,
 //! #62 -> PUR1 particle::observe_release, #65/#66/#67/#69 -> MWS1).
 //! Species private vtable slots (MonsterBase::CommonLarge): 8 slots (1, 6, 118, 125, 132, 187, 188, 213).
