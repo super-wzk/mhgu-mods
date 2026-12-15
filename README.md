@@ -24,3 +24,9 @@
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+
+## 砦蟹
+
+砦使用地图 51。合装浮岳龙时请先加载砦蟹。
+
+[构建与安装](plugins/em019-02-shen-gaoren/README.md)

@@ -339,7 +339,7 @@ int shen_facility_scope(void) {
     u32 desc = quest ? FIELD(u32, quest, 164) : 0;
     u32 scene = FIELD(u32, main_base, 0x188ca48);
     return quest && FIELD(u32, quest, 0xe0) == SHEN_QUEST_ID && desc &&
-        FIELD(u8, desc, 16) == 61u && scene && FIELD(u8, scene, 0x48) == 2u;
+        FIELD(u8, desc, 16) == 51u && scene && FIELD(u8, scene, 0x48) == 2u;
 }
 
 /* hud_gu.py authored the atlas at a 60000-unit span and the detail textures

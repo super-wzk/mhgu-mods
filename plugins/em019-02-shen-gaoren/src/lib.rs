@@ -112,7 +112,7 @@ static DAMAGE_END: DamageEndV1 = DamageEndV1 {
 const SHEN: MonsterKind = MonsterKind(0x0213);
 const DAIMYO: MonsterKind = MonsterKind(0x0013);
 const ICON: u32 = 6001;
-const FORTRESS: MapId = MapId(61);
+const FORTRESS: MapId = MapId(51);
 static SELECTOR: MonsterSelector = MonsterSelector::for_species(SHEN);
 static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),

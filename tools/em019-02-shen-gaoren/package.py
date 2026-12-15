@@ -8,6 +8,7 @@ import struct
 import sys
 import zlib
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins/em019-02-shen-gaoren"
@@ -16,7 +17,7 @@ SDK_SHA256 = "86da871a285596911cb952b5716050c020fabbdd4fc7482e05f731b1b2f83c43"
 ICON = 6001
 SOURCE = "e9b480b321928d18a80a2eca81f3fb261d0c3a64"
 SPECIES = 0x0213
-MAP = 61
+MAP = 51
 AREAS = 7
 CARRIER = "mhgu_002/shen_gaoren.bin"
 OLD_QUEST = 11580
@@ -24,11 +25,11 @@ QUEST = 10011580
 LANGUAGES = ("eng", "fre", "ger", "ita", "spa", "chT", "chS")
 QUEST_ARC = "loc/arc/quest/q0011580.arc"
 MONSTER_ARC = "arc/enemy/em019_02.arc"
-STAGE_ARC = "arc/stage/m61d/m61d.arc"
+STAGE_ARC = "arc/stage/m51d/m51d.arc"
 PINNED = {
     QUEST_ARC: "fb328a92bce4dfe005c4eff82a64ccf89f51c50bccd73dc436dda35773583943",
     MONSTER_ARC: "adf406872cb49c9bcb0308eab90f236a3c06e490ec3ef2cfa538155c9c6439c6",
-    STAGE_ARC: "233322b13a807786dd0de6cc129f5636e7fa8f62f6daee4fa13475fc0d4833de",
+    "arc/stage/m61d/m61d.arc": "233322b13a807786dd0de6cc129f5636e7fa8f62f6daee4fa13475fc0d4833de",
     CARRIER: "6a57b6ecbab5b42ec18d7bda75fae4c82289f3029720e0c0813f647e28973085",
 }
 EXT, QDL, GMD = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
@@ -77,6 +78,8 @@ class Overlay:
         return self.arcpack.read(raw)[1]
 
     def emit(self, rel, data):
+        from custom_stage_ui import localized_ui
+        data = localized_ui(rel, data, 51)
         assert rel not in self.files, rel
         dest = self.romfs / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +245,7 @@ def quests(overlay):
     rows = overlay.source_arc(QUEST_ARC)
     rename = {
         f"b_shen_{OLD_QUEST}": f"b_shen_{QUEST}",
-        "z_m01d_034": "z_m61d_034",
+        "z_m01d_034": "z_m51d_034",
         f"rem_s{OLD_QUEST}_0": "rem_shen61_0",
         f"rem_s{OLD_QUEST}_1": "rem_shen61_1",
         "supp_0011580": f"supp_{QUEST}",
@@ -299,11 +302,11 @@ def quests(overlay):
 
 
 def stage_name(name):
-    name = STAGE_TOKEN.sub("m61", name)
+    name = STAGE_TOKEN.sub("m51", name)
     for old, new in (
-        ("map01", "map61"), ("map_01dn", "map_61dn"), ("pec_m01", "pec_m61"),
-        ("snd_m01", "snd_m61"), ("bgm_m01", "bgm_m61"), ("snd_fs_ase01", "snd_fs_ase61"),
-        ("HD_m01a", "HD_m61a"),
+        ("map01", "map51"), ("map_01dn", "map_51dn"), ("pec_m01", "pec_m51"),
+        ("snd_m01", "snd_m51"), ("bgm_m01", "bgm_m51"), ("snd_fs_ase01", "snd_fs_ase51"),
+        ("HD_m01a", "HD_m51a"),
     ):
         name = name.replace(old, new)
     return name
@@ -316,20 +319,20 @@ def stage_payload(data):
 
 
 def stage(overlay):
-    rels = [STAGE_ARC, "loc/arc/stage/map_com/m61.arc"]
-    rels.extend(f"arc/stage/m61d/a{area:02}.arc" for area in range(AREAS))
-    rels.extend(f"{lang}/arc/stage/map_com/m61_{lang}.arc" for lang in LANGUAGES)
-    rels.extend(f"{lang}/arc/stage/mapUI/m61d/a{area:02}_ui_{lang}.arc"
+    rels = [STAGE_ARC, "loc/arc/stage/map_com/m51.arc"]
+    rels.extend(f"arc/stage/m51d/a{area:02}.arc" for area in range(AREAS))
+    rels.extend(f"{lang}/arc/stage/map_com/m51_{lang}.arc" for lang in LANGUAGES)
+    rels.extend(f"{lang}/arc/stage/mapUI/m51d/a{area:02}_ui_{lang}.arc"
                 for lang in LANGUAGES for area in range(AREAS))
     for rel in rels:
         rows = []
-        for name, kind, data in overlay.source_arc(rel):
+        for name, kind, data in overlay.source_arc(rel.replace("m51","m61")):
             # The old carrier descriptor lists 12 areas. Preserve the first
             # seven authored per-area records and publish the registered count.
             if kind == 0x6FF78212 and name == r"stage\m01d\m01d":
                 assert u32(data, 4) == 12 and len(data) == 8 + 20 * 12
                 data = data[:4] + struct.pack("<I", AREAS) + data[8:8 + 20 * AREAS]
-            rows.append((stage_name(name), kind, stage_payload(data)))
+            rows.append((stage_name(name), kind, data if kind == 0x167dbbff else stage_payload(data)))
         overlay.arc(rel, rows)
 
 

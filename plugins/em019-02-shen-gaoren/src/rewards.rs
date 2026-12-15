@@ -12,8 +12,8 @@ static RANK_2_GROUP_30: [Entry; 3] = [
     Entry { chance: 40, count: 2, item: 6014 },
 ];
 static RANK_2: [Group; 2] = [
-    Group { condition: 20, count: 3, entries: RANK_2_GROUP_20.as_ptr() },
-    Group { condition: 30, count: 3, entries: RANK_2_GROUP_30.as_ptr() },
+    Group::new(20, &RANK_2_GROUP_20),
+    Group::new(30, &RANK_2_GROUP_30),
 ];
 
 static RANK_4_GROUP_20: [Entry; 4] = [
@@ -28,13 +28,11 @@ static RANK_4_GROUP_30: [Entry; 3] = [
     Entry { chance: 10, count: 2, item: 6015 },
 ];
 static RANK_4: [Group; 2] = [
-    Group { condition: 20, count: 4, entries: RANK_4_GROUP_20.as_ptr() },
-    Group { condition: 30, count: 3, entries: RANK_4_GROUP_30.as_ptr() },
+    Group::new(20, &RANK_4_GROUP_20),
+    Group::new(30, &RANK_4_GROUP_30),
 ];
 
 pub fn register() -> bool {
-    unsafe {
-        rewards::register(super::SHEN, 2, &RANK_2) == 0
-            && rewards::register(super::SHEN, 4, &RANK_4) == 0
-    }
+    rewards::register(super::SHEN, 2, &RANK_2).is_ok()
+            && rewards::register(super::SHEN, 4, &RANK_4).is_ok()
 }
