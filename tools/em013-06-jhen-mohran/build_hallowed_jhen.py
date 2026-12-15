@@ -554,6 +554,19 @@ def build_night_desert_environment(host_f_bytes: bytes, src_f_bytes: bytes, ligh
     return out_bytes
 
 
+def night_deck_scheduler(raw):
+    """Match m56's static deck. The s01 parts atlas includes a miniature ship."""
+    doc = sdl.parse(raw)
+    models = {sdl.values(doc, tr['mpModel'])[0]: tr
+              for _, _, _, tr in sdl.objects(doc) if 'mpModel' in tr}
+    main = models[r'stage\m57d\m57a01d\m57a01d-s00']
+    parts = models[r'stage\m57d\m57a01d\m57a01d-s01']
+    assert sdl.values(doc, main['Draw']) == [1]
+    # The live facilities use their own models. Don't draw the entire atlas at (0,0,0).
+    sdl.set_values(doc, parts['Draw'], [0])
+    return sdl.build(doc)
+
+
 def build_night_stage_m56n(wua):
     """Convert 3U m20 (Night Great Desert) into GU arc/stage/m57d/{m57d,a00,a01,a02}.arc
     plus map_com/m57.arc, <lang>/map_com/m57_<lang>.arc, and <lang>/mapUI/m57d/*."""
@@ -751,7 +764,10 @@ def build_night_stage_m56n(wua):
                 assert (mp, cv.MOD) in existing, f'Missing extra night model {mp} in area {area_num}'
             assert slot < 5
             target_sdl = g_prefix + f'sdl\\m57a{area_num:02d}d-a{slot:02d}'
-            out_rows.append((target_sdl, cv.SDL, astg.make_explicit_models_sdl(prop_witness_doc, extra_models)))
+            extra_sdl = astg.make_explicit_models_sdl(prop_witness_doc, extra_models)
+            if area_num == 1:
+                extra_sdl = night_deck_scheduler(extra_sdl)
+            out_rows.append((target_sdl, cv.SDL, extra_sdl))
             night_prop_crc[area_num][slot] = crc32_raw(target_sdl)
             slot += 1
 

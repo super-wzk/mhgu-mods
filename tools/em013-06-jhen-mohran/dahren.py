@@ -1100,7 +1100,7 @@ def quest():
             strings=['Advanced: Fleet Action','Guild Master','Defend the Dragonship in the Great Desert.','None',
                      "Slay Dah'ren Mohran.",'Time runs out, reward hits zero or the Dragonship is destroyed.','None']
             if k.startswith(('chS','chT')):
-                strings=['劈开沙海的古战艇','公会会长','终于来了啊，如此威猛的豪山龙登场了！公会这边已经为你备好了最精锐的击龙船与迎击兵器。去大沙漠一展身手，把这艘横行沙海的古战艇彻底讨伐吧！','无',
+                strings=['劈开沙海的古战艇','公会会长','终于来了啊，如此威猛的豪山龙登场了！\r\n公会这边已经为你备好了最精锐的\r\n击龙船与迎击兵器。去大沙漠一展身手，\r\n把这艘横行沙海的古战艇彻底讨伐吧！','无',
                          '讨伐豪山龙','时间耗尽、报酬金归零或击龙船被破坏','无']
             b=q.gmd(f'questData_{Q}',strings,q.gmd_unpack(z)[2])
         ext={q.T_QD:'ext',q.T_LINK:'qdl',q.T_GMD:'gmd'}.get(t)

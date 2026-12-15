@@ -289,15 +289,15 @@ extern "C" fn register_map() {
             MapId(68),
             3,
             [
-                Some(c"大砂漠〈豪山龍〉"),
-                Some(c"Great Desert (Dah’ren)"),
+                Some(c"大砂漠"),
+                Some(c"Great Desert"),
                 None,
                 None,
                 None,
                 None,
                 None,
-                Some(c"大沙漠〈豪山龍〉"),
-                Some(c"大沙漠（豪山龙）"),
+                Some(c"大沙漠"),
+                Some(c"大沙漠"),
             ],
         ) {
             forge::log::prelude::error!("Dahren map 68 {e:?}");
