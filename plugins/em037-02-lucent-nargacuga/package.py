@@ -13,6 +13,7 @@ import struct
 import sys
 import types
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 ROOT = Path(__file__).resolve().parent
 LANGS = ('eng','fre','ger','ita','spa','chT','chS')
@@ -52,6 +53,8 @@ class Assembly:
     def __init__(self,args):
         self.args=args;self.nx=args.output/'romfs/nativeNX';self.files={};self.sources={};self.audit={}
     def emit(self,path,data,source=None):
+        from custom_stage_ui import localized_ui
+        data = localized_ui(path, data, 50)
         path=Path(path);assert not path.is_absolute() and '..' not in path.parts
         p=self.nx/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
         self.files[path.as_posix()]=dict(bytes=len(data),sha256=SHA(data),source=source)
@@ -232,7 +235,7 @@ def quests(a,arcpack):
             leaf=name.rsplit('\\',1)[-1]
             if oldid in leaf:renames[leaf]=leaf.replace(oldid,newid)
             elif leaf=='supp_0011400':renames[leaf]=f'supp_{new}'
-            elif kind==0x2553701d and leaf=='b_lb001_037':renames[leaf]='b_m60em037_02'
+            elif kind==0x2553701d and leaf=='b_lb001_037':renames[leaf]='b_m50em037_02'
             elif kind==0x5b3c302d and leaf!='rem_000000':renames[leaf]=f'rem_l{new%100000:05}{len([v for v in renames.values() if v.startswith("rem_")])}'
         # Both quests use the same six-item guarantee. Keep its QDL slot
         # and resource name, using the empty REM already in this archive.
@@ -252,7 +255,7 @@ def quests(a,arcpack):
                 assert b[107]==3
                 a.audit.setdefault('quest_selectors',{})[new]=list(b[105:108])
                 struct.pack_into('<H',b,100,0x225)
-                struct.pack_into('<I',b,12,new);b[20]=60;b[214:219]=bytes(5)
+                struct.pack_into('<I',b,12,new);b[20]=50;b[214:219]=bytes(5)
                 for i,lang in enumerate(LANGS):
                     off=0xdf+20*i;assert U(b,off)==0x242bb29a
                     raw=f'{new}_{lang}'.encode();b[off+4:off+20]=raw.ljust(16,b'\0')
@@ -275,7 +278,7 @@ def quests(a,arcpack):
     a.json('table/quest/lucent.json',manifests)
 
 def map_name(name):
-    return re.sub(r'(?<![A-Za-z0-9])m17(?=[dan\\_]|$)','m60',name).replace('map17','map60').replace('pec_m17','pec_m60').replace('snd_m17','snd_m60').replace('bgm_m17','bgm_m60').replace('snd_fs_ase17','snd_fs_ase60')
+    return re.sub(r'(?<![A-Za-z0-9])m17(?=[dan\\_]|$)','m50',name).replace('map17','map50').replace('pec_m17','pec_m50').replace('snd_m17','snd_m50').replace('bgm_m17','bgm_m50').replace('snd_fs_ase17','snd_fs_ase50')
 def map_payload(b):
     # Only zero-terminated printable resource path fields. Geometry, fog and
     # lighting numerics are not searched or rewritten.
@@ -297,7 +300,7 @@ def hide_highlight(gui, size):
 
 def night_patrol(data):
     # STG2 uses m16 as the physical map for the two-area night tower.
-    # Only the archive name uses the registered ID 60 (GU 69E6F0).
+    # Only the archive name uses the registered ID 50 (GU 69E6F0).
     import xfs
     obj=xfs.parse(data)
     routes=[r for r in xfs.walk(obj) if 'mMapNo' in r]
@@ -334,11 +337,11 @@ def stage(a, arcpack):
     map_scales = [round(10000 * n / (o * r)) for n, o, r in zip(new_scales, old_scales, art_scales)]
     shift_z = round(42 / old_rate)
 
-    for rel in ['arc/stage/m60d/a00.arc','arc/stage/m60d/a01.arc','arc/stage/m60d/m60d.arc','loc/arc/stage/map_com/m60.arc']:
-        src=a.args.native/rel;rows=arcpack.read(a.source(src))[1]
+    for rel in ['arc/stage/m50d/a00.arc','arc/stage/m50d/a01.arc','arc/stage/m50d/m50d.arc','loc/arc/stage/map_com/m50.arc']:
+        src=a.args.native/rel.replace('m50','m60');rows=arcpack.read(a.source(src))[1]
         out=[]
         for name,kind,data in rows:
-            data = map_payload(data)
+            data = data if kind == 0x167dbbff else map_payload(data)
             if kind==0x0947f3c8 and name==r'enemy\area_patrol\_map17':
                 data=night_patrol(data)
                 a.audit['patrol_map_area_index'] = [[16,1,i] for i in (0,1,51)]
@@ -373,17 +376,17 @@ def stage(a, arcpack):
             if area is None:
                 orig = a.args.romfs/lang/f'arc/stage/map_com/m17_{lang}.arc'
                 template = a.args.romfs/lang/f'arc/stage/map_com/m16_{lang}.arc'
-                src_tag,template_tag,target_tag = 'map_17dn','map_16dn','map_60dn'
+                src_tag,template_tag,target_tag = 'map_17dn','map_16dn','map_50dn'
                 image_center, dest_center, scale = (128,128),(128,128),ratio
-                target = f'{lang}/arc/stage/map_com/m60_{lang}.arc'
+                target = f'{lang}/arc/stage/map_com/m50_{lang}.arc'
                 highlight = (116,88)
             else:
                 orig = a.args.romfs/lang/f'arc/stage/mapUI/m17d/a{area:02}_ui_{lang}.arc'
                 template = a.args.romfs/lang/f'arc/stage/mapUI/m16d/a00_ui_{lang}.arc'
-                src_tag,template_tag,target_tag = f'm17a{area:02}dn','m16a00dn',f'm60a{area:02}dn'
+                src_tag,template_tag,target_tag = f'm17a{area:02}dn','m16a00dn',f'm50a{area:02}dn'
                 image_center,dest_center = old_centers[area],new_centers[area]
                 scale = new_scales[area]*10000/(old_scales[area]*map_scales[area])
-                target = f'{lang}/arc/stage/mapUI/m60d/a{area:02}_ui_{lang}.arc'
+                target = f'{lang}/arc/stage/mapUI/m50d/a{area:02}_ui_{lang}.arc'
                 highlight = (46,46)
             original=arcpack.read(a.source(orig))[1]
             art=[data for name,kind,data in original if kind==0x241f5deb and src_tag in name]
@@ -396,13 +399,13 @@ def stage(a, arcpack):
                 if kind==0x22948394 and '\\m16\\' in name:
                     data=hide_highlight(data,highlight)
                 def rename(value):
-                    return value.replace(template_tag,target_tag).replace('map16dn','map60dn').replace('m16','m60')
+                    return value.replace(template_tag,target_tag).replace('map16dn','map50dn').replace('m16','m50')
                 name=rename(name)
                 if kind==0x22948394:
                     # All replacements are fixed width for GUI string offsets.
-                    data=data.replace(template_tag.encode(),target_tag.encode()).replace(b'map16dn',b'map60dn').replace(b'm16',b'm60')
+                    data=data.replace(template_tag.encode(),target_tag.encode()).replace(b'map16dn',b'map50dn').replace(b'm16',b'm50')
                 result.append((name,kind,data))
-            assert sum(kind==0x22948394 and '\\m60\\' in name for name,kind,_ in result)==1
+            assert sum(kind==0x22948394 and '\\m50\\' in name for name,kind,_ in result)==1
             a.emit(target,arcpack.build(result),str(template));count+=1
     a.audit['stage_ui_archives']=count
     a.audit['stage_ui_projection']={'carrier':16,'source':17,'overview_scale':ratio,
@@ -420,9 +423,9 @@ def rewards_source(a,ss):
             entries.append(f'Entry{{chance:{chance},count:{count},item:{item(it)}}}')
         assert b[pos+4*n]==255;pos+=4*(n+1)
         lines.append(f'static ENTRIES_{g}: &[Entry]=&['+','.join(entries)+'];')
-    lines.append('pub fn register()->i32 { unsafe { rewards::register(MonsterKind(0x225),4,&[')
-    for g in range(groups):lines.append(f'Group{{condition:{b[8+g]},count:{b[8+groups+g]},entries:ENTRIES_{g}.as_ptr()}},')
-    lines.append(']) } }')
+    lines.append('pub fn register()->i32 { rewards::register(MonsterKind(0x225),4,&[')
+    for g in range(groups):lines.append(f'Group::new({b[8+g]}, ENTRIES_{g}),')
+    lines.append(']).map_or(-1, |_| 0) }')
     (ROOT/'src/rewards.rs').write_text('\n'.join(lines)+'\n',encoding='utf8')
 
 def names_source(ss):

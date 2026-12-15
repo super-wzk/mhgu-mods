@@ -25,6 +25,8 @@
 
 游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
 
-## 月迅龙分支
+## 月迅龙
 
-`monster-port/em037-02-lucent-nargacuga` 收录月迅龙内容源码与资源装配工具。月迅使用官方 SDK 的 MonsterWorldAttack 扫掠，部位耐久取 GU 任务难度行。[插件与安装说明](plugins/em037-02-lucent-nargacuga/README.md) · [在新任务中引用月迅](docs/lucent-registration.md) · [编号登记表](docs/lucent-ids.md)
+夜塔使用地图 50，主线千剑山保留地图 60。
+
+[构建与安装](plugins/em037-02-lucent-nargacuga/README.md) · [编号登记](docs/lucent-ids.md)

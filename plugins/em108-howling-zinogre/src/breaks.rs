@@ -53,7 +53,7 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId) {
         // 81B36BF2 clears the flag on the 108 -> 112 transition. The
         // species' control sequence owns this cursor, not GU's action phase.
         (10, 69) => match sound::active_clip(ctx) {
-            Some(108) => !ctx.motion_ended(),
+            Some(108) => !ctx.character().motion_ended(),
             Some(112) => false,
             _ => true,
         },
@@ -80,6 +80,12 @@ pub(super) fn apply(ctx: &mut MonsterContext<'_>, closed: bool) {
             }
         }
         ctx.mark_broken_parts(mask);
+        // Bits 1..=3 map directly to GU part-break reward slots 1 (horn), 2 (back), 3 (forelegs).
+        for slot in 1..=3u8 {
+            if mask & (1 << slot) != 0 {
+                ctx.report_part_break_reward(slot);
+            }
+        }
     }
     let mut flags = 0;
     for (part, count) in counts.into_iter().enumerate() {

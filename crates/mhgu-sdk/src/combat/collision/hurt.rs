@@ -1,10 +1,12 @@
 //! Monster hurt volumes for effects that only need geometric contact.
 pub use crate::entity::MonsterSpawn;
+use crate::character::Character;
 use crate::entity::roster::{
     MONSTER_ID, REVISION, ROSTER, ROSTER_SLOTS, SET_ID, initialized, living, roster_actor,
 };
+use crate::hunter::Hunter;
 use crate::memory::{Field, Object, entry, singleton};
-use crate::weapon::style::particle::{self, Anchor, Bank, ground_heights, transform_offset};
+use crate::particle::{Anchor, Bank, transform_offset};
 
 mod ground_hold;
 pub use ground_hold::{
@@ -92,6 +94,11 @@ pub struct Monster<'a> {
 }
 
 impl Monster<'_> {
+    /// Borrow the underlying live `uFestaChar` character handle.
+    pub fn character(&self) -> Character<'_> {
+        Character::from_object(self.actor)
+    }
+
     /// Whether effects on this collision target belong to GU's displayed area.
     pub fn in_displayed_area(&self) -> bool {
         crate::scene::Scene::active_area().is_none_or(|active| active == self.area)
@@ -208,15 +215,27 @@ impl Monster<'_> {
         }
     }
 
+    /// Current GU defense multiplier (`status + 904`) applied to incoming damage.
+    pub fn defense_rate(&self) -> f32 {
+        let rate = self.status.get::<f32>(Field::at(904));
+        if rate.is_finite() && rate > 0. {
+            rate
+        } else {
+            1.
+        }
+    }
+
     /// Queue damage on a GU stagger part without marking a new hit.
-    pub fn queue_part_damage(&self, part: u8, amount: u16) {
-        self.queue_damage(part, amount, false);
+    /// Returns GU `9D6F8`'s accepted positive damage, or `0` when skipped.
+    pub fn queue_part_damage(&self, part: u8, amount: u16) -> u32 {
+        self.queue_damage(part, amount, false)
     }
 
     /// Queue a hit on a GU stagger part. GU 97DDC evaluates the resulting
     /// part threshold and chooses the reaction using the monster's native rules.
-    pub fn queue_part_hit(&self, part: u8, amount: u16) {
-        self.queue_damage(part, amount, true);
+    /// Returns GU `9D6F8`'s accepted positive damage, or `0` when skipped.
+    pub fn queue_part_hit(&self, part: u8, amount: u16) -> u32 {
+        self.queue_damage(part, amount, true)
     }
 
     /// Add KO buildup directly to the monster's native stun accumulator (`status + 1234`).
@@ -229,9 +248,9 @@ impl Monster<'_> {
             .set(field, self.status.get(field).saturating_add(amount));
     }
 
-    fn queue_damage(&self, part: u8, amount: u16, hit: bool) {
+    fn queue_damage(&self, part: u8, amount: u16, hit: bool) -> u32 {
         if amount == 0 || part >= 8 || !self.locally_owned() {
-            return;
+            return 0;
         }
         if hit {
             // 176AD0 marks the hit separately from its 9D6F8 damage submission.
@@ -245,7 +264,8 @@ impl Monster<'_> {
                 u32::from(part),
                 u32::from(amount.min(i16::MAX as u16)),
                 0,
-            );
+            )
+            .max(0) as u32
         }
     }
 
@@ -318,8 +338,9 @@ impl Monster<'_> {
         joint: u16,
         accepted: impl FnMut(u32),
     ) {
-        if self.in_displayed_area() && self.joint_position(joint).is_some()
-            && let Some(parent) = unsafe { particle::parent(self.actor.addr()) }
+        if self.in_displayed_area()
+            && self.joint_position(joint).is_some()
+            && let Some(parent) = self.character().particle_parent()
         {
             unsafe {
                 bank.emit_tracked(
@@ -603,8 +624,13 @@ impl<'a> HurtScene<'a> {
         self.0.addr()
     }
 
+    /// Borrow the local quest hunter owning this collision scene.
+    pub fn hunter(&self) -> Hunter<'_> {
+        Hunter::from_object(self.0)
+    }
+
     pub fn area(&self) -> u8 {
-        self.0.get(AREA)
+        self.hunter().area()
     }
 
     /// Delta of GU's unscaled scene clock, in 60 Hz frames.
@@ -658,7 +684,7 @@ impl<'a> HurtScene<'a> {
 
     /// Highest floor or special surface at this point in the owner's area.
     pub fn surface_height(&self, position: [f32; 3]) -> Option<f32> {
-        let (floor, surface) = unsafe { ground_heights(self.owner(), position) }?;
+        let (floor, surface) = self.hunter().character().ground_heights(position)?;
         Some(surface.map_or(floor, |surface| surface.max(floor)))
     }
 
@@ -1060,20 +1086,13 @@ fn part_disabled(monster: Object<'_>, part: u16) -> bool {
 
 fn joint_matrix(monster: Object<'_>, joint: u16) -> [f32; 16] {
     live_joint_matrix(monster, joint).unwrap_or_else(|| {
-        let [x, y, z] = monster.get(Field::at(64));
+        let [x, y, z] = Character::from_object(monster).position();
         [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x, y, z, 1.]
     })
 }
 
 fn live_joint_matrix(monster: Object<'_>, joint: u16) -> Option<[f32; 16]> {
-    if joint >= 1000 {
-        return None;
-    }
-    let vtable = monster.get::<*const usize>(Field::at(0));
-    let get: unsafe extern "C" fn(u32, i32) -> u32 =
-        unsafe { core::mem::transmute(vtable.add(208 / 4).read()) };
-    let matrix = unsafe { Object::at(get(monster.addr(), i32::from(joint))) }?;
-    Some(matrix.get(Field::at(0)))
+    Character::from_object(monster).virtual_joint_transform(joint)
 }
 
 fn expand_shape(monster: Object<'_>, row: Object<'_>, flags: u16) -> (u32, Capsule) {

@@ -66,7 +66,7 @@ CL10 使用 0642 发行 SDK。插件在 [ActionControl.c](native/ActionControl.c
 
 ### 夜塔巡逻
 
-地图 60 使用载体 16，1 区有路线 0、1、51。编译前在 PowerShell 指定巡逻查询安装方，组合中只允许一份 0x69C258。
+地图 50 使用载体 16，1 区有路线 0、1、51。编译前在 PowerShell 指定巡逻查询安装方，组合中只允许一份 0x69C258。
 
 - 仅装月迅时设置 $env:LUCENT_PATROL_OWNER = 'lucent'，由月迅查询巡逻行 31。
 - 与大轰合装时设置 $env:LUCENT_PATROL_OWNER = 'molten'（默认），由大轰统一查询两只怪物的巡逻行。

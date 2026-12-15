@@ -117,7 +117,7 @@ extern "C" fn bind() {
 extern "C" fn bind_stage() {
     if let Some(manager)=stage::StageManager::current() {
         let mut names=[Some(c"Tower (Night)");9]; names[7]=Some(c"古塔（夜晚）");names[8]=Some(c"古塔（夜晚）");
-        if let Err(error)=manager.register(stage::MapId(60),2,names) {
+        if let Err(error)=manager.register(stage::MapId(50),2,names) {
             forge::log::prelude::error!("lucent tower: {error:?}");
             return;
         }

@@ -4,7 +4,7 @@
 
 ## 实用工具
 
-[MHGU 实用插件](mhgu-utilities/README.md)提供任务内伤害数字，默认只显示本人的命中。可在 Forge 菜单调整大小和队友显示。配合新版 SDK 使用，可单独安装或启用整合包内的 `5-mhgu-utilities`。
+[MHGU 实用插件](mhgu-utilities/README.md)提供任务内伤害数字，默认只显示本人的命中。可在 Forge 菜单调整大小和队友显示，并支持外部 Mod 通过 `mhgu::DamageNumbersV1`（[Rust 客户端库](../crates/mhgu-utilities-api/README.md) 或 C ABI）为自定义 `DamageSource` 登记专用配色、缩放、会心角标开关与自动生成的 Forge UI 勾选框。配合新版 SDK 使用，可单独安装或启用整合包内的 `5-mhgu-utilities`。
 
 ## 武器
 
@@ -41,8 +41,16 @@
 | [极吼雷狼龙](em108-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em108-howling-zinogre/docs/behavior.md) · [攻击](em108-howling-zinogre/docs/combat.md) · [验收](em108-howling-zinogre/docs/validation.md) |
 | [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
 | [红莲狮子](em111-voljang/README.md) | 158，变种 0，`em158.pac` | `em111_00`，`0x006F` | [原版调查](em111-voljang/docs/research.md) · [验收](em111-voljang/README.md#验证) |
+| [蛇王龙](em090-dalamadur/README.md) | MH4U `em024` + `em083` | `em090_00` (`0x005A`) + `em091_00` (`0x005B`) | [原版调查](em090-dalamadur/docs/research.md) · [验收](em090-dalamadur/docs/validation.md) |
 | [边境地图](frontier-maps/README.md) | `st460`、`st461` | `m70` 古迹 | [区域、石柱、碰撞与材质](frontier-maps/docs/ancient-ruins.md) |
+| [MH4U 地图](mh4u-maps/README.md) | MH4U `m08`（`m08a00`、`m08a01`） | `m60` 千剑山 | [场景、碰撞与破坏联动](mh4u-maps/docs/speartip-crag.md) |
 
 ## 公共运行时
 
 [MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。
+
+## 月迅龙
+
+夜塔使用地图 50，主线千剑山保留地图 60。
+
+[构建与安装](em037-02-lucent-nargacuga/README.md) · [编号登记](../docs/lucent-ids.md)

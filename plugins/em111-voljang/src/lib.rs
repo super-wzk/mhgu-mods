@@ -2,25 +2,26 @@
 #![no_std]
 extern crate alloc;
 
+use crate::target::Target;
 use alloc::collections::BTreeMap;
-use core::sync::atomic::{AtomicBool, Ordering};
-use mhfz_sdk::monster::{self, MonsterPort};
+use mhfz_sdk::monster::register_port;
+use mhfz_sdk::monster::target::{Targeting, Tracking};
 use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
     monster::{
-        ActionId, BehaviorEvent, MonsterSelector, TransitionMode,
+        ActionId, BehaviorEvent, TransitionMode,
         ailments::AilmentRules,
         behavior::BehaviorHooks,
         context::MonsterContext,
-        hit,
         species::{
-            SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
+            SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
         },
     },
+    sound::Bank,
     sync::Shared,
-    weapon::style::sound::Bank,
 };
 
 mod actions;
@@ -100,7 +101,6 @@ static NOTE: MonsterNote = MonsterNote {
     capturable: false,
 };
 
-static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
 static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
@@ -113,14 +113,22 @@ static AILMENTS: AilmentRules = AilmentRules {
     allow_capture: false,
     allow_ground_hold: false,
     on_reaction_enter: Some(control::enter),
-    ..monster::EMD_AILMENTS
+    ..mhfz_sdk::monster::EMD_AILMENTS
 };
 
-static PORT: MonsterPort = MonsterPort {
-    ailments: Some(&AILMENTS),
-    hooks: Some((&SELECTOR, &HOOKS)),
-    directions: Some(&port::ATTACK_DIRECTIONS),
-    ..MonsterPort::new(&SPECIES)
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        ailments: Some(&AILMENTS),
+        hooks: Some(&HOOKS),
+        directions: Some(&port::ATTACK_DIRECTIONS),
+        note: Some(&NOTE),
+        replication: Some(Replication::Native(&network::CODEC)),
+        on_damage_queued: Some(damaged),
+        on_damage_credit: Some(credit_damage),
+        attack_rate_bonus: Some(attack_rate_bonus),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
 };
 
 pub(crate) static BASE: Bank = Bank::new(port::SOUND_BASE);
@@ -139,7 +147,7 @@ pub(crate) struct State {
     actor: u32,
     spawn: Option<MonsterSpawn>,
     replica: network::Replica,
-    pub(crate) targeting: target::Tracking,
+    pub(crate) targeting: Tracking,
     pub(crate) ai: ai::AiState,
     pub(crate) motion: actions::Motion,
     pub(crate) blink: appearance::Blink,
@@ -175,7 +183,7 @@ impl Default for State {
             actor: 0,
             spawn: None,
             replica: network::Replica::default(),
-            targeting: target::Tracking::default(),
+            targeting: Tracking::default(),
             ai: ai::AiState::default(),
             motion: actions::Motion::default(),
             blink: appearance::Blink::default(),
@@ -418,7 +426,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
     // Update target perception and cooldown timers.
     if ctx.locally_owned() && ctx.health().0 > 0 {
-        target::update(ctx, frames);
+        Target::update(ctx, frames);
     }
     with_state(ctx, |s| {
         s.cd_rush = (s.cd_rush - frames).max(0.0);
@@ -474,7 +482,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
     // Run 81095CAA frame spawns, continuous rage flame loop C, motion effects, and shell physics.
     if ctx.health().0 > 0 && action.group != 11 {
-        let sample = ctx.motion_sample();
+        let sample = ctx.character().motion_sample();
         combat::update(ctx, action, clip, sample, frames, speed);
     } else {
         combat::clear_all(ctx);
@@ -503,7 +511,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
             ctx.restart_motion_sequence();
         }
         if !first {
-            play_clip_audio(ctx, ctx.motion_sample());
+            play_clip_audio(ctx, ctx.character().motion_sample());
         }
         if air_death {
             actions::tick_air_fall(ctx, frames, true, |ctx| ctx.finish_slain_motion());
@@ -525,7 +533,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
     }
 
     if !ctx.entering_action() {
-        play_clip_audio(ctx, ctx.motion_sample());
+        play_clip_audio(ctx, ctx.character().motion_sample());
     }
 
     // Group 10 slot 7: Part Stagger / Hindleg Topple / Air Fall (`810919C8` reaction 12).
@@ -574,7 +582,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
             let stage = with_state(ctx, |s| s.motion.stage);
             match stage {
                 0 => {
-                    if ctx.motion_ended() {
+                    if ctx.character().motion_ended() {
                         with_state(ctx, |s| {
                             s.motion.stage = 1;
                             s.reaction_hold = 360.0; // 180 Vita ticks
@@ -590,12 +598,12 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                     if expired {
                         with_state(ctx, |s| s.motion.stage = 2);
                         start_clip(ctx, rise_clip, 0);
-                    } else if ctx.motion_ended() {
+                    } else if ctx.character().motion_ended() {
                         start_clip(ctx, loop_clip, 0);
                     }
                 }
                 _ => {
-                    if ctx.motion_ended() {
+                    if ctx.character().motion_ended() {
                         advance(ctx);
                     }
                 }
@@ -796,31 +804,9 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     unsafe { port::EFFECTS.preload() };
 }
 
-static READY: AtomicBool = AtomicBool::new(false);
-
 extern "C" fn bind() {
-    if READY.load(Ordering::Acquire) {
-        return;
-    }
-    match monster::register(&PORT) {
-        Ok(()) => {
-            if !mhgu_sdk::monster::network::register(port::SPECIES, &network::CODEC) {
-                forge::log::prelude::error!("em111-voljang replication needs the SDK network service");
-            }
-            if !hit::register_damage_queued(port::SPECIES, damaged)
-                || !hit::register_damage_credit(port::SPECIES, credit_damage)
-                || !hit::register_attack_rate_bonus(port::SPECIES, attack_rate_bonus)
-            {
-                forge::log::prelude::error!("红莲狮子的怒态与受击回调需要新版 MHGU SDK Runtime");
-            }
-            if let Some(manager) = SpeciesManager::current()
-                && let Err(error) = manager.register_note(port::SPECIES, &NOTE)
-            {
-                forge::log::prelude::error!("em111-voljang monster notes: {error:?}");
-            }
-            READY.store(true, Ordering::Release);
-        }
-        Err(error) => forge::log::prelude::error!("em111-voljang: {error:?}"),
+    if let Err(error) = register_port(&DEFINITION) {
+        forge::log::prelude::error!("em111-voljang: {error:?}");
     }
 }
 
