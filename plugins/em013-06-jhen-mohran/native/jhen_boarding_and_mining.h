@@ -90,9 +90,13 @@ static bool jhen_bm_ensure_scratch(void) {
         write_bytes(g_jhen_bm.scratch, arrow_path, sizeof(arrow_path));
         g_jhen_bm.loot_species_tag = 0u;
     }
-    uint8_t want_tag = g_jhen.is_hallowed ? 2u : 1u;
+    uint8_t want_tag = g_jhen.is_dahren ? 3u : g_jhen.is_hallowed ? 2u : 1u;
     if (g_jhen_bm.loot_species_tag != want_tag) {
-        if (want_tag == 2u) {
+        if (want_tag == 3u) {
+            write_bytes(g_jhen_bm.scratch + 192u, dahren_fifth_loot, sizeof(dahren_fifth_loot));
+            write_bytes(g_jhen_bm.scratch + 160u, dahren_mouth_loot, sizeof(dahren_mouth_loot));
+            write_bytes(g_jhen_bm.scratch + 128u, dahren_ore_loot, sizeof(dahren_ore_loot));
+        } else if (want_tag == 2u) {
             write_bytes(g_jhen_bm.scratch + 160u, hallowed_mouth_loot, sizeof(hallowed_mouth_loot));
             write_bytes(g_jhen_bm.scratch + 128u, hallowed_ore_loot, sizeof(hallowed_ore_loot));
         } else {
@@ -231,7 +235,7 @@ static void jhen_bm_clear_mining(Cpu *cpu) {
 /* JP96 101DA4C8/101DA4D8 both specify radius 200, count 2.
  * GU 0ABC98 uses type 1 for carving. Back mining uses type 18. */
 static uint32_t jhen_collect_point(Cpu *cpu, uint32_t collect, uint8_t area,
-                                   const float wp[3], bool mouth) {
+                                   const float wp[3], bool mouth, unsigned pool) {
     uint32_t args[3] = {collect, 0u, 0u}, slot = 0u, r = 0u;
     if (!guest_call(cpu, 0x31B6E0u, args, 2u, NULL, 0u, &slot) || slot < 0x10000u)
         return 0u;
@@ -239,8 +243,8 @@ static uint32_t jhen_collect_point(Cpu *cpu, uint32_t collect, uint8_t area,
     args[0] = slot;
     args[1] = area;
     guest_call(cpu, 0x3191A0u, args, 2u, NULL, 0u, &r);
-    writef32(slot + 68u, 200.f);
-    writef32(slot + 72u, 400.f);
+    writef32(slot + 68u, g_jhen.is_dahren ? 200.f*readf32(g_jhen.actor_va+0x60u) : 200.f);
+    writef32(slot + 72u, g_jhen.is_dahren ? 300.f : 400.f);
     write32(slot + 100u, mouth ? 1u : 18u);
     write32(slot + 96u, 3u);
     write16(slot + 78u, 2u);
@@ -250,9 +254,10 @@ static uint32_t jhen_collect_point(Cpu *cpu, uint32_t collect, uint8_t area,
     args[1] = slot;
     guest_call(cpu, 0x31ABACu, args, 3u, NULL, 0u, &r);
     args[0] = slot;
-    args[1] = g_jhen_bm.scratch + (mouth ? 160u : 128u);
+    args[1] = g_jhen_bm.scratch + pool;
     guest_call(cpu, 0x319358u, args, 3u, NULL, 0u, &r);
-    write8(slot + 112u, (uint8_t)(read8(slot + 112u) & ~4u));
+    uint8_t flags=read8(slot+112u);
+    write8(slot+112u,g_jhen.is_dahren ? flags|4u : flags&~4u);
     write8(slot + 86u, (uint8_t)(read8(slot + 86u) | 1u));
     return slot;
 }
@@ -279,7 +284,7 @@ static void jhen_mouth_update(Cpu *cpu, bool open) {
     jhen_fx_bone_world_pos(4u, 0.f, 0.f, 0.f, wp);
     if (slot) write_bytes(slot + 4u, wp, 12u);
     else if (jhen_bm_ensure_scratch()) {
-        g_jhen_bm.mouth_slot = jhen_collect_point(cpu, collect, 2u, wp, true);
+        g_jhen_bm.mouth_slot = jhen_collect_point(cpu, collect, 2u, wp, true,160);
         g_jhen_bm.mouth_used = g_jhen_bm.mouth_slot != 0u;
     }
 }
@@ -298,7 +303,7 @@ static void jhen_bm_init_mining(Cpu *cpu, uint32_t actor) {
                                g_jhen_back_mining_local[i][0],
                                g_jhen_back_mining_local[i][1],
                                g_jhen_back_mining_local[i][2], wp);
-        uint32_t slot = jhen_collect_point(cpu, collect, area_id, wp, false);
+        uint32_t slot = jhen_collect_point(cpu, collect, area_id, wp, false,128);
         if (!slot) {
             g_jhen_bm.mining_slot_ids[i] = -1;
             continue;
@@ -369,7 +374,111 @@ static void jhen_bm_update_mining(Cpu *cpu, uint32_t actor) {
     g_jhen_bm.mining_updates++;
 }
 
+/* Six live points per 4U actor. The native slot owns the count including
+ * gather skills. A change of area moves the registered point via 3191A0. */
+typedef struct {
+    uint32_t slot;
+    uint16_t id,remaining,bonus_at;
+    uint8_t anchor;
+} DhCollect;
+static DhCollect dh_collect[6];
+
+static unsigned dh_pool(unsigned i) { return i==5?160:i==4?192:128; }
+/* 31B6E0: 128 entries of 128 bytes. 31AAF4 leaves old payload
+ * fields behind after unlinking. Never dereference an old area's pool. */
+static bool dh_point_matches(uint32_t mgr,const DhCollect *p,unsigned i) {
+    uint32_t pool=read32(mgr+36);
+    return pool && p->slot-pool<128u*128u && !((p->slot-pool)&127u) &&
+        (read8(p->slot+112)&3u)==3u && read16(p->slot+76)==p->id &&
+        read32(p->slot+56)==g_jhen_bm.scratch+dh_pool(i) &&
+        read32(p->slot+100)==(i==5?1u:18u);
+}
+
+static void dh_points_close(Cpu *cpu) {
+    uint32_t mgr=read32(MAIN+0x1889ec0u);
+    for (unsigned i=0;i<6;i++) {
+        DhCollect *p=dh_collect+i;
+        uint32_t slot=0;
+        if (cpu && mgr && p->slot && guest_invoke4(cpu,0x31b16c,mgr,p->id,0,0,&slot) &&
+            slot==p->slot && dh_point_matches(mgr,p,i))
+            guest_invoke4(cpu,0x31aaf4,mgr,slot,0,0,NULL);
+    }
+    memset(dh_collect,0,sizeof dh_collect);
+    g_jhen.dah.state_word=0; /* 82A0E4 / 834AE8 */
+}
+
+static void dh_points_tick(Cpu *cpu) {
+    uint32_t mgr=read32(MAIN+0x1889ec0u);
+    if (!cpu || !mgr || !dh_owned() || g_jhen.phase2_loading || !jhen_bm_ensure_scratch()) return;
+    unsigned used=0;
+    for (unsigned i=0;i<6;i++) {
+        DhCollect *p=dh_collect+i;
+        if (p->anchor) used|=1u<<p->anchor;
+    }
+    for (unsigned i=0;i<6;i++) {
+        DhCollect *p=dh_collect+i;
+        unsigned key=p->anchor;
+        if (p->slot && !dh_point_matches(mgr,p,i)) p->slot=0;
+        if (p->slot) {
+            /* GU 31B290 consumes +80 separately before +78. */
+            p->remaining=read16(p->slot+78);
+            p->bonus_at=read16(p->slot+80);
+        }
+        if (key && !p->remaining) continue;
+        if (!key) {
+            if (i<4) {
+                uint32_t rng=MAIN+0x191ebb8u,value=0;
+                if (!guest_call(cpu,RVA_RNG_NEXT,&rng,1,NULL,0,&value)) return;
+                key=dahren_pick_anchor(i,(uint16_t)value,used,false);
+                if (!key) return;
+            } else key=i+4;
+        }
+        const DahrenSourceAnchor *anchor=dahren_anchors+key;
+        float matrix[16],wp[3];
+        if (!jhen_back_matrix(anchor->bone,matrix)) {
+            if (p->slot) write8(p->slot+112,read8(p->slot+112)|4u);
+            continue;
+        }
+        jhen_back_transform(matrix,anchor->xyz,wp);
+        if (!p->slot) {
+            uint32_t slot=jhen_collect_point(cpu,mgr,g_jhen.area,wp,i==5,dh_pool(i));
+            if (!slot) continue;
+            DhCollect candidate={slot,read16(slot+76),p->anchor?p->remaining:2,
+                p->anchor?p->bonus_at:2,key};
+            uint32_t found=0;
+            if (!guest_invoke4(cpu,0x31b16c,mgr,candidate.id,0,0,&found) ||
+                found!=slot || !dh_point_matches(mgr,&candidate,i)) {
+                if (dh_point_matches(mgr,&candidate,i)) guest_invoke4(cpu,0x31aaf4,mgr,slot,0,0,NULL);
+                continue;
+            }
+            if (p->anchor) {
+                write16(slot+78,p->remaining);
+                write16(slot+80,p->bonus_at);
+            }
+            *p=candidate;
+            used|=1u<<key;
+            /* 82ADA4 sets W+7A14 only after the collect slot resolves.
+             * Ordinary m10707 uses groups 8..14. Anchors 8/9 are not
+             * random deposits. Running out never rolls a new anchor. */
+            if (i<4) g_jhen.dah.state_word|=1u<<key;
+        }
+        if (read8(p->slot+85)!=g_jhen.area) {
+            write8(p->slot+112,read8(p->slot+112)|4u);
+            if (!guest_invoke4(cpu,0x3191a0,p->slot,g_jhen.area,0,0,NULL) ||
+                read8(p->slot+85)!=g_jhen.area) continue;
+        }
+        write_bytes(p->slot+4,wp,12);
+        unsigned clip=read16(g_jhen.actor_va+0x4b4);
+        bool available=i<4 || (i==4 && g_jhen.part_breaks[6]>=2) ||
+            (i==5 && g_jhen.area==2 && (clip==0x336 ||
+            (clip==0x334 && readf32(g_jhen.actor_va+0x4fc)<240.f)));
+        uint8_t flags=read8(p->slot+112);
+        write8(p->slot+112,available ? flags&~4u : flags|4u);
+    }
+}
+
 static void jhen_bm_tick(Cpu *cpu, uint32_t actor, float dt) {
+    if (g_jhen.is_dahren) {dh_points_tick(cpu);return;}
     if (!cpu || actor < 0x10000u || !g_jhen_active) return;
     jhen_bm_update_arrows(cpu, actor, dt);
     jhen_bm_update_mining(cpu, actor);
@@ -379,6 +488,7 @@ static void jhen_bm_tick(Cpu *cpu, uint32_t actor, float dt) {
 }
 
 static void jhen_bm_close(Cpu *cpu) {
+    if (g_jhen.is_dahren) {dh_points_close(cpu);return;}
     jhen_mouth_update(cpu, false);
     jhen_bm_stop_arrow(cpu, 0u);
     jhen_bm_stop_arrow(cpu, 1u);

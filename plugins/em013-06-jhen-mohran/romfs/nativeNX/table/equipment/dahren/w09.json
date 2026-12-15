@@ -1,0 +1,190 @@
+{
+  "weapon": 9,
+  "equipments": [
+    {
+      "id": 242,
+      "model_id": 322,
+      "archive": "arc\\weapon\\dahren\\w09\\model",
+      "model": "weapon\\w09\\gun322\\gun322",
+      "sound_request": 114,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 130000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 242,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6151,
+            6149,
+            6152,
+            1601
+          ],
+          "nums": [
+            4,
+            4,
+            8,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "offhand_model": "weapon\\w09\\gun322\\sld322",
+      "name": {
+        "eng": "Amatsuhiko",
+        "fre": "Amatsuhiko",
+        "ger": "Amatsuhiko",
+        "ita": "Amatsuhiko",
+        "spa": "Amatsuhiko",
+        "chT": "豪嵩铳枪【天津日高】",
+        "chS": "豪嵩铳枪【天津日高】"
+      },
+      "details": {
+        "eng": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "fre": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ger": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ita": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "spa": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "chT": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。",
+        "chS": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。"
+      },
+      "final_name": {
+        "eng": "Amatsuhiko",
+        "fre": "Amatsuhiko",
+        "ger": "Amatsuhiko",
+        "ita": "Amatsuhiko",
+        "spa": "Amatsuhiko",
+        "chT": "豪嵩铳枪【天津日高】",
+        "chS": "豪嵩铳枪【天津日高】"
+      },
+      "final_details": {
+        "eng": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "fre": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ger": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ita": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "spa": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "chT": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。",
+        "chS": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。"
+      },
+      "limit_name": {
+        "eng": "Amatsuhiko",
+        "fre": "Amatsuhiko",
+        "ger": "Amatsuhiko",
+        "ita": "Amatsuhiko",
+        "spa": "Amatsuhiko",
+        "chT": "豪嵩铳枪【天津日高】",
+        "chS": "豪嵩铳枪【天津日高】"
+      },
+      "limit_details": {
+        "eng": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "fre": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ger": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "ita": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "spa": "The lance a warlord used to carve whole rivers. The air thunders with each swing.",
+        "chT": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。",
+        "chS": "传说中战神用来劈开山岳、创造河流的神\r\n枪。正如神话所言，每一次挥舞与炮击都会\r\n在山野间引发震耳欲聋的轰鸣。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 290,
+          "affinity": 25,
+          "defense": 20,
+          "slots": 1,
+          "element_value": 30,
+          "element_value2": 4,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            300,
+            360,
+            430,
+            450
+          ]
+        }
+      ]
+    }
+  ]
+}

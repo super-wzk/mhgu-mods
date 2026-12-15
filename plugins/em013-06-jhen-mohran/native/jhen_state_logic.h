@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "jhen_3u_tables_gen.h"
+#include "dahren_presentation_reference.h"
 #include "jhen_hallowed_gen.h"
 #include "jhen_3u_emc_gen.h"
 #include "jhen_breach_height.h"
@@ -199,6 +200,21 @@ typedef struct JhenCameraQuake {
 
 typedef struct JhenState {
     uint32_t actor_va;
+    bool is_dahren;
+    struct {
+        uint8_t phase, command;
+        bool triggered, unresolved, vent1, charged, impact_sound, announced, posture, siege_hit;
+        uint8_t leap_count, stagger_rank, break_sounds, arm_part, flinch_part;
+        bool commit_action, siege_sound, arm_event;
+        uint32_t cabin_exit;
+        uint32_t state_word;
+        uint32_t sand_material,sand_clock,sand_frame;
+        uint16_t from_yaw,turn_to,rock_seed;
+        unsigned reaction;
+        float left,lean,gong_timer,root_dx,root_dz;
+        Dahren4uShake shake;
+        float shake_origin[3],shake_interval;
+    } dah;
     bool is_hallowed;          /* false = em013_06 (3U em025), true = em013_07 (3U em085) */
     uint8_t area;              /* 1 = m06a01 Dragonship, 2 = m06a02 Final Showdown */
     uint8_t mode;              /* 4/6 = sand sea (Stage 1), 0 = land showdown (Stage 2) */
@@ -397,7 +413,7 @@ static inline void jhen_trigger_camera_quake(JhenState *s, float amp, float dura
 }
 
 static inline void jhen_request_attack_ex(JhenState *s, uint8_t slot, uint8_t row, uint32_t flags) {
-    if (slot < 2u && row < JHEN_ATTACK_ROW_COUNT) {
+    if (slot < 2u && row < (s->is_dahren ? 65u : JHEN_ATTACK_ROW_COUNT)) {
         s->atk_req.pending_start = true;
         s->atk_req.slot = slot;
         s->atk_req.row = row;
@@ -438,6 +454,7 @@ static inline void jhen_set_clip_start(JhenState *s, uint16_t clip, int32_t blen
     s->anim_frame = s->motion_start_frame;
     s->clip_ended = false;
     s->motion_gen++;
+    if (s->is_dahren) s->source_visual_motion_gen=s->motion_gen;
     s->paired_motion_active = false;
     jhen_clear_attacks(s);
 }

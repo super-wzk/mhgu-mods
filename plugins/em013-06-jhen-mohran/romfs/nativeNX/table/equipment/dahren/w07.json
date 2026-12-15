@@ -1,0 +1,189 @@
+{
+  "weapon": 7,
+  "equipments": [
+    {
+      "id": 242,
+      "model_id": 322,
+      "archive": "arc\\weapon\\dahren\\w07\\model",
+      "model": "weapon\\w07\\swo322\\ken322",
+      "sound_request": 183,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 130000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 242,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6150,
+            6151,
+            6124,
+            1774
+          ],
+          "nums": [
+            5,
+            5,
+            1,
+            3
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "name": {
+        "eng": "Onamuchi",
+        "fre": "Onamuchi",
+        "ger": "Onamuchi",
+        "ita": "Onamuchi",
+        "spa": "Onamuchi",
+        "chT": "豪斩刀【大穴牟迟】",
+        "chS": "豪斩刀【大穴牟迟】"
+      },
+      "details": {
+        "eng": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "fre": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ger": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ita": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "spa": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "chT": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。",
+        "chS": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。"
+      },
+      "final_name": {
+        "eng": "Onamuchi",
+        "fre": "Onamuchi",
+        "ger": "Onamuchi",
+        "ita": "Onamuchi",
+        "spa": "Onamuchi",
+        "chT": "豪斩刀【大穴牟迟】",
+        "chS": "豪斩刀【大穴牟迟】"
+      },
+      "final_details": {
+        "eng": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "fre": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ger": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ita": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "spa": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "chT": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。",
+        "chS": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。"
+      },
+      "limit_name": {
+        "eng": "Onamuchi",
+        "fre": "Onamuchi",
+        "ger": "Onamuchi",
+        "ita": "Onamuchi",
+        "spa": "Onamuchi",
+        "chT": "豪斩刀【大穴牟迟】",
+        "chS": "豪斩刀【大穴牟迟】"
+      },
+      "limit_details": {
+        "eng": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "fre": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ger": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "ita": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "spa": "An elegant brand given to an Eastern warlord. Sunlight ripples on its painted tip.",
+        "chT": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。",
+        "chS": "献给遥远东方战神的典雅名刀。朱红涂装的\r\n刀锋沐浴着日轮光辉，绽放出夺目而凌厉的\r\n光芒。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 300,
+          "affinity": 10,
+          "defense": 25,
+          "slots": 0,
+          "element_value": 50,
+          "element_value2": 0,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            300,
+            330,
+            430,
+            450
+          ]
+        }
+      ]
+    }
+  ]
+}

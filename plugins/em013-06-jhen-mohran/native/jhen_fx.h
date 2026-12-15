@@ -548,7 +548,103 @@ void jhen_fx_on_release(uint32_t parent) {
     jhen_fx_untrack(parent);
 }
 
+#include "dahren_shakes.h"
+
+/* 8315A0 / BFDED0 -> BFE9DC. The two producers share priority zero
+ * and one slot. 4U replaces an equal-priority request in this case. */
+static bool dh_shake_owner(void) {
+    if (!g_jhen_active || !g_jhen.is_dahren || g_jhen.phase2_loading ||
+        g_jhen.phase2_transfer_requested || g_jhen.result==JHEN_RESULT_FAIL_SHIP ||
+        !is_dahren_quest() || !jhen_instance || g_jhen.actor_va!=jhen_instance ||
+        read16(jhen_instance+0xb5f0)!=DAHREN_SPECIES) return false;
+    uint32_t world=read32(MAIN+0x188ca48u);
+    return world && read8(world+0x49)==g_jhen.area &&
+           read8(jhen_instance+0x1054)==g_jhen.area;
+}
+
+static void dh_shake_request(unsigned code,int bone) {
+    if (!dh_shake_owner()) return;
+    float origin[3]={g_jhen.pos[0],g_jhen.pos[1],g_jhen.pos[2]};
+    if (bone>=0) {
+        float m[16];
+        if (!jhen_back_matrix((unsigned)bone,m)) return;
+        origin[0]=m[12];origin[2]=m[14];
+    }
+    if (dahren_4u_shake_start(&g_jhen.dah.shake,(uint8_t)code))
+        memcpy(g_jhen.dah.shake_origin,origin,sizeof origin);
+}
+
+static void dh_shake_events(unsigned cat,unsigned id,unsigned clip,float prev,float frame,float delta) {
+    /* Motion cursor is sampled before selecting a successor, committed after
+     * acceptance. Never replay the outgoing action on an interrupt. */
+    if (cat==7) {
+        if ((id==0 || id==15) && prev<414 && frame>=414) dh_shake_request(0x86,-1);
+        if ((id==1 || id==16) && prev<180 && frame>=180) dh_shake_request(0x89,-1);
+        if (id==4 && clip==0x219 && prev<148 && frame>=148) dh_shake_request(0x86,-1);
+        if (id==9 || id==13) {
+            if (prev<660 && frame>=660) dh_shake_request(6,5);
+            if (prev<680 && frame>=680) dh_shake_request(6,5);
+        }
+        if ((id==10 || id==14) && prev<326 && frame>=326) dh_shake_request(5,5);
+    }
+    bool walk=clip==0x33 || clip==0x35;
+    float *clock=&g_jhen.dah.shake_interval;
+    if (walk || clip==0x36) {
+        *clock+=delta;
+        if (*clock>4.f) {
+            *clock=0.f;
+            if (walk && ((frame>=10 && frame<=100) || (frame>=530 && frame<=630) ||
+                         (frame>=1140 && frame<=1240))) dh_shake_request(7,100);
+            if (clip==0x36 && frame>=2 && frame<=42) dh_shake_request(7,16);
+            if (clip==0x36 && frame>=100 && frame<=160) dh_shake_request(7,20);
+        }
+    } else if (clip==0x334 && frame>=2 && frame<=240) {
+        *clock+=delta;
+        if (*clock>7.f) { *clock=0.f;dh_shake_request(2,5); }
+    } else if (clip==0x302 && !(cat==13 && id==2) && frame>=300 && frame<=400)
+        dh_shake_request(0x85,-1);
+    if (walk && frame<prev) prev=126.f;
+    for (unsigned i=0;i<sizeof dh_shakes/sizeof *dh_shakes;i++) {
+        if (dh_shakes[i].clip>clip) break;
+        if (dh_shakes[i].clip==clip && prev<dh_shakes[i].at && frame>=dh_shakes[i].at)
+            dh_shake_request(dh_shakes[i].code,dh_shakes[i].bone);
+    }
+}
+
+/* C46608: project into view space. GU 22358 and the facility's late
+ * stack application are mutually exclusive, as for the other dragons. */
+static void dh_apply_quake(uint32_t camera) {
+    Dahren4uShake *q=&g_jhen.dah.shake;
+    if (!(q->left>0.f) || camera<0x10000u) return;
+    if (!dh_shake_owner()) { q->left=0.f;return; }
+    float tick=readf32(camera+0x1c);
+    if (!(tick>0.f) || !isfinite(tick)) return;
+    float eye[3],target[3],v[3],dist2=0.f;
+    for (unsigned i=0;i<3;i++) {
+        eye[i]=readf32(camera+0x40+i*4);
+        target[i]=readf32(camera+0x60+i*4);
+        v[i]=target[i]-eye[i];
+        float d=eye[i]-g_jhen.dah.shake_origin[i];
+        dist2+=d*d;
+    }
+    float ratio=(q->left-tick)/q->total;
+    Dahren4uOffset o=dahren_4u_shake_step(q,tick,sqrtf(dist2),
+        ratio>0.f?sinf(1.57079632679f+3.14159265359f*ratio):0.f);
+    if (o.first==0.f && o.second==0.f) return;
+    float xz=sqrtf(v[0]*v[0]+v[2]*v[2]),len=sqrtf(xz*xz+v[1]*v[1]);
+    if (!(xz>0.f) || !isfinite(len) || !isfinite(dist2)) return;
+    float right[3]={v[2]/xz,0.f,-v[0]/xz};
+    float up[3]={right[2]*v[1]/len,xz/len,-right[0]*v[1]/len};
+    for (unsigned i=0;i<3;i++) {
+        float offset=right[i]*o.first+up[i]*o.second;
+        eye[i]+=offset;target[i]+=offset;
+    }
+    write_bytes(camera+0x40,eye,12);
+    write_bytes(camera+0x60,target,12);
+}
+
 static void jhen_apply_camera_quake(uint32_t camera) {
+    if (g_jhen.is_dahren) { dh_apply_quake(camera);return; }
     if (is_jhen_quest() && g_jhen_active &&
         g_jhen.cam_quake.active && !intro_cam_still_owned() && camera >= 0x10000u) {
         float step = readf32(camera + 0x1Cu);

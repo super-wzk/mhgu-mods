@@ -1,0 +1,190 @@
+{
+  "weapon": 1,
+  "equipments": [
+    {
+      "id": 242,
+      "model_id": 322,
+      "archive": "arc\\weapon\\dahren\\w01\\model",
+      "model": "weapon\\w01\\one322\\one322",
+      "sound_request": 27,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 130000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 242,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 2,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6151,
+            6152,
+            6124,
+            1430
+          ],
+          "nums": [
+            3,
+            5,
+            1,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "offhand_model": "weapon\\w01\\one322\\sld322",
+      "name": {
+        "eng": "Yaegaki",
+        "fre": "Yaegaki",
+        "ger": "Yaegaki",
+        "ita": "Yaegaki",
+        "spa": "Yaegaki",
+        "chT": "豪崇剑【八重垣】",
+        "chS": "豪崇剑【八重垣】"
+      },
+      "details": {
+        "eng": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "fre": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ger": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ita": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "spa": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "chT": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。",
+        "chS": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。"
+      },
+      "final_name": {
+        "eng": "Yaegaki",
+        "fre": "Yaegaki",
+        "ger": "Yaegaki",
+        "ita": "Yaegaki",
+        "spa": "Yaegaki",
+        "chT": "豪崇剑【八重垣】",
+        "chS": "豪崇剑【八重垣】"
+      },
+      "final_details": {
+        "eng": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "fre": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ger": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ita": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "spa": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "chT": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。",
+        "chS": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。"
+      },
+      "limit_name": {
+        "eng": "Yaegaki",
+        "fre": "Yaegaki",
+        "ger": "Yaegaki",
+        "ita": "Yaegaki",
+        "spa": "Yaegaki",
+        "chT": "豪崇剑【八重垣】",
+        "chS": "豪崇剑【八重垣】"
+      },
+      "limit_details": {
+        "eng": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "fre": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ger": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "ita": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "spa": "A raging war god's crimson Sword. Beautiful to behold when locked in combat.",
+        "chT": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。",
+        "chS": "采用失落古代技术锻造的东方神剑。曾斩断\r\n八岐大蛇的传说之刃寄宿着神明威严，挥舞\r\n间能劈开世间一切邪祟。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 280,
+          "affinity": 25,
+          "defense": 25,
+          "slots": 1,
+          "element_value": 40,
+          "element_value2": 0,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            300,
+            350,
+            430,
+            450
+          ]
+        }
+      ]
+    }
+  ]
+}

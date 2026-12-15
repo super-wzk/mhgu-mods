@@ -7,6 +7,8 @@
 #include "jhen_state_logic.h"
 #include "jhen_map_source.h"
 #include "jhen_back_ground.h"
+#include "dahren_back_reference.h"
+#include "dahren_back_data.h"
 #include "jhen_cabin_camera.h"
 
 typedef struct { uint32_t r[16]; uint8_t simd[128]; } Cpu;
@@ -20,6 +22,7 @@ extern void jhen_boundary_call(Cpu *,uint32_t);
 #define InterlockedIncrement(p) (++*(p))
 enum {
 
+    DAHREN_QUEST=10011497u, DAHREN_SPECIES=0x080Du, DAHREN_STAGE=68u,
     JHEN_QUEST_ID            = 10011498u,
     JHEN_HALLOWED_QUEST_ID   = 10011499u,
     JHEN_HALLOWED_SPECIES    = 0x070Du,
@@ -261,6 +264,10 @@ static bool guest_play_clip_native(Cpu *cpu, uint32_t actor, uint16_t clip, int3
      * accepted non-emergence motion restores its ordinary model flags. */
     bool hold_root = (g_jhen.area == 1u && g_jhen.action_cat == 6u && g_jhen.action_id == 7u &&
                       (clip == JHEN_CLIP_SAND_BREACH || clip == JHEN_CLIP_FAR_BREACH_ARC));
+    /* 4U 94E350(7) passes zero. 9190C4(9,1) controls blend time
+     * in D60, separate from the D30 root timer. */
+    if (g_jhen.is_dahren) hold_root=g_jhen.action_cat==6u &&
+        g_jhen.action_id==35u && (clip==7u || clip==9u);
     return guest_play_clip_native_ex(cpu, actor, clip, blend_frames, g_jhen.motion_start_frame, rate, hold_root);
 }
 
@@ -317,6 +324,15 @@ static bool accept_jhen_motion(Cpu *cpu, uint32_t actor) {
 /* Do not commit a controller step whose new motion was rejected. This also
  * covers transitions within a step, not just the clip requested at spawn.
  * The state controller is pure; native attacks are flushed only afterwards. */
+static void dh_accepted(Cpu *cpu,JhenState *s,uint32_t actor);
+static void dh_camera_accept(Cpu *cpu,const JhenState *s);
+static void dh_slay_camera(Cpu *cpu);
+static bool dh_step(JhenState *s,float delta);
+static void dh_rock_events(Cpu *cpu,const JhenState *before,float dt);
+static void dh_rocks_close(void);
+static void dh_board_marks(const JhenState *s);
+static void dh_rocks_tick(Cpu *cpu,uint32_t actor,float dt);
+static void dh_shake_events(unsigned cat,unsigned id,unsigned clip,float prev,float frame,float delta);
 static bool tick_jhen_with_motion(Cpu *cpu, uint32_t actor, float dt) {
     /* A failed successor may clear the native channel. Retrying the old
      * clip first restarts it on every update. Recompute the uncommitted
@@ -339,8 +355,23 @@ static bool tick_jhen_with_motion(Cpu *cpu, uint32_t actor, float dt) {
         g_jhen.native_motion_blend = readf32(actor + 0x4F4u);
     }
     JhenState before = g_jhen;
-    jhen_tick(&g_jhen, dt);
-    if (accept_jhen_motion(cpu, actor)) return true;
+    if (g_jhen.is_dahren) {
+        if (!dh_step(&g_jhen,dt*60.f)) { g_jhen=before; return false; }
+    } else jhen_tick(&g_jhen, dt);
+    if (accept_jhen_motion(cpu, actor)) {
+        if (g_jhen.is_dahren && g_jhen.dah.commit_action) {
+            dh_accepted(cpu,&g_jhen,actor);
+            dh_camera_accept(cpu,&g_jhen);
+        }
+        if (before.is_dahren && g_jhen.result==JHEN_RESULT_ACTIVE &&
+            !g_jhen.phase2_transfer_requested && !g_jhen.phase2_loading)
+            dh_rock_events(cpu,&before,dt*60.f);
+        if (before.is_dahren && before.emc_action_active && !before.dah.reaction &&
+            before.native_motion_sample_ready && before.current_clip==before.native_motion_clip)
+            dh_shake_events(before.action_cat,before.action_id,before.current_clip,
+                before.anim_frame,before.native_motion_frame,dt*60.f);
+        return true;
+    }
     g_motion_transition_pending = g_jhen.motion_gen != before.motion_gen ||
                                  g_jhen.paired_motion_gen != before.paired_motion_gen;
     g_motion_transition_base = before.motion_gen;
@@ -370,9 +401,9 @@ static void flush_jhen_attack_requests(Cpu *cpu, uint32_t actor, uint32_t rec) {
             uint8_t row = g_jhen.atk_req.slot_row[slot];
             uint32_t flags = g_jhen.atk_req.slot_flags[slot];
             g_jhen.atk_req.pending_slot[slot] = false;
-            if (cpu && row < JHEN_ATTACK_ROW_COUNT) {
+            if (cpu && row < (g_jhen.is_dahren ? 65u : JHEN_ATTACK_ROW_COUNT)) {
                 uint32_t res = 0u;
-                if (guest_invoke4(cpu, RVA_ATTACK_EX, actor, (uint32_t)slot, (uint32_t)row, flags, &res) && res) {
+                if (guest_invoke4(cpu, RVA_ATTACK_EX, actor, (uint32_t)slot, (uint32_t)row, flags, &res) && res && !g_jhen.is_dahren) {
                     const JhenAttackExtension *ext = &jhen_attack_extensions[row];
                     uint32_t slot_va = rec + 0x998u + 0xB8u * (uint32_t)slot;
                     /* Preserve GU 0x168D2C native default -100.0f at slot+0x64 when no extension exists! */
@@ -406,9 +437,16 @@ static uint32_t active_quest_id(void) {
 }
 
 static bool g_jhen_is_hallowed = false;
+#include "dahren_props.h"
+static inline bool is_dahren_quest(void) {
+    uint32_t q=read32(MAIN+0x188AD90u),desc=q?read32(q+164u):0;
+    if (!desc) return active_quest_id()==DAHREN_QUEST;
+    return read32(desc+8)==DAHREN_QUEST && read8(desc+16)==DAHREN_STAGE &&
+        read16(desc+28)==DAHREN_SPECIES;
+}
 
 static inline bool is_jhen_quest_id(uint32_t id) {
-    return id == JHEN_QUEST_ID || id == JHEN_HALLOWED_QUEST_ID;
+    return id == JHEN_QUEST_ID || id == JHEN_HALLOWED_QUEST_ID || (id==DAHREN_QUEST && is_dahren_quest());
 }
 
 static inline bool is_hallowed_quest(void) {
@@ -442,7 +480,7 @@ uint32_t jhen_missing_prop(uint32_t slot) {
     if (!world || read8(world + 0x48) != 2) return 0;
     uint32_t area = read8(world + 0x49);
     if (area >= 3) return 0;
-    uint32_t hash = (is_hallowed_quest() ? jhen_prop_crc_night : jhen_prop_crc)[area][slot-1];
+    uint32_t hash = (is_dahren_quest() ? dahren_props : is_hallowed_quest() ? jhen_prop_crc_night : jhen_prop_crc)[area][slot-1];
     if (!hash) return 0;
     uint32_t asset=jhen_cached_asset(hash,0x4c0db839u);
     jhen_prop_report(area,slot,asset != 0);
@@ -459,21 +497,25 @@ static uint32_t jhen_cached_asset(uint32_t hash,uint32_t type) {
 static inline bool is_jhen_quest_record(uint32_t rec) {
     if (rec < 0x1000u || !is_jhen_quest_id(read32(rec + 8u))) return false;
     uint8_t st = read8(rec + 0x10u);
+    if (read32(rec+8)==DAHREN_QUEST) return st==DAHREN_STAGE && read16(rec+28)==DAHREN_SPECIES;
     return st == JHEN_HOST_STAGE || st == JHEN_HALLOWED_STAGE;
 }
 
 static inline bool is_jhen_host_candidate(uint32_t actor) {
     if (actor < 0x10000u || !is_jhen_quest()) return false;
     uint16_t k = read16(actor+0xB5F0u);
+    if (is_dahren_quest()) return actor==jhen_instance && k==DAHREN_SPECIES && g_jhen.is_dahren;
     return actor==jhen_instance && (k==0x060Du || k==JHEN_HALLOWED_SPECIES);
 }
 
 static inline bool is_jhen_actor(uint32_t actor) {
     if (!is_jhen_host_candidate(actor)) return false;
     uint32_t bones = read32(actor + 0x490u);
-    return bones == JHEN_BONE_COUNT || (g_jhen_active && actor == g_jhen.actor_va);
+    return bones == (g_jhen.is_dahren?42u:JHEN_BONE_COUNT) || (g_jhen_active && actor == g_jhen.actor_va);
 }
 
+static void jhen_back_qcache_invalidate(void);
+#include "dahren_ship.h"
 static uint8_t query_current_stage_area(Cpu *cpu) {
     uint32_t area = 0u;
     if (cpu &&
@@ -513,7 +555,7 @@ static void publish_jhen_pose_and_visibility(Cpu *cpu, uint32_t actor) {
         publish_jhen_physical_mode(cpu, actor, rec);
         /* A5198 already captured previous record40 in record00. A71AC
          * sweeps from that previous position to record40. Never collapse
-         * the segment here; initialize history only when binding. */
+         * the segment here; dh_accepted handles launch relocations once. */
         write_bytes(rec + 0x40u, xyz_z0, sizeof(xyz_z0));
         write_bytes(rec + 0x50u, angles, sizeof(angles));
         write8(rec + 0xEBu, g_jhen.area);
@@ -533,8 +575,11 @@ static void publish_jhen_pose_and_visibility(Cpu *cpu, uint32_t actor) {
         g_jhen.action_id == 7u &&
         (g_jhen.desired_motion == JHEN_CLIP_SAND_BREACH ||
          g_jhen.desired_motion == JHEN_CLIP_FAR_BREACH_ARC);
+    if (g_jhen.is_dahren)
+        hold_breach_root=g_jhen.action_cat==6 && g_jhen.action_id==35 &&
+            (g_jhen.desired_motion==7 || g_jhen.desired_motion==9);
     writef32(actor + 0x13A0u, hold_breach_root ? 1.f : 0.f);
-    if (readf32(actor + 0x60u) < 0.1f) {
+    if (!g_jhen.is_dahren && readf32(actor + 0x60u) < 0.1f) {
         /* 3U 0x025A681C -> 0x025A5F7C: em025 species base_scale = 1.0f (0x102185F8+8) * quest size 1.0f. */
         float jhen_scale[4] = {1.0f, 1.0f, 1.0f, 0.0f};
         write_bytes(actor + 0x60u, jhen_scale, sizeof(jhen_scale));
@@ -548,6 +593,7 @@ static void publish_jhen_pose_and_visibility(Cpu *cpu, uint32_t actor) {
 
 static void publish_jhen_parts(uint32_t actor, uint32_t rec) {
     uint32_t vis[4];
+    if (g_jhen.is_dahren) { dh_publish_groups(&g_jhen,actor); return; }
     jhen_compute_visibility_128(&g_jhen, vis);
     write_bytes(actor + 0x110u, vis, sizeof(vis));
     /* 3U REC+976 -> GU REC+3B4. The original BDD tests the upper
@@ -559,6 +605,7 @@ static void publish_jhen_parts(uint32_t actor, uint32_t rec) {
 }
 
 static uint8_t jhen_should_draw(uint32_t actor, uint8_t cur_area) {
+    if (g_jhen.is_dahren) return cur_area==g_jhen.area;
     bool awaiting_submerged_clip = (g_jhen.area == 1u &&
         (g_jhen.desired_motion == JHEN_CLIP_PORT_RAM_START ||
          g_jhen.desired_motion == JHEN_CLIP_CROSS_LEAP_START ||
@@ -583,6 +630,59 @@ extern void jhen_draw_report(uint32_t where, uint32_t motion, uint32_t flags,
                              uint32_t x, uint32_t y, uint32_t z);
 static uint32_t jhen_samples;
 extern void jhen_status(uint32_t kind,uint32_t id,uint32_t a,uint32_t b,uint32_t c,uint32_t d);
+
+/* The actor owns the clones (939DA4), not the cached MRL. B0CAC8 binds
+ * autoplay slot 0. B0EA4C consumes its local frame at +54 and dt in s0.
+ * Never run two clocks: if GU has advanced it, just observe the new value.
+ * If the main channel advances without a material tick, let GU evaluate
+ * the existing track once, including its own wrap and parameter writes. */
+static void dh_sand_material_step(Cpu *cpu,uint32_t actor,float delta) {
+    if (!dh_owned() || g_jhen.phase2_loading || g_jhen.phase2_transfer_requested ||
+        read32(actor+0xfcu)!=8 || read16(actor+0x4b4u)!=g_jhen.desired_motion) return;
+    uint32_t table=read32(actor+0xf8u);
+    if (table<0x10000u) return;
+    uint32_t mat=read32(table+5u*4u);
+    uint32_t set=mat>=0x10000u ? read32(mat+0x74u) : 0;
+    uint32_t list=set>=0x10000u ? read32(set+0x10u) : 0;
+    uint32_t track=list>=0x10000u && read32(list)==2u ? read32(list+4u) : 0;
+    uint32_t off=track>=0x10000u ? read32(list+8u) : 0;
+    if (off<0x10000u || read32(track+12u)!=0xc172cd0au ||
+        read32(off+12u)!=0x8c1cd5b6u || read16(mat+0x50u)>1u) {
+        g_jhen.dah.sand_material=0;
+        return;
+    }
+    /* 82BA30, 91AB1C(mode 3) and 8351F8. Both endpoints inclusive.
+     * GU B0CAB0 is 636B64's index/reset equivalent. Apply the new
+     * material on the edge, including an interrupted jump. */
+    unsigned clip=read16(actor+0x4b4u);
+    float at=readf32(actor+0x500u);
+    unsigned hide=g_jhen.area!=1 || ((clip==4 || clip==8) && at>=600.f && at<=1080.f);
+    if (read16(mat+0x50u)!=hide) {
+        if (!guest_invoke4(cpu,0xb0cab0u,mat,0,hide,0,NULL)) return;
+        uint32_t ignored=0;
+        float zero=0.f;
+        guest_call(cpu,0xb0ffc4u,&mat,1u,&zero,1u,&ignored);
+        g_jhen.dah.sand_material=0;
+    }
+    if (hide) return;
+    uint32_t frame=read32(actor+0x500u), clock=read32(mat+0x54u);
+    if (g_jhen.dah.sand_material==mat && frame!=g_jhen.dah.sand_frame) {
+        bool missed=clock==g_jhen.dah.sand_clock;
+        if (missed) {
+            uint32_t ignored=0;
+            guest_call(cpu,0xB0FFC4u,&mat,1u,&delta,1u,&ignored);
+        }
+        unsigned flag=1u<<(missed?25:24);
+        if (!(jhen_samples&flag)) {
+            jhen_samples|=flag;
+            jhen_status(73,missed,g_jhen.dah.sand_clock,clock,read32(mat+0x54u),frame);
+        }
+    }
+    g_jhen.dah.sand_material=mat;
+    g_jhen.dah.sand_clock=read32(mat+0x54u);
+    g_jhen.dah.sand_frame=frame;
+}
+
 static bool jhen_target_rescuing(uint32_t p);
 static void jhen_facility_ballista_stream_tick(Cpu *cpu);
 #include "jhen_draw_trace.h"
@@ -601,7 +701,7 @@ float jhen_model_opacity(uint32_t actor) {
     // A5E74 also replaces the controller's actor scale before this call.
     // The port uses em025 metadata scale 1 and q20314 fixed size 1.
     uint32_t scale = read32(actor + 0x60u);
-    if (draw && !(readf32(actor + 0x60u) >= 0.1f)) {
+    if (!g_jhen.is_dahren && draw && !(readf32(actor + 0x60u) >= 0.1f)) {
         for (unsigned i=0;i<3;i++) writef32(actor+0x60u+i*4u,1.f);
     }
     uint32_t sample = area == g_jhen.area ? (draw ? 1u : 2u) : 4u;
@@ -655,13 +755,42 @@ static bool try_bind_jhen_actor(Cpu *cpu, uint32_t actor) {
 
     uint32_t bones = read32(actor + 0x490u);
     uint32_t rec = read32(actor + 0x1428u);
-    if (bones != JHEN_BONE_COUNT || rec < 0x10000u) return false;
+    if (bones != (g_jhen.is_dahren?42u:JHEN_BONE_COUNT) || rec < 0x10000u) return false;
 
     int32_t native_hp = (int32_t)read32(rec + 0x370u);
     float max_hp = (native_hp > 1000) ? (float)native_hp : 35150.0f;
     g_jhen.is_hallowed = g_jhen_is_hallowed || (read16(actor + 0xB5F0u) == JHEN_HALLOWED_SPECIES);
     uint8_t spawn_area = read8(actor + 0x1054u);
-    if (spawn_area == 2u) {
+    if (g_jhen.is_dahren) {
+        if (spawn_area!=1 || native_hp<=0) return false;
+        max_hp=(float)native_hp;
+        JhenState *s=&g_jhen;
+        s->actor_va=actor;s->area=1;s->mode=6;
+        s->hp=s->max_hp=max_hp;
+        s->hp_floor_8c8=.2f;
+        s->ship_hp=s->ship_max_hp=1000;
+        s->quest_time_remaining=35*60;
+        s->result=JHEN_RESULT_ACTIVE;s->intro_phase=JHEN_INTRO_DONE;
+        for (unsigned i=0;i<3;++i) s->pos[i]=readf32(rec+0x40+4*i);
+        memcpy(s->prev_pos,s->pos,sizeof(s->pos));
+        s->yaw_u16=read16(rec+0x54);
+        s->yaw=(float)s->yaw_u16*(6.2831854820251465f/65536.f);
+        uint32_t rng=MAIN+0x191EBB8u;
+        if (!guest_call(cpu,RVA_RNG_NEXT,&rng,1,NULL,0,&s->emc.rng_state)) return false;
+        s->emc.initialized=s->emc.dahren=true;
+        s->emc.script_idx=jhen_script(&s->emc,0,0);
+        if (!dh_select(s)) return false;
+        dh_refill_stagger(s,rec);
+        /* One cache snapshot per successful bind, on the update thread.
+         * The additional SDL alone cannot identify the main scene. */
+        uint32_t model=jhen_cached_asset(DAHREN_CABIN,0x58a15856u);
+        uint32_t mrl=jhen_cached_asset(DAHREN_CABIN,0x2749c8a8u);
+        uint32_t light=jhen_cached_asset(DAHREN_LIGHT,0x4c0db839u);
+        jhen_status(68,0,model,mrl,light,
+            (model ? read8(model+0x50u) : 0) |
+            (mrl ? (uint32_t)read8(mrl+0x50u)<<8 : 0) |
+            (light ? (uint32_t)read8(light+0x50u)<<16 : 0));
+    } else if (spawn_area == 2u) {
         jhen_init_showdown(&g_jhen, actor, max_hp, 3000.0f);
         if (g_quick_breath) {
             memcpy(g_jhen.pos, jhen_mappos_a2[3], sizeof(g_jhen.pos));
@@ -714,8 +843,15 @@ static bool try_bind_jhen_actor(Cpu *cpu, uint32_t actor) {
 static bool poll_jhen_audio_srqr(Cpu *cpu) {
     uint32_t mgr = read32(MAIN + 0x2126A64u);
     if (!mgr || !g_cam_scratch_guest || !cpu) return false;
+    if (g_jhen.is_dahren) {
+        /* Borrow the SDK SoundBank (snd_em013_08). No extra load/reference
+         * per retry, and never substitute the donor's snd_em013_00. */
+        g_audio_resource = jhen_cached_asset(0x59844c71u, 0x1bcc4966u);
+        return g_audio_resource && (read8(g_audio_resource + 0x50u) & 0x51u) == 1u;
+    }
     if (!g_audio_resource) {
-        const char *bank_path = (g_jhen_is_hallowed || is_hallowed_quest())
+        const char *bank_path =
+            (g_jhen_is_hallowed || is_hallowed_quest())
             ? "sound\\se\\em\\em013_07\\snd_em013_07"
             : "sound\\se\\em\\em013_06\\snd_em013_06";
         uint32_t path_va = g_cam_scratch_guest + 128u;
@@ -738,9 +874,30 @@ static void play_jhen_world_sound(Cpu *cpu, uint32_t owner, uint32_t req_id, con
     if (!smgr || req_id == UINT32_MAX || !g_cam_scratch_guest || !poll_jhen_audio_srqr(cpu)) return;
     uint32_t pos_va = g_cam_scratch_guest + 208u;
     write_bytes(pos_va, pos, 12u);
-    uint32_t args[7] = {smgr, 8u, g_audio_resource, req_id, owner, pos_va, owner};
+    /* MH4U 304D3C uses the monster bank but class 11 for rock events. */
+    bool rock = g_jhen.is_dahren && (req_id == 207u || req_id == 208u || req_id == 220u);
+    uint32_t args[7] = {smgr, rock ? 11u : 8u, g_audio_resource, req_id, owner, pos_va, owner};
     uint32_t res = 0u;
     guest_call(cpu, RVA_SOUND_WORLD_PLAY, args, 7u, NULL, 0u, &res);
+}
+
+static bool jhen_back_matrix(unsigned bone,float out[16]);
+
+static void dh_break_sounds(Cpu *cpu,uint32_t actor) {
+    /* EMD 169C..173C stores source bone IDs and local translations. */
+    static const struct {uint8_t part,bone,request; float offset[3];} events[]={
+        {0,6,210,{0,-700,1400}}, {1,0,212,{0,600,0}},
+        {2,101,212,{0,500,-200}}, {6,4,212,{0,600,300}},
+        {4,19,211,{0,200,-200}}, {5,15,211,{0,200,-200}}
+    };
+    unsigned pending=g_jhen.dah.break_sounds;
+    g_jhen.dah.break_sounds=0;
+    for (unsigned i=0;i<sizeof events/sizeof events[0];++i) {
+        float matrix[16],world[3];
+        if (!(pending&(1u<<events[i].part)) || !jhen_back_matrix(events[i].bone,matrix)) continue;
+        jhen_back_transform(matrix,events[i].offset,world);
+        play_jhen_world_sound(cpu,actor,events[i].request,world);
+    }
 }
 
 static bool query_jhen_bone_pos(Cpu *cpu, uint32_t owner, uint32_t bone_id, float out_pos[3]) {
@@ -754,12 +911,22 @@ static bool query_jhen_bone_pos(Cpu *cpu, uint32_t owner, uint32_t bone_id, floa
     return isfinite(out_pos[0]) && isfinite(out_pos[1]) && isfinite(out_pos[2]);
 }
 
-/* SDK mhgu::BattleBgmV1 (BBG1) dynamic phase query on game thread.
- * 0 = Native (non-Jhen quest), 1 = Ship (0x09F4), 2 = Showdown (0x09F5), 3 = Hero (0x09F6).
- * GU's sSound update (0x4E5ABC -> 0x4E5B00 -> 0x4E60D4 -> 0x4E5C5C) polls this callback
- * every frame while battle BGM is active and stops/switches the track when the sequence changes. */
+/* BBG1 gives us the candidate's live set ID. Reject a stale actor,
+ * pending area handoff and the cabin before selecting a private STQR row. */
+uint32_t dh_music_phase(uint32_t set_id) {
+    if (!jhen_scene_is_quest() || !dh_owned() || set_id != g_jhen_set_id ||
+        g_jhen.phase2_loading || g_jhen.phase2_transfer_requested) return 0u;
+    uint32_t world = read32(MAIN + 0x188CA48u);
+    uint32_t area = g_jhen.area;
+    if (!world || read8(world + 0x49u) != area ||
+        read8(jhen_instance + 0x1054u) != area) return 0u;
+    if (area == 1u) return 1u;
+    if (area != 2u) return 0u;
+    return g_jhen.hero_bgm_triggered ? 3u : 2u;
+}
+
 uint32_t jhen_bgm_phase(void) {
-    if (!jhen_scene_is_quest() || !is_jhen_quest()) return 0u;
+    if (!jhen_scene_is_quest() || !is_jhen_quest() || is_dahren_quest()) return 0u;
     if (!g_jhen_active) return 1u;
     uint32_t seq = jhen_select_bgm_seq(&g_jhen);
     if (seq == JHEN_BGM_HERO_SEQ) return 3u;
@@ -774,7 +941,9 @@ uint32_t jhen_bgm_phase(void) {
  * Phase 3 is unsuitable here: 3A0644 would grant a clear on timeout. */
 static uint32_t jhen_ship_quest(void) {
     uint32_t q = read32(MAIN + 0x188AD90u);
-    return q >= 0x10000u && read32(q + 0xE0u) == JHEN_QUEST_ID ? q : 0u;
+    if (q<0x10000u) return 0;
+    uint32_t id=read32(q+0xe0);
+    return (id==JHEN_QUEST_ID || (id==DAHREN_QUEST && dh_owned())) ? q : 0;
 }
 
 static void jhen_ship_commit(Cpu *cpu) {
@@ -796,6 +965,18 @@ static void jhen_ship_commit(Cpu *cpu) {
             !guest_invoke4(cpu, 0x3A5ED0u, q, 0, 1, 0, &blocked) || blocked) return;
         if (!guest_invoke4(cpu, 0x3AEC00u, q, (uint32_t)(hp - g_jhen.ship_hp), 0, 0, NULL)) return;
         hp = read16(q + 0x1772u);
+        /* MH4U 831DE0: submit on committed ship damage, once. */
+        if (g_jhen.is_dahren && g_jhen.dah.impact_sound) {
+            g_jhen.dah.impact_sound=false;
+            uint32_t bank=jhen_cached_asset(g_jhen.area==2 ? DAHREN_A02_SOUND : DAHREN_A01_SOUND,0x1bcc4966u);
+            if (bank && g_cam_scratch_guest && (read8(bank+0x50u)&0x51u)==1u) {
+                uint32_t pos=g_cam_scratch_guest+208u,owner=g_jhen.actor_va,r=0;
+                const float origin[3]={0,0,0};
+                write_bytes(pos,origin,12);
+                uint32_t args[]={read32(MAIN+0x1896F5Cu),4,bank,62,owner,pos,owner};
+                if (args[0]) guest_call(cpu,RVA_SOUND_WORLD_PLAY,args,7,NULL,0,&r);
+            }
+        }
     }
     g_jhen.ship_hp = hp;
     if (!hp) {
@@ -839,6 +1020,27 @@ static void hook_ship_notice(Cpu *cpu) {
     call_prev_or_orig(cpu, 25u);
 }
 
+/* m68 cabin only. GU 4FC6A8 uses the exit array at +C4. The stage
+ * owns the decoded records. Never retain a pointer for dereferencing on
+ * teardown; compare against the currently loaded row before restoring. */
+static void dh_cabin_route(bool showdown) {
+    uint32_t owned=g_jhen.dah.cabin_exit;
+    if (!showdown) g_jhen.dah.cabin_exit=0;
+    if (!showdown && !owned) return;
+    if (!g_jhen.is_dahren || !is_dahren_quest() || g_jhen.actor_va!=jhen_instance) return;
+    uint32_t stage=read32(MAIN+0x18977A0u);
+    uint32_t info=stage ? read32(stage+0x388u) : 0;
+    if (!info || read32(info+0xB8u)!=1) return;
+    uint32_t exits=read32(info+0xC4u),row=exits ? read32(exits) : 0;
+    if (!row || read32(row+4u)!=0 || read8(row+32u)!=0) return;
+    if (showdown && read8(row+33u)==1) {
+        write8(row+33u,2);
+        g_jhen.dah.cabin_exit=row;
+    } else if (!showdown && row==owned && read8(row+33u)==2) {
+        write8(row+33u,1);
+    }
+}
+
 /* 3U 024A9860/025ADDB0/024B83B4 -> GU HUD and scene loader transports.
  * Never move the hunter here: 69FB68 -> 6A0BCC -> 5004FC/2778CC owns
  * the installed SIS arrival, then camera reset, then retirement of 4A/4B. */
@@ -863,9 +1065,32 @@ static void jhen_service_showdown_transfer(Cpu *cpu) {
                 g_jhen.phase2_transitioned=true;
                 /* JP96 02174768 -> 0218E684 resets facilities on area arrival. */
                 g_jhen.cd_dragonator = g_jhen.cd_gong = g_jhen.cd_binder = 0.f;
+                if (g_jhen.is_dahren) {
+                    JhenState *s=&g_jhen;
+                    dh_rocks_close();
+                    s->area=2;s->mode=0;s->phase2_transfer_requested=false;
+                    dh_cabin_route(true);
+                    s->hp_floor_8c8=-1.f;
+                    memcpy(s->pos,dahren_a2[0],sizeof s->pos);
+                    memcpy(s->prev_pos,s->pos,sizeof s->pos);
+                    dh_turn(s,0x4000);
+                    s->breach_visual_height=0;
+                    uint32_t rng=s->emc.rng_state;
+                    memset(&s->emc,0,sizeof s->emc);
+                    s->emc.initialized=s->emc.dahren=true;
+                    s->emc.rng_state=rng;
+                    s->emc.script_idx=jhen_script(&s->emc,0,2);
+                    s->emc_action_active=false;
+                    jhen_set_clip_ex(s,0x32,0,1.f,true);
+                    return;
+                }
                 jhen_emc_vm_init(&g_jhen.emc, 0u, 2u, 0u, g_jhen.emc.rng_state);
                 if (host_log) host_log("[JhenTransition] native arrival and camera reset completed, area=2\n");
             } else {
+                if (g_jhen.is_dahren) {
+                    g_jhen.phase2_loading=false;
+                    return;
+                }
                 /* A native cancellation retires the same fields without an
                  * arrival. Resume the submerged request, never fake completion. */
                 g_jhen.area=1u;
@@ -903,6 +1128,26 @@ static void jhen_service_showdown_transfer(Cpu *cpu) {
     write8(world+0x4Au,2u);
     write8(world+0x51u,0u);
     write32(stage+0x1A4u,read32(stage+0x1A4u)|2u);
+    if (g_jhen.is_dahren) {
+        g_jhen.phase2_loading=true;
+        g_hunter_on_back=false;
+        for (unsigned i=0;i<4;i++) g_back_riders[i].supported=false;
+        g_motion_transition_pending=false;
+        dh_reset_ship();
+        g_jhen.dah.command=0;
+        g_jhen.dah.reaction=0;
+        g_jhen.dah.arm_part=0;
+        g_jhen.dah.root_dx=g_jhen.dah.root_dz=0.f;
+        g_jhen.dah.gong_timer=0.f;
+        g_jhen.dah.impact_sound=false;
+        g_jhen.dah.break_sounds=0;
+        g_jhen.dah.siege_sound=false;
+        g_jhen.dah.shake=(Dahren4uShake){0};
+        g_jhen.dah.shake_interval=0.f;
+        jhen_clear_attacks(&g_jhen);
+        flush_jhen_attack_requests(cpu,g_jhen.actor_va,read32(g_jhen.actor_va+0x1428u));
+        return;
+    }
     if (jhen_transition_to_stage2(&g_jhen)) {
         g_hunter_on_back=false;
         for (unsigned i=0;i<4;i++) g_back_riders[i].supported=false;
@@ -939,7 +1184,7 @@ static void hook_em013_init(Cpu *cpu) {
             g_jhen_common_ready = true;
         }
         if (!read8(actor + 0x7652u) || !read32(actor + 0xFCu) || !read32(actor + 0xF04u) ||
-            !read32(actor + 0x1428u) || read32(actor + 0x490u) != JHEN_BONE_COUNT) {
+            !read32(actor + 0x1428u) || read32(actor + 0x490u) != (g_jhen.is_dahren?42u:JHEN_BONE_COUNT)) {
             goto pending;
         }
         call_prev_or_orig(cpu, 8u);
@@ -969,16 +1214,31 @@ static void jhen_shells_close(Cpu *cpu);
 static void jhen_bm_tick(Cpu *cpu, uint32_t actor, float dt);
 static void jhen_bm_close(Cpu *cpu);
 static void jhen_mouth_update(Cpu *cpu, bool open);
-static void jhen_back_qcache_invalidate(void);
 
 /* 097DDC may exhaust several parts in one pass. Publish every changed
- * part, but only REC+3B2 selects a reaction for the current damage pass. */
+ * part. REC+3B2 is ordinary flinch, +3B3 selects event 14. */
 static uint32_t jhen_sync_parts(uint32_t actor, uint32_t rec) {
+    if (g_jhen.is_dahren) {
+        /* 4U 834518 -> 93EF94 reads the SECOND damage counter.
+         * GU 71078, BAB88/BABB8 assign one actor-local row consumed by
+         * BAB60. Never modify shared tuning or copy the other arm's row. */
+        uint32_t tune=read32(actor+0x75ecu);
+        if (tune>=0x10000u) {
+            for (unsigned p=4;p<=5;++p) {
+                unsigned zone=p==4 ? 6 : 2;
+                uint32_t table=read32(tune+(read8(rec+0x3bdu+12*p)?116u:112u));
+                uint32_t slot=rec+1048u+4*zone;
+                if (table>=0x10000u && read32(slot)!=table+10*zone)
+                    write32(slot,table+10*zone);
+            }
+        }
+    }
     uint32_t changed = 0u;
     for (unsigned p = 0; p < 8u; ++p) {
         uint8_t rank = read8(rec + 0x3BCu + 12u*p);
         if (rank <= g_jhen.part_breaks[p]) continue;
         changed |= 1u << p;
+        if (g_jhen.is_dahren) {dh_part_change(&g_jhen,p,rank);continue;}
         do { jhen_on_part_break(&g_jhen, p); } while (g_jhen.part_breaks[p] < rank);
     }
     if (changed) {
@@ -1015,14 +1275,17 @@ static void hook_em013_destroy(Cpu *cpu) {
         g_jhen_native_inited = false;
     }
     if (g_jhen_active && actor == g_jhen.actor_va) {
+        dh_cabin_route(false);
         jhen_destroy_death_carves(cpu, actor);
         jhen_bm_close(cpu);
+        if (g_jhen.is_dahren) dh_rocks_close();
         jhen_shells_close(cpu);
         jhen_fx_close(cpu);
         jhen_facility_close(cpu);
         for (unsigned i=0;i<4;i++) g_back_riders[i].supported=false;
         jhen_back_qcache_invalidate();
-        memset(&g_jhen, 0, sizeof(g_jhen));
+        dh_reset_ship();
+    memset(&g_jhen, 0, sizeof(g_jhen));
         g_jhen_active = false;
         g_jhen_mode_published = false;
         g_last_motion_gen = 0u;
@@ -1104,7 +1367,7 @@ static void hook_em013_dispatch(Cpu *cpu) {
      * (3U 0x024A89A8 sets rec+0x8ad |= 7 wall-ignore!) or submerged transits
      * (Cat 6/8, 6/17, vh <= -900) so the ship hull never blocks Jhen from
      * crossing to the opposite side! */
-    bool ignore_wall = (g_jhen.action_cat == 3u) ||
+    bool ignore_wall = (g_jhen.action_cat == 3u) || dh_air_motion(&g_jhen) ||
                        (g_jhen.action_cat == 6u && (g_jhen.action_id == 8u || g_jhen.action_id == 17u)) ||
                        (g_jhen.breach_visual_height <= -900.0f);
     if (g_jhen.result == JHEN_RESULT_ACTIVE && !ignore_wall) {
@@ -1123,15 +1386,47 @@ static void hook_em013_dispatch(Cpu *cpu) {
         memcpy(g_jhen.pos, accepted, sizeof(accepted));
     }
 
+    if (g_jhen.is_dahren) {
+        /* rec+40 above contributes the wall correction only. The model
+         * hook restored actor+40, so its accepted step is still outstanding.
+         * Consume before the action snapshot, even on a rejected transition. */
+        float dx=g_jhen.dah.root_dx,dz=g_jhen.dah.root_dz;
+        g_jhen.dah.root_dx=g_jhen.dah.root_dz=0.f;
+        if (g_jhen.result==JHEN_RESULT_ACTIVE && dh_model_travel(&g_jhen)) {
+            g_jhen.pos[0]+=dx;
+            g_jhen.pos[2]+=dz;
+            if (g_jhen.action_cat==2 && g_jhen.action_id!=4)
+                g_jhen.s2_walk_remaining-=dx*sinf(g_jhen.yaw)+dz*cosf(g_jhen.yaw);
+        }
+    }
     write32(actor + 0x1408u, read32(actor + 0x1408u) & ~4u);
 
     /* Sync real GU rage & part break counters */
     g_jhen.enraged = (read8(rec + 0x518u) == 1u) ? 1u : 0u;
-    jhen_sync_parts(actor, rec);
+    uint32_t changed_parts = jhen_sync_parts(actor, rec);
+    if (changed_parts && dh_owned()) {
+        /* 4U EMD+0x80: horn 0, anterior fin 1, second vent 2.
+         * Vent 1's group 8 is a no-op. The two arms share the existing
+         * accepted-action group 3. GU 9D458 tests and commits its own bit. */
+        uint32_t mask = read8(rec + 0x5CBEu);
+        if ((changed_parts & 1u) && !(mask & 1u))
+            guest_invoke4(cpu, 0x9D458u, actor, 0, 0, 0, NULL);
+        if ((changed_parts & 64u) && g_jhen.part_breaks[6] >= 2 && !(mask & 2u))
+            guest_invoke4(cpu, 0x9D458u, actor, 1, 0, 0, NULL);
+        if ((changed_parts & 4u) && !(mask & 4u))
+            guest_invoke4(cpu, 0x9D458u, actor, 2, 0, 0, NULL);
+    }
+    if (g_jhen.dah.arm_event && dh_owned()) dh_arm_event(cpu,actor,rec);
+    if (g_jhen.dah.break_sounds && dh_owned()) dh_break_sounds(cpu,actor);
 
     /* Bidirectional HP sync between native rec+0x370 (weapon/ballista hits) & g_jhen.hp (native facilities included) */
     int32_t cur_hp = (int32_t)read32(rec + 0x370u);
-    if ((float)cur_hp > g_jhen.max_hp) {
+    if (g_jhen.is_dahren) {
+        /* Native GU owns all em013_08 damage. Read the live HP, including healing. */
+        int32_t maximum=(int32_t)read32(rec+0x374u);
+        if (maximum>0) g_jhen.max_hp=(float)maximum;
+        g_jhen.hp=(float)cur_hp;
+    } else if ((float)cur_hp > g_jhen.max_hp) {
         g_jhen.max_hp = (float)cur_hp;
         g_jhen.hp = (float)cur_hp;
     } else if ((float)cur_hp < g_jhen.hp) {
@@ -1142,14 +1437,16 @@ static void hook_em013_dispatch(Cpu *cpu) {
     }
 
     if (g_jhen.area == 1u) {
-        int32_t floor_hp = (int32_t)(g_jhen.max_hp * JHEN_3U_LOCK_HP_PHASE1);
+        int32_t floor_hp = g_jhen.is_dahren ? dahren_phase_floor((int32_t)g_jhen.max_hp) :
+            (int32_t)(g_jhen.max_hp * JHEN_3U_LOCK_HP_PHASE1);
         if (cur_hp < floor_hp) {
             cur_hp = floor_hp;
             write32(rec + 0x370u, (uint32_t)cur_hp);
         }
         g_jhen.hp = (float)cur_hp;
-        g_jhen.phase2_ready_215c = g_jhen.max_hp > 0.f &&
-            g_jhen.hp/g_jhen.max_hp <= JHEN_3U_PHASE_HP_THRESH;
+        if (!g_jhen.is_dahren)
+            g_jhen.phase2_ready_215c = g_jhen.max_hp > 0.f &&
+                g_jhen.hp/g_jhen.max_hp <= JHEN_3U_PHASE_HP_THRESH;
     } else {
         g_jhen.hp = (float)(cur_hp > 0 ? cur_hp : 0);
         if (g_jhen.result != JHEN_RESULT_FAIL_SHIP && (cur_hp <= 0 || read8(rec + 0x5D02u) != 0u)) {
@@ -1166,7 +1463,18 @@ static void hook_em013_dispatch(Cpu *cpu) {
                 guest_invoke4(cpu, 0xBC8B0u, actor, 0u, 0u, 0u, NULL);
                 guest_invoke4(cpu, RVA_ZERO_VELOCITY, actor, 0u, 0u, 0u, NULL);
                 guest_invoke4(cpu, RVA_AI_ACTION_NOTIFY, actor, 0u, 0u, 0u, NULL);
-                if (g_jhen.desired_motion != JHEN_CLIP_DEATH_SLAY)
+                if (g_jhen.is_dahren) {
+                    if (g_jhen.action_cat!=11) {
+                        dh_rocks_close();
+                        jhen_bm_close(cpu);
+                        g_jhen.dah.reaction=0;
+                        g_jhen.dah.command=0;
+                        g_jhen.emc_action_active=false;
+                    }
+                    g_jhen.action_cat=11;g_jhen.action_id=0;
+                    dh_turn(&g_jhen,0x4000);
+                    if (g_jhen.desired_motion!=0x335) jhen_set_clip_ex(&g_jhen,0x335,0,1.f,true);
+                } else if (g_jhen.desired_motion != JHEN_CLIP_DEATH_SLAY)
                     jhen_set_clip_ex(&g_jhen, JHEN_CLIP_DEATH_SLAY, 10, 1.0f, true);
                 g_death_handed_off = accept_jhen_motion(cpu, actor);
                 if (!g_death_handed_off) {
@@ -1174,6 +1482,7 @@ static void hook_em013_dispatch(Cpu *cpu) {
                     cpu->r[0] = 0u;
                     return;
                 }
+                if (g_jhen.is_dahren) dh_slay_camera(cpu);
                 g_death_corpse_ready = false;
                 for (unsigned i = 0u; i < 4u; i++) g_death_carve_handles[i] = -1;
                 jhen_status(29u, 0u, (uint32_t)read8(rec + 0x5D02u),
@@ -1182,13 +1491,18 @@ static void hook_em013_dispatch(Cpu *cpu) {
             if (!g_death_corpse_ready) {
                 float death_frames = readf32(actor + 0x1Cu);
                 if (!(death_frames >= 0.1f && death_frames <= 6.0f)) death_frames = 1.0f;
-                tick_jhen_with_motion(cpu, actor, death_frames * (1.0f / 60.0f));
+                if (!g_jhen.is_dahren) tick_jhen_with_motion(cpu, actor, death_frames * (1.0f / 60.0f));
+                else if (read16(actor+0x4b4)==0x335 && g_last_motion_gen==g_jhen.motion_gen) {
+                    float frame=readf32(actor+0x500);
+                    dh_shake_events(11,0,0x335,g_jhen.anim_frame,frame,death_frames);
+                    g_jhen.anim_frame=frame;
+                }
                 publish_jhen_pose_and_visibility(cpu, actor);
                 uint32_t motion_end = 0u;
                 bool ended = g_jhen.clip_ended ||
                     (guest_invoke4(cpu, RVA_IS_MOTION_END, actor, 0u, 0u, 0u, &motion_end) &&
                      motion_end == 1u);
-                if (ended) {
+                if (ended && (!g_jhen.is_dahren || read16(actor+0x4b4)==0x335)) {
                     g_death_corpse_ready = true;
                     write8(rec + 0x1A1u, 2u);
                     /* Universal GU corpse settle (0xA16FC): disable hitbox/collision &
@@ -1206,9 +1520,16 @@ static void hook_em013_dispatch(Cpu *cpu) {
         }
     }
 
+    if (g_jhen.is_dahren && g_jhen.result==JHEN_RESULT_FAIL_SHIP) {
+        cpu->r[0]=0;
+        return;
+    }
+
     /* GU actor+0x1C is in 60Hz LMT animation frames (1.0 at 60fps, 2.0 at 30fps) -> convert to real seconds */
     float unit_frames = readf32(actor + 0x1Cu);
-    if (!(unit_frames >= 0.1f && unit_frames <= 6.0f)) unit_frames = 1.0f;
+    if (g_jhen.is_dahren) {
+        if (!(unit_frames>0.f) || !isfinite(unit_frames)) {cpu->r[0]=0;return;}
+    } else if (!(unit_frames >= 0.1f && unit_frames <= 6.0f)) unit_frames = 1.0f;
     float dt = unit_frames * (1.0f / 60.0f);
 
     /* Sync live local hunter world position for 3U 0x024AC6D0 Cat 7/8 rock-throw targeting
@@ -1234,8 +1555,34 @@ static void hook_em013_dispatch(Cpu *cpu) {
 
     /* Hold Stage 1 poised at mappos[14] while hunter prepares inside Dragonship Cabin (area 0) */
     uint8_t cur_area = query_current_stage_area(cpu);
+    if (g_jhen.is_dahren && cur_area==1 && !(jhen_samples&(1u<<20))) {
+        jhen_samples|=1u<<20;
+        jhen_status(70,0,(g_jhen.action_cat<<16)|g_jhen.action_id,
+                    g_jhen.emc.pc,read32(actor+0x1cu),read32(actor+0x500u));
+    }
+    if (g_jhen.is_dahren) {
+        if (cur_area!=g_jhen.area) {
+            g_jhen.dah.sand_material=0;
+            dh_rocks_close();
+        } else {
+            dh_sand_material_step(cpu,actor,unit_frames);
+            dh_rocks_tick(cpu,actor,unit_frames);
+        }
+    }
+    if (g_jhen.is_dahren && g_jhen.phase2_transfer_requested) {
+        jhen_service_showdown_transfer(cpu);
+        publish_jhen_pose_and_visibility(cpu,actor);
+        cpu->r[0]=0;
+        return;
+    }
     if (!(g_jhen.area == 1u && g_jhen.cruise_timer == 0.0f && cur_area == 0u)) {
         if (!tick_jhen_with_motion(cpu, actor, dt)) {
+            if (g_jhen.is_dahren && cur_area==1 && !(jhen_samples&(1u<<21))) {
+                jhen_samples|=1u<<21;
+                jhen_status(70,1,(g_jhen.action_cat<<16)|g_jhen.action_id,
+                    g_jhen.emc.pc,(g_jhen.desired_motion<<16)|read16(actor+0x4b4u),
+                    read32(actor+0x500u));
+            }
             /* A missing or reset motion must not leave the previous attack
              * active while its animation and controller are held. */
             jhen_clear_attacks(&g_jhen);
@@ -1246,6 +1593,82 @@ static void hook_em013_dispatch(Cpu *cpu) {
         }
     }
 
+    if (g_jhen.is_dahren) {
+        if (g_jhen.dah.command && dh_live()) {
+            if (dh_ship_play(cpu,g_jhen.dah.command,false)) {
+                const float center[3]={0,250,0};
+                play_jhen_world_sound(cpu,actor,206,center);
+                g_jhen.dah.command=0;
+            }
+        }
+        flush_jhen_attack_requests(cpu,actor,rec);
+        jhen_facility_ballista_stream_tick(cpu);
+        jhen_ship_commit(cpu);
+        if (g_jhen.dah.siege_sound) {
+            const float siege[3]={9960.f,0,0};
+            g_jhen.dah.siege_sound=false;
+            play_jhen_world_sound(cpu,actor,206,siege);
+        }
+        if (cur_area==1 && g_jhen.action_cat==6 && g_jhen.action_id==9 &&
+            !g_jhen.emc_action_active && g_jhen.emc.progress[0]==0) {
+            unsigned bit=(jhen_samples&(1u<<22)) ? 23 : 22;
+            if (!(jhen_samples&(1u<<bit))) {
+                jhen_samples|=1u<<bit;
+                jhen_status(70,bit-20,g_jhen.emc.script_idx,g_jhen.emc.pc,
+                            g_jhen.motion_gen,read32(actor+0x500u));
+            }
+        }
+        /* Once per opening milestone on the actor update thread. Record
+         * the incoming actor position before the next pose publication. */
+        if (cur_area==1 && g_jhen.area==1 && g_jhen.action_cat==6 &&
+            g_jhen.current_clip==read16(actor+0x4B4u)) {
+            unsigned action=g_jhen.action_id;
+            unsigned bit=action==7 ? (g_jhen.current_clip==7 ? 16 : 17) :
+                         action==3 ? 18 : action==29 ? 19 : 0;
+            if (bit && !(jhen_samples&(1u<<bit))) {
+                jhen_samples|=1u<<bit;
+                jhen_status(69,(action<<16)|g_jhen.current_clip,
+                    read32(actor+0x40u),read32(actor+0x44u),read32(actor+0x48u),
+                    g_jhen.yaw_u16);
+            }
+        }
+        /* First accepted launch and first late sample per route. The
+         * update logger is off the render path; positions are world XYZ. */
+        if (cur_area==1 && g_jhen.area==1 && g_jhen.emc_action_active &&
+            g_jhen.current_clip==read16(actor+0x4B4u)) {
+            unsigned clip=g_jhen.current_clip;
+            unsigned bit=g_jhen.action_cat==3 && (clip==4 || clip==8) ?
+                    (g_jhen.anim_frame>=960.f?27u:26u) :
+                !dh_air_motion(&g_jhen) ? 0u :
+                g_jhen.action_id==6 ? (clip>=0x214?29u:28u) :
+                (clip==0x217 || (clip==0x216 && g_jhen.anim_frame>=350.f)?31u:30u);
+            if (bit && !(jhen_samples&(1u<<bit))) {
+                jhen_samples|=1u<<bit;
+                uint32_t xyz[3];
+                memcpy(xyz,g_jhen.pos,sizeof xyz);
+                jhen_status(76,(g_jhen.action_id<<16)|clip,xyz[0],xyz[1],xyz[2],g_jhen.yaw_u16);
+            }
+        }
+        if (g_jhen.result==JHEN_RESULT_ACTIVE) {
+            if (cur_area==g_jhen.area && !g_jhen.phase2_loading &&
+                !g_jhen.phase2_transfer_requested) dh_board_marks(&g_jhen);
+            jhen_bm_tick(cpu,actor,dt);
+        }
+        else {
+            dh_rocks_close();
+            flush_jhen_attack_requests(cpu,actor,rec);
+            g_jhen.dah.command=0;
+            g_jhen.dah.reaction=0;
+            dh_reset_ship();
+            jhen_bm_close(cpu);
+        }
+        jhen_service_showdown_transfer(cpu);
+        write8(actor+0x73e0,g_jhen.action_cat);
+        write8(actor+0x73e1,g_jhen.action_id);
+        publish_jhen_pose_and_visibility(cpu,actor);
+        cpu->r[0]=0;
+        return;
+    }
     jhen_measure_cruise(actor,unit_frames);
     jhen_facility_ballista_stream_tick(cpu);
     jhen_ship_commit(cpu);
@@ -1296,7 +1719,16 @@ static void hook_jhen_model_root(Cpu *cpu) {
     float position[3];
     if(owns)for(unsigned i=0;i<3;i++)position[i]=readf32(actor+0x40u+4u*i);
     call_prev_or_orig(cpu,50u);
-    if(owns)write_bytes(actor+0x40u,position,sizeof position);
+    if (owns) {
+        /* 4U 90EA50 -> B0762C -> 95D158 -> 90E3F0. Preserve the
+         * accepted horizontal step, never subtract two clip origins.
+         * Dispatch consumes each step once before the next motor tick. */
+        if (dh_model_travel(&g_jhen)) {
+            g_jhen.dah.root_dx+=readf32(actor+0x40u)-position[0];
+            g_jhen.dah.root_dz+=readf32(actor+0x48u)-position[2];
+        }
+        write_bytes(actor+0x40u,position,sizeof position);
+    }
 }
 #include "jhen_bloom.h"
 
@@ -1348,12 +1780,44 @@ static void hook_uenemy_slope_snap(Cpu *cpu) {
     call_prev_or_orig(cpu, 20u);
 }
 
+static bool dh_blocked(unsigned area,unsigned id);
 #include "jhen_facilities.h"
 /*21: the production caller writes rec3AE; r1 is not an argument. */
 static void hook_facility_event(Cpu *cpu) {
     uint32_t a=cpu->r[0];
     if(is_jhen_actor(a) && g_jhen_active) {
         uint32_t rec=read32(a+0x1428u);
+        /* 97DDC has resolved the damage, native lock, event priority and
+         * reload. Never derive a knockdown from a raw shell or HP delta. */
+        if (g_jhen.is_dahren && a==g_jhen.actor_va && rec>=0x10000u &&
+            (int32_t)read32(rec+0x370u)>0 && !read8(rec+0x5D02u)) {
+            unsigned event=read16(rec+0x3aeu);
+            unsigned part=read8(rec+(event==14 ? 0x3b3u : 0x3b2u));
+            unsigned pose=read8(rec+0x1bau);
+            unsigned reaction=0;
+            if (event==28) reaction=dahren_4u_reaction_id(28,g_jhen.mode,0);
+            /* GU 97DDC -> 98E4C -> 9A828. The ordinary and special
+             * part indices belong to distinct native event winners. */
+            else if (event==14 && (part==4 || part==5) && (pose==0 || pose==4))
+                reaction=pose==4 ? 116 : 114; /* 939C40 -> 834ECC */
+            else if (event==3 && part<8 && !read8(rec+0x525u)) {
+                /* 947E68: slot 60 is 835AB8. Slot 56 (8351B8) is false
+                 * outside the special scenario. GU 81FE0 excludes mounts. */
+                if (pose==4) reaction=10;
+                else if (pose==0)
+                    reaction=part==3 && !(read8(rec+0x3bcu+3*12)&1) ? 20 : 7;
+            }
+            if (reaction && dh_reaction_ready()) {
+                if (!g_jhen.dah.reaction || event==14) {
+                    if (event==14) g_jhen.dah.arm_part=part;
+                    if (event==3) g_jhen.dah.flinch_part=part;
+                    g_jhen.dah.reaction=reaction;
+                }
+                if (g_facility.damage_scope) g_facility.damage_consumed=true;
+                cpu->r[0]=0;
+                return;
+            }
+        }
         if(g_facility.damage_scope) {
             /* Native97DDC reached its final9A828 consumer. This includes
              * the valid zero-damage gong, but excludes its early rejects.
@@ -1367,6 +1831,7 @@ static void hook_facility_event(Cpu *cpu) {
             }
             cpu->r[0]=0;return;
         }
+        if (g_jhen.is_dahren) {call_prev_or_orig(cpu,21u);return;}
         unsigned code=read16(rec+0x3AEu);
         if(code==23u || code==32u) {jhen_trigger_binder(&g_jhen);return;}
         if(code==24u || code==34u) {jhen_trigger_dragonator(&g_jhen);return;}
@@ -1573,7 +2038,16 @@ static bool jhen_back_matrix_cached(unsigned bone, float out[16]) {
     return jhen_back_matrix(bone, out);
 }
 
+static const JhenBackSet *jhen_surface_set(unsigned clip,float frame,float sampled) {
+    if (!g_jhen.is_dahren)
+        return &jhen_back_sets[jhen_back_set(g_jhen.area,clip,frame,sampled,g_jhen.vis_mask_976)];
+    unsigned input=dahren_back_input(g_jhen.area==1,g_jhen.action_cat,clip,sampled);
+    return &dahren_back_sets[dahren_back_mask(input,g_jhen.vis_mask_976)];
+}
+
 static bool jhen_back_eligible(uint32_t player) {
+    if (g_jhen.is_dahren && (!dh_owned() || g_jhen.phase2_loading ||
+        read16(g_jhen.actor_va+0x4b4)!=g_jhen.desired_motion)) return false;
     return is_jhen_quest() && g_jhen_active && g_jhen_native_inited &&
         read32(g_jhen.actor_va+0xF04u) &&
         read16(g_jhen.actor_va+0x4B4u)!=0xFFFFu &&
@@ -1625,6 +2099,23 @@ static bool jhen_back_ray_set(const JhenBackSet *set, const float origin[3], flo
     return hit;
 }
 
+/* Reuse the same 28/48-unit seam test during the pre-move carry,
+ * foot query and sprint lookahead, always on the current live set. */
+static bool jhen_back_support_ray(const JhenBackSet *set,const float origin[3],
+        float distance,float min_ny,bool grounded,float *height,unsigned *bone,float matrix[16]) {
+    if (jhen_back_ray_set(set,origin,distance,min_ny,height,bone,matrix)) return true;
+    if (!grounded) return false;
+    static const float seam_off[8][2] = {
+        {28.f,0.f},{-28.f,0.f},{0.f,28.f},{0.f,-28.f},
+        {48.f,0.f},{-48.f,0.f},{0.f,48.f},{0.f,-48.f}
+    };
+    for (unsigned k=0;k<8u;++k) {
+        float p[3]={origin[0]+seam_off[k][0],origin[1],origin[2]+seam_off[k][1]};
+        if (jhen_back_ray_set(set,p,distance,min_ny,height,bone,matrix)) return true;
+    }
+    return false;
+}
+
 static bool jhen_back_query_at(uint32_t player, float px, float py, float pz,
                                float up_override, float dist_override, bool use_qcache,
                                float *height, unsigned *bone, float matrix[16]) {
@@ -1668,7 +2159,7 @@ static bool jhen_back_query_at(uint32_t player, float px, float py, float pz,
         g_back_bcache.count = 0u;
     }
 
-    const JhenBackSet *set = &jhen_back_sets[jhen_back_set(g_jhen.area, clip, frame, sampled, g_jhen.vis_mask_976)];
+    const JhenBackSet *set = jhen_surface_set(clip,frame,sampled);
     bool hit = false;
     if (set->count > 0u) {
         float factor = readf32(g_jhen.actor_va + 0x1Cu) * 0.5f;
@@ -1680,21 +2171,19 @@ static bool jhen_back_query_at(uint32_t player, float px, float py, float pz,
             if (dist_override >= 0.f) distance = -320.f;
             min_ny = 0.45f;
         }
-        float origin[3] = {px, py + up, pz};
-        hit = jhen_back_ray_set(set, origin, distance, min_ny, height, bone, matrix);
-        /* While already grounded on Jhen's back, bridge dorsal polygon seams (28u -> 48u rings)
-         * so fast R-sprinting across curved spine segments never drops to sand Y=0 and triggers
-         * GU's sprint ledge-jump! */
-        if (!hit && already_on_back && read8(player + 0x2505u) != 2u) {
-            static const float seam_off[8][2] = {
-                {28.f, 0.f}, {-28.f, 0.f}, {0.f, 28.f}, {0.f, -28.f},
-                {48.f, 0.f}, {-48.f, 0.f}, {0.f, 48.f}, {0.f, -48.f}
-            };
-            for (unsigned k = 0u; k < 8u && !hit; k++) {
-                float sorig[3] = {px + seam_off[k][0], py + up, pz + seam_off[k][1]};
-                hit = jhen_back_ray_set(set, sorig, distance, min_ny, height, bone, matrix);
-            }
+        /* 2A81DC probes at hunter.y+300. Its explicit interval belongs
+         * to GU. The 4U foot ray cannot reach the back from that origin.
+         * Use the source foot ray for acquisition and the proven ship
+         * downhill interval for a grounded rider, never for a jump. */
+        if (g_jhen.is_dahren && up_override<=0.f && dist_override>=0.f &&
+            (!already_on_back || read8(player+0x2505u)==2u)) {
+            DahrenBackRay ray=dahren_back_ray(readf32(player+28),already_on_back,true,46);
+            up=ray.above;distance=ray.distance;min_ny=.001f;
         }
+        float origin[3] = {px, py + up, pz};
+        if (g_jhen.is_dahren) min_ny=.001f;
+        hit = jhen_back_support_ray(set,origin,distance,min_ny,
+            already_on_back && read8(player+0x2505u)!=2u,height,bone,matrix);
     }
     if (use_qcache) {
         g_back_qcache.valid = true;
@@ -1745,7 +2234,8 @@ static void jhen_back_apply_override(Cpu *cpu, uint32_t player, uint32_t out_hei
     unsigned bone = 0u;
     bool hit = jhen_back_query(player, &height, &bone, matrix);
     JhenBackRider *r = jhen_back_rider(player, hit);
-    if (hit && r && (cpu->r[0] != 1u || height >= readf32(out_height))) {
+    if (hit && r && (cpu->r[0] != 1u ||
+        (g_jhen.is_dahren && !was_supported ? height>readf32(out_height) : height>=readf32(out_height)))) {
         writef32(out_height, height);
         /* GU sub_2E846C:79 triggers ledge-jump (sub_602A01D8, especially when R-sprinting
          * via sub_282F58(0x1800000000)) whenever player_y - floor > 30.0!
@@ -1835,7 +2325,7 @@ static void hook_stage_ground_actor(Cpu *cpu) {
      * ARM-interpreted 0x1819B8 stage BVH raycast (eliminates on-back FPS drops!). */
     if (g_jhen_active && is_jhen_quest() && jhen_back_is_player(actor) && out_height >= 0x10000u) {
         JhenBackRider *r = jhen_back_rider(actor, false);
-        if (r && r->supported && fabsf(readf32(actor + 0x40u)) > 780.0f) {
+        if (r && r->supported && (g_jhen.is_dahren || fabsf(readf32(actor + 0x40u)) > 780.0f)) {
             float height = 0.f, matrix[16];
             unsigned bone = 0u;
             if (jhen_back_query(actor, &height, &bone, matrix) && height > 120.0f) {
@@ -1871,7 +2361,7 @@ static void hook_stage_ground_point(Cpu *cpu) {
     if (g_jhen_active && is_jhen_quest() && jhen_back_is_player(actor) && pos_ptr >= 0x10000u) {
         JhenBackRider *r = jhen_back_rider(actor, false);
         float qx = readf32(pos_ptr), qy = readf32(pos_ptr + 4u), qz = readf32(pos_ptr + 8u);
-        if (r && r->supported && isfinite(qx) && isfinite(qy) && isfinite(qz) && fabsf(qx) > 780.0f) {
+        if (r && r->supported && isfinite(qx) && isfinite(qy) && isfinite(qz) && (g_jhen.is_dahren || fabsf(qx) > 780.0f)) {
             float height = 0.f, matrix[16];
             unsigned bone = 0u;
             if (jhen_back_query_at(actor, qx, qy, qz, 60.f, -620.f, false, &height, &bone, matrix) &&
@@ -1917,8 +2407,8 @@ static void jhen_back_carry(uint32_t player) {
     if (!r->supported) return;
     float current[16], local[3], world[3];
     float point[3]={readf32(player+0x40u),readf32(player+0x44u),readf32(player+0x48u)};
-    unsigned set=jhen_back_set(g_jhen.area,read16(g_jhen.actor_va+0x4B4u),
-                               readf32(g_jhen.actor_va+0x4FCu),readf32(g_jhen.actor_va+0x500u),g_jhen.vis_mask_976);
+    const JhenBackSet *set=jhen_surface_set(read16(g_jhen.actor_va+0x4B4u),
+                               readf32(g_jhen.actor_va+0x4FCu),readf32(g_jhen.actor_va+0x500u));
     /* Query success precedes landing acceptance. GU's real consumer must
      * have snapped physical Y and committed its floor cache before carry. */
     /* Query success precedes landing acceptance: never carry an airborne hunter
@@ -1926,13 +2416,29 @@ static void jhen_back_carry(uint32_t player) {
      * while allowing grounded R-sprint slope steps up to 36u from previous r->height. */
     float floor_cache = readf32(player + 0x10F0u);
     float height_tol = (read8(player + 0x2505u) != 2u && fabsf(point[1] - floor_cache) <= 12.0f) ? 36.0f : 12.0f;
-    if (!jhen_back_eligible(player) || r->actor!=g_jhen.actor_va || !jhen_back_sets[set].count ||
+    if (!jhen_back_eligible(player) || r->actor!=g_jhen.actor_va || !set->count ||
         fabsf(point[1]-floor_cache)>12.0f ||
         fabsf(point[1]-r->height)>height_tol || fabsf(floor_cache-r->height)>height_tol ||
         !jhen_back_matrix(r->bone,current) || !jhen_back_local(r->matrix,point,local)) {
         r->supported=false; return;
     }
     jhen_back_transform(current,local,world);
+    if (g_jhen.is_dahren) {
+        /* An old bone can remain animated after its surface was removed.
+         * Carry only if the new projection is supported on this live set. */
+        DahrenBackRay ray=dahren_back_ray(readf32(player+28),true,true,46);
+        float origin[3]={world[0],world[1]+ray.above,world[2]},height=0;
+        unsigned bone=0;
+        g_back_bcache.valid=false;
+        g_back_bcache.count=0;
+        memset(g_back_bcache.slot_by_bone,0,sizeof g_back_bcache.slot_by_bone);
+        if (!jhen_back_support_ray(set,origin,ray.distance,.001f,
+                read8(player+0x2505u)!=2u,&height,&bone,current)) {
+            r->supported=false;
+            return;
+        }
+        r->bone=bone;
+    }
     for (unsigned i=0;i<3;i++) {
         writef32(player+0x40u+4*i,world[i]);
         writef32(player+0x1000u+4*i,readf32(player+0x1000u+4*i)+world[i]-point[i]);
@@ -1958,6 +2464,7 @@ static bool jhen_target_rescuing(uint32_t p) {
             g_sand.phase==JHEN_SAND_PULL || g_sand.phase==JHEN_SAND_CLIMB);
 }
 
+extern void dh_sand_landed(uint32_t player);
 static void hook_uplayer_update(Cpu *cpu) {
     uint32_t player = cpu->r[0];
     jhen_sand_prepare(cpu, player);
@@ -1973,6 +2480,11 @@ static void hook_uplayer_update(Cpu *cpu) {
     }
     JhenBackRider *rider = jhen_back_rider(player, false);
     g_hunter_on_back = rider && rider->supported;
+    /* The selector ran before the weapon move. Recheck at the actual
+     * landing, after terrain and back support have been resolved. */
+    if (g_jhen.is_dahren && player==g_sand.player && !g_sand.active &&
+        !g_hunter_on_back && readf32(player+0x44u)<=80.f)
+        dh_sand_landed(player);
 }
 
 /* 53A984 calls virtual76 (local blend) then virtual80 (world FK).
@@ -2029,8 +2541,16 @@ static void project_jhen_minimap_xy(Cpu *cpu, bool whole, uint32_t hook_idx) {
     call_prev_or_orig(cpu, hook_idx);
     if (!ours || !isfinite(xyz[0]) || !isfinite(xyz[2])) return;
 
-    const float *a = jhen_map_areas[area];
     float xy[2];
+    if (is_dahren_quest()) {
+        /* 4U B82CC0/B835E0: one square for both icon paths. GU panels
+         * use twice the pixel count and a centre-relative origin. */
+        xy[0]=(xyz[0]+dahren_map_offset[area][0])*(256.f/DAHREN_MAP_SPAN);
+        xy[1]=(xyz[2]+dahren_map_offset[area][1])*(256.f/DAHREN_MAP_SPAN);
+        write_bytes(out,xy,sizeof xy);
+        return;
+    }
+    const float *a = jhen_map_areas[area];
     if (whole) {
         xy[0] = (xyz[0] + a[0] - jhen_map_bounds[2]) * 256.0f / jhen_map_bounds[0] - 128.0f;
         xy[1] = (xyz[2] + a[1] - jhen_map_bounds[3]) * 256.0f / jhen_map_bounds[1] - 128.0f;
@@ -2078,8 +2598,16 @@ static void hook_mss_command(Cpu *cpu) {
         uint32_t query = read32(p), cond = read32(p + 4u), skip = read32(p + 8u);
         /* JP96 020C6230 -> 024B9218 -> 025D22C4 / 025D22D0.
          * The two queries in em025.mss are demo active / demo inactive. */
-        bool demo = intro_cam_still_owned();
-        uint32_t val = query == 1u ? demo : query == 2u && !demo;
+        uint32_t val;
+        if (g_jhen.is_dahren) {
+            /* em046 3D9D70: query 100 is strict equality. 0xff is
+             * special only in the independent sound request filter. */
+            uint32_t world = read32(MAIN + 0x188CA48u);
+            val = query == 100u && world && read8(owner + 0x1054u) == read8(world + 0x49u);
+        } else {
+            bool demo = intro_cam_still_owned();
+            val = query == 1u ? demo : query == 2u && !demo;
+        }
         bool do_skip = (val == 0u) ? (cond == 1u) : (cond == 0u);
         if (do_skip) {
             write32(comp + 360u, 0u);
@@ -2119,6 +2647,20 @@ static void hook_mss_command(Cpu *cpu) {
     }
 
     if (sound_id >= 0) {
+        if (g_jhen.is_dahren) {
+            /* 3077B4: preserve the per-request cross-area flag (arg 9).
+             * GU 4EFC70 uses the same pair before queueing a snapshot.
+             * Both modes use the original em046 ID, including IDs <31. */
+            uint32_t mgr = read32(MAIN + 0x1896F5Cu);
+            uint32_t area = read8(owner + 0x1054u), ok = 0u;
+            if (!mgr || !poll_jhen_audio_srqr(cpu) ||
+                !guest_invoke4(cpu, 0x4DF890u, mgr, area, 0, 0, &ok) ||
+                (!ok && (!guest_invoke4(cpu, 0x4DF930u, mgr, g_audio_resource,
+                                        (uint32_t)sound_id, area, &ok) || ok != 1u))) {
+                cpu->r[0] = 0u;
+                return;
+            }
+        }
         /* JP96 020C635C/020C65E8, GU 4F1974. Queue monster class
          * 8 directly, bypassing Fatalis' request-ID remapping. Mode
          * 2 follows the bone throughout playback. Mode 0 snapshots it. */
@@ -2143,6 +2685,7 @@ static void hook_mss_command(Cpu *cpu) {
 
 #include "jhen_fx.h"
 #include "jhen_shells.h"
+#include "dahren_rocks.h"
 #include "jhen_boarding_and_mining.h"
 
 static bool ensure_guest_allocations(void) {
@@ -2252,6 +2795,7 @@ void jhen_map_instance(uint32_t obj,uint32_t vt) {
 }
 void jhen_on_leave_quest(void) {
     if (!jhen_instance && !g_jhen_active && !g_init_actor) return;
+    dh_cabin_route(false);
     jhen_instance = 0u;
     g_init_actor = 0u;
     g_jhen_arc_requested = false;
@@ -2273,17 +2817,18 @@ void jhen_on_leave_quest(void) {
     g_audio_resource = 0u;
     g_hunter_on_back = false;
     g_jhen_is_hallowed = false;
+    dh_reset_ship();
     memset(&g_jhen, 0, sizeof(g_jhen));
 }
 
-void jhen_created(uint32_t a, uint32_t set_id, uint32_t revision, uint32_t is_hallowed) {
+void jhen_created(uint32_t a, uint32_t set_id, uint32_t revision, uint32_t variant) {
     /* Reset per-instance state cleanly on same-address rebuild or quest retry. */
     g_jhen_gen++;
     g_jhen_set_id = set_id;
     g_jhen_revision = revision;
     jhen_samples = 0u;
     jhen_instance = a;
-    g_jhen_is_hallowed = (is_hallowed != 0u);
+    g_jhen_is_hallowed = variant==1u;
     g_init_actor = 0u;
     g_jhen_arc_requested = false;
     g_jhen_common_ready = false;
@@ -2303,8 +2848,10 @@ void jhen_created(uint32_t a, uint32_t set_id, uint32_t revision, uint32_t is_ha
     g_discovered_area = 0xFFu;
     g_audio_resource = 0u;
     g_hunter_on_back = false;
+    dh_reset_ship();
     memset(&g_jhen, 0, sizeof(g_jhen));
     g_jhen.is_hallowed = g_jhen_is_hallowed;
+    g_jhen.is_dahren = variant==2u;
     memset(&jhen_first_cruise, 0, sizeof(jhen_first_cruise));
 }
 bool jhen_prepare(void){return ensure_guest_allocations();}

@@ -16,7 +16,10 @@ static struct {
     uint32_t manager,root,req[JHEN_FACILITY_PARTS],obj[JHEN_FACILITY_PARTS],local,ballista_scope,model;
     uint32_t fx_resource,fx_bank,audio,scratch,ballista_model[4];
     uint32_t ballista_bound[16], ballista_mask;
-    uint8_t rope_state, hit_samples[3];
+    struct { uint32_t base,source_id,area; float local[3],height; } anchor[8];
+    struct {float pos[3],radius,height;} cannon[2][2];
+    uint16_t rope_state;
+    uint8_t hit_samples[3],dh_winner;
     bool seen_binding;
     uint8_t feedback, area;
     uint8_t ready,ballista_lookup,pulses;
@@ -29,8 +32,9 @@ static struct {
  * Native stack acceptance owns the camera; never pop a foreign top layer. */
 static struct {
     uint32_t camera,level,hunter;
-    uint8_t area;
-    bool pending,owned,applying;
+    uint8_t area,lcm;
+    uint32_t owner;
+    bool pending,owned,applying,retire;
     float clock,record[16];
 } g_facility_camera;
 static uint32_t jhen_facility_resource(Cpu *cpu,const char *path,uint32_t dti,uint32_t *slot) {
@@ -90,7 +94,7 @@ static void jhen_facility_camera_release(Cpu *cpu) {
         guest_call(cpu,RVA_CAM_STACK_POP,args,2,&blend,1,&r);
     } else if(jhen_facility_camera_record_owned()) {
         /* A newer native event is on top. Retire our record only when exposed. */
-        g_facility_camera.pending=false;g_facility_camera.clock=400.f;return;
+        g_facility_camera.pending=false;g_facility_camera.retire=true;return;
     }
     memset(&g_facility_camera,0,sizeof(g_facility_camera));
 }
@@ -131,24 +135,127 @@ static void jhen_facility_camera_record(const JhenFacilityCamKey *p, float out[1
     for (unsigned i = 0u; i < 3u; i++) out[12u + i] = fmaf(right[i], s, up[i] * c);
 }
 
+static uint32_t jhen_facility_local(Cpu *cpu);
+#include "dahren_camera_keys.h"
+/* Independent key intervals. Use normalized shortest-arc blending for
+ * the orientation before converting it to the camera stack's up vector. */
+static void dh_camera_curve(DhCamCurve track,float t,float out[4],bool rotation) {
+    unsigned l=0,h=track.count;
+    while (l+1<h) {
+        unsigned m=(l+h)/2;
+        if (track.keys[m].frame<=t) l=m;else h=m;
+    }
+    const DhCamKey *a=track.keys+l,*b=h<track.count?track.keys+h:a;
+    float w=a==b?0:(t-a->frame)/(b->frame-a->frame);
+    float sign=1;
+    if (rotation) {
+        float dot=0;
+        for (unsigned i=0;i<4;i++) dot+=a->v[i]*b->v[i];
+        if (dot<0) sign=-1;
+    }
+    for (unsigned i=0;i<4;i++) out[i]=a->v[i]+w*(sign*b->v[i]-a->v[i]);
+}
+static unsigned dh_camera_index(unsigned slot) {
+    return slot<=3 ? slot-1 : slot-5; /* slay 1..3, combat 8..11 */
+}
+static void dh_camera_sample(unsigned slot,float t,float out[16]) {
+    const DhCamCurve *k=dh_camera_keys[dh_camera_index(slot)].tracks;
+    float q[4],fov[4];
+    dh_camera_curve(k[0],t,out+4,false);
+    dh_camera_curve(k[1],t,out+8,false);
+    dh_camera_curve(k[2],t,q,true);
+    dh_camera_curve(k[3],t,fov,false);
+    float x=q[0],y=q[1],z=q[2],w=q[3],s=2.f/(x*x+y*y+z*z+w*w);
+    out[0]=fov[0];
+    out[12]=s*(x*y-z*w);
+    out[13]=1.f-s*(x*x+z*z);
+    out[14]=s*(y*z+x*w);
+    out[15]=0;
+    if (slot<=3) {
+        /* C04C0C: group 0 uses the slain monster as its origin.
+         * The up vector rotates, but is never translated. */
+        for (unsigned i=4;i<=12;i+=4) {
+            float v[3];
+            jhen_rotate_root_delta_yaw(out+i,g_jhen.yaw_u16,v);
+            for (unsigned k=0;k<3;k++)
+                out[i+k]=v[k]+(i==12?0.f:g_jhen.pos[k]);
+        }
+    }
+}
+static void dh_slay_camera(Cpu *cpu) {
+    /* Only called on the single accepted 11/0 (0335) of the sole target. */
+    if (g_facility_camera.owned || g_facility_camera.pending)
+        jhen_facility_camera_release(cpu);
+    if (g_facility_camera.owned || !g_cam_scratch_guest || !is_dahren_quest()) return;
+    uint32_t quest=read32(MAIN+0x188AD90u);
+    if (!quest || read32(quest+0xe0)!=DAHREN_QUEST ||
+        (read8(quest+0x50)!=2 && !read8(quest+0x5c))) return;
+    uint32_t p=jhen_facility_local(cpu);
+    if (!p || read8(p+4180)!=g_jhen.area || read8(g_jhen.actor_va+4180)!=g_jhen.area) return;
+    g_facility_camera.hunter=p;
+    g_facility_camera.area=g_jhen.area;
+    g_facility_camera.lcm=1;
+    g_facility_camera.owner=g_jhen.actor_va;
+    g_facility_camera.pending=true;
+}
+static void dh_camera_accept(Cpu *cpu,const JhenState *s) {
+    /* 926540 before slot 47. Never cancel a facility shot here. */
+    unsigned cat=s->action_cat,id=s->action_id;
+    if ((cat==10 || cat==11) && g_facility_camera.lcm)
+        jhen_facility_camera_release(cpu);
+    if ((cat!=3 && !(cat==10 && id==141)) || !dh_owned() ||
+        g_facility_camera.pending || g_facility_camera.owned || !g_cam_scratch_guest) return;
+    uint32_t p=jhen_facility_local(cpu);
+    bool same=p && read8(p+4180)==s->area && read8(s->actor_va+4180)==s->area;
+    unsigned slot=dahren_4u_camera7(cat,id,same,0,false,s->pos[0]);
+    if (!slot) return;
+    g_facility_camera.hunter=p;
+    g_facility_camera.area=s->area;
+    g_facility_camera.lcm=slot;
+    g_facility_camera.owner=s->actor_va;
+    g_facility_camera.pending=true;
+}
 static void jhen_facility_camera_tick(Cpu *cpu,uint32_t camera) {
-    bool valid=is_jhen_quest() && g_jhen_active && g_jhen.result==JHEN_RESULT_ACTIVE &&
+    unsigned slot=g_facility_camera.lcm;
+    bool slay=slot && slot<=3;
+    bool valid=is_jhen_quest() && g_jhen_active &&
+        g_jhen.result==(slay?JHEN_RESULT_SLAY:JHEN_RESULT_ACTIVE) &&
         g_jhen.area==g_facility_camera.area && g_facility_camera.hunter &&
         read8(g_facility_camera.hunter+0x1054u)==g_facility_camera.area;
+    if (slot) valid=valid && !g_jhen.phase2_loading && !g_jhen.phase2_transfer_requested &&
+        g_facility_camera.owner==jhen_instance && jhen_instance==g_jhen.actor_va &&
+        (slay ? (g_jhen.is_dahren && is_jhen_host_candidate(jhen_instance) &&
+                 g_death_handed_off && g_jhen.action_cat==11) : dh_owned()) &&
+        read8(jhen_instance+4180)==g_facility_camera.area;
+    /* EMD group 0: 1,2,3. Carry fractional overrun across the original
+     * 200/220/381 tick boundaries using one accepted GU stack record. */
+    while (valid && slay && slot<3 && g_facility_camera.clock>=dh_camera_keys[slot-1].end+1.f) {
+        g_facility_camera.clock-=dh_camera_keys[slot-1].end+1.f;
+        g_facility_camera.lcm=++slot;
+    }
+    bool done=slay ? g_facility_camera.clock>=dh_camera_keys[2].end+1.f :
+              slot ? g_facility_camera.clock>dh_camera_keys[dh_camera_index(slot)].end :
+                     g_facility_camera.clock>=400.f;
     if(g_facility_camera.owned && (!valid || !jhen_facility_camera_record_owned() ||
-       g_facility_camera.clock>=400.f))jhen_facility_camera_release(cpu);
-    if(!valid){g_facility_camera.pending=false;return;}
+       g_facility_camera.retire || done)) {jhen_facility_camera_release(cpu);return;}
+    if(!valid){if (g_facility_camera.pending) jhen_facility_camera_release(cpu);return;}
     uint32_t m=read32(MAIN+0x184D750u),stack=camera+0x490u,r=0;
     if(!m || read32(m+0x54u)!=camera)return;
     if(g_facility_camera.pending) {
         if(read8(camera+0x9B8u) || intro_cam_still_owned() ||
-           read32(camera+0x85Cu)!=g_facility_camera.hunter)return;
-        JhenFacilityCamKey key={0};key.fov=9102.f*(360.f/65536.f);
-        const float eye1[]={-1750.f,1301.f,478.f},target1[]={-1545.f,1269.f,69.f};
-        const float eye2[]={5018.f,1926.f,-3571.f},target2[]={5308.f,1826.f,-3231.f};
-        memcpy(key.eye,g_facility_camera.area==1?eye1:eye2,12);
-        memcpy(key.target,g_facility_camera.area==1?target1:target2,12);
-        jhen_facility_camera_record(&key,g_facility_camera.record);
+           read32(camera+0x85Cu)!=g_facility_camera.hunter) {
+            if (slot) jhen_facility_camera_release(cpu);
+            return;
+        }
+        if (slot) dh_camera_sample(slot,0,g_facility_camera.record);
+        else {
+            JhenFacilityCamKey key={0};key.fov=9102.f*(360.f/65536.f);
+            const float eye1[]={-1750.f,1301.f,478.f},target1[]={-1545.f,1269.f,69.f};
+            const float eye2[]={5018.f,1926.f,-3571.f},target2[]={5308.f,1826.f,-3231.f};
+            memcpy(key.eye,g_facility_camera.area==1?eye1:eye2,12);
+            memcpy(key.target,g_facility_camera.area==1?target1:target2,12);
+            jhen_facility_camera_record(&key,g_facility_camera.record);
+        }
         write_bytes(g_cam_scratch_guest,g_facility_camera.record,64);
         uint32_t args[]={stack,g_cam_scratch_guest,0};float blend=1.f;
         if(guest_call(cpu,RVA_CAM_STACK_PUSH,args,3,&blend,1,&r) && r) {
@@ -158,10 +265,16 @@ static void jhen_facility_camera_tick(Cpu *cpu,uint32_t camera) {
              * Identify the record it ACTUALLY produced, not the input padding. */
             memcpy(g_facility_camera.record,(void*)(uintptr_t)(GB+stack+0x110u+64*g_facility_camera.level),64);
             g_facility_camera.clock=0.f;
-        } else {g_facility_camera.pending=false;return;}
+        } else {jhen_facility_camera_release(cpu);return;}
     }
     if(!jhen_facility_camera_record_owned() || g_facility_camera.camera!=camera)return;
     if(read32(stack+0x39Cu)==g_facility_camera.level) {
+        if (slot) {
+            /* Update only our live top, preserving 162A8 padding in the
+             * byte-for-byte owner record. No extra push on later samples. */
+            dh_camera_sample(slot,g_facility_camera.clock,g_facility_camera.record);
+            write_bytes(stack+0x110+64*g_facility_camera.level,g_facility_camera.record,64);
+        }
         g_facility_camera.applying=true;
         bool ok=guest_invoke4(cpu,RVA_CAM_APPLY,stack,camera,0,0,&r);
         g_facility_camera.applying=false;
@@ -171,7 +284,7 @@ static void jhen_facility_camera_tick(Cpu *cpu,uint32_t camera) {
     }
     uint32_t frame=read32(MAIN+0x2126764u);
     if(frame && (read32(frame+96u) || !read8(frame+100u))) {
-        float step=readf32(frame+104u)*.5f;
+        float step=readf32(frame+104u)*(slot?1.f:.5f);
         if(isfinite(step) && step>0)g_facility_camera.clock+=step;
     }
 }
@@ -190,19 +303,85 @@ static uint32_t jhen_facility_local(Cpu *cpu) {
     if(pm)guest_invoke4(cpu,RVA_GET_LOCAL_HUNTER,pm,0,0,0,&p);
     return p;
 }
+/* Apply the same GU model world pose used by 9C3FAC. Source positions
+ * include the rest translation (0,250,0). Never transform a prior sample. */
+static void dh_to_world(const DahrenDeckView *v,const float rest[3],float out[3]) {
+    uint32_t m=v->model;
+    float x=rest[0],y=rest[1]-250.f,z=rest[2];
+    float i=readf32(m+80),j=readf32(m+84),k=readf32(m+88),w=readf32(m+92);
+    float tx=2.f*(j*z-k*y),ty=2.f*(k*x-i*z),tz=2.f*(i*y-j*x);
+    out[0]=readf32(m+64)+x+w*tx+j*tz-k*ty;
+    out[1]=readf32(m+68)+y+w*ty+k*tx-i*tz;
+    out[2]=readf32(m+72)+z+w*tz+i*ty-j*tx;
+}
+
+static void dh_sync_bases(void) {
+    DahrenDeckView v;
+    if (!dahren_deck_resolve(dh_live(),&v)) return;
+    for (unsigned i=0;i<8;i++) {
+        uint32_t base=g_facility.anchor[i].base;
+        if (!base || g_facility.anchor[i].area!=1 ||
+            base!=read32(g_facility.manager+792+4*i) || read8(base+4180)!=1) continue;
+        float pos[3];
+        dh_to_world(&v,g_facility.anchor[i].local,pos);
+        write_bytes(base+64,pos,12); /* +5548 is already parented by 49406C */
+    }
+}
+
 static bool jhen_facility_near(uint32_t p,bool gong) {
     if (p < 0x10000u) return false;
     unsigned area = read8(p + 0x1054u);
     if (area != 1u && area != 2u) return false;
     const float *point = gong ? (area == 2u ? jhen_showdown_gong_switch : jhen_facility_gong_pos) :
         (area == 2u ? jhen_showdown_dragon_switch : jhen_facility_dragonator_pos);
+    float moved[3];
+    if (g_jhen.is_dahren && area==1) {
+        DahrenDeckView v;
+        if (!dahren_deck_resolve(dh_live(),&v)) return false;
+        const float rest[3]={0,gong?290.f:510.f,gong?550.f:-1422.f};
+        dh_to_world(&v,rest,moved);
+        point=moved;
+    }
     float dx = readf32(p + 0x40u) - point[0], dz = readf32(p + 0x48u) - point[2];
     float radius = gong ? 150.f : 180.f;
+    if (g_jhen.is_dahren && area==1)
+        return dx*dx+dz*dz<=radius*radius && fabsf(readf32(p+68)-point[1])<=300.f;
     float height = 800.f;
     return dx * dx + dz * dz <= radius * radius &&
            (gong || fabsf(readf32(p + 0x44u) - point[1]) <= height);
 }
+/* The landing target selects a SIS number, never a nearest facility.
+ * Only use the live point's radius to resolve the hunter's interaction. */
+static bool dh_cannon_blocked(uint32_t p) {
+    if (!g_jhen.is_dahren || p<0x10000u) return false;
+    unsigned area=read8(p+4180);
+    if (area!=1 && area!=2) return false;
+    for (unsigned i=0;i<2;i++) {
+        unsigned id=2+2*i;
+        if (!dh_blocked(area,id)) continue;
+        const float *pos=g_facility.cannon[area-1][i].pos;
+        float radius=g_facility.cannon[area-1][i].radius,moved[3];
+        if (!(radius>0)) continue;
+        DahrenDeckView v;
+        if (area==1 && dahren_deck_resolve(dh_live(),&v)) {
+            dh_to_world(&v,pos,moved);
+            pos=moved;
+        }
+        float dx=readf32(p+64)-pos[0],dz=readf32(p+72)-pos[2];
+        if (dx*dx+dz*dz<=radius*radius &&
+            fabsf(readf32(p+68)-pos[1])<=g_facility.cannon[area-1][i].height) return true;
+    }
+    return false;
+}
+static bool dh_bolt_blocked(uint32_t base,unsigned area) {
+    if (base && g_jhen.is_dahren)
+        for (unsigned i=0;i<8;i++)
+            if (g_facility.anchor[i].base==base && g_facility.anchor[i].area==area)
+                return dh_blocked(area,g_facility.anchor[i].source_id);
+    return false;
+}
 static bool jhen_facility_ready(bool gong, unsigned area) {
+    if (dh_blocked(area,gong?5:6)) return false;
     unsigned mask = area == 2u ? (gong ? 192u : 48u) : (gong ? 10u : 5u);
     return g_jhen_active && !g_jhen.phase2_loading && g_jhen.result==JHEN_RESULT_ACTIVE &&
         (g_facility.ready&mask)==mask && !g_facility.firing &&
@@ -227,7 +406,7 @@ static void jhen_facility_destroyed(uint32_t o) {
     if (i == JHEN_FACILITY_PARTS) return;
     unsigned area = i >= JHEN_SHOWDOWN_DRAGON_MODEL ? 2u : 1u;
     if (g_facility.firing && g_facility.area == area) {
-        g_facility_camera.clock = 400.f;
+        if (!g_facility_camera.lcm) g_facility_camera.clock = 400.f;
         g_facility.firing = false;
     }
     g_facility.obj[i] = 0;
@@ -282,14 +461,36 @@ static void hook_jhen_facility_map(Cpu *cpu) {
         unsigned count=read32(info+0xA4u);
         for(unsigned j=0;j<count;j++) {
             uint32_t point=0;
-            if(!guest_invoke4(cpu,0x4FC69Cu,info,j,0,0,&point) || !point || read8(point+32)!=3u)continue;
+            if(!guest_invoke4(cpu,0x4FC69Cu,info,j,0,0,&point) || !point)continue;
+            if (read8(point+32)==4u && is_dahren_quest()) {
+                unsigned id=read32(point+4);
+                if (id==2 || id==4) {
+                    unsigned side=id/2-1;
+                    for (unsigned a=0;a<3;a++)
+                        g_facility.cannon[area-1][side].pos[a]=readf32(point+16+4*a);
+                    g_facility.cannon[area-1][side].radius=readf32(point+36);
+                    g_facility.cannon[area-1][side].height=readf32(point+40);
+                }
+            }
+            if (read8(point+32)!=3u) continue;
             uint32_t req=0,o=0;
             if(!guest_invoke4(cpu,0x4937C8u,0,0,0,0,&req) || !req)continue;
             write32(req+12,g_facility.root);write_bytes(req+16,(void*)(uintptr_t)(GB+point+16),12);
-            write16(req+32,read16(point+34));write32(req+36,read32(point+4));
+            uint32_t source_id=read32(point+4);
+            bool dh=is_dahren_quest();
+            write16(req+32,read16(point+34));write32(req+36,dh && source_id==3 ? 0 : source_id);
             write32(req+40,bi);write32(req+44,read32(point+36));write8(req+48,(uint8_t)area);
             guest_invoke4(cpu,0x48C4F0u,sm,req,0,0,&o);
-            if (o && bi < 8u) write32(m + 4u * (198u + bi++), o);
+            if (o && bi < 8u) {
+                if (dh) {
+                    g_facility.anchor[bi].base=o;
+                    g_facility.anchor[bi].area=area;
+                    g_facility.anchor[bi].source_id=source_id;
+                    g_facility.anchor[bi].height=readf32(point+40);
+                    for (unsigned a=0;a<3;a++) g_facility.anchor[bi].local[a]=readf32(point+16+4*a);
+                }
+                write32(m + 4u * (198u + bi++), o);
+            }
         }
     }
     jhen_facility_create_parts(cpu);
@@ -442,6 +643,19 @@ static void hook_jhen_facility_motion(Cpu *cpu) {
         writef32(o+0x15C8,roll*(6.283185307f/65536.f));
         guest_invoke4(cpu,0x8A7DC4u,o,o+0x15C0,0,0,&r);
     } else if (i == 2u || i == JHEN_SHOWDOWN_DRAGON_HIT) jhen_facility_endpoints(o);
+    if (g_jhen.is_dahren && !showdown) {
+        DahrenDeckView v;
+        if (dahren_deck_resolve(dh_live(),&v)) {
+            float rest[3],pos[3];
+            for (unsigned end=0;end<(i>=2?2u:1u);++end) {
+                unsigned addr=o+(end ? 0x1000u : 64u);
+                if (i==1 || i==3) {rest[0]=-88;rest[1]=463;rest[2]=1409;}
+                else for(unsigned a=0;a<3;a++)rest[a]=readf32(addr+4*a);
+                dh_to_world(&v,rest,pos);
+                write_bytes(addr,pos,12);
+            }
+        }
+    }
     bool gong_hit = i == 3u || i == JHEN_SHOWDOWN_GONG_HIT;
     bool hit_part = i == 2u || gong_hit || i == JHEN_SHOWDOWN_DRAGON_HIT;
     if (hit_part && firing && gong_hit == g_facility.gong) {
@@ -508,6 +722,7 @@ static void hook_jhen_facility_clock(Cpu *cpu) {
     if(!g_facility.fx_bank || !g_facility.audio)jhen_facility_feedback_prepare(cpu);
     uint32_t frame=read32(MAIN+0x2126764u);
     if(!frame || (!read32(frame+96u) && read8(frame+100u)))return;
+    if (g_jhen.is_dahren) { dh_ship_poll(cpu); dh_sync_bases(); }
     float step=readf32(frame+104u)*.5f;
     if (isfinite(step) && step > 0.f && g_jhen_active && g_jhen.result == JHEN_RESULT_ACTIVE) {
         float seconds = step / 30.f;
@@ -549,16 +764,48 @@ static void hook_jhen_facility_contact(Cpu *cpu) {
     call_prev_or_orig(cpu,81u);
     if(type<5u) {
         uint32_t rec=read32(target+0x1428u);
-        if(read8(rec+0x444u)) {g_facility.contacts|=1u<<type;g_facility.contact_count[type]++;}
+        if(read8(rec+0x444u)) {
+            g_facility.contacts|=1u<<type;g_facility.contact_count[type]++;
+            if (g_jhen.is_dahren) {
+                static const unsigned raw[]={DAHREN_4U_BOLT,DAHREN_4U_CANNON,DAHREN_4U_BIND,
+                                              DAHREN_4U_DRAGON,DAHREN_4U_GONG};
+                if (dahren_4u_hit_priority(raw[type])>=dahren_4u_hit_priority(g_facility.dh_winner))
+                    g_facility.dh_winner=raw[type];
+            }
+        }
     }
 }
 /* GU class 29 owns both endpoints, Efx 2 and the release tail.
  * Only the CommonLarge 060D clone routes here; CommonLarge defaults (0x6C0A8 / 0x6C0B0)
  * both return 0. 463F60 checks slot 187 on actual contact. 4639C4 checks slot 188.
  * The native damage pass consumes contacts and clears them even on rejection. */
+static bool dh_reaction_ready(void) {
+    JhenState *s=&g_jhen;
+    if (!dh_owned() || !s->emc_action_active || s->phase2_loading ||
+        s->phase2_transfer_requested || (s->area!=1 && s->area!=2)) return false;
+    uint32_t world=read32(MAIN+0x188CA48u);
+    if (!world || read8(world+0x49u)!=s->area ||
+        read8(s->actor_va+0x1054u)!=s->area) return false;
+    if (read16(s->actor_va+0x4b4)!=s->current_clip || g_last_motion_gen!=s->motion_gen) return false;
+    return true;
+}
+static unsigned dh_response(unsigned raw) {
+    if (!dh_reaction_ready()) return 0;
+    JhenState *s=&g_jhen;
+    float active_frame=readf32(s->actor_va+0x500);
+    uint32_t mask=dahren_4u_response_mask(s->area,s->action_cat,s->action_id,s->current_clip,active_frame<558.f);
+    return dahren_4u_facility_event(raw,mask,s->action_cat,s->action_id);
+}
+static bool dh_bound(void) {
+    if (!dh_owned() || g_jhen.phase2_loading || g_jhen.phase2_transfer_requested) return false;
+    unsigned id=g_jhen.dah.reaction;
+    if (!id && g_jhen.action_cat==10 && g_jhen.emc_action_active) id=g_jhen.action_id;
+    return id==106 || id==107;
+}
 uint32_t jhen_line_accept(uint32_t a) {
     if (!is_jhen_actor(a)) return 0u;
     if (!g_jhen_active || a != g_jhen.actor_va || g_death_handed_off) return 0u;
+    if (g_jhen.is_dahren) return dh_bound() || dh_response(DAHREN_4U_BIND)==18;
     uint32_t ok = jhen_binder_eligible(&g_jhen) || jhen_bound(&g_jhen);
     jhen_status(20,187,ok,g_jhen.action_id,g_jhen.current_clip,g_facility.contacts);
     return ok;
@@ -566,6 +813,8 @@ uint32_t jhen_line_accept(uint32_t a) {
 uint32_t jhen_line_hold(uint32_t a) {
     if (!is_jhen_actor(a)) return 0u;
     if (!g_jhen_active || a != g_jhen.actor_va || g_death_handed_off) return 0u;
+    if (g_jhen.is_dahren) return dh_bound() ||
+        (g_facility.dh_winner==DAHREN_4U_BIND && dh_response(DAHREN_4U_BIND)==18);
     uint32_t keep = jhen_bound(&g_jhen) ||
         ((g_facility.contacts & 4u) && jhen_binder_eligible(&g_jhen));
     if (keep != g_facility.rope_state) {
@@ -573,6 +822,20 @@ uint32_t jhen_line_hold(uint32_t a) {
         jhen_status(20,188,keep,g_jhen.action_id,g_jhen.current_clip,g_facility.contacts);
     }
     return keep;
+}
+
+/* MH4U 82B90C..82B984 sets W+7A44 outside the two vulnerable
+ * windows. 830F44's 93C6C8 excludes the rise and late dive.
+ * Only inhibit the global stagger counter; HP and ordinary parts still
+ * go through GU 97DDC, including the other producers of event 3/14. */
+static bool dh_stagger_window(void) {
+    if (!dh_reaction_ready()) return false;
+    unsigned clip=g_jhen.current_clip;
+    float frame=readf32(g_jhen.actor_va+0x500);
+    if (g_jhen.area==1 && g_jhen.action_cat==6 && g_jhen.action_id==35)
+        return (clip==9 && frame>=270.f) || clip==0x225 || (clip==2 && frame<370.f);
+    return g_jhen.area==2 && g_jhen.action_cat==7 && g_jhen.action_id==21 &&
+           clip==0x237 && frame<1500.f;
 }
 
 static void hook_jhen_facility_damage(Cpu *cpu) {
@@ -586,7 +849,11 @@ static void hook_jhen_facility_damage(Cpu *cpu) {
         (g_facility.seen_binding ? 2u : 0u);
     g_facility.damage_scope=contacts!=0;
     g_facility.damage_consumed=false;
+    bool gate=g_jhen.is_dahren && a==g_jhen.actor_va && !read8(rec+0x5D34u) &&
+              !dh_stagger_window();
+    if (gate) write8(rec+0x5D34u,2);
     call_prev_or_orig(cpu,80u); /* actual98B04/997A4 HP consumers */
+    if (gate && read8(rec+0x5D34u)==2) write8(rec+0x5D34u,0);
     g_facility.damage_scope=false;
     int32_t after=(int32_t)read32(rec+0x370u);
     if (hit && !contacts && g_facility.hit_samples[sample] < 3u) {
@@ -597,7 +864,18 @@ static void hook_jhen_facility_damage(Cpu *cpu) {
     uint32_t changed=jhen_sync_parts(a,rec);
     /*97DDC can reject before its damage/reaction consumer (7420, dead
      * action14, rec5CCC). A stale rec444 is not proof of consumption. */
-    if(hit && contacts && g_facility.damage_consumed) {
+    if (g_jhen.is_dahren) {
+        if (hit && contacts && g_facility.damage_consumed && after>0) {
+            unsigned ev=dh_response(g_facility.dh_winner);
+            if (ev==18 || ev==23 || ev==24) {
+                /* 93A0F0 / 93A1F8 / 93A240 use the accepted pose. */
+                g_jhen.dah.reaction=dahren_4u_reaction_id(ev,g_jhen.mode,
+                    g_jhen.dah.gong_timer>0.f);
+                if (ev==18) g_facility.seen_binding=true;
+            }
+        }
+        g_facility.dh_winner=0;
+    } else if(hit && contacts && g_facility.damage_consumed) {
         if(contacts&8u)jhen_trigger_dragonator(&g_jhen);
         else if(contacts&16u)jhen_trigger_gong(&g_jhen);
         else if(contacts&4u) {
@@ -612,7 +890,7 @@ static void hook_jhen_facility_damage(Cpu *cpu) {
             g_facility.contact_count[0],g_facility.contact_count[1],g_facility.contact_count[2],g_facility.contact_count[3],g_facility.contact_count[4],
             kind,before-after,before,after,sb,g_jhen.hp,g_jhen.action_cat,g_jhen.action_id,g_jhen.current_clip,g_jhen.facility_successor,g_jhen.last_reaction_table);
     }
-    if(changed && after>0 && !intro_cam_still_owned()) {
+    if(!g_jhen.is_dahren && changed && after>0 && !intro_cam_still_owned()) {
         unsigned part=read8(rec+0x3B2u);
         if(part<8u && (changed & (1u<<part)))
             jhen_on_part_flinch(&g_jhen,part);
@@ -628,6 +906,12 @@ static void hook_jhen_cannon_fire(Cpu *cpu) {
     uint32_t p=cpu->r[0];
     if(!is_jhen_quest() || read8(p+5u)!=0u) {call_prev_or_orig(cpu,82u);return;}
     uint32_t r=0,req=0;
+    if (dh_cannon_blocked(p)) {
+        /* 2C47C4: leave before the native action debit and request. */
+        uint32_t end[]={p,0,6,0,0};
+        guest_call(cpu,0x2b6e94,end,5,NULL,0,&r);
+        cpu->r[0]=r;return;
+    }
     write32(p+5292u,0x40000000u);write8(p+5u,1u);
     guest_invoke4(cpu,0x282FD8u,p,0,0,0,&r);
     uint32_t anim_args[]={p,1011u};float anim_fp[]={0.f,0.f};
@@ -681,16 +965,36 @@ static uint32_t jhen_ballista_mount(uint32_t hunter) {
         uint32_t base = read32(manager + 792u + 4u * i);
         if (!base || ((read32(base + 12u) & 7u) - 1u) >= 2u ||
             read8(base + 0x1054u) != area || read8(base + 5572u)) continue;
+        if (dh_bolt_blocked(base,area)) continue;
         /* 493C24 uses the SIS radius stored by 493F00. The two areas
          * reuse IDs, and re-entry can precede the selection byte update. */
         float dx = readf32(hunter + 64u) - readf32(base + 64u);
         float dz = readf32(hunter + 72u) - readf32(base + 72u);
         float radius = readf32(base + 5552u);
         if (dx*dx + dz*dz > radius*radius) continue;
+        if (g_jhen.is_dahren && (g_facility.anchor[i].base!=base ||
+            fabsf(readf32(hunter+68)-readf32(base+68))>g_facility.anchor[i].height)) continue;
         if (read32(base + 5540u) == id) return base;
         nearby = base;
     }
     return nearby;
+}
+
+/* 300424 maps GU point type 8 to prompt 14. Use the selected
+ * source ID (+88), before the left base is translated for GU. */
+static bool dh_hide_prompt(uint32_t p,unsigned prompt) {
+    if (!g_jhen.is_dahren || p<0x10000u) return false;
+    unsigned area=read8(p+4180);
+    if (prompt==12) {
+        if (jhen_facility_near(p,true)) return !jhen_facility_ready(true,area);
+        return jhen_facility_near(p,false) && !jhen_facility_ready(false,area);
+    }
+    if (prompt==9) return dh_cannon_blocked(p);
+    if (prompt!=14) return false;
+    uint32_t points=read32(MAIN+0x1889ec0);
+    uint32_t selected=points?read32(points+132):0;
+    return selected && read8(selected+85)==area && read32(selected+100)==8 &&
+        dh_blocked(area,read8(selected+88));
 }
 
 /* 2D9720 and 120FA1C both store the result in hunter+13008.
@@ -721,6 +1025,10 @@ static void hook_jhen_ballista_fire(Cpu *cpu) {
         call_prev_or_orig(cpu,85u);return;
     }
     if(!phase) {
+        if (dh_bolt_blocked(read32(p+13008),read8(p+4180))) {
+            /* 2D9AD8's disable branch. No bolt debit or binder clock. */
+            guest_invoke4(cpu,0x2831e0,p,0,0,0,&r);cpu->r[0]=r;return;
+        }
         guest_invoke4(cpu,0x27BCD0u,p,0,0,0,&r);
         bool local=r==1u,accepted=true;
         if(local) {

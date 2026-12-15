@@ -1,4 +1,5 @@
 use mhgu_sdk::monster::species::{Resource,ResourceSlot};
+include!("dahren_resources.rs");
 pub static RESOURCES:&[Resource]=&[
 Resource{slot:ResourceSlot::Model,path:c"enemy\\em013\\em013_06\\mod\\em013_06"},
 Resource{slot:ResourceSlot::ModelProperties,path:c"enemy\\em013\\em013_06\\mod\\em013_06"},

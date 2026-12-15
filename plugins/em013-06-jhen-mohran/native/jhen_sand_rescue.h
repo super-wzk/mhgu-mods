@@ -129,7 +129,7 @@ static bool jhen_sand_probe(Cpu *cpu,const float xyz[3],bool exclude_sand,float 
     /* Source -1006 excludes its special1000 sea; source -6 admits it.
      * The converted g00 encodes that distinction as surface1. Retain GU's
      * own floor collection/selection and apply the source admission filter. */
-    return isfinite(*height) && !(exclude_sand && *surface==1u);
+    return isfinite(*height) && !(exclude_sand && dahren_ship_sea(dh_live(),*surface));
 }
 
 static void jhen_sand_yaw(uint32_t p,uint16_t yaw) {
@@ -336,7 +336,7 @@ uint32_t sand_select(uint32_t p,uint16_t *value) {
     Cpu c={0}; unsigned surface=0;
     float point[3]={readf32(p+0x40u),readf32(p+0x44u),readf32(p+0x48u)};
     if(!jhen_sand_probe(&c,point,false,&jhen_sand_floor,&surface) ||
-       surface!=1u || point[1]-jhen_sand_floor>50.f)return 0;
+       !dahren_ship_sea(dh_live(),surface) || point[1]-jhen_sand_floor>50.f)return 0;
     *value=0; return JHEN_SAND_ACTION;
 }
 bool sand_enter(uint32_t p,bool peer,uint16_t value) {
@@ -462,11 +462,16 @@ static void hook_jhen_sand_prompt(Cpu *cpu) {
     bool show=is_jhen_quest() && jhen_sand_owned(p) && !g_sand.restoring &&
               g_sand.phase==JHEN_SAND_PULL && g_sand.climb_prompt_ready;
     bool facility=false;
-    if(!show)facility=jhen_facility_prompt(cpu,&p);
-    uint32_t saved=(show || facility) ? read32(p+0x32B4u) : 0u;
-    if (show || facility) write32(p+0x32B4u,show?6u:12u);
+    /* DH uses GU's selected SIS interaction (300424), never synthesize
+     * prompt 12 from proximity before the action is available. */
+    if (!show && !g_jhen.is_dahren) facility=jhen_facility_prompt(cpu,&p);
+    if (!show && g_jhen.is_dahren && dh_owned()) p=jhen_facility_local(cpu);
+    bool inspect=g_jhen.is_dahren && p>=0x10000u && dh_owned();
+    uint32_t saved=(show || facility || inspect) ? read32(p+0x32B4u) : 0u;
+    bool hidden=!show && !facility && inspect && dh_hide_prompt(p,saved);
+    if (show || facility || hidden) write32(p+0x32B4u,show?6u:facility?12u:0u);
     call_prev_or_orig(cpu,58u);
-    if (show || facility) write32(p+0x32B4u,saved);
+    if (show || facility || hidden) write32(p+0x32B4u,saved);
 }
 
 /* Same six accepted private-action correction boundaries as WaterSwim.
@@ -479,7 +484,27 @@ static void hook_jhen_sand_prompt(Cpu *cpu) {
 JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_weapon,42u)
 JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_timed,43u)
 JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_floor,44u)
-JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_terrain,46u)
+static void hook_jhen_sand_terrain(Cpu *cpu) {
+    uint32_t p=cpu->r[0];
+    if (jhen_sand_owned(p)) {cpu->r[0]=0;return;}
+    call_prev_or_orig(cpu,46u);
+    if (!g_jhen.is_dahren || p!=g_sand.player || !sand_matches(p) || g_hunter_on_back ||
+        (g_facility.firing && p==g_facility.local) || g_facility_camera.hunter==p) return;
+    DahrenDeckView v;
+    if (!dh_view(&v) || !dh_tilt(&v)) return;
+    uint32_t q=read32(MAIN+0x188ad90),a,b;
+    if (!q || !guest_invoke4(cpu,0x3a5ed0,q,3,1,0,&a) || a ||
+        !guest_invoke4(cpu,0x2a05b8,p,0,0,0,&b) || b) return;
+    DahrenSlideInput s={
+        .live=true,.task_clear=true,.player_clear=true,
+        .area=read8(p+4180),.deck_id=read8(p+4195),.floor_id=read8(p+4197),
+        .contact_flags=read8(p+4202),.mode=read8(p+9477),.group=read16(p+9478),
+        .action=read16(p+9482),.player_flags=read32(p+9488),.player_delta=readf32(p+28),
+        .clip=v.id,.reaction=5,.direction=dh_ship.holding?(v.id==19?0xc000:0x4000):read16(v.obj+364)
+    };
+    float dx=dahren_slide_dx(&s);
+    if (dx!=0.f) writef32(p+64,readf32(p+64)+dx);
+}
 JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_yaw,47u)
 JHEN_SAND_NATIVE_GUARD(hook_jhen_sand_slope,48u)
 #undef JHEN_SAND_NATIVE_GUARD

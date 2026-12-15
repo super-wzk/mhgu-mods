@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $taskRoot = (Resolve-Path "$PSScriptRoot/../..").Path
 if (!$Lab) { $Lab = (Resolve-Path "$taskRoot/../..").Path }
-$w = "$HOME/MHGU-Jhen-SDK-001"
+$w = if ($env:DAHREN_BUILD) { $env:DAHREN_BUILD } else { "$HOME/MHGU-Jhen-SDK-001" }
 $env:CARGO_TARGET_DIR = "$w/official-target"
 if (!$env:JHEN_ZIG) {
     $localZig = "$Lab/lucent/tools/zig-0.14.1/ziglang/zig.exe"

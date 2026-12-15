@@ -1,0 +1,190 @@
+{
+  "weapon": 14,
+  "equipments": [
+    {
+      "id": 242,
+      "model_id": 322,
+      "archive": "arc\\weapon\\dahren\\w14\\model",
+      "model": "weapon\\w14\\gaxe322\\blade322",
+      "sound_request": 20,
+      "sound_material": 0,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 130000,
+      "price_change_level": 0,
+      "element": 2,
+      "element2": 1,
+      "color_index": 0,
+      "sort_id": 242,
+      "named": 0,
+      "special_skill": 0,
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            6151,
+            6152,
+            6144,
+            6124
+          ],
+          "nums": [
+            3,
+            6,
+            6,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "processes": [
+        {
+          "level": 1,
+          "items": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "nums": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "offhand_model": "weapon\\w14\\gaxe322\\sld322",
+      "name": {
+        "eng": "Watatsumi",
+        "fre": "Watatsumi",
+        "ger": "Watatsumi",
+        "ita": "Watatsumi",
+        "spa": "Watatsumi",
+        "chT": "豪溜盾斧【绵津见】",
+        "chS": "豪溜盾斧【绵津见】"
+      },
+      "details": {
+        "eng": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "fre": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ger": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ita": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "spa": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "chT": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。",
+        "chS": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。"
+      },
+      "final_name": {
+        "eng": "Watatsumi",
+        "fre": "Watatsumi",
+        "ger": "Watatsumi",
+        "ita": "Watatsumi",
+        "spa": "Watatsumi",
+        "chT": "豪溜盾斧【绵津见】",
+        "chS": "豪溜盾斧【绵津见】"
+      },
+      "final_details": {
+        "eng": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "fre": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ger": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ita": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "spa": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "chT": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。",
+        "chS": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。"
+      },
+      "limit_name": {
+        "eng": "Watatsumi",
+        "fre": "Watatsumi",
+        "ger": "Watatsumi",
+        "ita": "Watatsumi",
+        "spa": "Watatsumi",
+        "chT": "豪溜盾斧【绵津见】",
+        "chS": "豪溜盾斧【绵津见】"
+      },
+      "limit_details": {
+        "eng": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "fre": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ger": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "ita": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "spa": "An axe that transforms from flame into sun, purifying and prostrating all.",
+        "chT": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。",
+        "chS": "仿照三神器之八咫镜打造的朱红盾斧。神圣\r\n的盾牌能够吞噬并化解一切猛攻，解放的苍\r\n蓝洪流则将万物尽数淹没。"
+      },
+      "levels": [
+        {
+          "level": 1,
+          "attack": 300,
+          "affinity": 10,
+          "defense": 20,
+          "slots": 2,
+          "element_value": 40,
+          "element_value2": 0,
+          "sharpness_type": 65,
+          "sharpness_level": 10,
+          "sharpness": [
+            60,
+            100,
+            190,
+            300,
+            350,
+            430,
+            450
+          ]
+        }
+      ]
+    }
+  ]
+}

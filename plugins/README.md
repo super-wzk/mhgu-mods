@@ -49,8 +49,6 @@
 
 [MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。
 
-## 峯山龙与灵山龙
+## 峯山龙、灵山龙与豪山龙
 
-共用一个内容插件。大砂漠和满月大砂漠分别使用地图 56、57。
-
-[构建与安装](em013-06-jhen-mohran/README.md)
+[共用沙船插件](em013-06-jhen-mohran/README.md)管理三种 CommonLarge，分别使用地图 56、57、68。豪山龙为 `0x080D`，集会所 G★4 任务 `10011497`《劈开沙海的古战艇》。参见[三龙编号、素材与工房配方](../docs/dahren-mohran.md)。

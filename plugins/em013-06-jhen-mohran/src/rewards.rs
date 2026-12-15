@@ -1,3 +1,5 @@
+#[path = "dahren_rewards.rs"]
+mod dahren;
 use mhgu_sdk::monster::{
     MonsterKind,
     rewards::{self, Entry, Group},
@@ -70,6 +72,18 @@ pub fn register() -> i32 {
             Group::new(20, H4_0),
             Group::new(30, H4_1),
             Group::new(40, H4_2),
+        ],
+    ) {
+        return err_code(e);
+    }
+    if let Err(e) = rewards::register(
+        MonsterKind(0x080d),
+        4,
+        &[
+            Group::new(20, dahren::G0),
+            Group::new(30, dahren::G1),
+            Group::new(40, dahren::G2),
+            Group::new(50, dahren::G3),
         ],
     ) {
         return err_code(e);

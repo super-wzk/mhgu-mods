@@ -112,7 +112,7 @@ pub(super) unsafe fn bind_private(actor: u32) -> bool {
         return false;
     }
     let packed_kind = unsafe { *((actor + 0xb5f0) as *const u16) };
-    if packed_kind != 0x060d && packed_kind != 0x070d {
+    if packed_kind != 0x060d && packed_kind != 0x070d && packed_kind != 0x080d {
         forge::log::prelude::error!("jhen: unexpected species {packed_kind:x}");
         return false;
     }

@@ -1,0 +1,2001 @@
+{
+  "equipments": [
+    {
+      "id": 6708,
+      "part": 0,
+      "sort_id": 6708,
+      "rarity": 10,
+      "price": 10200,
+      "slots": 2,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          90,
+          3
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "levels": [
+        {
+          "defense": 107,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 113,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 119,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6149,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 127,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6150,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 135,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6152,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 145,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        3,
+        2,
+        -4,
+        -4,
+        3
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        225,
+        254,
+        255
+      ],
+      "female_color": [
+        225,
+        254,
+        255
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ],
+      "name": {
+        "eng": "Grand Gloaming Helm",
+        "fre": "Grand Gloaming Helm",
+        "ger": "Grand Gloaming Helm",
+        "ita": "Grand Gloaming Helm",
+        "spa": "Grand Gloaming Helm",
+        "chT": "残阳【兜】",
+        "chS": "残阳【兜】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_helm342"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl342\\m_helm342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6151,
+            4
+          ],
+          [
+            6149,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "male": "player\\mod\\m\\pl342\\m_helm342"
+      },
+      "details": {
+        "eng": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "fre": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "ger": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "ita": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "spa": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "chT": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。",
+        "chS": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。"
+      }
+    },
+    {
+      "id": 6708,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          40,
+          1
+        ],
+        [
+          70,
+          5
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          90,
+          3
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "eng": "Grand Gloaming Plate",
+        "fre": "Grand Gloaming Plate",
+        "ger": "Grand Gloaming Plate",
+        "ita": "Grand Gloaming Plate",
+        "spa": "Grand Gloaming Plate",
+        "chT": "残阳【胸甲】",
+        "chS": "残阳【胸甲】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_body342"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl342\\m_body342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6149,
+            6
+          ],
+          [
+            6144,
+            6
+          ],
+          [
+            442,
+            3
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "male": "player\\mod\\m\\pl342\\m_body342"
+      },
+      "details": {
+        "eng": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "fre": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "ger": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "ita": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "spa": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "chT": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。",
+        "chS": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。"
+      }
+    },
+    {
+      "id": 6708,
+      "part": 2,
+      "slots": 3,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          3
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Gloaming Braces",
+        "fre": "Grand Gloaming Braces",
+        "ger": "Grand Gloaming Braces",
+        "ita": "Grand Gloaming Braces",
+        "spa": "Grand Gloaming Braces",
+        "chT": "残阳【护手】",
+        "chS": "残阳【护手】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_arm342"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl342\\m_arm342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            6
+          ],
+          [
+            6152,
+            1
+          ],
+          [
+            6151,
+            2
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "fre": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "ger": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "ita": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "spa": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "chT": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。",
+        "chS": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。"
+      }
+    },
+    {
+      "id": 6708,
+      "part": 3,
+      "slots": 2,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          90,
+          4
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Gloaming Girdle",
+        "fre": "Grand Gloaming Girdle",
+        "ger": "Grand Gloaming Girdle",
+        "ita": "Grand Gloaming Girdle",
+        "spa": "Grand Gloaming Girdle",
+        "chT": "残阳【腰甲】",
+        "chS": "残阳【腰甲】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_wst342"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl342\\m_wst342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6152,
+            4
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6150,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "fre": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "ger": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "ita": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "spa": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "chT": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。",
+        "chS": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。"
+      }
+    },
+    {
+      "id": 6708,
+      "part": 4,
+      "slots": 0,
+      "skills": [
+        [
+          40,
+          3
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          124,
+          4
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Gloaming Greaves",
+        "fre": "Grand Gloaming Greaves",
+        "ger": "Grand Gloaming Greaves",
+        "ita": "Grand Gloaming Greaves",
+        "spa": "Grand Gloaming Greaves",
+        "chT": "残阳【具足】",
+        "chS": "残阳【具足】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_leg342"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl342\\m_leg342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6124,
+            1
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "fre": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "ger": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "ita": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "spa": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "chT": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。",
+        "chS": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。"
+      }
+    },
+    {
+      "id": 6709,
+      "part": 0,
+      "sort_id": 6709,
+      "rarity": 10,
+      "price": 10200,
+      "slots": 2,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          2
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          90,
+          3
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "levels": [
+        {
+          "defense": 107,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 113,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 119,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6149,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 127,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6150,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 135,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6152,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 145,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        3,
+        2,
+        -4,
+        -4,
+        3
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": true,
+      "gunner_wearable": false,
+      "symbol_color": 1,
+      "male_color": [
+        225,
+        254,
+        255
+      ],
+      "female_color": [
+        225,
+        254,
+        255
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ],
+      "name": {
+        "eng": "Grand Adamance Helm",
+        "fre": "Grand Adamance Helm",
+        "ger": "Grand Adamance Helm",
+        "ita": "Grand Adamance Helm",
+        "spa": "Grand Adamance Helm",
+        "chT": "常磐【兜】",
+        "chS": "常磐【兜】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_helm342"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl342\\f_helm342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6151,
+            4
+          ],
+          [
+            6149,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "fre": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "ger": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "ita": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "spa": "Its crest rises high like smoke signaling victory. Become a war god who buries demons.",
+        "chT": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。",
+        "chS": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。"
+      }
+    },
+    {
+      "id": 6709,
+      "part": 1,
+      "slots": 1,
+      "skills": [
+        [
+          40,
+          1
+        ],
+        [
+          70,
+          5
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          90,
+          3
+        ],
+        [
+          98,
+          -2
+        ]
+      ],
+      "name": {
+        "eng": "Grand Adamance Plate",
+        "fre": "Grand Adamance Plate",
+        "ger": "Grand Adamance Plate",
+        "ita": "Grand Adamance Plate",
+        "spa": "Grand Adamance Plate",
+        "chT": "常磐【胸甲】",
+        "chS": "常磐【胸甲】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_body342"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl342\\f_body342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6149,
+            6
+          ],
+          [
+            6144,
+            6
+          ],
+          [
+            442,
+            3
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "female": "player\\mod\\f\\pl342\\f_body342"
+      },
+      "details": {
+        "eng": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "fre": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "ger": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "ita": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "spa": "When a war god wore this armor, his spoils fed many a village. It speaks of myriad brave feats.",
+        "chT": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。",
+        "chS": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。"
+      }
+    },
+    {
+      "id": 6709,
+      "part": 2,
+      "slots": 3,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          3
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Adamance Braces",
+        "fre": "Grand Adamance Braces",
+        "ger": "Grand Adamance Braces",
+        "ita": "Grand Adamance Braces",
+        "spa": "Grand Adamance Braces",
+        "chT": "常磐【护手】",
+        "chS": "常磐【护手】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_arm342"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl342\\f_arm342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            6
+          ],
+          [
+            6152,
+            1
+          ],
+          [
+            6151,
+            2
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "fre": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "ger": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "ita": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "spa": "These arms always reach for victory. Don them to become a war god who has forgotten defeat.",
+        "chT": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。",
+        "chS": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。"
+      }
+    },
+    {
+      "id": 6709,
+      "part": 3,
+      "slots": 2,
+      "skills": [
+        [
+          40,
+          2
+        ],
+        [
+          70,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          90,
+          4
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Adamance Girdle",
+        "fre": "Grand Adamance Girdle",
+        "ger": "Grand Adamance Girdle",
+        "ita": "Grand Adamance Girdle",
+        "spa": "Grand Adamance Girdle",
+        "chT": "常磐【腰甲】",
+        "chS": "常磐【腰甲】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_wst342"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl342\\f_wst342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6152,
+            4
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6150,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "fre": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "ger": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "ita": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "spa": "A war god wore this through countless battles. It grants the dignified look of a true warrior.",
+        "chT": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。",
+        "chS": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。"
+      }
+    },
+    {
+      "id": 6709,
+      "part": 4,
+      "slots": 0,
+      "skills": [
+        [
+          40,
+          3
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          124,
+          4
+        ],
+        [
+          98,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Adamance Pleats",
+        "fre": "Grand Adamance Pleats",
+        "ger": "Grand Adamance Pleats",
+        "ita": "Grand Adamance Pleats",
+        "spa": "Grand Adamance Pleats",
+        "chT": "常磐【具足】",
+        "chS": "常磐【具足】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_leg342"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl342\\f_leg342"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6124,
+            1
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "fre": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "ger": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "ita": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "spa": "With these, a war god eliminated all adversaries and secured true prosperity for his descendants.",
+        "chT": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。",
+        "chS": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。"
+      }
+    },
+    {
+      "id": 6710,
+      "part": 0,
+      "sort_id": 6710,
+      "rarity": 10,
+      "price": 10200,
+      "slots": 2,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          49,
+          2
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "levels": [
+        {
+          "defense": 61,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 65,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 69,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6149,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 74,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6150,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 79,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6152,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 85,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        4,
+        3,
+        -3,
+        -3,
+        4
+      ],
+      "male_wearable": true,
+      "female_wearable": false,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        225,
+        254,
+        255
+      ],
+      "female_color": [
+        225,
+        254,
+        255
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ],
+      "name": {
+        "eng": "Grand Dayspring Helm",
+        "fre": "Grand Dayspring Helm",
+        "ger": "Grand Dayspring Helm",
+        "ita": "Grand Dayspring Helm",
+        "spa": "Grand Dayspring Helm",
+        "chT": "东云【阵笠】",
+        "chS": "东云【阵笠】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_helm343"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl343\\m_helm343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6151,
+            4
+          ],
+          [
+            6149,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "male": "player\\mod\\m\\pl343\\m_helm343"
+      },
+      "details": {
+        "eng": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "fre": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "ger": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "ita": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "spa": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "chT": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。",
+        "chS": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。"
+      }
+    },
+    {
+      "id": 6710,
+      "part": 1,
+      "slots": 2,
+      "skills": [
+        [
+          65,
+          1
+        ],
+        [
+          70,
+          2
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "eng": "Grand Dayspring Plate",
+        "fre": "Grand Dayspring Plate",
+        "ger": "Grand Dayspring Plate",
+        "ita": "Grand Dayspring Plate",
+        "spa": "Grand Dayspring Plate",
+        "chT": "东云【胸甲】",
+        "chS": "东云【胸甲】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_body343"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl343\\m_body343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6149,
+            6
+          ],
+          [
+            6144,
+            6
+          ],
+          [
+            442,
+            3
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "fre": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "ger": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "ita": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "spa": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "chT": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。",
+        "chS": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。"
+      }
+    },
+    {
+      "id": 6710,
+      "part": 2,
+      "slots": 3,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Dayspring Braces",
+        "fre": "Grand Dayspring Braces",
+        "ger": "Grand Dayspring Braces",
+        "ita": "Grand Dayspring Braces",
+        "spa": "Grand Dayspring Braces",
+        "chT": "东云【护手】",
+        "chS": "东云【护手】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_arm343"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl343\\m_arm343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            6
+          ],
+          [
+            6152,
+            1
+          ],
+          [
+            6151,
+            2
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "fre": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "ger": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "ita": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "spa": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "chT": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。",
+        "chS": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。"
+      }
+    },
+    {
+      "id": 6710,
+      "part": 3,
+      "slots": 1,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          49,
+          5
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Dayspring Girdle",
+        "fre": "Grand Dayspring Girdle",
+        "ger": "Grand Dayspring Girdle",
+        "ita": "Grand Dayspring Girdle",
+        "spa": "Grand Dayspring Girdle",
+        "chT": "东云【腰甲】",
+        "chS": "东云【腰甲】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_wst343"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl343\\m_wst343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6152,
+            4
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6150,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "male": "player\\mod\\m\\pl343\\m_wst343"
+      },
+      "details": {
+        "eng": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "fre": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "ger": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "ita": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "spa": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "chT": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。",
+        "chS": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。"
+      }
+    },
+    {
+      "id": 6710,
+      "part": 4,
+      "slots": 0,
+      "skills": [
+        [
+          65,
+          3
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          124,
+          4
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Dayspring Pleats",
+        "fre": "Grand Dayspring Pleats",
+        "ger": "Grand Dayspring Pleats",
+        "ita": "Grand Dayspring Pleats",
+        "spa": "Grand Dayspring Pleats",
+        "chT": "东云【具足】",
+        "chS": "东云【具足】"
+      },
+      "archive": {
+        "male": "arc\\dahren\\armor\\pl_m_leg343"
+      },
+      "model": {
+        "male": "player\\mod\\m\\pl343\\m_leg343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6124,
+            1
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "fre": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "ger": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "ita": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "spa": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "chT": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。",
+        "chS": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。"
+      }
+    },
+    {
+      "id": 6711,
+      "part": 0,
+      "sort_id": 6711,
+      "rarity": 10,
+      "price": 10200,
+      "slots": 2,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          49,
+          2
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "levels": [
+        {
+          "defense": 61,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                351,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 65,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 69,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6149,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 74,
+          "limit": false,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6150,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 79,
+          "limit": true,
+          "upgrade_recipe": {
+            "materials": [
+              [
+                352,
+                1
+              ],
+              [
+                6152,
+                2
+              ]
+            ]
+          }
+        },
+        {
+          "defense": 85,
+          "limit": true
+        }
+      ],
+      "resistances": [
+        4,
+        3,
+        -3,
+        -3,
+        4
+      ],
+      "male_wearable": false,
+      "female_wearable": true,
+      "blade_wearable": false,
+      "gunner_wearable": true,
+      "symbol_color": 1,
+      "male_color": [
+        225,
+        254,
+        255
+      ],
+      "female_color": [
+        225,
+        254,
+        255
+      ],
+      "male_sound": [
+        6,
+        0,
+        0
+      ],
+      "female_sound": [
+        0,
+        0,
+        0
+      ],
+      "name": {
+        "eng": "Grand Epoch Helm",
+        "fre": "Grand Epoch Helm",
+        "ger": "Grand Epoch Helm",
+        "ita": "Grand Epoch Helm",
+        "spa": "Grand Epoch Helm",
+        "chT": "八千代【兜】",
+        "chS": "八千代【兜】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_helm343"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl343\\f_helm343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6151,
+            4
+          ],
+          [
+            6149,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "fre": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "ger": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "ita": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "spa": "The burning crest marks you as a fierce war god who will guide the dawn over the horizon.",
+        "chT": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。",
+        "chS": "直接以豪山龙标志性的螺旋巨角为原型打造\r\n的东方战国兜鍪与阵笠。散发着睥睨沙海的\r\n王者威压，能守护穿戴者免受一切冲击。"
+      }
+    },
+    {
+      "id": 6711,
+      "part": 1,
+      "slots": 2,
+      "skills": [
+        [
+          65,
+          1
+        ],
+        [
+          70,
+          2
+        ],
+        [
+          193,
+          1
+        ],
+        [
+          49,
+          3
+        ],
+        [
+          45,
+          -2
+        ]
+      ],
+      "name": {
+        "eng": "Grand Epoch Plate",
+        "fre": "Grand Epoch Plate",
+        "ger": "Grand Epoch Plate",
+        "ita": "Grand Epoch Plate",
+        "spa": "Grand Epoch Plate",
+        "chT": "八千代【胸甲】",
+        "chS": "八千代【胸甲】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_body343"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl343\\f_body343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6149,
+            6
+          ],
+          [
+            6144,
+            6
+          ],
+          [
+            442,
+            3
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "fre": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "ger": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "ita": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "spa": "When a war god wore this into battle, brave feats and splendid results were assured.",
+        "chT": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。",
+        "chS": "使用豪山龙朱红色厚重甲岩壳打造的极东大\r\n铠。层层叠叠的甲片坚若磐石，蕴藏着抵御\r\n沙暴与烈焰的强大加护。"
+      }
+    },
+    {
+      "id": 6711,
+      "part": 2,
+      "slots": 3,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Epoch Sleeves",
+        "fre": "Grand Epoch Sleeves",
+        "ger": "Grand Epoch Sleeves",
+        "ita": "Grand Epoch Sleeves",
+        "spa": "Grand Epoch Sleeves",
+        "chT": "八千代【护手】",
+        "chS": "八千代【护手】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_arm343"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl343\\f_arm343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            6
+          ],
+          [
+            6152,
+            1
+          ],
+          [
+            6151,
+            2
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "female": "player\\mod\\f\\pl343\\f_arm343"
+      },
+      "details": {
+        "eng": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "fre": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "ger": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "ita": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "spa": "Renown of this caliber is beyond challenge. Become a war god whose battles all end in victory.",
+        "chT": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。",
+        "chS": "蕴含着豪山龙无穷怪力的东方臂甲。赋予穿\r\n戴者千钧神力与沉稳操控，即便面对巨龙猛\r\n攻也能稳如泰山。"
+      }
+    },
+    {
+      "id": 6711,
+      "part": 3,
+      "slots": 1,
+      "skills": [
+        [
+          65,
+          2
+        ],
+        [
+          70,
+          1
+        ],
+        [
+          193,
+          2
+        ],
+        [
+          49,
+          5
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Epoch Girdle",
+        "fre": "Grand Epoch Girdle",
+        "ger": "Grand Epoch Girdle",
+        "ita": "Grand Epoch Girdle",
+        "spa": "Grand Epoch Girdle",
+        "chT": "八千代【腰甲】",
+        "chS": "八千代【腰甲】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_wst343"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl343\\f_wst343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6152,
+            4
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6150,
+            5
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "chain": {
+        "female": "player\\mod\\f\\pl343\\f_wst343"
+      },
+      "details": {
+        "eng": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "fre": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "ger": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "ita": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "spa": "A history of battle can still be seen in this war god's armor. Dignity lies in every detail.",
+        "chT": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。",
+        "chS": "用豪山龙红鳞与坚甲编织而成的战国草摺与\r\n巫女袴裙式腰甲。兼顾厚重防御与优雅威\r\n仪，在沙场上步履稳健。"
+      }
+    },
+    {
+      "id": 6711,
+      "part": 4,
+      "slots": 0,
+      "skills": [
+        [
+          65,
+          3
+        ],
+        [
+          70,
+          4
+        ],
+        [
+          193,
+          3
+        ],
+        [
+          124,
+          4
+        ],
+        [
+          45,
+          -3
+        ]
+      ],
+      "name": {
+        "eng": "Grand Epoch Greaves",
+        "fre": "Grand Epoch Greaves",
+        "ger": "Grand Epoch Greaves",
+        "ita": "Grand Epoch Greaves",
+        "spa": "Grand Epoch Greaves",
+        "chT": "八千代【具足】",
+        "chS": "八千代【具足】"
+      },
+      "archive": {
+        "female": "arc\\dahren\\armor\\pl_f_leg343"
+      },
+      "model": {
+        "female": "player\\mod\\f\\pl343\\f_leg343"
+      },
+      "forge_recipe": {
+        "materials": [
+          [
+            6150,
+            5
+          ],
+          [
+            6149,
+            6
+          ],
+          [
+            6124,
+            1
+          ],
+          [
+            331,
+            2
+          ]
+        ],
+        "keys": [
+          2,
+          0,
+          0,
+          0
+        ]
+      },
+      "details": {
+        "eng": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "fre": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "ger": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "ita": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "spa": "Each step speaks of a war god's valor and his wish that his progeny be forever prosperous.",
+        "chT": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。",
+        "chS": "仿照破浪前行的沙海巨龙打造的极东胫甲与\r\n战靴。让穿戴者如同扎根大地一般稳固，拥\r\n有不被任何震动与风压动摇的铁壁下盘。"
+      }
+    }
+  ]
+}

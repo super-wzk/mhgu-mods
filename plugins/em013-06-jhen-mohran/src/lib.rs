@@ -26,6 +26,7 @@ mod resources;
 mod rewards;
 mod shells;
 
+const DAHREN_KIND: MonsterKind = MonsterKind(0x080d);
 const KIND: MonsterKind = MonsterKind(0x060d);
 const HALLOWED_KIND: MonsterKind = MonsterKind(0x070d);
 const BGM_STQR_PATH: &core::ffi::CStr = c"sound\\bgm\\jhen\\bgm_jhen_sdk";
@@ -36,10 +37,11 @@ const BGM_SEQ_HERO: u32 = 0x09f6;
 unsafe extern "C" {
     static mut g_main_base: u32;
     fn jhen_prepare() -> bool;
-    fn jhen_created(actor: u32, set_id: u32, revision: u32, is_hallowed: u32);
+    fn jhen_created(actor: u32, set_id: u32, revision: u32, variant: u32);
     fn jhen_on_leave_quest();
     fn jhen_fx_on_release(unit: u32);
     fn jhen_bgm_phase() -> u32;
+    fn dh_music_phase(set_id: u32) -> u32;
     fn sand_matches(actor: u32) -> bool;
     fn sand_select(actor: u32, v: &mut u16) -> u32;
     fn sand_enter(actor: u32, peer: bool, v: u16) -> bool;
@@ -49,7 +51,7 @@ unsafe extern "C" {
 
 #[unsafe(no_mangle)]
 extern "C" fn jhen_scene_is_quest() -> u8 {
-    u8::from(matches!(Scene::current(), Some(Scene::Quest(q)) if matches!(q.number(), 10011498 | 10011499)))
+    u8::from(matches!(Scene::current(), Some(Scene::Quest(q)) if matches!(q.number(), 10011497 | 10011498 | 10011499)))
 }
 
 static SPECIES: SpeciesDefinition = SpeciesDefinition {
@@ -86,12 +88,32 @@ static HALLOWED_SPECIES: SpeciesDefinition = SpeciesDefinition {
     on_create: Some(created),
 };
 
+static DAHREN_SPECIES: SpeciesDefinition = SpeciesDefinition {
+    id: DAHREN_KIND,
+    base: MonsterBase::CommonLarge,
+    resources: ResourceSource::Native {
+        base: MonsterKind(0x0d),
+        overrides: resources::DAHREN_RESOURCES,
+    },
+    name: names::DAHREN_NAME,
+    icon: SpeciesIcon::Texture {
+        code: 6068,
+        path: c"GUI\\jhen\\species\\em013_08",
+    },
+    hunter_rank_points: None,
+    alerts_hunters: None,
+    on_create: Some(created),
+};
+
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     ensure_fx_observer();
     forge::log::prelude::info!("Jhen spawn {:x}", ctx.kind().0);
     let is_jhen = ctx.kind() == KIND && ctx.sub_kind() == 6;
     let is_hallowed = ctx.kind() == HALLOWED_KIND && ctx.sub_kind() == 7;
-    if is_jhen || is_hallowed {
+    let is_dahren = ctx.kind() == DAHREN_KIND && ctx.sub_kind() == 8
+        && matches!(Scene::current(), Some(Scene::Quest(q)) if q.number()==10011497);
+    let variant = if is_dahren { 2 } else { u32::from(is_hallowed) };
+    if is_jhen || is_hallowed || is_dahren {
         let actor = ctx.actor_address();
         let sp = ctx.spawn();
         unsafe {
@@ -100,11 +122,11 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
                     actor,
                     u32::from(sp.set_id),
                     u32::from(sp.revision),
-                    u32::from(is_hallowed),
+                    variant,
                 );
             } else {
                 forge::log::prelude::error!("jhen: CommonLarge private vtable binding failed");
-                jhen_created(0, 0, 0, u32::from(is_hallowed));
+                jhen_created(0, 0, 0, variant);
             }
         }
     }
@@ -114,6 +136,7 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 static FX_OBSERVER_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_fx_release(unit: u32) {
+    shells::released(unit);
     unsafe { jhen_fx_on_release(unit) };
 }
 
@@ -138,12 +161,32 @@ fn select_jhen_bgm(quest: u32) -> u32 {
 extern "C" fn ship(_: u16) -> u32 { select_jhen_bgm(10011498) }
 extern "C" fn hallowed(_: u16) -> u32 { select_jhen_bgm(10011499) }
 
+// MH4U 30E4E4, STQ rows 11..13. BBG1 owns bank 4 and the GU
+// fallback. Only return inner STQR IDs, never a virtual BGM1 handle.
+const DAHREN_BGM: &core::ffi::CStr = c"sound\\bgm\\dahren\\bgm_dh68";
+extern "C" fn dahren(set_id: u16) -> u32 {
+    if !matches!(Scene::current(), Some(Scene::Quest(q)) if q.number() == 10011497) {
+        return bgm::NO_OVERRIDE;
+    }
+    match unsafe { dh_music_phase(u32::from(set_id)) } {
+        1 => 0x0d68,
+        2 => 0x0d69,
+        3 => 0x0d6a,
+        _ => bgm::NO_OVERRIDE,
+    }
+}
+
 extern "C" fn bind_bgm() {
     if !bgm::register(KIND, BGM_STQR_PATH, ship) {
         forge::log::prelude::error!("Jhen 060D BBG1 registration failed");
     }
     if !bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed) {
         forge::log::prelude::error!("Hallowed Jhen 070D BBG1 registration failed");
+    }
+    if !bgm::register(DAHREN_KIND, DAHREN_BGM, dahren) {
+        forge::log::prelude::error!("Dahren 080D BBG1 registration failed");
+    } else {
+        forge::log::prelude::info!("Dahren 080D BBG1 registered (dh68, 0d68..0d6a)");
     }
 }
 
@@ -162,6 +205,9 @@ extern "C" fn bind() {
         forge::log::prelude::error!("hallowed jhen species: {error:?}");
         return;
     }
+    if let Err(error) = manager.register(&DAHREN_SPECIES) {
+        forge::log::prelude::error!("Dahren species: {error:?}");
+    }
     if rewards::register() != 0 {
         forge::log::prelude::error!("jhen part rewards unavailable");
         return;
@@ -172,7 +218,7 @@ extern "C" fn bind() {
     }
     ensure_fx_observer();
     forge::log::prelude::info!(
-        "Jhen 060D+070D CommonLarge ready (61 global hooks, 8 CommonLarge private slots each, BBG1+MWS1+PUR1) [Jhen-CL04]"
+        "Jhen 060D+070D+080D CommonLarge ready (61 global hooks, 8 CommonLarge private slots each, BBG1+MWS1+PUR1) [Jhen-CL04]"
     );
     REGISTERED.store(true, Ordering::Release);
 }
@@ -239,6 +285,23 @@ extern "C" fn register_map() {
         ) {
             forge::log::prelude::error!("Hallowed Jhen map 57 {e:?}");
         }
+        if let Err(e) = mgr.register(
+            MapId(68),
+            3,
+            [
+                Some(c"大砂漠〈豪山龍〉"),
+                Some(c"Great Desert (Dah’ren)"),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(c"大沙漠〈豪山龍〉"),
+                Some(c"大沙漠（豪山龙）"),
+            ],
+        ) {
+            forge::log::prelude::error!("Dahren map 68 {e:?}");
+        }
     }
 }
 
@@ -262,6 +325,14 @@ static RESCUE: HunterController = HunterController {
     enter: Some(sand_enter),
     ..HunterController::new(&GROUP, 0x86d1, update, exit)
 };
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dh_sand_landed(actor: u32) {
+    let mut value = 0;
+    if unsafe { sand_select(actor, &mut value) } == u32::from(RESCUE.slot) {
+        // The SDK still owns eligibility, forced actions and slot acceptance.
+        unsafe { RESCUE.start(actor, value); }
+    }
+}
 extern "C" fn register_sand() {
     if !unsafe { RESCUE.register() } {
         forge::log::prelude::error!("Jhen rescue registration failed");

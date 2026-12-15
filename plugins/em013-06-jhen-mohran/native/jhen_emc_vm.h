@@ -10,6 +10,10 @@
 #include "jhen_3u_emc_gen.h"
 #include "jhen_3u_tables_gen.h"
 
+typedef struct {float value,frame,incoming,outgoing;} DhKey;
+#include "dahren_tables.h"
+#include "dahren_phase_reference.h"
+
 typedef struct JhenEmcFrame {
     uint8_t script_idx;
     uint16_t pc;
@@ -30,6 +34,10 @@ typedef struct JhenEmcVm {
     bool area_commit_armed;     /* record+B4F; consumed by 025ADDB0 near the GMV target */
     uint32_t rng_state;          /* deterministic LCG for op 2 weighted random */
     uint32_t steps_executed;
+    bool dahren;
+    bool route_1_to_2, group2_arrived;
+    uint8_t group2_visits;
+    int16_t query_6e;
     bool initialized;
 } JhenEmcVm;
 
@@ -59,6 +67,13 @@ static inline uint8_t jhen_emc_find_script(uint8_t group, uint8_t slot) {
         }
     }
     return 0xFFu;
+}
+
+static inline uint8_t jhen_script(const JhenEmcVm *vm, uint8_t group, uint8_t slot) {
+    if (!vm->dahren) return jhen_emc_find_script(group,slot);
+    for (unsigned i=0;i<sizeof(dahren_scripts)/sizeof(*dahren_scripts);++i)
+        if (dahren_scripts[i].group==group && dahren_scripts[i].slot==slot) return i;
+    return 0xffu;
 }
 
 static inline uint32_t jhen_emc_rng_pct(JhenEmcVm *vm) {
@@ -172,9 +187,9 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
     }
 
     for (int guard = 0; guard < 1024; ++guard) {
-        if (vm->script_idx >= JHEN_3U_EMC_SCRIPT_COUNT) return out;
-        const JhenEmcScriptDesc *sc = &jhen_3u_emc_scripts[vm->script_idx];
-        const JhenEmcToken *toks = &jhen_3u_emc_tokens[sc->offset];
+        if (vm->script_idx >= (vm->dahren ? sizeof(dahren_scripts)/sizeof(*dahren_scripts) : JHEN_3U_EMC_SCRIPT_COUNT)) return out;
+        const JhenEmcScriptDesc *sc = (vm->dahren ? dahren_scripts : jhen_3u_emc_scripts)+vm->script_idx;
+        const JhenEmcToken *toks = (vm->dahren ? dahren_tokens : jhen_3u_emc_tokens)+sc->offset;
 
         if (vm->pc >= sc->count) {
             if (vm->call_depth > 0u) {
@@ -192,9 +207,15 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
 
         switch (t.op) {
         case 0u: /* Execute action (cat, id) */
+            /* 833590 leaves low rank 7/28 at 82EC28 (BX LR). Consume
+             * just that instruction and return through its EMC labels. */
+            if (vm->dahren && t.a0==7 && t.a1==28 && env->quest_rank<5) break;
             out.valid = true;
             out.cat = t.a0;
             out.id = t.a1;
+            /* 4U 833590 changes only the concrete request, never bytecode. */
+            if (vm->dahren && out.cat==7 && env->quest_rank>=5 &&
+                (out.id==26 || out.id==28)) out.id+=3;
             return out;
 
         case 1u: /* Target select */
@@ -202,7 +223,12 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
                 vm->target_is_yaw = false;
                 vm->target_is_hunter = false;
                 vm->target_mappos_idx = t.a2;
-                if (env->area == 1u && t.a2 < (sizeof(jhen_mappos_a1) / sizeof(jhen_mappos_a1[0]))) {
+                if (vm->dahren) {
+                    const float *xyz = env->area==1 && t.a2<67 ? dahren_a1[t.a2] :
+                        env->area==2 && t.a2<4 ? dahren_a2[t.a2] : NULL;
+                    if (!xyz) return out;
+                    memcpy(vm->target_pos,xyz,sizeof(vm->target_pos));
+                } else if (env->area == 1u && t.a2 < (sizeof(jhen_mappos_a1) / sizeof(jhen_mappos_a1[0]))) {
                     vm->target_pos[0] = jhen_mappos_a1[t.a2][0];
                     vm->target_pos[1] = jhen_mappos_a1[t.a2][1];
                     vm->target_pos[2] = jhen_mappos_a1[t.a2][2];
@@ -241,12 +267,13 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
 
         case 6u: /* 025C0CC8 -> 025BF850: execute GMV Group2/slot0 */
             if (env->area != 1u || vm->area_transition_req != 2u) return out;
-            vm->script_idx = jhen_emc_find_script(2u, 0u);
+            vm->script_idx = jhen_script(vm,2u,0u);
+            if (vm->dahren) vm->route_1_to_2=vm->script_idx!=0xff;
             vm->call_depth = 0u;
             vm->pc = 0u;
             /* em_gmv00 stage6/area1->2, entry0: source mappos[0].
              * 020849A0 -> 025A2CBC case8. Source reach radius is 500. */
-            memcpy(vm->target_pos, jhen_mappos_a1[0], sizeof(vm->target_pos));
+            memcpy(vm->target_pos, vm->dahren ? dahren_a1[0] : jhen_mappos_a1[0], sizeof(vm->target_pos));
             vm->target_is_yaw = vm->target_is_hunter = false;
             vm->target_mappos_idx = 0u;
             break;
@@ -269,7 +296,7 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
 
         case 20u: /* Call Group 1 subroutine */
             if (vm->call_depth < 4u) {
-                uint8_t sub = jhen_emc_find_script(1u, t.a0);
+                uint8_t sub = jhen_script(vm,1u,t.a0);
                 if (sub != 0xFFu) {
                     vm->call_stack[vm->call_depth].script_idx = vm->script_idx;
                     vm->call_stack[vm->call_depth].pc = vm->pc;
@@ -295,7 +322,7 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
 
         case 32u: /* 025C1B04: Group 0 call with a return cursor. */
             {
-                uint8_t next = jhen_emc_find_script(0u, t.a0);
+                uint8_t next = jhen_script(vm,0u,t.a0);
                 if (next != 0xFFu && vm->call_depth < 4u) {
                     vm->call_stack[vm->call_depth++] = (JhenEmcFrame){vm->script_idx, vm->pc};
                     vm->script_idx = next;
@@ -362,16 +389,31 @@ static inline JhenEmcAction jhen_emc_vm_next(JhenEmcVm *vm, const JhenEmcEnv *en
             }
             break;
 
+        case 110u: /* 4U 952F30, W+B92 */
+            if (t.a0==0) vm->pc=jhen_emc_select_branch(toks,sc->count,vm->pc,110u,vm->query_6e==16,4);
+            else if (t.a0==2) vm->pc=jhen_emc_skip_to_end(toks,sc->count,vm->pc,110u);
+            break;
+
         case 111u: /* Species query 0x024B8164(a1) */
             if (t.a0 == 0u) {
                 int32_t q = env->species_query ? (int32_t)env->species_query(env->ctx, (uint32_t)t.a1) : 0;
                 vm->pc = jhen_emc_select_branch(toks, sc->count, vm->pc, 111u, q, 0);
+                /* 92BD74: entering an empty 111 label encounters the next
+                 * label as a branch end. In particular Q9=1/3 must not prep. */
             } else if (t.a0 == 1u || t.a0 == 2u) {
                 vm->pc = jhen_emc_skip_to_end(toks, sc->count, vm->pc, 111u);
             }
             break;
 
         case 255u: /* End of script / return from subroutine */
+            if (vm->dahren && sc->group==2 && !vm->call_depth && vm->route_1_to_2 &&
+                !vm->target_is_yaw && !vm->target_is_hunter && vm->target_mappos_idx==0) {
+                float dist=hypotf(env->pos[0]-vm->target_pos[0],env->pos[2]-vm->target_pos[2]);
+                if (dahren_group2_end_step0(++vm->group2_visits,dist,500.f)) {
+                    vm->group2_arrived=true;
+                    return out;
+                }
+            }
             if (vm->call_depth > 0u) {
                 vm->call_depth--;
                 vm->script_idx = vm->call_stack[vm->call_depth].script_idx;
