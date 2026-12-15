@@ -10,12 +10,14 @@ use crate::{
 };
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use mhgu_sdk::{
+    character::Character,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
         Input, PASS,
-        action::{self, Actions, MotionFrame},
+        action::{self, Actions},
         guard::InPlaceGuard,
-        hunter,
         input::{self, Buttons, PadButton},
         movement,
         remote::{self, PeerStates, Roster},
@@ -702,11 +704,14 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
     }
 
     let waiting = unsafe { action::waiting_to_start(actor) };
-    let cur_packed = unsafe { action::packed_motion(actor) };
-    let mf = unsafe { MotionFrame::sample(actor) };
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let cur_packed = character.packed_motion();
+    let mf = character.motion_frame();
     let mut need_bind = false;
     let mut todo = PeerAction::None;
-    let elapsed = unsafe { movement::scene_frames(actor) }.clamp(0., 4.);
+    let elapsed = character.scene_frames().clamp(0., 4.);
     let mut run_rate = None;
     let mut peer_wake = None;
 
@@ -1013,7 +1018,7 @@ struct BattleState {
     mv_mult: f32,
     next_mv_mult: f32,
     current_rate: f32,
-    /// Gradual pre-swing turn state (X3 45°/0.5s, A2 90°/0.35s) & Roll 360° override.
+    /// Gradual pre-swing turn state (X3 45°/0.5s, roll A2 360°/0.35s) & Roll 360° override.
     free_360_turn: bool,
     next_free_360_turn: bool,
     gradual_turn_remaining: i32,
@@ -1276,7 +1281,10 @@ fn hit_profile_for(id: u8) -> (f32, f32) {
 
 /// Damp forward ground root-motion displacement by `(1.0 - keep_scale)` using GU's collision-safe integrator.
 unsafe fn damp_ground_forward_travel(actor: u32, keep_scale: f32, prev_pos: &mut [f32; 3]) {
-    let pos = unsafe { movement::position(actor) };
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let pos = character.position();
     let dx = pos[0] - prev_pos[0];
     let dz = pos[2] - prev_pos[2];
     let dist_sq = dx * dx + dz * dz;
@@ -1290,7 +1298,7 @@ unsafe fn damp_ground_forward_travel(actor: u32, keep_scale: f32, prev_pos: &mut
             unsafe { movement::displace_forward(actor, -fwd * (1.0 - keep_scale)) };
         }
     }
-    *prev_pos = unsafe { movement::position(actor) };
+    *prev_pos = character.position();
 }
 
 /// Detect Switch Select (`-`) / MHGU Special Attack button without conflicting with Start menu.
@@ -1299,6 +1307,17 @@ unsafe fn select_pressed(actor: u32, input: &Input) -> bool {
         return true;
     }
     unsafe { Buttons::native(actor).pressed & input::special_attack_mask() != 0 }
+}
+
+/// Match the great sword charge release: one lateral correction at execution.
+unsafe fn adjust_attack_heading(actor: u32) {
+    let Some(direction) = (unsafe { movement::command_stick_yaw(actor) }) else {
+        return;
+    };
+    let delta = direction.wrapping_neg() as i16;
+    if delta != 0 && delta != i16::MIN {
+        unsafe { movement::turn(actor, delta.clamp(-0x1000, 0x1000) as u16) };
+    }
 }
 
 /// Instant 1-frame turn toward left stick, clamped to `±max_turn_units` (updates BOTH `+4076` and `+5280`).
@@ -1602,7 +1621,7 @@ unsafe fn begin_gradual_turn(
     b.gradual_turn_accum = 0.0;
 }
 
-/// Advance any active pre-swing gradual turn (X3 `45° / 0.5s`, A2 `90° / 0.35s`) smoothly!
+/// Advance any active pre-swing gradual turn (X3 `45° / 0.5s`, roll A2 `360° / 0.35s`) smoothly!
 unsafe fn tick_gradual_turn(actor: u32, raw_dt: f32, b: &mut BattleState) {
     if b.gradual_turn_remaining == 0 || raw_dt <= 0.0 {
         return;
@@ -1875,6 +1894,9 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.next_free_360_turn = false;
     b.next_spin_entry = SpinEntry::Neutral;
 
+    let charged_spin = id == ACT_SPINNING_BURST
+        && b.actor == actor
+        && matches!(b.cursor.id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO);
     b.second_dash = b.actor == actor
         && b.cursor.id == id
         && matches!(id, ACT_GROUND_DASH_SLASH | ACT_AIR_DASH_SLASH);
@@ -1886,7 +1908,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.free_360_turn = free_360;
     b.hyper_half_dist =
         id == ACT_HYPER_DASH_SLASH && matches!(spin_entry, SpinEntry::Chain | SpinEntry::Roll);
-    b.prev_pos = unsafe { movement::position(actor) };
+    b.prev_pos = unsafe { Character::from_raw(actor).expect("live hunter").position() };
     b.gradual_turn_remaining = 0;
     b.gradual_turn_step = 0.0;
     b.gradual_turn_accum = 0.0;
@@ -1952,7 +1974,12 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
                 unsafe { movement::turn(actor, rel.wrapping_neg()) };
             }
         }
-        ACT_FULL_BURST | ACT_SPINNING_BURST => {
+        ACT_RISING_SLASH if b.free_360_turn => unsafe {
+            begin_gradual_turn(actor, 0x8000, 21.0, b);
+        },
+        ACT_RISING_SLASH | ACT_FULL_BURST => unsafe { adjust_attack_heading(actor) },
+        ACT_SPINNING_BURST if charged_spin => unsafe { adjust_attack_heading(actor) },
+        ACT_SPINNING_BURST => {
             unsafe { snap_turn_clamped(actor, 0x2AAB) };
         }
         ACT_HYPER_DASH_SLASH => b.spin_turn = unsafe { spin_entry.spin_opening(actor) },
@@ -1969,11 +1996,6 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         ACT_COMBO_3 | ACT_LATE_SLAM => {
             // Max 45° (`0x2000`) smoothly transitioning over ~0.25s (`15f`) before swing!
             unsafe { begin_gradual_turn(actor, 0x2000, 15.0, b) };
-        }
-        ACT_RISING_SLASH => {
-            // Max 90° (`0x4000`, or 360° from Roll!) smoothly transitioning over ~0.35s (`21f`)!
-            let limit = if b.free_360_turn { 0x8000 } else { 0x4000 };
-            unsafe { begin_gradual_turn(actor, limit, 21.0, b) };
         }
         ACT_COMBO_1 | ACT_DRAW_SLASH => {
             unsafe { snap_turn_clamped(actor, 0x1800) };
@@ -3012,7 +3034,7 @@ unsafe fn tick_custom(
             if b.hyper_half_dist && frame <= 105.0 {
                 unsafe { damp_ground_forward_travel(actor, 0.50, &mut b.prev_pos) };
             } else {
-                b.prev_pos = unsafe { movement::position(actor) };
+                b.prev_pos = unsafe { Character::from_raw(actor).expect("live hunter").position() };
             }
             once_se(0, 16.0, true, 1);
             once_se(1, 36.0, false, 2);
@@ -3933,7 +3955,12 @@ pub unsafe extern "C" fn exit(actor: u32, _: mhgu_sdk::weapon::controller::ExitR
 }
 
 pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
-    let raw_dt = unsafe { movement::scene_frames(actor) }.clamp(0.0, 4.0);
+    let raw_dt = unsafe {
+        Character::from_raw(actor)
+            .expect("live hunter")
+            .scene_frames()
+    }
+    .clamp(0.0, 4.0);
     let dt = unsafe { movement::motion_frames(actor) }.clamp(0.0, 4.0);
     let current = unsafe { action::current(actor) };
     let drawn = unsafe { action::weapon_drawn(actor) };

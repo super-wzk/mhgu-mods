@@ -109,7 +109,7 @@ extern "C" fn bind() {
 extern "C" fn bind_stage() {
     if let Some(manager)=stage::StageManager::current() {
         let mut names=[Some(c"Tower Summit");9]; names[7]=Some(c"古塔之顶");names[8]=Some(c"古塔之顶");
-        if let Err(error)=manager.register(stage::MapId(64),2,names) {
+        if let Err(error)=manager.register(stage::MapId(54),2,names) {
             forge::log::prelude::error!("molten tower: {error:?}");
             return;
         }

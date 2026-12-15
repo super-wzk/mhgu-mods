@@ -3,7 +3,7 @@
 use crate::{BASE, MonsterContext, particle::*, port::*, with_state};
 use alloc::vec::Vec;
 use mhfz_sdk::effects::ChildClock;
-use mhgu_sdk::{geometry::Angle, monster::world::WorldAttack, weapon::style::particle::Anchor};
+use mhgu_sdk::{geometry::Angle, monster::world::WorldAttack, particle::Anchor};
 
 type Point = [f32; 3];
 
@@ -68,7 +68,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, frames: f32)
         {
             shell.pose(ctx);
             let a = &shell.args;
-            let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.scale()[0]));
+            let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.character().scale()[0]));
             let q = add(a.pos, forward_vec(a.yaw, reach));
             ctx.sustain_world_attack(handle, p);
             ctx.sustain_world_attack_swept(handle, q);
@@ -154,7 +154,9 @@ fn trajectory(ctx: &MonsterContext<'_>, a: &SpawnArgs) -> Option<(Point, f32)> {
             let p = a.pos;
             let target = if i < 4 {
                 let target = ctx.hunters_in_area()[i]?;
-                if !ctx.in_active_area() || crate::target::bearing(p, target).distance < 1000. {
+                if !ctx.in_active_area()
+                    || mhfz_sdk::monster::target::bearing(p, target).distance < 1000.
+                {
                     return None;
                 }
                 target
@@ -425,7 +427,7 @@ impl Shell {
 
     fn beam(&mut self, ctx: &MonsterContext<'_>, clip: u16, sample: f32) -> bool {
         let a = &self.args;
-        let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.scale()[0]));
+        let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.character().scale()[0]));
         if !(clip == 80 || (clip == 81 && sample < 32.)) {
             self.beam_reach = None;
             emit_world(ctx, FX_1310_68, p, a.yaw);
@@ -550,7 +552,7 @@ impl Shell {
             44 => {
                 if clip == 141
                     && sample >= 20.
-                    && let Some(origin) = ctx.joint_position(14)
+                    && let Some(origin) = ctx.character().joint_position(14)
                 {
                     pending.push(child(ctx, 45, origin));
                     for w0 in 0..12 {

@@ -13,7 +13,7 @@ use core::{
     marker::PhantomData,
 };
 
-const SERVICE: service::Endpoint<ServiceV1> =
+pub(in crate::monster) const SERVICE: service::Endpoint<ServiceV1> =
     service::Endpoint::new(c"mhgu::MonsterBehaviorV1", *b"MHB1");
 
 /// Error returned when registering monster behavior hooks, profiles, or engine extensions.
@@ -112,17 +112,23 @@ pub struct ServiceV1 {
 /// # Safety
 /// Provider only, on the serialized Forge init thread.
 #[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
 pub unsafe fn publish(api: &'static ServiceV1) -> bool {
     unsafe { SERVICE.publish(api) }
 }
 
-service::startup_queue!(
-    SERVICE,
-    c"mhgu::MonsterBehaviorStartupV1",
-    b"MBS1",
-    "Run a plugin's monster behavior or extension setup once `mhgu-sdk-runtime` is ready.",
-    "# Safety\nProvider only. Call after publishing `ServiceV1` on the init thread."
-);
+#[deprecated(note = "use monster::when_ready")]
+pub fn when_ready(init: extern "C" fn()) {
+    super::when_ready(init);
+}
+
+/// # Safety
+/// Runtime only, after all services have been published.
+#[doc(hidden)]
+#[deprecated(note = "use monster::finish_startup")]
+pub unsafe fn finish_startup() {
+    unsafe { super::finish_startup() };
+}
 
 /// Game-thread handle to the monster behavior registry and engine extension points.
 pub struct BehaviorRegistry(&'static ServiceV1, PhantomData<*const ()>);
@@ -130,7 +136,7 @@ pub struct BehaviorRegistry(&'static ServiceV1, PhantomData<*const ()>);
 impl BehaviorRegistry {
     pub fn current() -> Option<Self> {
         Some(Self(
-            unsafe { SERVICE.find_on_game_thread() }?,
+            crate::monster::services::MonsterBehaviorV2::behavior()?,
             PhantomData,
         ))
     }
@@ -249,6 +255,78 @@ impl BehaviorRegistry {
     pub fn unregister_emc_overlay(&self, kind: MonsterKind) -> bool {
         unsafe { (self.0.unregister_emc_overlay)(kind) }
     }
+}
+
+/// Callback invoked when GU's EMC interpreter evaluates opcode `0x6F` (`vtable[133]`)
+/// on a registered custom monster species.
+pub type EmcQueryFn = extern "C" fn(ctx: &MonsterContext<'_>, selector: u8) -> i32;
+
+pub(in crate::monster) const QUERY_SERVICE: service::Endpoint<QueryServiceV1> =
+    service::Endpoint::new(c"mhgu::MonsterQueryV1", *b"MHQ1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct QueryServiceV1 {
+    pub register: unsafe extern "C" fn(MonsterKind, EmcQueryFn) -> bool,
+}
+
+/// # Safety
+/// Provider only, published once during Forge initialization.
+#[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
+pub unsafe fn publish_query(api: &'static QueryServiceV1) -> bool {
+    unsafe { QUERY_SERVICE.publish(api) }
+}
+
+/// Register a species-specific EMC `0x6F` query handler (`vtable[133]`) on GU's game thread.
+///
+/// Re-registering the exact same `(kind, callback)` pair is idempotent.
+#[deprecated(note = "use monster::MonsterEntity::emc_query with monster::register")]
+pub fn register_emc_query(kind: MonsterKind, query: EmcQueryFn) -> bool {
+    bind_emc_query(kind, query)
+}
+
+pub(in crate::monster) fn bind_emc_query(kind: MonsterKind, query: EmcQueryFn) -> bool {
+    if !kind.is_valid_large() {
+        return false;
+    }
+    crate::monster::services::MonsterBehaviorV2::query()
+        .is_some_and(|api| unsafe { (api.register)(kind, query) })
+}
+
+/// Callback invoked on GU's game thread immediately before GU destroys a monster actor (`0xC9D98`).
+pub type MonsterDestroyFn = extern "C" fn(actor: u32);
+
+pub(in crate::monster) const DESTROY_SERVICE: service::Endpoint<DestroyServiceV1> =
+    service::Endpoint::new(c"mhgu::MonsterDestroyV1", *b"MHD1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct DestroyServiceV1 {
+    pub register: unsafe extern "C" fn(MonsterDestroyFn) -> bool,
+}
+
+/// # Safety
+/// Provider only, published once during Forge initialization.
+#[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
+pub unsafe fn publish_destroy(api: &'static DestroyServiceV1) -> bool {
+    unsafe { DESTROY_SERVICE.publish(api) }
+}
+
+/// Subscribe a game-thread observer invoked immediately before GU destroys a monster actor.
+///
+/// Content plugins retaining dynamic collision, gather, or per-actor handles should subscribe
+/// here to release native resources on quest exit, abandon, cart, or despawn.
+/// Re-registering the same callback is idempotent.
+#[deprecated(note = "use monster::MonsterDefinition::on_destroy with monster::register")]
+pub fn observe_destroy(callback: MonsterDestroyFn) -> bool {
+    bind_destroy(callback)
+}
+
+pub(in crate::monster) fn bind_destroy(callback: MonsterDestroyFn) -> bool {
+    crate::monster::services::MonsterBehaviorV2::destroy()
+        .is_some_and(|api| unsafe { (api.register)(callback) })
 }
 
 const fn map_status(code: u32) -> Result<(), RegisterError> {

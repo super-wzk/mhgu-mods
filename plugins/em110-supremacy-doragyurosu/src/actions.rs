@@ -1,12 +1,14 @@
 //! Group 3 of the species-95 Vita action table (81D5341E).
-use crate::{port, target, with_state};
+use crate::target::Target;
+use crate::{port, with_state};
+use mhfz_sdk::monster::target::{self, Targeting};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{
         ActionId,
         context::{MonsterContext, MotionSegment},
     },
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 pub(super) const fn clip(number: u16) -> MotionSegment<'static> {
@@ -59,7 +61,7 @@ pub fn request(ctx: &MonsterContext<'_>, slot: u8) -> ActionId {
     let resolved = match slot {
         3 | 6 | 20 => {
             let heading = Angle::from_units(ctx.yaw());
-            let side = target::current(ctx).map_or(0, |to| sector(heading.delta_to(to.yaw)));
+            let side = Target::current(ctx).map_or(0, |to| sector(heading.delta_to(to.yaw)));
             let higher = match side {
                 1 => true,
                 3 => false,
@@ -168,7 +170,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
     let approach = if clip == 17 && with_state(ctx, |s| s.motion.approach_position.is_none()) {
         let [fallback, stop, ..] = port::EMD[121].floats;
         let origin = ctx.simulation_position();
-        let goal = target::position(ctx);
+        let goal = Target::position(ctx);
         let distance = goal.map_or(fallback, |p| {
             (target::bearing(origin, p).distance - stop).max(0.)
         });
@@ -213,7 +215,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
 // 817333AA is half-open. Integrate the part of the update inside each gate
 // so a large scene step ending beyond it cannot apply a whole extra turn.
 pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
-    let sample = ctx.motion_sample();
+    let sample = ctx.character().motion_sample();
     let previous = with_state(ctx, |s| {
         s.motion.elapsed += frames;
         core::mem::replace(&mut s.motion.previous_sample, sample)
@@ -273,7 +275,7 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
         ctx.set_yaw(heading.offset(if clip == 117 { -step } else { step }));
         return;
     }
-    let to = target::current(ctx);
+    let to = Target::current(ctx);
     let turn = match clip {
         123 if to.is_some_and(|b| b.distance >= 100.) => {
             let [start, end, rate, _] = port::EMD[123].shorts;

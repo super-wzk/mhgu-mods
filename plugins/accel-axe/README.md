@@ -1,6 +1,6 @@
 # 爆速斧
 
-[操作手册](src/manual.txt) · [动作值与能量](docs/moves.md) · [接入与验收](docs/implementation.md) · [资源转换](../../tools/mhxr2mhgu/README.md)
+[操作手册](src/manual.txt) · [动作值与能量](docs/moves.md) · [接入与验收](docs/implementation.md) · [资源转换](../../tools/mhxr-weapon-port/README.md)
 
 原作者为 B 站 **knivesphere**。本插件将《怪物猎人 探险》的爆速斧接入当前 GU 1.4 框架，包含霸玉动作，采用 V5 平衡。源码与转换工具按 [MIT 许可证](LICENSE) 使用，详见[致谢](CREDITS.md)。
 
@@ -63,6 +63,8 @@
 
 自由态、连段、翻滚和冲刺派生的后跳方向一致。向前推杆按 R+A，猎人面朝屏幕前方反击，向镜头一侧后退。摇杆回中时保持原朝向，向角色正后方退。
 
+喷射上捞起手和蓄力释放时，按 GU「指定方向类型」向左或向右推杆可修正一次，按实际偏角最多转 22.5°。正前、正后或回中保持朝向。满蓄转霸玉大回旋也适用。翻滚接上捞仍可全方向转身。
+
 连续回旋斩起手后还能按镜头方向微调两次，每次最多 15°。翻滚和地面连段接入时半程突进，其他入口全程突进。
 
 ## 蓄力与爆发
@@ -97,7 +99,7 @@ MHXR_DAT="game_resources/mhxr"
 MHGU_ROMFS="game_resources/mhgu"
 ```
 
-构建默认使用仓库内的 [Plan D 双槽图集](../../tools/mhxr2mhgu/hud_plan_d_atlas.rgba)。常态燃料为青色，爆速为橙色。Full Accel 期间主槽变为橙红边框，左侧六角晶变红。自定义图集的格式和覆盖路径见[资源转换](../../tools/mhxr2mhgu/README.md)。
+构建默认使用仓库内的 [Plan D 双槽图集](../../tools/mhxr-weapon-port/hud_plan_d_atlas.rgba)。常态燃料为青色，爆速为橙色。Full Accel 期间主槽变为橙红边框，左侧六角晶变红。自定义图集的格式和覆盖路径见[资源转换](../../tools/mhxr-weapon-port/README.md)。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py
