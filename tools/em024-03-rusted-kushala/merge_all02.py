@@ -201,24 +201,15 @@ def plan(src, dest, plugin):
     return files
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("test002",type=Path)
-    p.add_argument("all02",type=Path)
-    p.add_argument("nro",type=Path)
-    p.add_argument("--backup",type=Path,help="Apply and save replaced metadata to a new directory. Default is check only.")
-    a = p.parse_args()
-    files = plan(a.test002,a.all02,a.nro)
-    if not a.backup:
-        return
-    a.backup.mkdir(parents=True,exist_ok=False)
+def install_files(files, dest, backup):
+    backup.mkdir(parents=True,exist_ok=False)
     before = {p:p.read_bytes() for p in files if p.exists()}
     for path,buf in before.items():
-        copy = a.backup/path.relative_to(a.all02)
+        copy = backup/path.relative_to(dest)
         copy.parent.mkdir(parents=True,exist_ok=True)
         copy.write_bytes(buf)
     for path,buf in files.items():
-        require(path.resolve().is_relative_to(a.all02.resolve()),path)
+        require(path.resolve().is_relative_to(dest.resolve()),path)
         if path in before:
             require(path.read_bytes()==before[path] and path.stat().st_nlink==1,path)
         else:
@@ -237,6 +228,19 @@ def main():
             else:
                 path.unlink(missing_ok=True)
         raise
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("test002",type=Path)
+    p.add_argument("all02",type=Path)
+    p.add_argument("nro",type=Path)
+    p.add_argument("--backup",type=Path,help="Apply and save replaced metadata to a new directory. Default is check only.")
+    a = p.parse_args()
+    files = plan(a.test002,a.all02,a.nro)
+    if not a.backup:
+        return
+    install_files(files, a.all02, a.backup)
     print("Installed",MOD,sha(a.nro.read_bytes()))
 
 
