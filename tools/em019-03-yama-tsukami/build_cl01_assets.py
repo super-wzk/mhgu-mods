@@ -1,4 +1,4 @@
-"""Generate independent zero-Daimyo EMCs, repack em019_02/em019_03 ARCs, and export Yama BGM1 STQR."""
+"""Generate independent zero-Daimyo EMCs, repack em019_02/em019_03 ARCs, and export Yama BBG1 STQR."""
 import argparse
 import hashlib
 import os
@@ -169,7 +169,7 @@ def main():
             replaced += 1
         elif name == r"sound\bgm\battle\bgm_fu_yama" and thash == 0x167DBBFF:
             stqr_raw = zlib.decompress(blob)
-            # Remove embedded STQR from em019_03.arc so standalone bgm_fu_yama.stqr is canonical for SDK BGM1
+            # Remove embedded STQR from em019_03.arc so standalone bgm_fu_yama.stqr is canonical for SDK BBG1
         else:
             new_entries.append((name, thash, usize_flags, blob))
     assert replaced == 1

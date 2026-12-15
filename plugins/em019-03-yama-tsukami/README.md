@@ -1,5 +1,7 @@
 # 浮岳龙 SDK 插件
 
+主线 906780cd 由 BBG1 选择本体 09E0。古塔默认分支 4E656C 在任务 10011581 下检查地图及候选，提交库 4 和 09E1。编译依赖 plugins/quest_stqr.rs，保留与内容插件的相对目录。下文 Test 系列仅为历史记录。
+
 分支 `monster-port/em019-03-yama-tsukami` 对应 GU 资源 `em019_03`。插件和装配工具分别位于 [plugins/em019-03-yama-tsukami](../../plugins/em019-03-yama-tsukami/) 和 [tools/em019-03-yama-tsukami](../../tools/em019-03-yama-tsukami/)。更新时请用 `em019_03_yama_tsukami.nro` 替换 `yama_tsukami.nro`，避免重复加载。
 
 集会所 G4 的古塔单怪任务 `10011581` 在营地开始，经六区进入七区。正式配置使用自然选招、原有姿态帧和攻击窗口。接取使用独立测试存档，退出游戏后可复制整个 `save` 目录备份。重新装配时指定一个新的运行目录，并将 `-Save` 指向要复制的存档。

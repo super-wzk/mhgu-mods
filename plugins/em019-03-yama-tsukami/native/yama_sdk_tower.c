@@ -1,4 +1,4 @@
-/* Tower quest scope and HUD map hooks. Music routing uses SDK mhgu::BattleBgm (BGM1). */
+/* Tower quest scope and HUD map hooks. Music routing uses SDK mhgu::BattleBgmV1 (BBG1). */
 EXPORT unsigned yama_bgm_quest(void){
  uint32_t q=read32(MAIN+0x1838d28);
  q=q?read32(q):0;

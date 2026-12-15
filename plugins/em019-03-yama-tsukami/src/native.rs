@@ -123,6 +123,7 @@ unsafe extern "C" fn dispatch_or_observe(actor: u32, transition: u32) -> u32 {
 
 unsafe extern "C" fn destroy_0(actor: u32) -> i32 {
     unsafe {
+        super::TOWER_MUSIC.release();
         m1_destroying(actor);
         let original: unsafe extern "C" fn(u32) -> i32 =
             core::mem::transmute(yama_main + RVA_COMMON_DTOR_0);
@@ -132,6 +133,7 @@ unsafe extern "C" fn destroy_0(actor: u32) -> i32 {
 
 unsafe extern "C" fn destroy_1(actor: u32) {
     unsafe {
+        super::TOWER_MUSIC.release();
         m1_destroying(actor);
         let original: unsafe extern "C" fn(u32) =
             core::mem::transmute(yama_main + RVA_COMMON_DTOR_1);
@@ -386,18 +388,25 @@ unsafe extern "C" fn bomb_update(actor: u32) {
 }
 
 // Game-thread-only default BGM selector at 0x4E656C (inside SDK's 0x4E60D4).
-// Returns virtual sequence for Tower 0x09E1 ONLY when SDK audio table is ready.
+// On success finish the native epilogue here, bypassing the bank-1 store.
 #[unsafe(naked)]
 unsafe extern "C" fn default_music() {
     naked_asm!(
         "push {{r0-r3,r12,lr}}",
         "vpush {{d0-d7}}",
-        "mov r0,r1",
+        "mov r0,r4",
         "bl {select}",
-        "str r0,[sp,#68]",
+        "cmp r0,#0",
         "vpop {{d0-d7}}",
         "pop {{r0-r3,r12,lr}}",
-        "ldr r12, 1f",
+        "beq 3f",
+        "mov r0,#4",
+        "strb r0,[r5]",
+        "movw r1,#0x9e1",
+        "str r1,[r8]",
+        "mov r0,#1",
+        "pop {{r4-r8,pc}}",
+        "3: ldr r12, 1f",
         "2: ldr r12,[pc,r12]",
         "bx r12",
         "1: .word {original} - (2b + 8)",
