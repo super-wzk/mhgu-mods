@@ -48,3 +48,9 @@
 ## 公共运行时
 
 [MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。
+
+## 炎妃龙 Test-005
+
+G4 单人任务 11023344 使用大轰龙的古塔之顶地图 54，包含六把炎妃龙武器。
+
+[构建与安装](em117-lunastra/README.md)

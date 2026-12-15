@@ -1,0 +1,162 @@
+{
+  "weapon": 11,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w11\\model",
+      "model": "weapon\\frontier\\lunastra\\wf291",
+      "sound_request": 11,
+      "sound_material": 0,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 240,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30639,
+            30644,
+            20578
+          ],
+          "nums": [
+            5,
+            3,
+            1,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 290,
+          "defense": 0,
+          "affinity": 5,
+          "slots": 0,
+          "sharpness_type": 128,
+          "sharpness_level": 10,
+          "sharpness": [
+            80,
+            170,
+            250,
+            270,
+            350,
+            380,
+            450
+          ],
+          "element_value": 26,
+          "element_value2": 0
+        }
+      ],
+      "offhand_model": "weapon\\frontier\\lunastra\\wf291_sub",
+      "name": {
+        "chS": "艳妃双剑【纯洁】",
+        "chT": "豔妃雙劍【純潔】",
+        "jpn": "艶妃双剣【純潔】",
+        "eng": "Empress Purity",
+        "fre": "Empress Purity",
+        "ger": "Empress Purity",
+        "ita": "Empress Purity",
+        "spa": "Empress Purity",
+        "kor": "Empress Purity"
+      },
+      "details": {
+        "chS": "苍蓝的双剑。\r\n一旦释放封印其中的炎妃龙之力，\r\n顷刻间便可葬送猎物。",
+        "chT": "蒼藍的雙劍。\r\n一旦釋放封印其中的炎妃龍之力，\r\n頃刻間便可葬送獵物。",
+        "jpn": "封じ込めた炎妃龍の力を\r\n解放し、標的を瞬時に\r\n葬り去る蒼き双剣。",
+        "eng": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "fre": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ger": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ita": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "spa": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "kor": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant."
+      },
+      "final_name": {
+        "chS": "艳妃双剑【纯洁】",
+        "chT": "豔妃雙劍【純潔】",
+        "jpn": "艶妃双剣【純潔】",
+        "eng": "Empress Purity",
+        "fre": "Empress Purity",
+        "ger": "Empress Purity",
+        "ita": "Empress Purity",
+        "spa": "Empress Purity",
+        "kor": "Empress Purity"
+      },
+      "final_details": {
+        "chS": "苍蓝的双剑。\r\n一旦释放封印其中的炎妃龙之力，\r\n顷刻间便可葬送猎物。",
+        "chT": "蒼藍的雙劍。\r\n一旦釋放封印其中的炎妃龍之力，\r\n頃刻間便可葬送獵物。",
+        "jpn": "封じ込めた炎妃龍の力を\r\n解放し、標的を瞬時に\r\n葬り去る蒼き双剣。",
+        "eng": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "fre": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ger": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ita": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "spa": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "kor": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant."
+      },
+      "limit_name": {
+        "chS": "艳妃双剑【纯洁】",
+        "chT": "豔妃雙劍【純潔】",
+        "jpn": "艶妃双剣【純潔】",
+        "eng": "Empress Purity",
+        "fre": "Empress Purity",
+        "ger": "Empress Purity",
+        "ita": "Empress Purity",
+        "spa": "Empress Purity",
+        "kor": "Empress Purity"
+      },
+      "limit_details": {
+        "chS": "苍蓝的双剑。\r\n一旦释放封印其中的炎妃龙之力，\r\n顷刻间便可葬送猎物。",
+        "chT": "蒼藍的雙劍。\r\n一旦釋放封印其中的炎妃龍之力，\r\n頃刻間便可葬送獵物。",
+        "jpn": "封じ込めた炎妃龍の力を\r\n解放し、標的を瞬時に\r\n葬り去る蒼き双剣。",
+        "eng": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "fre": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ger": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "ita": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "spa": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant.",
+        "kor": "Blue blades that unleash\r\nthe power of Lunastra to\r\nfell prey in an instant."
+      }
+    }
+  ]
+}

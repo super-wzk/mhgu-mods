@@ -1,0 +1,130 @@
+{
+  "items": [
+    {
+      "id": 30637,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的绝鳞",
+        "chT": "炎妃龍的絕鱗",
+        "jpn": "炎妃龍の絶鱗",
+        "eng": "Lunastra Shard"
+      },
+      "description": {
+        "chS": "炎妃龙高贵的鳞片。\n那璀璨的光辉，令人想起\n炎妃龙傲然的身姿。",
+        "chT": "炎妃龍高貴的鱗片。\n那璀璨的光輝，令人想起\n炎妃龍傲然的身姿。",
+        "jpn": "気品に満ちた炎妃龍の鱗。\n燦然たるその輝きは炎妃龍の\n気高き姿を思い起こさせる。",
+        "eng": "A regal scale. Its radiance\nevokes the proud bearing\nof Lunastra herself."
+      }
+    },
+    {
+      "id": 30638,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 6200,
+      "buy_price": 62000,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的绝壳",
+        "chT": "炎妃龍的絕殼",
+        "jpn": "炎妃龍の絶殻",
+        "eng": "Lunastra Cortex"
+      },
+      "description": {
+        "chS": "守护炎妃龙的外壳。\n即使置身灼热的沙漠，\n看见这抹苍蓝也会心生凉意。",
+        "chT": "守護炎妃龍的外殼。\n即使置身灼熱的沙漠，\n看見這抹蒼藍也會心生涼意。",
+        "jpn": "炎妃龍を守る外殻。\nその蒼さは灼熱の砂漠でも\n涼しさを感じさせる。",
+        "eng": "A shell so blue that one\nglance brings relief even\nin the scorching desert."
+      }
+    },
+    {
+      "id": 30639,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 8400,
+      "buy_price": 84000,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的贵翼",
+        "chT": "炎妃龍的貴翼",
+        "jpn": "炎妃龍の貴翼",
+        "eng": "Lunastra Fellwing"
+      },
+      "description": {
+        "chS": "炎妃龙罕见的翅膀。\n翼上沾着闪闪发光的粉尘，\n更添几分华贵。",
+        "chT": "炎妃龍罕見的翅膀。\n翼上沾著閃閃發光的粉塵，\n更添幾分華貴。",
+        "jpn": "炎妃龍の稀少な翼。\n煌めく粉塵が付着し、\nより一層高貴さを増している。",
+        "eng": "A rare Lunastra wing. The\nglittering dust clinging to\nit lends it a regal air."
+      }
+    },
+    {
+      "id": 30640,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 9600,
+      "buy_price": 96000,
+      "icon_type": 11,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的冠鬣",
+        "chT": "炎妃龍的冠鬣",
+        "jpn": "炎妃龍の冠鬣",
+        "eng": "Lunastra Crownmane"
+      },
+      "description": {
+        "chS": "炎妃龙威严的鬃毛。\n据说见者慑于那份威仪，\n都会不由自主地跪下。",
+        "chT": "炎妃龍威嚴的鬃毛。\n據說見者懾於那份威儀，\n都會不由自主地跪下。",
+        "jpn": "崇高なる炎妃龍のたてがみ。\nその気高さに圧倒された者は\n思わず跪くという。",
+        "eng": "The majestic mane of a\nLunastra. Those who behold\nit fall to their knees."
+      }
+    },
+    {
+      "id": 30644,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 18000,
+      "buy_price": 180000,
+      "icon_type": 10,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的宝牙",
+        "chT": "炎妃龍的寶牙",
+        "jpn": "炎妃龍の宝牙",
+        "eng": "Lunastra Gemfang"
+      },
+      "description": {
+        "chS": "格外强韧的炎妃龙之牙。\n埋藏于沙漠之中，\n散发着宝石般的光泽。",
+        "chT": "格外強韌的炎妃龍之牙。\n埋藏於沙漠之中，\n散發著寶石般的光澤。",
+        "jpn": "特に強力な炎妃龍の牙。\n砂漠に秘めるその牙はまるで\n宝石のような光沢を放つ。",
+        "eng": "An exceptionally strong\nfang. Hidden in the desert,\nit gleams like a jewel."
+      }
+    },
+    {
+      "id": 20578,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 7200,
+      "buy_price": 72000,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chS": "炎妃龙的尾巴",
+        "chT": "炎妃龍的尾巴",
+        "jpn": "炎妃龍の尻尾",
+        "eng": "Lunastra Tail"
+      },
+      "description": {
+        "chS": "令猎人胆寒的炎妃龙尾巴。\n挥扫之下，\n连岩石也会被击碎。",
+        "chT": "令獵人膽寒的炎妃龍尾巴。\n揮掃之下，\n連岩石也會被擊碎。",
+        "jpn": "ハンター達には脅威となる\n炎妃龍の尻尾。\nその破壊力は岩をも砕く。",
+        "eng": "A tail feared by hunters.\nA single sweep can shatter\nsolid rock."
+      }
+    }
+  ]
+}

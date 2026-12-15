@@ -1,0 +1,172 @@
+{
+  "weapon": 0,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w00\\model",
+      "model": "weapon\\frontier\\lunastra\\wh829",
+      "sound_request": 22,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 1,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 246,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30638,
+            30640,
+            30644
+          ],
+          "nums": [
+            5,
+            4,
+            2,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 310,
+          "defense": 0,
+          "affinity": 0,
+          "slots": 0,
+          "sharpness_type": 108,
+          "sharpness_level": 10,
+          "sharpness": [
+            80,
+            130,
+            220,
+            300,
+            370,
+            420,
+            450
+          ],
+          "element_value": 32,
+          "element_value2": 0
+        }
+      ],
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "name": {
+        "chS": "艳妃大剑【恒久】",
+        "chT": "豔妃大劍【恆久】",
+        "jpn": "艶妃大剣【恒久】",
+        "eng": "Empress Eternity",
+        "fre": "Empress Eternity",
+        "ger": "Empress Eternity",
+        "ita": "Empress Eternity",
+        "spa": "Empress Eternity",
+        "kor": "Empress Eternity"
+      },
+      "details": {
+        "chS": "承蒙炎妃龙赐予力量的苍蓝大剑。\r\n气度高雅，凛然生威，\r\n令人不敢近前。",
+        "chT": "承蒙炎妃龍賜予力量的蒼藍大劍。\r\n氣度高雅，凜然生威，\r\n令人不敢近前。",
+        "jpn": "炎妃龍の力を授けし蒼き大剣。\r\n何人たりとも寄せつけない\r\n気品さと気高さを兼ね備える。",
+        "eng": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "fre": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ger": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ita": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "spa": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "kor": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor."
+      },
+      "final_name": {
+        "chS": "艳妃大剑【恒久】",
+        "chT": "豔妃大劍【恆久】",
+        "jpn": "艶妃大剣【恒久】",
+        "eng": "Empress Eternity",
+        "fre": "Empress Eternity",
+        "ger": "Empress Eternity",
+        "ita": "Empress Eternity",
+        "spa": "Empress Eternity",
+        "kor": "Empress Eternity"
+      },
+      "final_details": {
+        "chS": "承蒙炎妃龙赐予力量的苍蓝大剑。\r\n气度高雅，凛然生威，\r\n令人不敢近前。",
+        "chT": "承蒙炎妃龍賜予力量的蒼藍大劍。\r\n氣度高雅，凜然生威，\r\n令人不敢近前。",
+        "jpn": "炎妃龍の力を授けし蒼き大剣。\r\n何人たりとも寄せつけない\r\n気品さと気高さを兼ね備える。",
+        "eng": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "fre": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ger": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ita": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "spa": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "kor": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor."
+      },
+      "limit_name": {
+        "chS": "艳妃大剑【恒久】",
+        "chT": "豔妃大劍【恆久】",
+        "jpn": "艶妃大剣【恒久】",
+        "eng": "Empress Eternity",
+        "fre": "Empress Eternity",
+        "ger": "Empress Eternity",
+        "ita": "Empress Eternity",
+        "spa": "Empress Eternity",
+        "kor": "Empress Eternity"
+      },
+      "limit_details": {
+        "chS": "承蒙炎妃龙赐予力量的苍蓝大剑。\r\n气度高雅，凛然生威，\r\n令人不敢近前。",
+        "chT": "承蒙炎妃龍賜予力量的蒼藍大劍。\r\n氣度高雅，凜然生威，\r\n令人不敢近前。",
+        "jpn": "炎妃龍の力を授けし蒼き大剣。\r\n何人たりとも寄せつけない\r\n気品さと気高さを兼ね備える。",
+        "eng": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "fre": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ger": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "ita": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "spa": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor.",
+        "kor": "A blue blade blessed by\r\nLunastra. None dare approach\r\nits stately splendor."
+      }
+    }
+  ]
+}

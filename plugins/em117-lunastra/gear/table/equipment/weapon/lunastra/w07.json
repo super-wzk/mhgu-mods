@@ -1,0 +1,161 @@
+{
+  "weapon": 7,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w07\\model",
+      "model": "weapon\\frontier\\lunastra\\wh830",
+      "sound_request": 88,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 228,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30639,
+            30644,
+            20578
+          ],
+          "nums": [
+            5,
+            2,
+            1,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 280,
+          "defense": 0,
+          "affinity": 15,
+          "slots": 0,
+          "sharpness_type": 129,
+          "sharpness_level": 10,
+          "sharpness": [
+            90,
+            170,
+            220,
+            290,
+            330,
+            380,
+            450
+          ],
+          "element_value": 36,
+          "element_value2": 0
+        }
+      ],
+      "name": {
+        "chS": "艳妃刀【清雅】",
+        "chT": "豔妃刀【清雅】",
+        "jpn": "艶妃刀【清雅】",
+        "eng": "Empress Grace",
+        "fre": "Empress Grace",
+        "ger": "Empress Grace",
+        "ita": "Empress Grace",
+        "spa": "Empress Grace",
+        "kor": "Empress Grace"
+      },
+      "details": {
+        "chS": "蕴藏着炎妃龙之力的美丽太刀。\r\n据说每挥动一次，\r\n刀身便更添一分光彩。",
+        "chT": "蘊藏著炎妃龍之力的美麗太刀。\r\n據說每揮動一次，\r\n刀身便更添一分光彩。",
+        "jpn": "炎妃龍の力を秘めた美しき\r\n太刀。振るうたびに輝きと\r\n麗しさが増していくという。",
+        "eng": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "fre": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ger": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ita": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "spa": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "kor": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing."
+      },
+      "final_name": {
+        "chS": "艳妃刀【清雅】",
+        "chT": "豔妃刀【清雅】",
+        "jpn": "艶妃刀【清雅】",
+        "eng": "Empress Grace",
+        "fre": "Empress Grace",
+        "ger": "Empress Grace",
+        "ita": "Empress Grace",
+        "spa": "Empress Grace",
+        "kor": "Empress Grace"
+      },
+      "final_details": {
+        "chS": "蕴藏着炎妃龙之力的美丽太刀。\r\n据说每挥动一次，\r\n刀身便更添一分光彩。",
+        "chT": "蘊藏著炎妃龍之力的美麗太刀。\r\n據說每揮動一次，\r\n刀身便更添一分光彩。",
+        "jpn": "炎妃龍の力を秘めた美しき\r\n太刀。振るうたびに輝きと\r\n麗しさが増していくという。",
+        "eng": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "fre": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ger": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ita": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "spa": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "kor": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing."
+      },
+      "limit_name": {
+        "chS": "艳妃刀【清雅】",
+        "chT": "豔妃刀【清雅】",
+        "jpn": "艶妃刀【清雅】",
+        "eng": "Empress Grace",
+        "fre": "Empress Grace",
+        "ger": "Empress Grace",
+        "ita": "Empress Grace",
+        "spa": "Empress Grace",
+        "kor": "Empress Grace"
+      },
+      "limit_details": {
+        "chS": "蕴藏着炎妃龙之力的美丽太刀。\r\n据说每挥动一次，\r\n刀身便更添一分光彩。",
+        "chT": "蘊藏著炎妃龍之力的美麗太刀。\r\n據說每揮動一次，\r\n刀身便更添一分光彩。",
+        "jpn": "炎妃龍の力を秘めた美しき\r\n太刀。振るうたびに輝きと\r\n麗しさが増していくという。",
+        "eng": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "fre": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ger": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "ita": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "spa": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing.",
+        "kor": "A fine blade imbued with\r\nLunastra’s power. It grows\r\nbrighter with every swing."
+      }
+    }
+  ]
+}

@@ -1,0 +1,162 @@
+{
+  "weapon": 3,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w03\\model",
+      "model": "weapon\\frontier\\lunastra\\wf292",
+      "sound_request": 22,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 231,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30638,
+            30639,
+            20578
+          ],
+          "nums": [
+            4,
+            5,
+            2,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 300,
+          "defense": 0,
+          "affinity": 0,
+          "slots": 1,
+          "sharpness_type": 66,
+          "sharpness_level": 10,
+          "sharpness": [
+            70,
+            120,
+            190,
+            290,
+            340,
+            430,
+            450
+          ],
+          "element_value": 34,
+          "element_value2": 0
+        }
+      ],
+      "offhand_model": "weapon\\frontier\\lunastra\\wf292_sub",
+      "name": {
+        "chS": "艳妃枪【普遍】",
+        "chT": "豔妃槍【普遍】",
+        "jpn": "艶妃槍【普遍】",
+        "eng": "Empress Eternal Sky",
+        "fre": "Empress Eternal Sky",
+        "ger": "Empress Eternal Sky",
+        "ita": "Empress Eternal Sky",
+        "spa": "Empress Eternal Sky",
+        "kor": "Empress Eternal Sky"
+      },
+      "details": {
+        "chS": "仿佛披着一袭华服的苍蓝长枪。\r\n锋锐的枪尖上，\r\n寄宿着炎妃龙的力量。",
+        "chT": "彷彿披著一襲華服的蒼藍長槍。\r\n鋒銳的槍尖上，\r\n寄宿著炎妃龍的力量。",
+        "jpn": "鮮やかな衣に身を包み、\r\n穂先に炎妃龍の力を\r\n宿した蒼き槍。",
+        "eng": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "fre": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ger": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ita": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "spa": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "kor": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip."
+      },
+      "final_name": {
+        "chS": "艳妃枪【普遍】",
+        "chT": "豔妃槍【普遍】",
+        "jpn": "艶妃槍【普遍】",
+        "eng": "Empress Eternal Sky",
+        "fre": "Empress Eternal Sky",
+        "ger": "Empress Eternal Sky",
+        "ita": "Empress Eternal Sky",
+        "spa": "Empress Eternal Sky",
+        "kor": "Empress Eternal Sky"
+      },
+      "final_details": {
+        "chS": "仿佛披着一袭华服的苍蓝长枪。\r\n锋锐的枪尖上，\r\n寄宿着炎妃龙的力量。",
+        "chT": "彷彿披著一襲華服的蒼藍長槍。\r\n鋒銳的槍尖上，\r\n寄宿著炎妃龍的力量。",
+        "jpn": "鮮やかな衣に身を包み、\r\n穂先に炎妃龍の力を\r\n宿した蒼き槍。",
+        "eng": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "fre": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ger": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ita": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "spa": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "kor": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip."
+      },
+      "limit_name": {
+        "chS": "艳妃枪【普遍】",
+        "chT": "豔妃槍【普遍】",
+        "jpn": "艶妃槍【普遍】",
+        "eng": "Empress Eternal Sky",
+        "fre": "Empress Eternal Sky",
+        "ger": "Empress Eternal Sky",
+        "ita": "Empress Eternal Sky",
+        "spa": "Empress Eternal Sky",
+        "kor": "Empress Eternal Sky"
+      },
+      "limit_details": {
+        "chS": "仿佛披着一袭华服的苍蓝长枪。\r\n锋锐的枪尖上，\r\n寄宿着炎妃龙的力量。",
+        "chT": "彷彿披著一襲華服的蒼藍長槍。\r\n鋒銳的槍尖上，\r\n寄宿著炎妃龍的力量。",
+        "jpn": "鮮やかな衣に身を包み、\r\n穂先に炎妃龍の力を\r\n宿した蒼き槍。",
+        "eng": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "fre": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ger": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "ita": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "spa": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip.",
+        "kor": "An azure lance clad in\r\nfinery. Lunastra’s power\r\ndwells in its very tip."
+      }
+    }
+  ]
+}

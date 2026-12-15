@@ -1,0 +1,9 @@
+target = 117
+pac = "emmodel/em064.pac"
+root_motion = true
+[tail]
+object = 1
+
+[quest]
+rank = 7
+base_hp = 6000

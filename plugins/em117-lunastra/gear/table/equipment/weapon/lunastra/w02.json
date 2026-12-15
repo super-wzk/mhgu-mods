@@ -1,0 +1,161 @@
+{
+  "weapon": 2,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w02\\model",
+      "model": "weapon\\frontier\\lunastra\\wh831",
+      "sound_request": 37,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 4,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 232,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30638,
+            30640,
+            30644
+          ],
+          "nums": [
+            4,
+            5,
+            2,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 300,
+          "defense": 0,
+          "affinity": 0,
+          "slots": 1,
+          "sharpness_type": 108,
+          "sharpness_level": 10,
+          "sharpness": [
+            80,
+            130,
+            220,
+            300,
+            370,
+            420,
+            450
+          ],
+          "element_value": 28,
+          "element_value2": 0
+        }
+      ],
+      "name": {
+        "chS": "艳妃锤【无垢】",
+        "chT": "豔妃錘【無垢】",
+        "jpn": "艶妃鎚【無垢】",
+        "eng": "Empress Innocence",
+        "fre": "Empress Innocence",
+        "ger": "Empress Innocence",
+        "ita": "Empress Innocence",
+        "spa": "Empress Innocence",
+        "kor": "Empress Innocence"
+      },
+      "details": {
+        "chS": "深蓝如海的大锤。\r\n它唤起持有者的斗志，\r\n为战场带来黎明。",
+        "chT": "深藍如海的大錘。\r\n它喚起持有者的鬥志，\r\n為戰場帶來黎明。",
+        "jpn": "持つ者の闘争心を奮わせ、\r\n戦場に黎明をもたらす\r\n紺碧の鎚。",
+        "eng": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "fre": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ger": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ita": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "spa": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "kor": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield."
+      },
+      "final_name": {
+        "chS": "艳妃锤【无垢】",
+        "chT": "豔妃錘【無垢】",
+        "jpn": "艶妃鎚【無垢】",
+        "eng": "Empress Innocence",
+        "fre": "Empress Innocence",
+        "ger": "Empress Innocence",
+        "ita": "Empress Innocence",
+        "spa": "Empress Innocence",
+        "kor": "Empress Innocence"
+      },
+      "final_details": {
+        "chS": "深蓝如海的大锤。\r\n它唤起持有者的斗志，\r\n为战场带来黎明。",
+        "chT": "深藍如海的大錘。\r\n它喚起持有者的鬥志，\r\n為戰場帶來黎明。",
+        "jpn": "持つ者の闘争心を奮わせ、\r\n戦場に黎明をもたらす\r\n紺碧の鎚。",
+        "eng": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "fre": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ger": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ita": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "spa": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "kor": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield."
+      },
+      "limit_name": {
+        "chS": "艳妃锤【无垢】",
+        "chT": "豔妃錘【無垢】",
+        "jpn": "艶妃鎚【無垢】",
+        "eng": "Empress Innocence",
+        "fre": "Empress Innocence",
+        "ger": "Empress Innocence",
+        "ita": "Empress Innocence",
+        "spa": "Empress Innocence",
+        "kor": "Empress Innocence"
+      },
+      "limit_details": {
+        "chS": "深蓝如海的大锤。\r\n它唤起持有者的斗志，\r\n为战场带来黎明。",
+        "chT": "深藍如海的大錘。\r\n它喚起持有者的鬥志，\r\n為戰場帶來黎明。",
+        "jpn": "持つ者の闘争心を奮わせ、\r\n戦場に黎明をもたらす\r\n紺碧の鎚。",
+        "eng": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "fre": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ger": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "ita": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "spa": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield.",
+        "kor": "An azure hammer that rouses\r\nthe will to fight and brings\r\ndawn to the battlefield."
+      }
+    }
+  ]
+}

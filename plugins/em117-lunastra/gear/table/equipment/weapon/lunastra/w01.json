@@ -1,0 +1,173 @@
+{
+  "weapon": 1,
+  "equipments": [
+    {
+      "id": 231,
+      "model_id": 308,
+      "archive": "arc\\weapon\\lunastra\\w01\\model",
+      "model": "weapon\\frontier\\lunastra\\wf371",
+      "sound_request": 95,
+      "sound_material": 1,
+      "limit_level": 0,
+      "rarity": 9,
+      "price": 80000,
+      "price_change_level": 0,
+      "element": 1,
+      "element2": 0,
+      "color_index": 0,
+      "sort_id": 258,
+      "named": 0,
+      "special_skill": 0,
+      "derive_level": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "derive_id": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "creates": [
+        {
+          "level": 1,
+          "items": [
+            30637,
+            30638,
+            30639,
+            30640
+          ],
+          "nums": [
+            4,
+            3,
+            2,
+            1
+          ],
+          "category": 0,
+          "rank": 0,
+          "pieces": [
+            0,
+            0,
+            0
+          ],
+          "piece_nums": [
+            0,
+            0,
+            0
+          ],
+          "display_flag": 0,
+          "keys": [
+            2,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "levels": [
+        {
+          "level": 1,
+          "attack": 280,
+          "defense": 0,
+          "affinity": 0,
+          "slots": 1,
+          "sharpness_type": 83,
+          "sharpness_level": 10,
+          "sharpness": [
+            100,
+            150,
+            230,
+            330,
+            350,
+            410,
+            450
+          ],
+          "element_value": 52,
+          "element_value2": 0
+        }
+      ],
+      "offhand_model": "weapon\\frontier\\lunastra\\wf371_sub",
+      "pwl": {
+        "gmk_mot_no": 0,
+        "disp_type": 0,
+        "carry_type": 0,
+        "sub_param": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "name": {
+        "chS": "艳妃剑【假初】",
+        "chT": "豔妃劍【假初】",
+        "jpn": "艶妃剣【仮初】",
+        "eng": "Empress Reverie",
+        "fre": "Empress Reverie",
+        "ger": "Empress Reverie",
+        "ita": "Empress Reverie",
+        "spa": "Empress Reverie",
+        "kor": "Empress Reverie"
+      },
+      "details": {
+        "chS": "据说这把苍蓝之剑\r\n会夺走持剑人的心，\r\n换来永恒的胜利。",
+        "chT": "據說這把蒼藍之劍\r\n會奪走持劍人的心，\r\n換來永恆的勝利。",
+        "jpn": "持つ者の心を奪う代わりに\r\n永遠の勝利をもたらす\r\nといわれる蒼き剣。",
+        "eng": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "fre": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ger": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ita": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "spa": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "kor": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart."
+      },
+      "final_name": {
+        "chS": "艳妃剑【假初】",
+        "chT": "豔妃劍【假初】",
+        "jpn": "艶妃剣【仮初】",
+        "eng": "Empress Reverie",
+        "fre": "Empress Reverie",
+        "ger": "Empress Reverie",
+        "ita": "Empress Reverie",
+        "spa": "Empress Reverie",
+        "kor": "Empress Reverie"
+      },
+      "final_details": {
+        "chS": "据说这把苍蓝之剑\r\n会夺走持剑人的心，\r\n换来永恒的胜利。",
+        "chT": "據說這把蒼藍之劍\r\n會奪走持劍人的心，\r\n換來永恆的勝利。",
+        "jpn": "持つ者の心を奪う代わりに\r\n永遠の勝利をもたらす\r\nといわれる蒼き剣。",
+        "eng": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "fre": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ger": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ita": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "spa": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "kor": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart."
+      },
+      "limit_name": {
+        "chS": "艳妃剑【假初】",
+        "chT": "豔妃劍【假初】",
+        "jpn": "艶妃剣【仮初】",
+        "eng": "Empress Reverie",
+        "fre": "Empress Reverie",
+        "ger": "Empress Reverie",
+        "ita": "Empress Reverie",
+        "spa": "Empress Reverie",
+        "kor": "Empress Reverie"
+      },
+      "limit_details": {
+        "chS": "据说这把苍蓝之剑\r\n会夺走持剑人的心，\r\n换来永恒的胜利。",
+        "chT": "據說這把蒼藍之劍\r\n會奪走持劍人的心，\r\n換來永恆的勝利。",
+        "jpn": "持つ者の心を奪う代わりに\r\n永遠の勝利をもたらす\r\nといわれる蒼き剣。",
+        "eng": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "fre": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ger": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "ita": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "spa": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart.",
+        "kor": "A blue sword said to grant\r\neternal victory in exchange\r\nfor its wielder’s heart."
+      }
+    }
+  ]
+}
