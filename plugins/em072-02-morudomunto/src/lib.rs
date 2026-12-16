@@ -4,10 +4,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
-        behavior::{BehaviorHooks, BehaviorRegistry},
+        behavior::BehaviorHooks,
         context::MonsterContext,
         species::{
-            self, MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager,
+            MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon,
         },
     },
     scene::Scene,
@@ -141,30 +141,50 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
 };
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    id: KIND,
+    base: MonsterBase::CommonLarge,
+    resources: ResourceSource::Native {
+        base: MonsterKind(0x48),
+        overrides: resources::RESOURCES,
+    },
+    name: names::NAME,
+    icon: SpeciesIcon::Texture {
+        code: 6006,
+        path: c"GUI\\moru\\species\\em072_02",
+    },
+    hunter_rank_points: None,
+    alerts_hunters: None,
+    on_create: Some(created),
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if matches!(id, 10011585) && !REGISTERED.load(Ordering::Acquire) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
 extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
     if REGISTERED.load(Ordering::Acquire) {
         return;
     }
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
-    let definition = SpeciesDefinition {
-        id: KIND,
-        base: MonsterBase::CommonLarge,
-        resources: ResourceSource::Native {
-            base: MonsterKind(0x48),
-            overrides: resources::RESOURCES,
-        },
-        name: names::NAME,
-        icon: SpeciesIcon::Texture {
-            code: 6006,
-            path: c"GUI\\moru\\species\\em072_02",
-        },
-        hunter_rank_points: None,
-        alerts_hunters: None,
-        on_create: Some(created),
-    };
-    if let Err(error) = manager.register(&definition) {
+    if let Err(error) = mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("moru species: {error:?}");
         return;
     }
@@ -172,29 +192,23 @@ extern "C" fn bind() {
         forge::log::prelude::error!("moru capture/part rewards unavailable");
         return;
     }
-    if let Some(registry) = BehaviorRegistry::current() {
-        if registry.register_hooks(&SELECTOR, &HOOKS).is_err() {
-            forge::log::prelude::error!("moru CommonLarge behavior unavailable");
-            return;
-        }
-    } else {
-        forge::log::prelude::error!("moru BehaviorRegistry unavailable");
-        return;
-    }
     if !native_hooks::install() {
         forge::log::prelude::error!("moru native callbacks unavailable");
         return;
     }
+    if !bind_bgm() { return; }
     forge::log::prelude::info!("Moru 0248 CommonLarge ready (2 global hooks, 6 private slots)");
     REGISTERED.store(true, Ordering::Release);
 }
 
 extern "C" fn moru_track(_: u16) -> u32 { 0x09e9 }
 
-extern "C" fn bind_bgm() {
+fn bind_bgm() -> bool {
     if !bgm::register(KIND, c"sound\\bgm\\battle\\bgm_moru", moru_track) {
         forge::log::prelude::error!("Moru 0248 BBG1 registration failed");
+        return false;
     }
+    true
 }
 
 
@@ -205,8 +219,7 @@ fn start() {
     unsafe {
         g_main_base = forge::mem::text_addr();
     }
-    species::when_ready(bind);
-    mhgu_sdk::monster::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(bind);
 }
 
 #[unsafe(no_mangle)]
