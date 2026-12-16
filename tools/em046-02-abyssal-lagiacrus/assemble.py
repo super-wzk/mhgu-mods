@@ -8,7 +8,7 @@ from pathlib import Path
 
 from package import sha256
 
-UPSTREAM = "13f2b275217b69af12693659b4f3efc3786e2702"
+UPSTREAM = "4d5c6fd817f4d7df901eed2369289f317af48d5c"
 NATIVE = Path("romfs/nativeNX")
 FRONTIER = ("0-mhgu-sdk", "1-frontier-weapons", "2-frontier-monsters", "3-frontier-maps")
 
@@ -21,7 +21,9 @@ def hashes(root):
 
 
 def require_plugins(root, expected):
-    plugins = {p.name for p in root.glob(f"*/{NATIVE}/plugins/*.nro")}
+    plugins = {p.name for name in FRONTIER for p in (root / name / NATIVE / "plugins").glob("*.nro")}
+    if "em108_howling_zinogre.nro" in plugins:
+        raise ValueError("Remove the obsolete em108 Howling Zinogre plugin from the input overlay")
     missing = set(expected) - plugins
     if missing:
         raise ValueError(f"Missing plugins in {root}: {', '.join(sorted(missing))}")
@@ -52,7 +54,7 @@ def assemble(args):
         raise ValueError("Supply a test save containing save_0/system")
     if any(p.is_junction() or p.is_symlink() for p in save.rglob("*")):
         raise ValueError("Test save contains linked paths")
-    require_plugins(frontier, ("mhgu-sdk.nro", "em108_howling_zinogre.nro",
+    require_plugins(frontier, ("mhgu-sdk.nro", "em057_11_howling_zinogre.nro",
                                "em110_supremacy_doragyurosu.nro", "frontier_maps.nro"))
     mounts = [(name, frontier / name) for name in FRONTIER]
     mounts = [
@@ -63,7 +65,16 @@ def assemble(args):
         ("6-em019-03-yama-tsukami", args.yama.resolve(strict=True)),
     ]
     if args.abyssal:
-        mounts.append(("7-em046-02-abyssal-lagiacrus", args.abyssal.resolve(strict=True)))
+        content = args.abyssal.resolve(strict=True)
+        water = args.water_runtime or content.parent / "9-mhgu-water-runtime"
+        if not (water / NATIVE / "plugins/mhgu-water-runtime.nro").is_file():
+            raise ValueError("Supply --water-runtime with the matching hunter overlay and resources")
+        if not (content / NATIVE / "plugins/em046_02_abyssal_lagiacrus.nro").is_file():
+            raise ValueError("Missing water monster content plugin")
+        mounts.extend([("7-mhgu-water-runtime", water.resolve(strict=True)),
+                       ("7-em046-02-abyssal-lagiacrus", content)])
+    elif args.water_runtime:
+        raise ValueError("--water-runtime requires --abyssal")
     sets = {}
     for name, mount in mounts:
         if not (mount / NATIVE).is_dir():
@@ -122,4 +133,5 @@ if __name__ == "__main__":
     for name in ("mainline", "extracted", "runtime", "save", "lucent", "shen", "yama", "sdk", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--abyssal", type=Path)
+    parser.add_argument("--water-runtime", type=Path, help="Hunter overlay paired with --abyssal")
     assemble(parser.parse_args())
