@@ -25868,7 +25868,8 @@ cmp r0, #0
 .Lke2e398:
 beq .Lke2e57c
 .Lke2e39c:
-movw r1, #0x4968
+@ The motion pointer moved out of the actor. Resolve the record from actor directly.
+movw r1, #0x1428
 .Lke2e3a0:
 ldr r0,1f
 2: add r0,pc,r0
@@ -25883,10 +25884,8 @@ mov sl, r8
 ldr r2, [sp, #8]
 .Lke2e3ac:
 ldr r0, [sl, r0]!
-.Lke2e3b0:
-movt r1, #0xffff
 .Lke2e3b4:
-ldr r1, [sl, r1]
+ldr r1, [r8, r1]
 .Lke2e3b8:
 cmp r2, #0
 .Lke2e3bc:

@@ -1,8 +1,8 @@
 #![no_std]
 use mhgu_sdk::{scene::Scene, monster::{MonsterSelector,species::MonsterBase,
-    behavior::{BehaviorHooks,BehaviorRegistry}}};
+    behavior::BehaviorHooks}};
 use core::sync::atomic::{AtomicBool, Ordering};
-use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}}, stage};
+use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{SpeciesDefinition, SpeciesIcon, ResourceSource}}, stage};
 mod native_hooks;
 mod resources;
 mod rewards;
@@ -14,7 +14,11 @@ unsafe extern "C" {
     fn cl_tick(actor:u32,stamp:u32,slot:i32,local:u32,alive:u32)->u32;
     fn cl_accepts(group:u32,slot:u32)->u32;
     fn cl_area(actor:u32);
+    fn mt_emc_query(actor:u32,selector:u32)->i32;
     fn mt_request(actor:u32,group:u32,slot:u32,mode:u32)->u32;
+}
+extern "C" fn query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
+    unsafe { mt_emc_query(ctx.actor_address(), selector.into()) }
 }
 #[unsafe(no_mangle)]
 extern "C" fn mt_note(event:u32, a:u32, b:u32, c:u32, d:u32) {
@@ -81,27 +85,48 @@ unsafe extern "C" fn spawned(ctx:&mut MonsterContext<'_>) {
     }
 }
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    resources: ResourceSource::Native { base: MonsterKind(0x20), overrides: resources::RESOURCES },
+    name: names::NAME,
+    icon: SpeciesIcon::Texture { code:6400, path:c"GUI\\molten\\species\\em032_02" },
+    on_create: Some(created),
+    id: KIND, base: MonsterBase::CommonLarge,
+    hunter_rank_points: None, alerts_hunters: None,
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        emc_query: Some(query),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+static MAP_READY: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if (matches!(id, 10001065 | 10010793 | 10010794 | 10011375) && (!MAP_READY.load(Ordering::Acquire) || !REGISTERED.load(Ordering::Acquire)))
+        || (id == 10011502 && !REGISTERED.load(Ordering::Acquire)) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
 extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
     if REGISTERED.load(Ordering::Acquire) { return; }
-    let Some(manager)=SpeciesManager::current() else { return; };
-    let definition=SpeciesDefinition {
-        resources: ResourceSource::Native { base: MonsterKind(0x20), overrides: resources::RESOURCES },
-        name: names::NAME,
-        icon: SpeciesIcon::Texture { code:6400, path:c"GUI\\molten\\species\\em032_02" },
-        on_create: Some(created),
-        id: KIND, base: MonsterBase::CommonLarge,
-        hunter_rank_points: None, alerts_hunters: None,
-    };
-    if let Err(error)=manager.register(&definition) {
+    if let Err(error)=mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("molten species: {error:?}"); return;
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("molten capture/part rewards unavailable"); return;
-    }
-    if let Some(registry)=BehaviorRegistry::current() {
-        if registry.register_hooks(&SELECTOR,&HOOKS).is_err() {
-            forge::log::prelude::error!("Molten CommonLarge behavior unavailable");
-        }
     }
     if !native_hooks::install() { return; }
     REGISTERED.store(true,Ordering::Release);
@@ -112,6 +137,8 @@ extern "C" fn bind_stage() {
         if let Err(error)=manager.register(stage::MapId(54),2,names) {
             forge::log::prelude::error!("molten tower: {error:?}");
             return;
+        } else {
+            MAP_READY.store(true, Ordering::Release);
         }
     }
 }
@@ -121,5 +148,5 @@ fn start() {
     forge::log::prelude::info!(concat!("MOLTEN_SRC_", env!("MOLTEN_SOURCE_FINGERPRINT"), "_END"));
     unsafe { g_main_base=forge::mem::text_addr(); }
     stage::when_ready(bind_stage);
-    species::when_ready(bind);
+    mhgu_sdk::monster::when_ready(bind);
 }

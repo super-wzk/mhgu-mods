@@ -2,7 +2,6 @@
 extern void *part_rock(void*,uint32_t,uint32_t,uint32_t);
 #include <stdint.h>
 #include "game.h"
-#include "Steam.inc"
 #include "mt4_events.h"
 
 #define MOLTEN_TIGREX_EM_ID 0x220
@@ -173,6 +172,8 @@ void mt_smoke_world(void *self, const float *local, float *p)
     p[3]=0;
 }
 
+static void bind_contact_cloud(void *shell);
+
 static void restore_red_smoke(void *self, void *rec, Molten *b,
                               uint32_t cat, uint32_t num, uint32_t phase)
 {
@@ -196,72 +197,44 @@ static void restore_red_smoke(void *self, void *rec, Molten *b,
         if (cloud) {
             FIELD(uint32_t,cloud,0xfec)=
                 (FIELD(uint32_t,rec,REC_YAW)+mt4_smoke[i].yaw)&0xffff;
+            bind_contact_cloud(cloud);
         }
     }
 }
 
-/* Only retain identities. GU owns both pointers. 48C6C8 uses 144 stable
- * manager entries; never chase the previous shell unless it still occupies
- * that entry. A new birth at the same address must not inherit the old cloud. */
-typedef struct {
-    void *shell,*request;
-    U owner, generation;
-} ContactCloud;
-static ContactCloud contacts[144];
-
-__attribute__((noinline)) static void *track_cloud(void *mgr,void *shell,void *req,void *owner)
+/* The GU shell DTI at 017BEAAC has 87 methods and a two-word ABI
+ * prefix. 40B428 -> [vptr+154] is called once per active shell tick,
+ * after C07640 publishes the shell delta. Only this instance uses the copy.
+ * Teostra, explosion, rock and the original class table remain untouched. */
+enum { CLOUD_TICK=0x154/4, CLOUD_METHODS=0x158/4+1 };
+static U cloud_methods[2+CLOUD_METHODS];
+static void cloud_tick(void *shell)
 {
-    if (!shell || FIELD(U,req,4)!=0xbc || FIELD(U,req,8)!=0) return shell;
-    ClState *s=cl_lookup((U)owner);
-    if (!s) return shell;
-    for (U i=0;i<144;i++) {
-        if (FIELD(void*,mgr,0x6d8c+4*i)!=shell) continue;
-        contacts[i]=(ContactCloud){shell,req,s->actor,s->generation};
-        break;
-    }
-    return shell;
-}
-
-/* Run from SDK actor simulation, after producing this frame's BC requests.
- * C07640 computes the shell group's delta, not the shooter's action delta.
- * Reuse its two inputs and scheduler gates; +1c on a new shell is still
- * the constructor default until GU dispatches that group. Never invoke the
- * shell update here: GU runs 40B428 -> E1E90C exactly once, including expiry. */
-__attribute__((noinline)) void mt_clouds(ClState *s)
-{
-    void *mgr=*(void**)MAIN(0x1892550);
-    void *scene=**(void***)MAIN(0x1838d2c);
-    void *clock=**(void***)MAIN(0x1838d84);
-    if (!mgr || !scene || !clock || (!FIELD(U,clock,0x60) && FIELD(B,clock,0x64))) return;
-    for (U i=0;i<144;i++) {
-        ContactCloud *c=contacts+i;
-        if (c->owner!=s->actor || c->generation!=s->generation) continue;
-        void *shell=FIELD(void*,mgr,0x6d8c+4*i);
-        if (shell!=c->shell || ((FIELD(U,shell,12)&7)-1u)>=2 ||
-            FIELD(void*,shell,0x136c)!=c->request || FIELD(B,shell,4)!=1) {
-            c->owner=0;
-            continue;
-        }
-        void *req=c->request;
-        if (FIELD(U,req,12)!=s->actor || FIELD(U,req,4)!=0xbc || FIELD(U,req,8)!=0) {
-            c->owner=0;
-            continue;
-        }
-        U flags=FIELD(U,shell,12);
-        U group=(flags>>3)&127;
-        U row=24*group;
-        if ((flags&0x400) || (FIELD(B,scene,row+0x24)&2) ||
-            (FIELD(U,shell,0x20)&~FIELD(U,scene,0xd28)) ||
-            (FIELD(U,shell,0x24)&~FIELD(U,scene,0xd2c))) continue;
-        float dt=FIELD(float,clock,0x68)*FIELD(float,scene,row+0x30);
+    float dt=FIELD(float,shell,0x1c);
+    if (dt>0.f) {
+        // 4U D38704 / C86024: save previous position, then move at speed 8.
         float angle=(float)(FIELD(U,shell,0xfec)&0xffff)*0x1.921fb6p-14f;
-        // 4U D38704 / C86024: speed 8, zero acceleration, one prior position.
         for (U j=0;j<3;j++) FIELD(float,shell,0x1000+4*j)=FIELD(float,shell,0x40+4*j);
         FIELD(float,shell,0x40)+=sinf_gu(angle)*8.0f*dt;
         FIELD(float,shell,0x48)+=cosf_gu(angle)*8.0f*dt;
-        // 4U C860B0. Refresh slot 0 without discarding hit history.
+        // C860B0 renews attack slot 0, preserving existing hit history.
         FN(void (*)(void *,U),0x4a2a34)(shell,0);
     }
+    // The original update owns particle follow, lifetime and retirement.
+    FN(void (*)(void *),0xe1e90c)(shell);
+}
+
+static void bind_contact_cloud(void *shell)
+{
+    U *parent=FIELD(U *,shell,0);
+    if (parent!=(U *)MAIN(0x17beaac) || parent[CLOUD_TICK]!=MAIN(0xe1e90c)) return;
+    // Only the simulation thread creates these objects. No retained shell or
+    // shooter pointer survives allocation, zone changes or native destruction.
+    if (!cloud_methods[2+CLOUD_TICK]) {
+        for (U i=0;i<2+CLOUD_METHODS;i++) cloud_methods[i]=(parent-2)[i];
+        cloud_methods[2+CLOUD_TICK]=(U)cloud_tick;
+    }
+    __atomic_store_n((U **)shell,cloud_methods+2,__ATOMIC_RELEASE);
 }
 
 /* Original slot125 at main+E37570. Observe edges; execute native code exactly
@@ -294,28 +267,6 @@ void mt_events(uint32_t actor)
     restore_rocks(self, rec, b, cat, num);
     restore_red_smoke(self, rec, b, cat, num, phase);
     return;
-}
-
-/* GU 53B7E0 constructs the request, including area, argument five and
- * node context. Keep GU 70028 -> slot 78 selecting bank +B624, list 1.
- * Only seven non-claw events remain here. GU owns all claw events. */
-__attribute__((noinline)) void mt_steam(void *a)
-{
-    void *rec=FIELD(void *,a,EN_RECORD);
-    if (!rec || !(FIELD(float,a,0x1c)>0)) return;
-    uint8_t rage=FIELD(uint8_t,rec,0x518);
-    if (rage!=1 && rage!=2) return;
-    U motion=curMotion(a);
-    unsigned lo=0,hi=sizeof steam/sizeof *steam;
-    while (lo<hi) {
-        unsigned mid=(lo+hi)/2;
-        if (steam[mid].motion<motion) lo=mid+1; else hi=mid;
-    }
-    for (unsigned i=lo;i<sizeof steam/sizeof *steam && steam[i].motion==motion;i++) {
-        const struct SteamEdge *e=&steam[i];
-        if (FN(int (*)(void *,float),0xb0a30)(a,(float)e->frame)==1)
-            FN(U (*)(U,void *,U,const U*,U,U),0x53b7e0)(0,a,1,steam_headers[e->table],e->bit,0);
-    }
 }
 
 static void *post_private_cloud(void *self, const float *p, uint32_t kind)
@@ -374,8 +325,7 @@ __attribute__((noinline)) void *mt_shell(void *mgr,void *req,U flags,U extra)
     if (((FIELD(U,owner,12)&7)-1u)>=2) goto reject;
     void *definition=family_def(owner,id);
     if (!definition) {
-        void *fallback=FN(void*(*)(void*,void*,U,U),0x48c4f0)(mgr,req,flags,extra);
-        return track_cloud(mgr,fallback,req,owner);
+        return FN(void*(*)(void*,void*,U,U),0x48c4f0)(mgr,req,flags,extra);
     }
     U occupied=0;
     for (U i=0;i<144;i++) {
@@ -401,7 +351,7 @@ __attribute__((noinline)) void *mt_shell(void *mgr,void *req,U flags,U extra)
     void *scene=**(void ***)MAIN(0x1838d2c);
     FN(void(*)(void*,U,void*,U,U,U),0xc067ec)(scene,18|(flags&1),shell,0,0,0);
     FN(void(*)(void*,void*),0x48c6c8)(mgr,shell);
-    return track_cloud(mgr,shell,req,owner);
+    return shell;
 reject:
     ((void(*)(void*))virtual_at(req,4))(req);
     return 0;

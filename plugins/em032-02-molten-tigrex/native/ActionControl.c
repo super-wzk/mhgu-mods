@@ -41,7 +41,7 @@ __attribute__((noinline)) static U plan_move(ClState*s,U g,U n){
  s->intent.step=resolve_step(g,n);
  return (g<<8)|n;
 }
-__attribute__((noinline)) static U start_action(ClState*s,U g,U n){
+__attribute__((noinline)) static void start_action(ClState*s,U g,U n){
  U key=request_key(g,n);
  if(s->intent.key==key)s->action=s->intent;
  else{
@@ -51,7 +51,7 @@ __attribute__((noinline)) static U start_action(ClState*s,U g,U n){
  }
  s->intent.key=0;
  s->action_stage=READY;
- return ++s->epoch;
+ ++s->epoch;
 }
 static int owns_action(ClState*s,U a,U generation,U epoch){
  return s->actor==a && s->generation==generation && s->epoch==epoch &&
@@ -73,8 +73,8 @@ U cl_accepts(U g,U n){
 extern void part_motion_local(U),part_motion_sync(U);
 
 _Static_assert(__builtin_offsetof(struct MoltenMotion,material)==0x30,"material");
-extern void mt_created(U),mt_events(U),mt_clouds(ClState*);
-extern void mt_parts_post(void*),mt_steam(void*);
+extern void mt_created(U),mt_events(U);
+extern void mt_parts_post(void*);
 // Apply the chosen GU row and the variant overlays in the original order.
 // GU 72D3C explicitly skips a negative row. Leave no pending second write
 // at 6F634. CommonLarge 105/106/107 are no-ops. GU 723D4 runs unchanged.
@@ -109,13 +109,16 @@ __attribute__((noinline)) static void register_shells(ClState *s){
  s->shells_registered=1;
  part_load_shells(s->actor,0,0,0);
 }
-// Native EMC 5B reads two per-actor bytes. Selectors 3 and 6 only
-// deviate from the default pair on disjoint maps (11 and 247).
+// GU 84504 -> 81FF8 -> SDK slot 133. Evaluate the original 6F selector
+// at the script PC, including decisions between motion and display updates.
 extern U part_condition(U,U,U,U);
-__attribute__((noinline)) static void publish_conditions(U a){
- if(!BYTE(a,0x7420))return;
- BYTE(a,0x7305)=!part_condition(a,0,0,0);
- BYTE(a,0x7306)=!part_condition(a,3,0,0)?1:part_condition(a,6,0,0)?2:0;
+int mt_emc_query(U a,U selector){
+ ClState*s=cl_lookup(a);
+ if(!s || s->record!=RECORD(a))return GU(int(*)(U,U),0x6bf2c)(a,selector);
+ U *old=cl_offsets;cl_offsets=s->offsets;
+ int result=(int)part_condition(a,selector,0,0);
+ cl_offsets=old;
+ return result;
 }
 extern U part_ready(U a,U b,U c,U d);
 static U on_ready(U a,U b,U c,U d){
@@ -124,7 +127,6 @@ static U on_ready(U a,U b,U c,U d){
  register_shells(s);
  s->motion->material=0;
  U result=part_ready(a,b,c,d);
- publish_conditions(a);
  publish_parts(a);
  cl_offsets=old;
  return result;
@@ -137,7 +139,6 @@ static U on_arrival(U a,U b,U c,U d){
  ClState*s=cl_lookup(a);if(!s)return 0;
  U *old=cl_offsets;cl_offsets=s->offsets;
  U result=part_arrival(a,b,c,d);
- publish_conditions(a);
  cl_offsets=old;
  return result;
 }
@@ -151,7 +152,6 @@ __attribute__((noinline)) static int plan_arrival(ClState*s,U group,U slot,U mod
  B g=0,n=0;
  U *old=cl_offsets;cl_offsets=s->offsets;
  part_arrival(a,(U)&g,(U)&n,0);
- publish_conditions(a);
  cl_offsets=old;
  return plan_move(s,g,n);
 }
@@ -160,9 +160,8 @@ extern U part_transition(U a,U group,U slot);
 static U on_transition(U a,U group,U slot){
  ClState*s=cl_lookup(a);if(!s)return 0;
  U *old=cl_offsets;cl_offsets=s->offsets;
- U generation=s->generation,epoch=start_action(s,group,slot);
+ start_action(s,group,slot);
  U result=part_transition(a,group,slot);
- if(owns_action(s,a,generation,epoch))publish_conditions(a);
  cl_offsets=old;
  return result;
 }
@@ -177,13 +176,11 @@ static U on_parts(U a){
  // callback once, including when events were suppressed. The intervening
  // ambient effects do not advance motion or change the event gate.
  if(!BYTE(a,0x7426)){
-  mt_steam((void*)a);
   part_events(a,0,0,0);
  }
  if(s->actor!=a||s->generation!=generation){cl_offsets=old;return 0;}
  U result=part_parts(a);
  if(s->actor==a&&s->generation==generation){
-  publish_conditions(a);
   publish_parts(a);
  }
  cl_offsets=old;
@@ -242,11 +239,11 @@ static U on_allow_skill(U a,U b,U c,U d){
 }
 // GU 31D140 stores the returned particle's per-bit link after slot 75.
 // Keep the original five arguments, including the caller's stack output.
-// Only the four unique-bank foreclaw IDs are rage-dependent.
+// Native PSL owns the lifetime of both foreclaw and body dust (MT014).
 static U on_claw_psl(U a,U list,U header,U bit,U out){
  if(list==1 && header && bit<32 && WORD(header,0x44+4*bit)==4){
   U id=GET(uint16_t,header,4+2*bit);
-  if(id==2 || id==3 || id==27 || id==28){
+  if(id==2 || id==3 || (id>=10 && id<=15) || id==17 || id==18 || id==27 || id==28){
    U rec=RECORD(a);
    U rage=rec?BYTE(rec,0x518):0;
    if(rage!=1 && rage!=2){
@@ -321,9 +318,9 @@ U cl_tick(U a,U stamp,int roster,U local,U alive){
  if(!s->shells_registered){
   U *prev=cl_offsets;cl_offsets=s->offsets;register_shells(s);cl_offsets=prev;
  }
- if(!local||!(GET(float,a,0x1c)>0)){mt_clouds(s);return 0;}
+ if(!local||!(GET(float,a,0x1c)>0))return 0;
  U g=BYTE(a,0x73e0),n=BYTE(a,0x73e1);
- if(BYTE(s->record,0x1a1)==255||(g==12&&n==255)){mt_clouds(s);return 0;}
+ if(BYTE(s->record,0x1a1)==255||(g==12&&n==255))return 0;
  if(s->action_stage==EXECUTING||s->action_stage==FINISH_PENDING)return 0;
  // Initial attachment and direct writes (including GU B939C) bypass 129.
  if(s->action.key!=request_key(g,n))start_action(s,g,n);
@@ -340,13 +337,11 @@ U cl_tick(U a,U stamp,int roster,U local,U alive){
  }
  cl_offsets=old;
  if(s->actor!=a||s->generation!=generation)return 0;
- mt_clouds(s);
  if(!owns_action(s,a,generation,epoch))return 0;
  U done=s->action_stage==FINISH_PENDING;
  s->action_stage=READY;
  if(!current_step(s,a,generation,epoch))return 0;
  if(BYTE(a,0xb736))part_motion_sync(a);
  if(!current_step(s,a,generation,epoch))return 0;
- publish_conditions(a);
  return done&&current_step(s,a,generation,epoch);
 }
