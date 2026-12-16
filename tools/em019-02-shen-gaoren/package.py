@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins/em019-02-shen-gaoren"
-SDK = "0f44c0a79360ea3d912150a7b3a06829c887182c"
-SDK_SHA256 = "86da871a285596911cb952b5716050c020fabbdd4fc7482e05f731b1b2f83c43"
+SDK = "4d5c6fd817f4d7df901eed2369289f317af48d5c"
+SDK_SHA256 = "81e73ab85b45ec6fe15262bad39baac2017537d0d32ee0737d9612994f61c52c"
 ICON = 6001
 SOURCE = "e9b480b321928d18a80a2eca81f3fb261d0c3a64"
 SPECIES = 0x0213

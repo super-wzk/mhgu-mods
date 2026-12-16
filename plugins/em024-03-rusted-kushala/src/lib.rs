@@ -598,6 +598,8 @@ impl Instance {
         if target && ptr(a, 0x7628) == 0 {
             bind_area_action(a);
         }
+        // HC requests and the private action queue belong to the GU controller.
+        // set_yaw now applies on every peer, so keep tick and exit turns under live.
         let live = target
             && c.locally_owned()
             && c.health().0 > 0

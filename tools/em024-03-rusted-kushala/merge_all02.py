@@ -19,7 +19,7 @@ PLUGIN = PREFIX + "plugins/rust_hc84.nro"
 TABLE = PREFIX + "table/quest/hc84.json"
 Q = 11024084
 SID = 0x0318
-SDK = "16bf740811224193efeca109e56bf29951ce24fc4a348cf7f8df1aa517fed803"
+SDK = "81e73ab85b45ec6fe15262bad39baac2017537d0d32ee0737d9612994f61c52c"
 TYPES = set(range(15)) - {5}
 ITEMS = set(range(20491, 20496))
 
