@@ -47,14 +47,20 @@ extern "C" fn dire_intro_bank() -> u32 { DIRE_BANK.track(0x09e8) }
 #[unsafe(no_mangle)]
 extern "C" fn dire_drop_bank() { DIRE_BANK.release(); }
 
-pub(super) extern "C" fn bind_all() {
-    for (kind, path, select) in [
-        (ABYSSAL, PATH_ABYSSAL, abyssal as extern "C" fn(u16) -> u32),
-        (CEADEUS, PATH_CEADEUS, ceadeus),
-        (GOLDBEARD, PATH_CEADEUS, goldbeard),
-        (DIRE, PATH_DIRE, dire),
+use core::sync::atomic::{AtomicU32, Ordering};
+static READY: AtomicU32 = AtomicU32::new(0);
+pub(super) fn ready(bit: u32) -> bool { READY.load(Ordering::Acquire) & bit != 0 }
+
+pub(super) fn bind_all() {
+    for (bit, kind, path, select) in [
+        (1, ABYSSAL, PATH_ABYSSAL, abyssal as extern "C" fn(u16) -> u32),
+        (2, CEADEUS, PATH_CEADEUS, ceadeus),
+        (4, GOLDBEARD, PATH_CEADEUS, goldbeard),
+        (8, DIRE, PATH_DIRE, dire),
     ] {
-        if !bgm::register(kind, path, select) {
+        if bgm::register(kind, path, select) {
+            READY.fetch_or(bit, Ordering::Release);
+        } else {
             forge::log::prelude::error!("water BBG1 registration failed for {:#06x}", kind.0);
         }
     }

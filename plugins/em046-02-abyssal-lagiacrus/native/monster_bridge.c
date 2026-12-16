@@ -1,7 +1,7 @@
 /* Abyssal Lagiacrus (0x022E) WR01 content bridge.
  *
  * - Owns CommonLarge private vtable slots (0, 1, 6, 116, 118, 119, 125, 127,
- *   130, 132, 282), private shell_owner/shell_root[2], and 15 exclusive hooks.
+ *   130, 132, 168, 282), private shell_owner/shell_root[2], and 15 exclusive hooks.
  * - Submits its 8 shared role callbacks (75224, 82DDC, 97DDC, AFDA4, BE010,
  *   C46C8, 3FBCB4, 4D74F8) to mhgu-water-runtime via LAYER_ABYSSAL (2).
  * - Does NOT install 0x48C5E8, 0x4E60DC, 0xB6D73C, or 0xB6D770 (owned by
@@ -43,6 +43,48 @@ static void ab_cl_slot282_hook(Cpu *c) {
     c->r[0] = res;
 }
 
+/* JP96 25AF960 resolves the selected hunter again for the head. GU C2884
+ * also resolves it, but C29FC branches back to C292C and overwrites that
+ * position with the movement slot. Share GU's own roster / eligibility checks
+ * with the turn snapshot. Never persist an actor pointer across frames. */
+static uint32_t ab_live_hunter(uint32_t actor, uint32_t rec) {
+    if (!mixed_is_a033() || u8(rec + 0x230) != 1) return 0;
+    typedef uint32_t (*Resolve)(uint32_t, uint32_t, uint32_t);
+    typedef uint32_t (*Query)(uint32_t);
+    uint32_t hunter = ((Resolve)(uintptr_t)(MAIN + 0xc2eb4u))(
+        actor, u8(rec + 0x232), u8(rec + 0x234));
+    if (!hunter || ((Query)(uintptr_t)read32(read32(hunter) + 0x88))(hunter) != 1 ||
+        ((Query)(uintptr_t)(MAIN + 0x49240u))(u8(hunter + 0x1051)) != 0 ||
+        u8(actor + 0x1054) != u8(hunter + 0x1054)) return 0;
+    return hunter;
+}
+
+/* AE1FC calls the private no-op after terrain and C27CC, before AE218.
+ * Use A79F8's explicit pivot/target input only for the current update.
+ * A53F4 clears it each tick. Leave the 3U action flags, weighted GU angle
+ * update, bone callback and both movement slots untouched. */
+static void ab_cl_neck_input(Cpu *c) {
+    uint32_t actor = c->r[0];
+    if (actor != ab.actor || !private_actor(actor) || u8(actor + 0x7548) != 1 ||
+        u8(actor + 0x7549)) return;
+    uint32_t rec = read32(actor + RECORD);
+    if (!rec || rec != ab.record || (int32_t)read32(rec + 0x370) <= 0) return;
+    uint32_t hunter = ab_live_hunter(actor, rec);
+    if (!hunter) return;
+    /* Same first type-1 row as A7A44 and JP96 10212340. */
+    uint32_t parts = read32(actor + 0x75f0);
+    if (!parts || !u8(parts + 0x8d)) return;
+    uint32_t row = read32(parts + 0x68);
+    if (!row || u8(row + 4) != 1) return;
+    typedef uint32_t (*Joint)(uint32_t, uint32_t);
+    uint32_t pivot = ((Joint)(uintptr_t)(MAIN + 0x53ab30u))(actor, read32(row));
+    if (!pivot) return;
+    memcpy((void *)(GB + actor + 0x7550), (void *)(GB + pivot), 12);
+    memcpy((void *)(GB + actor + 0x7560), (void *)(GB + hunter + 0x40), 12);
+    put32(actor + 0x7570, read32(actor + 0x1394));
+    *(uint8_t *)(GB + actor + 0x7549) = 1;
+}
+
 static AbyssalPrivateSlot ab_cl_slots[] = {
     {6,   0x0c9eb0u, "abyssal_cl_init",         mixed_init_hook,                0},
     {116, 0x0a3e98u, "abyssal_cl_presentation", mixed_native_presentation_hook, 0},
@@ -52,6 +94,7 @@ static AbyssalPrivateSlot ab_cl_slots[] = {
     {127, 0x06d6f8u, "abyssal_cl_variant",      ab_variant_hook,                0},
     {130, 0x06bf20u, "abyssal_cl_frame",        mixed_frame_hook,               0},
     {132, 0x06bf28u, "abyssal_cl_parts",        mixed_parts_hook,               0},
+    {168, 0x06c01cu, "abyssal_cl_neck_input",   ab_cl_neck_input,               0},
     {282, 0x0b1d1cu, "abyssal_cl_cond282",      ab_cl_slot282_hook,             0},
 };
 #define AB_CL_SLOT_COUNT (sizeof ab_cl_slots / sizeof ab_cl_slots[0])

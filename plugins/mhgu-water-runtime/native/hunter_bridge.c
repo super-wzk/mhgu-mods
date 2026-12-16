@@ -8,7 +8,8 @@ typedef struct {
 } WaterContinuation;
 
 static WaterContinuation continuation;
-static bool water_running;
+extern bool water_core_ready(void);
+#define water_running water_core_ready()
 
 static void water_original(Cpu *cpu, uint32_t site) {
     if (continuation.cpu == cpu && site == continuation.site) {
@@ -36,7 +37,8 @@ static uint32_t call_water_frame(GuestFn callback, uint32_t site, uint32_t nativ
     continuation = (WaterContinuation){MAIN + site, native, &frame};
     active_cpu = &frame;
     in_call = false;
-    callback(&frame);
+    if (!water_running && native) arm_call_tramp((void *)(uintptr_t)native,&frame);
+    else callback(&frame);
     active_cpu = old_cpu;
     in_call = old_in_call;
     continuation = old_continuation;
@@ -56,7 +58,7 @@ static uint32_t call_water(GuestFn callback, uint32_t site, uint32_t native,
 
 __attribute__((used, noinline))
 static bool skip_hunter_height(uint32_t actor) {
-    return owned(actor) || water_room_remote(actor);
+    return water_running && (owned(actor) || water_room_remote(actor));
 }
 
 __attribute__((naked))
@@ -101,7 +103,7 @@ static void water_incoming_site(void) {
 #define WATER_MAIN_CALL_SITE(name, fn, rva, resume) \
     __attribute__((used, noinline)) \
     static void fn(uint32_t actor) { \
-        if (owned(actor) || water_room_remote(actor)) return; \
+        if (water_running && (owned(actor) || water_room_remote(actor))) return; \
         ((void (*)(uint32_t))(uintptr_t)(MAIN + (rva)))(actor); \
     } \
     __attribute__((naked)) \
@@ -155,7 +157,7 @@ WATER_PARTS_SITE(weapon_parts_model_flags, "ldr r0, [r4, #12]", 0x00b4e498)
 
 __attribute__((used, noinline))
 static uint32_t water_muzzle_call(uint32_t actor, uint32_t joint, uint32_t getter, uint32_t r3) {
-    if (getter != MAIN + 0x53aad8 || joint != 8 ||
+    if (!water_running || getter != MAIN + 0x53aad8 || joint != 8 ||
         !(water_gl_scope(actor) || water_net_remote_gl(actor)))
         return ((uint32_t (*)(uint32_t,uint32_t,uint32_t,uint32_t))(uintptr_t)getter)(actor,joint,getter,r3);
     return call_water_frame(water_gl_muzzle_hook, 0x53aad8, getter, actor, joint,
@@ -170,7 +172,7 @@ __attribute__((naked)) static void water_muzzle_site(void) {
 
 __attribute__((used, noinline))
 static bool water_contact_threshold(uint32_t hunter, uint32_t hit) {
-    if (!owned(hunter) || s.area < 1 || s.area > 3 || u8(hunter + 0x1054) != s.area)
+    if (!water_running || !owned(hunter) || s.area < 1 || s.area > 3 || u8(hunter + 0x1054) != s.area)
         return false;
     unsigned element = u32(hit + 64) & 0xd4u;
     return element == 0x10 || element == 0x40;
@@ -445,7 +447,7 @@ void water_swim_shell_bind_hook(Cpu *c) {
  * The existing extreme NRO retains its own function entry and continuation. */
 #define WATER_WEAPON_VIRTUAL(name, hook, rva) \
     static uint32_t name(uint32_t actor, uint32_t r1, uint32_t r2, uint32_t r3) { \
-        if (!owned(actor) && !water_room_remote(actor)) \
+        if (!water_running || (!owned(actor) && !water_room_remote(actor))) \
             return ((uint32_t (*)(uint32_t,uint32_t,uint32_t,uint32_t))(MAIN+rva))(actor,r1,r2,r3); \
         return call_water4(hook, rva, MAIN+rva, actor, r1, r2, r3); \
     }
@@ -458,7 +460,7 @@ WATER_WEAPON_VIRTUAL(weapon_sa_clock, water_sa_clock_hook, 0x11a75f8)
 
 __attribute__((used, noinline))
 static uint32_t weapon_bow_string_call(uint32_t model, uint32_t actor) {
-    if (!owned(actor) && !water_room_remote(actor))
+    if (!water_running || (!owned(actor) && !water_room_remote(actor)))
         return ((uint32_t (*)(uint32_t,uint32_t))(MAIN+0x308b3c))(model, actor);
     return call_water(water_bow_string_hook, 0x308b3c, MAIN+0x308b3c, model, actor, 0);
 }
@@ -472,6 +474,7 @@ __attribute__((naked)) static void weapon_bow_string_site(void) {
 
 __attribute__((used, noinline))
 static bool weapon_gl_skip_heat(uint32_t actor) {
+    if (!water_running) return false;
     if (water_net_remote_gl(actor)) {
         water_net_remote_heat(actor);
         return true;
@@ -583,7 +586,7 @@ static const struct {
     {0x174dd20, 0x11a75f8, (uintptr_t)weapon_sa_clock},
 };
 
-static bool hunter_sites_match(void) {
+bool hunter_sites_match(void) {
     if (!water_shell_vtable_matches(&hm_wave_vt_spec) ||
         !water_shell_vtable_matches(&sa_shell_vt_spec) ||
         !water_shell_vtable_matches(&bow_parent_vt_spec) ||
@@ -628,12 +631,9 @@ bool abyssal_hunter_install(void) {
     MhguHost host = {1, mhgu_guest_log, NULL, NULL, "Abyssal Water"};
     MhguEngineModule result = {0};
     if (!hunter_sites_match()) return false;
-    water_running = WaterSwim_entry(&host, &result);
-    if (water_running) {
-        native_original = water_original;
-        water_running = install_hunter_sites();
-    }
-    return water_running;
+    if (!WaterSwim_entry(&host, &result)) return false;
+    native_original = water_original;
+    return install_hunter_sites();
 }
 
 /* Use the same m14 triangle lookup as the local hunter.  A dry ledge

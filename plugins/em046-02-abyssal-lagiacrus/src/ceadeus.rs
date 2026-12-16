@@ -1,12 +1,11 @@
 //! MH3U em020 and em070 share a script, but not a model, DTI or reward table.
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::monster::{
     ActionId, BehaviorEvent, MonsterKind, MonsterSelector,
-    behavior::{self, BehaviorHooks, BehaviorRegistry},
+    behavior::BehaviorHooks,
     context::MonsterContext,
     rewards,
     species::{
-        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
+        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesName,
     },
 };
 use mhgu_water_api::ShellResult;
@@ -54,35 +53,57 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
     ..BehaviorHooks::EMPTY
 };
 
-static REGISTERED: AtomicBool = AtomicBool::new(false);
-static BOUND: AtomicBool = AtomicBool::new(false);
-static PENDING_BITS: AtomicU32 = AtomicU32::new(0);
+static SPECIES4: SpeciesDefinition = {
+    let [jp, en, tw, cn] = [c"ナバルデウス", c"Ceadeus", c"大海龍", c"大海龙"];
+    SpeciesDefinition {
+        id: NORMAL,
+        base: MonsterBase::CommonLarge,
+        resources: ResourceSource::Native { base: HOST, overrides: ROW4 },
+        name: SpeciesName::Localized([
+            Some(jp), Some(en), Some(en), Some(en), Some(en), Some(en), None, Some(tw), Some(cn),
+        ]),
+        icon: SpeciesIcon::Texture { code: 6004, path: c"GUI\\abyssal\\species\\em058_04" },
+        hunter_rank_points: None,
+        alerts_hunters: None,
+        on_create: Some(create),
+    }
+};
+static DEF4: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTORS[0],
+        hooks: Some(&HOOKS),
+        emc_query: Some(super::query::ceadeus),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES4)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
 
-extern "C" fn bind() {
-    if BOUND.swap(true, Ordering::AcqRel) {
-        return;
+static SPECIES5: SpeciesDefinition = {
+    let [jp, en, tw, cn] = [c"ナバルデウス亜種", c"Goldbeard Ceadeus", c"皇海龍", c"皇海龙"];
+    SpeciesDefinition {
+        id: GOLD,
+        base: MonsterBase::CommonLarge,
+        resources: ResourceSource::Native { base: HOST, overrides: ROW5 },
+        name: SpeciesName::Localized([
+            Some(jp), Some(en), Some(en), Some(en), Some(en), Some(en), None, Some(tw), Some(cn),
+        ]),
+        icon: SpeciesIcon::Texture { code: 6005, path: c"GUI\\abyssal\\species\\em058_05" },
+        hunter_rank_points: None,
+        alerts_hunters: None,
+        on_create: Some(create),
     }
-    let Some(reg) = BehaviorRegistry::current() else {
-        BOUND.store(false, Ordering::Release);
-        return;
-    };
-    let pending = PENDING_BITS.load(Ordering::Acquire);
-    for (selector, kind, bit) in [(&SELECTORS[0], NORMAL, 2u32), (&SELECTORS[1], GOLD, 4u32)] {
-        if pending & bit == 0 {
-            continue;
-        }
-        if let Err(e) = reg.register_hooks(selector, &HOOKS) {
-            forge::log::prelude::error!("ceadeus behavior registration bit={bit} {e:?}");
-        } else if super::query::bind(kind) {
-            super::native::ready(bit);
-        }
-    }
-}
+};
+static DEF5: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTORS[1],
+        hooks: Some(&HOOKS),
+        emc_query: Some(super::query::ceadeus),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES5)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
 
-pub(super) fn register(manager: SpeciesManager) {
-    if REGISTERED.swap(true, Ordering::AcqRel) {
-        return;
-    }
+pub(super) fn register() {
     let Some(rt) = super::native::runtime() else {
         return;
     };
@@ -103,64 +124,16 @@ pub(super) fn register(manager: SpeciesManager) {
         return;
     }
 
-    let mut ready_bits = 0u32;
-    for (kind, rows, code, path, names, rank, parts, bit) in [
-        (
-            NORMAL,
-            ROW4,
-            6004,
-            c"GUI\\abyssal\\species\\em058_04",
-            [c"ナバルデウス", c"Ceadeus", c"大海龍", c"大海龙"],
-            2,
-            &BUI4,
-            2u32,
-        ),
-        (
-            GOLD,
-            ROW5,
-            6005,
-            c"GUI\\abyssal\\species\\em058_05",
-            [c"ナバルデウス亜種", c"Goldbeard Ceadeus", c"皇海龍", c"皇海龙"],
-            4,
-            &BUI5,
-            4u32,
-        ),
+    for (def, kind, rank, parts, bit) in [
+        (&DEF4, NORMAL, 2, &BUI4, 2),
+        (&DEF5, GOLD, 4, &BUI5, 4),
     ] {
-        let [jp, en, tw, cn] = names;
-        let species = SpeciesDefinition {
-            id: kind,
-            base: MonsterBase::CommonLarge,
-            resources: ResourceSource::Native {
-                base: HOST,
-                overrides: rows,
-            },
-            name: SpeciesName::Localized([
-                Some(jp),
-                Some(en),
-                Some(en),
-                Some(en),
-                Some(en),
-                Some(en),
-                None,
-                Some(tw),
-                Some(cn),
-            ]),
-            icon: SpeciesIcon::Texture { code, path },
-            // Inherit HR points and awareness flags (0x400C0001) from resource_template (HOST=58, row 46).
-            hunter_rank_points: None,
-            alerts_hunters: None,
-            on_create: Some(create),
-        };
-        if let Err(e) = manager.register(&species) {
+        if let Err(e) = mhgu_sdk::monster::register(def) {
             forge::log::prelude::error!("ceadeus species {} {e:?}", kind.0);
         } else if rewards::register(kind, rank, parts).is_err() {
             forge::log::prelude::error!("ceadeus rewards {}", kind.0);
         } else {
-            ready_bits |= bit;
+            super::native::ready(bit);
         }
-    }
-    if ready_bits != 0 {
-        PENDING_BITS.store(ready_bits, Ordering::Release);
-        behavior::when_ready(bind);
     }
 }

@@ -1,6 +1,6 @@
 /* WR05-A: Private EMC VM for Abyssal Lagiacrus (0x022E) on CommonLarge.
  *
- * Replaces GU 0x82DDC / 0x82F80 execution inside ai_hook_inner so ALL 4 M03
+ * Handles ordinary selection in ai_hook_inner so all four M03
  * natural-query global hooks (0x71164, 0x71190, 0x816F0, 0x81744) are retired
  * with zero new global hooks, while keeping shared 0x82DDC scheduling, exact
  * RNG consumption order (0x496F0 / 0xB88F8), both call stacks (0/1), FF reload
@@ -10,6 +10,19 @@
  * Completely independent from Dire Miralis's dire_script_vm.h. */
 #ifndef ABYSSAL_SCRIPT_VM_H
 #define ABYSSAL_SCRIPT_VM_H
+
+/* Same integer GU helpers as the ordinary EMC interpreter. Keep the
+ * outer Cpu intact, without a complete bridge round trip per token. */
+static uint32_t ab_vm_length(uint32_t cursor) {
+    return ((uint32_t (*)(uint32_t))(uintptr_t)(MAIN + 0x50ce0u))(cursor);
+}
+static uint32_t ab_vm_arglen(uint32_t op, uint32_t sub) {
+    return ((uint32_t (*)(uint32_t,uint32_t))(uintptr_t)(MAIN + 0x50c64u))(op,sub);
+}
+static uint32_t ab_vm_skip(uint32_t actor, uint32_t p, uint32_t op, uint32_t mode) {
+    typedef uint32_t (*Skip)(uint32_t,uint32_t,uint32_t,uint32_t);
+    return ((Skip)(uintptr_t)(MAIN + 0x8e044u))(actor,p,op,mode);
+}
 
 static uint32_t ab_vm_scan(uint32_t actor, uint32_t p, uint32_t op, uint32_t mode, uint32_t operand) {
     uint32_t args[] = {actor, p, op, mode, operand};
@@ -30,19 +43,12 @@ static uint32_t ab_vm_pred2(uint32_t rva, uint32_t actor, uint32_t p) {
 static uint32_t ab_vm_pred_bool(uint32_t actor, uint32_t p, uint32_t op, bool pred) {
     uint8_t sub = u8(p);
     if (sub == 2u) {
-        uint32_t l_args[] = {op, 2u}, len = 0, adv = 0;
-        call(0x50c64u, l_args, 2, NULL, 0, &len);
-        uint32_t s_args[] = {actor, p + len, op, 1u};
-        call(0x8e044u, s_args, 4, NULL, 0, &adv);
-        return adv;
+        return ab_vm_skip(actor, p + ab_vm_arglen(op, sub), op, 1u);
     }
     if (sub == 0u && !pred) {
-        uint32_t l_args[] = {op, 0u}, len = 0, skip = 0, end_len = 0;
-        call(0x50c64u, l_args, 2, NULL, 0, &len);
-        uint32_t s_args[] = {actor, p + len, op, 0u};
-        call(0x8e044u, s_args, 4, NULL, 0, &skip);
-        uint32_t e_arg = p + len + skip;
-        call(0x50ce0u, &e_arg, 1, NULL, 0, &end_len);
+        uint32_t cur = p + ab_vm_arglen(op, sub);
+        uint32_t skip = ab_vm_skip(actor, cur, op, 0u);
+        uint32_t end_len = ab_vm_length(cur + skip);
         return (uint32_t)(int32_t)(int16_t)(uint16_t)(skip + end_len + 1u);
     }
     return 0u;
@@ -52,13 +58,9 @@ static uint32_t ab_vm_pred_bool(uint32_t actor, uint32_t p, uint32_t op, bool pr
  * Retires global hooks 0x71164 and 0x71190 for Abyssal Lagiacrus. */
 static uint32_t ab_vm_distance_0b(uint32_t actor, uint32_t rec, uint32_t p) {
     uint8_t sub = u8(p);
-    uint32_t l_args[] = {0x0bu, sub}, sl_len = 0;
-    call(0x50c64u, l_args, 2, NULL, 0, &sl_len);
-    if (sub >= 1u && sub <= 3u) {
-        uint32_t s_args[] = {actor, p + sl_len, 0x0bu, 1u}, adv = 0;
-        call(0x8e044u, s_args, 4, NULL, 0, &adv);
-        return adv;
-    }
+    uint32_t sl_len = ab_vm_arglen(0x0bu, sub);
+    if (sub >= 1u && sub <= 3u)
+        return ab_vm_skip(actor, p + sl_len, 0x0bu, 1u);
     if (sub != 0u) return 0u;
 
     unsigned row = (u8(rec + 0x1bau) == 2u) ? 1u : 0u;
@@ -71,11 +73,9 @@ static uint32_t ab_vm_distance_0b(uint32_t actor, uint32_t rec, uint32_t p) {
     float dist = sqrtf(dx * dx + dy * dy + dz * dz);
 
     uint32_t cur = p + sl_len;
-    uint32_t s_args[] = {actor, cur, 0x0bu, 0u}, skip = 0, tok_alen = 0;
-    call(0x8e044u, s_args, 4, NULL, 0, &skip);
+    uint32_t skip = ab_vm_skip(actor, cur, 0x0bu, 0u);
     uint32_t sl = cur + skip;
-    call(0x50ce0u, &sl, 1, NULL, 0, &tok_alen);
-    uint32_t tok_len = tok_alen + 1u;
+    uint32_t tok_len = ab_vm_length(sl) + 1u;
     uint16_t r4 = (uint16_t)(skip + tok_len);
 
     if (u8(sl) == 0x0bu) {
@@ -84,11 +84,9 @@ static uint32_t ab_vm_distance_0b(uint32_t actor, uint32_t rec, uint32_t p) {
             float threshold = band < 4u ? dist_row[band] : -1.0f;
             if (!(threshold < dist)) break;
             cur = sl + tok_len;
-            uint32_t n_args[] = {actor, cur, 0x0bu, 0u}, next_skip = 0;
-            call(0x8e044u, n_args, 4, NULL, 0, &next_skip);
+            uint32_t next_skip = ab_vm_skip(actor, cur, 0x0bu, 0u);
             sl = cur + next_skip;
-            call(0x50ce0u, &sl, 1, NULL, 0, &tok_alen);
-            tok_len = tok_alen + 1u;
+            tok_len = ab_vm_length(sl) + 1u;
             r4 = (uint16_t)(r4 + next_skip + tok_len);
             if (u8(sl) != 0x0bu) break;
         }
@@ -133,9 +131,31 @@ static void ab_vm_restart(uint32_t actor, uint32_t mode) {
     call(0x8282cu, args, 2, NULL, 0, &ign);
 }
 
+/* Use the saved 82DDC trampoline. Calling its patched address would
+ * enter shared role 4 recursively. Propagate both native outcomes, including
+ * a restored script which is still waiting for its next decision. */
+static uint32_t ab_vm_native_decision(Cpu *c, uint32_t actor) {
+    c->r[0] = actor;
+    original(c, MAIN + 0x82ddcu);
+    return c->r[0];
+}
+
 static uint32_t abyssal_script_vm_run(Cpu *c, uint32_t actor) {
     uint32_t rec = read32(actor + RECORD);
     if (!rec || !read32(actor + 0x72f8u)) return 0u;
+
+    /* A033 only. A5198 clears +36A before 7F0CC raises a new event.
+     * Groups 3..6 in this bank are the empty interrupt, alert, encounter
+     * and state change. Transfer the entire decision BEFORE wait, group 12,
+     * target refresh or RNG. GU 82F80 snapshots both targets and the call
+     * stack, selects via C6E14, then owns action commit OR the FF return.
+     * In particular 6/0 -> 1/41 must not inherit an interrupted 1/18 frame.
+     * Subsequent ordinary decisions keep our private water predicates. */
+    if (u8(rec + 0x36au) && mixed_is_a033()) {
+        unsigned group = u8(actor + 0x72fcu);
+        if (group >= 3u && group <= 6u)
+            return ab_vm_native_decision(c, actor);
+    }
 
     /* Mirrors GU 0x82E04..0x82E24 + 0x53AA84: decrement wait timer (actor+0x7300)
      * by delta_frame (actor+0x1c) and return 0 without advancing EMC. */
@@ -179,7 +199,7 @@ static uint32_t abyssal_script_vm_run(Cpu *c, uint32_t actor) {
         uint8_t op = u8(cursor);
         uint32_t alen = 0u;
         if (op != 0xffu) {
-            call(0x50ce0u, &cursor, 1, NULL, 0, &alen);
+            alen = ab_vm_length(cursor);
             if (alen == 0xffu) {
                 if (!(u8(actor + 0xba44u) & 2u)) ab_vm_restart(actor, 1u);
                 continue;
@@ -501,9 +521,7 @@ static uint32_t abyssal_script_vm_run(Cpu *c, uint32_t actor) {
             if (log_line)
                 log_line("[AbyssalVM] fallback op=%02x grp=%u slot=%u\n",
                          op, u8(actor + 0x72fcu), u8(actor + 0x72fdu));
-            c->r[0] = actor;
-            original(c, MAIN + 0x82ddcu);
-            return c->r[0];
+            return ab_vm_native_decision(c, actor);
         }
         }
 

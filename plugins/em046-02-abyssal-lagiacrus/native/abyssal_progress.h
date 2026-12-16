@@ -12,13 +12,3 @@ static void block(const char *why) {
                    u16(a+0x4b4), f32(a+0x500), f32(a+0x1c), u8(a+0x72fc),
                    u8(a+0x72fd), u8(a+0x734c), u32(a+0x72f8), why);
 }
-
-static void report_decision(uint32_t a) {
-    if (!fault_host_log || (ab.combat_cycles > 48 && ab.combat_cycles % 32)) return;
-    fault_host_log("[WaterAbyssal] decision=%u update=%u completed=%u resumes=%u "
-                   "script=%u/%u depth=%u cursor=%08x request=%u/%u shells=%u hp=%d\n",
-                   ab.combat_cycles, ab.updates, ab.completions, ab.resumes,
-                   u8(a+0x72fc), u8(a+0x72fd), u8(a+0x734c), u32(a+0x72f8),
-                   u8(a+0x73e0), u8(a+0x73e1), ab.electrical_shells,
-                   (int32_t)u32(ab.record+0x370));
-}

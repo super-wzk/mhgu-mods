@@ -41,6 +41,9 @@ use mhgu_water_api::{
 const MAIN: u32 = 0x200000;
 
 unsafe extern "C" {
+    fn hunter_sites_match() -> bool;
+    fn water_shared_preflight() -> bool;
+    fn water_guest_preflight() -> bool;
     fn abyssal_hunter_install() -> bool;
     fn abyssal_quest_access_install() -> bool;
     fn water_shared_sites_install() -> bool;
@@ -95,10 +98,12 @@ static SWIM: HunterController = HunterController {
 // ---------------------------------------------------------------------------
 // Core lifecycle state
 // ---------------------------------------------------------------------------
-static PUBLISHED: AtomicBool = AtomicBool::new(false);
+static PUBLISH_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static CORE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static CORE_RESULT: AtomicI32 = AtomicI32::new(WaterError::ServiceUnavailable as i32);
 static CORE_READY: AtomicBool = AtomicBool::new(false);
+#[unsafe(no_mangle)]
+pub extern "C" fn water_core_ready() -> bool { CORE_READY.load(Ordering::Acquire) }
 static UNLOCK_REGISTERED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------
@@ -310,6 +315,7 @@ fn current_active_water_quest() -> Option<QuestEntry> {
         return None;
     }
     let entry = find_quest(id)?;
+    if !water_core_ready() || !entry.ready { return None; }
     let live = rd32(MAIN + 0x188ad90);
     let desc = if live != 0 { rd32(live + 164) } else { 0 };
     let stage = rd32(MAIN + 0x188ca48);
@@ -511,6 +517,7 @@ static QUEST_EXIT_COUNT: AtomicUsize = AtomicUsize::new(0);
 // ---------------------------------------------------------------------------
 #[unsafe(no_mangle)]
 pub extern "C" fn water_rt_select_shell(request: u32, native_root: u32) -> u32 {
+    if !water_core_ready() { return native_root; }
     let family = rd32(request + 4);
     if family < 230 || family > 231 {
         return native_root;
@@ -565,6 +572,7 @@ pub extern "C" fn water_rt_world_origin(parent: u32, child: u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn water_rt_dispatch_camera_event(camera: u32, reset: u32) {
+    if !water_core_ready() { return; }
     let n = CAMERA_OBSERVER_COUNT.load(Ordering::Acquire);
     for i in 0..n {
         if let Some(f) = unsafe { CAMERA_OBSERVERS[i].cb } {
@@ -574,6 +582,7 @@ pub extern "C" fn water_rt_dispatch_camera_event(camera: u32, reset: u32) {
 }
 
 extern "C" fn runtime_particle_released(unit: u32) {
+    if !water_core_ready() { return; }
     let n = PARTICLE_OBSERVER_COUNT.load(Ordering::Acquire);
     for i in 0..n {
         if let Some(f) = unsafe { PARTICLE_OBSERVERS[i].cb } {
@@ -593,19 +602,28 @@ unsafe extern "C" fn api_activate_core() -> i32 {
     if CORE_ATTEMPTED.swap(true, Ordering::AcqRel) {
         return CORE_RESULT.load(Ordering::Acquire);
     }
-    let ok = particle::observe_release(runtime_particle_released)
-        && unsafe {
-            abyssal_quest_access_install()
-                && SWIM.register()
-                && abyssal_hunter_install()
-                && water_shared_sites_install()
-        };
-    if !ok {
-        forge::log::prelude::error!("mhgu-water-runtime: core water initialization failed");
+    // Registration is one-shot. All persistent callbacks defer until the release store.
+    ensure_unlock_registered();
+    let failed = if !UNLOCK_REGISTERED.load(Ordering::Acquire) {
+        Some("quest unlock")
+    } else if !unsafe { water_guest_preflight() && hunter_sites_match() && water_shared_preflight() } {
+        Some("original instructions or capacity")
+    } else if !particle::observe_release(runtime_particle_released) {
+        Some("particle release")
+    } else if !unsafe { SWIM.register() } {
+        Some("SWIM")
+    } else if !unsafe { abyssal_quest_access_install() } {
+        Some("quest access")
+    } else if !unsafe { abyssal_hunter_install() } {
+        Some("hunter")
+    } else if !unsafe { water_shared_sites_install() } {
+        Some("shared sites")
+    } else { None };
+    if let Some(step) = failed {
+        forge::log::prelude::error!("mhgu-water-runtime: core water initialization failed at {step}");
         CORE_RESULT.store(WaterError::DependencyFailed as i32, Ordering::Release);
         return WaterError::DependencyFailed as i32;
     }
-    ensure_unlock_registered();
     CORE_READY.store(true, Ordering::Release);
     CORE_RESULT.store(WaterError::Ok as i32, Ordering::Release);
     WaterError::Ok as i32
@@ -1003,7 +1021,7 @@ static CPU_BRIDGE_API: WaterCpuBridgeApi = WaterCpuBridgeApi {
 };
 
 extern "C" fn on_controller_ready() {
-    if PUBLISHED.swap(true, Ordering::AcqRel) {
+    if PUBLISH_ATTEMPTED.swap(true, Ordering::AcqRel) {
         return;
     }
     if !unsafe { publish_bridge(&CPU_BRIDGE_API) } {

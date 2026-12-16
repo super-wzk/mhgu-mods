@@ -61,13 +61,21 @@ static bool guest_set(uint32_t target, uint32_t stub) {
         void *original=NULL;
         ForgeHook installed=forge_hook_create((void *)(uintptr_t)target,
                                               (void *)(uintptr_t)stub, &original);
-        if (!original || !installed.trampoline) return false;
         h->target=target; h->original=(uint32_t)(uintptr_t)original;
-        return true;
+        return original && installed.trampoline && installed.target==target && guest_get(target)==stub;
     }
     return false;
 }
 static void guest_original(Cpu *c, uint32_t target) {
+    /* Two PC-relative prologues in GU 1.4. Use the branch target / literal
+     * in the original image even when the core failed after stub creation. */
+    if (target==0x200000u+0x13f2b0u) {
+        arm_call_tramp((void *)(uintptr_t)(0x200000u+0x12ad80u),c);return;
+    }
+    if (target==0x200000u+0x502484u) {
+        c->r[1]=target+12+g_rd32(target+20);
+        c->r[0]=*(const uint16_t *)(uintptr_t)(c->r[1]+(c->r[0]<<1));return;
+    }
     for (uint32_t i=0; i<hook_count; i++) {
         if (hooks[i].target==target) {
             arm_call_tramp((void *)(uintptr_t)hooks[i].original,c); return;
@@ -76,12 +84,14 @@ static void guest_original(Cpu *c, uint32_t target) {
     if (target) arm_call_tramp((void *)(uintptr_t)target,c);
 }
 void mhgu_guest_dispatch(uint32_t slot, Cpu *c) {
-    extern uint32_t forge_thread_getCurrentThreadHandle(void);
+    extern bool water_core_ready(void);
     uint32_t saved=active_slot; active_slot=slot;
     memset(c->pad,0,4);
-    c->thread = (void *)(uintptr_t)forge_thread_getCurrentThreadHandle();
+    /* Same GU nn::os::GetCurrentThread import as SDK service::on_game_thread. */
+    c->thread = ((void *(*)(void))(uintptr_t)(0x200000u+0x13effd4u))();
     c->pc = hooks[slot].stub;
-    hooks[slot].fn(c);
+    if (hooks[slot].target && !water_core_ready()) guest_original(c,hooks[slot].target);
+    else hooks[slot].fn(c);
     active_slot=saved;
 }
 bool mhgu_guest_code_word(uint32_t pc,uint32_t *word) {
@@ -99,7 +109,7 @@ void mhgu_guest_rt_dispatch(Cpu *c){guest_dispatch(c);}
 void mhgu_guest_call_tramp(const void *target, Cpu *c) {
     if (target) arm_call_tramp((void *)target, c);
 }
-bool mhgu_guest_room(uint32_t p,bool outer){(void)p;(void)outer;return true;}
+bool mhgu_guest_room(uint32_t p,bool outer){(void)p;(void)outer;return hook_count<GUEST_HOOK_CAPACITY;}
 uint32_t mhgu_guest_alloc(uint32_t n){return (uint32_t)(uintptr_t)malloc(n);}
 
 void mhgu_guest_log_str(const char *text) {

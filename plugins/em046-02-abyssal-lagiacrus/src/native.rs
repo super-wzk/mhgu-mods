@@ -47,9 +47,7 @@ const REQUIRED_CAPS: u64 = CAP_CORE
     | CAP_WORLD_ORIGIN
     | CAP_PARTICLE_OBSERVE;
 
-static CONNECTED: AtomicBool = AtomicBool::new(false);
 static RENDEZVOUS_DONE: AtomicBool = AtomicBool::new(false);
-static UNLOCK_GUARD_INSTALLED: AtomicBool = AtomicBool::new(false);
 static FIVE_WAVE_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn five_wave_enabled() -> bool {
@@ -68,28 +66,18 @@ pub(super) fn runtime() -> Option<WaterRuntime> {
     unsafe { CACHED_RUNTIME }
 }
 
-/// Fail-closed counter guard when `mhgu-water-runtime.nro` is missing or incompatible.
-/// Once connected to the runtime, returns `Native` so the runtime's authoritative
-/// readiness table governs these four quests.
+// A missing rule has no runtime entry. Require an actual ready handle for our four IDs.
 extern "C" fn missing_runtime_unlock_guard(quest_number: u32) -> UnlockDecision {
-    if !CONNECTED.load(Ordering::Acquire)
-        && matches!(quest_number, 10011582 | 10011586 | 10011583 | 10011584)
+    if matches!(quest_number, 10011582 | 10011586 | 10011583 | 10011584)
+        && !runtime().is_some_and(|rt| rt.is_quest_ready(quest_number))
     {
         return UnlockDecision::Locked;
     }
     UnlockDecision::Native
 }
 
-fn install_unlock_guard() {
-    if UNLOCK_GUARD_INSTALLED.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    if let Some(qm) = QuestManager::current() {
-        let _ = qm.register_unlock(missing_runtime_unlock_guard);
-    }
-}
-
 pub(super) fn ready(bit: u32) {
+    if !super::bgm::ready(bit) { return; }
     let handle = match bit {
         1 => HANDLE_ABYSSAL.load(Ordering::Acquire),
         2 => HANDLE_CEADEUS.load(Ordering::Acquire),
@@ -267,8 +255,7 @@ extern "C" fn on_water_runtime_ready() {
         }
     }
 
-    CONNECTED.store(true, Ordering::Release);
-    mhgu_sdk::monster::when_ready(super::bgm::bind_all);
+    mhgu_sdk::monster::when_ready(super::on_monster_ready);
 
     // Register Map 52 and Map 55 independently through mhgu-water-runtime.
     // Map 52 failure only closes Map 52 quests; Map 55 failure only closes Map 55.
@@ -313,7 +300,10 @@ extern "C" fn on_water_runtime_ready() {
 }
 
 extern "C" fn on_controller_ready() {
-    install_unlock_guard();
+    if !QuestManager::current().is_some_and(|m| m.register_unlock(missing_runtime_unlock_guard).is_ok()) {
+        forge::log::prelude::error!("water-content: quest guard unavailable");
+        return;
+    }
     mhgu_water_api::when_ready(on_water_runtime_ready);
 }
 

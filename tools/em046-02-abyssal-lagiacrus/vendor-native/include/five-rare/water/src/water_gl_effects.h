@@ -129,10 +129,11 @@ static void water_gl_fx_post(uint32_t proof,unsigned selector) {
  if(accepted)gl_fx.posts++;else gl_fx.failures++;
 }
 #ifdef MHGU_GUEST_NRO
-static void water_gl_fx_charge(unsigned selector) {
+static void water_gl_fx_submit(unsigned selector,unsigned kind) {
  /* GU 11B0C54..11B0CD4 resolves the local position for this equipment.
   * Its GOT entries point at the item manager and the 16-byte vector table.
-  * Only the final parent is needed: JP96 28795B4/287A768 use hunter joint 8. */
+  * GU 11B0CAC..D48 accepts kinds 0..4. The private PEL supplies its own selector. */
+ if(kind>4)return;
  uint32_t gear=read32(s.actor+0x23a0),index=0,r=0;
  if(!gear || !scratch || !water_gl_scope(s.actor))return;
  uint32_t manager=read32(read32(MAIN+0x1838bcc));
@@ -145,8 +146,17 @@ static void water_gl_fx_charge(unsigned selector) {
  put32(proof+0x1c,u32(proof+0x1c)|2);
  memcpy((void*)(GB+proof+0x20),(const void*)(GB+offset),12);
  put32(proof+0x2c,0);
- if(water_gl_fx_prepare_pose(proof,selector))
-  water_gl_fx_post(proof,selector);
+ bool ready;
+ if(selector==4 || selector==7)ready=water_gl_fx_prepare_pose(proof,selector);
+ else if(gl_fx.body_pose)ready=water_gl_fx_apply_pose(proof);
+ else {
+  /* GU 11B0C98..CB8 obtains the equipment parent for ordinary shots/reloads. */
+  uint32_t entry=read32(read32(gear)+0x130),parent=0;
+  ready=entry && invoke(entry-MAIN,gear,0,0,0,&parent) && parent;
+  if(ready)put32(proof+0xd0,parent);
+ }
+ if(ready)water_gl_fx_post(proof,selector);
+ else gl_fx.failures++;
  invoke(0x40b50,proof,0,0,0,&r);
 }
 #else
@@ -180,15 +190,15 @@ static void water_gl_fx_emit(unsigned selector,unsigned anchor_kind,bool held) {
   (gl_fx.body_pose?0x100:0)|(gl_fx.joint_pose?0x200:0));
  gl_fx.posted=0;
 #ifdef MHGU_GUEST_NRO
- if(held && (selector==4 || selector==7))water_gl_fx_charge(selector);
- else
-#endif
+ water_gl_fx_submit(selector,anchor_kind);
+#else
  {
   gl_fx.selector=selector;gl_fx.borrowing=true;
   uint32_t r=0;
   if(!invoke(0x11b0c38,s.actor,anchor_kind,0,0,&r))gl_fx.failures++;
   gl_fx.borrowing=false;
  }
+#endif
  if(held) {
   gl_fx.held=gl_fx.posted;
   if(gl_fx.held && (selector==4 || selector==7)) {

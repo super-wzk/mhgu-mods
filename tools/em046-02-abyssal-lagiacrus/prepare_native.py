@@ -282,8 +282,6 @@ def monster_progress(source):
     source = source.replace("!ab.fault && ", "").replace(" && !ab.fault &&", " &&")
     if "ab.fault" in source:
         raise ValueError("Unhandled 002 persistent fault consumer")
-    source = edit(source, "        ab.combat_cycles++;\n        if(log_line && ab.combat_cycles<=80)",
-                  "        ab.combat_cycles++;\n        report_decision(a);\n        if(log_line && ab.combat_cycles<=80)")
     source = edit(source, "        if(!invoke(0xc46c8,a,0,0,0,&r) || !source_mouth_shell(clip==94?0x48:0x47)) {\n"
                   '            block("source mouth target refresh or native shell creation failed");return;\n'
                   "        }\n        ab.followup_armed=true;", '''        /* 2428EA8, 24292C8 and 242AB94 continue after emission. */
@@ -483,6 +481,37 @@ static bool private_actor(uint32_t a) {
                   "    if(c->r[1]<1000u)original(c,MAIN+0xa3e98);else c->r[0]=0;\n}")
     source = edit(source, "    if(u8(a+0x7652))*(uint8_t*)(GB+a+0xb5f5)=0;\n", "")
     source = action_routes(source)
+    # A033's first natural 0/4 uses 40 (JP96 241F628). Retain the GU
+    # request/initialization sequence but don't seed its blend with 50.
+    source = edit(source, "static void bootstrap_motion_hook(Cpu *c) {",
+                  "static bool mixed_is_a033(void);\nstatic void bootstrap_motion_hook(Cpu *c) {")
+    source = edit(source, "        c->r[1]=50;", "        c->r[1]=mixed_is_a033()?40:50;")
+    source = edit(source, '        if(!play(attack?77:50,attack?1:3,attack?20:40))block("native motion install failed");',
+                  """        bool opening=!attack && ab.updates==1 && mixed_is_a033();
+        unsigned clip=attack?77:opening?40:50;
+        if(!(opening && u16(a+0x4b4)==clip) && !play(clip,attack?1:3,attack?20:40))
+            block("native motion install failed");""")
+    source = edit(source, 'event("source5,0: motion50 installed once");',
+                  'event(opening?"A033 opening: retain rest40":"source5,0: motion50 installed once");')
+    # End the deferred reaction dispatch like resume_completion(). Don't
+    # insert rest40/54 into the current blend before A5B9C runs think.
+    marker = '            if(!source_script_recover())block("supported water reaction script continuation unavailable");\n        }'
+    source = edit(source, marker, marker + """
+        observe_hp();c->r[0]=0;active_cpu=old;return;""")
+    # JP96 24215F8 -> 25BC54C: snapshot once, then turn using the original
+    # 1003C840 window. Keep authored offsets for swim turns and retreats.
+    source = edit(source, "static bool turn_begin(uint32_t table,unsigned flags,int offset) {",
+                  """static uint32_t ab_live_hunter(uint32_t actor,uint32_t rec);
+static bool turn_begin(uint32_t table,unsigned flags,int offset) {""")
+    source = edit(source, """    float dx=f32(ab.record+0x1d0)-f32(ab.record+64);
+    float dz=f32(ab.record+0x1d8)-f32(ab.record+72);""",
+                  """    uint32_t point=ab.record+0x1d0;
+    if(u8(ab.actor+0x73e0)==5 && u8(ab.actor+0x73e1)==4) {
+        uint32_t hunter=ab_live_hunter(ab.actor,ab.record);
+        if(hunter)point=hunter+0x40;
+    }
+    float dx=f32(point)-f32(ab.record+64);
+    float dz=f32(point+8)-f32(ab.record+72);""")
     source = edit(source, """static void source_approach(void) {
     /* Source24210BC:5/2=(0,0),5/10=(1,0),5/31=(4,0),5/32=(4,1).""",
                   """#if WATER_ABYSSAL_NATURAL_ACTIONS
@@ -889,6 +918,46 @@ def compile_controllers(legacy, output, zig, include):
 #include <stdlib.h>
 #include <stdarg.h>
 ''' + (runtime_bridge / "guest_runtime.inc").read_text(encoding="utf-8") + libc
+    # Forge hook handles are permanent. Preflight the actual generated table,
+    # including both displaced instructions, before the first write.
+    import os, struct
+    image = Path(os.environ["GU_MAIN"]).read_bytes()
+    swim = output / "swim/WaterSwim.c"
+    qa = output / "quest_access/WaterQuestAccess.c"
+    for path in (swim, qa):
+        source = path.read_text(encoding="utf-8")
+        first = source.index("static void uninstall(void) {")
+        last = source.index("\n}", first) + 2
+        source = source[:first] + source[last:]
+        source = source.replace("uninstall();", "")
+        path.write_text(source, encoding="utf-8")
+    table = swim.read_text().split("static Hook hooks[]={")[1].split("};")[0]
+    shared = (runtime_bridge / "water_shared_sites.c").read_text()
+    rvas = [int(x,16) for x in re.findall(r"\{\s*(0x\w+?),0,",table)]
+    if len(rvas) != table.count("{") or 0x282624 in rvas:
+        raise ValueError("WaterSwim private hook table")
+    private_count = len(rvas)
+    rvas += [int(x,16) for x in re.findall(r"(?:(?:ENTRY|OTOMO)_RVA=)(0x[0-9a-f]+)",qa.read_text())]
+    rvas += [int(x,16) for x in re.findall(r'\{\s*(0x[0-9A-Fa-f]+)u, "water_shared_',shared)]
+    if len(set(rvas)) != private_count+16 or len(rvas) != private_count+16:
+        raise ValueError("water hook conflict or incomplete table")
+    sigs = ",\n".join("{%#x,%#x,%#x}" % (pc,*struct.unpack_from("<II",image,pc)) for pc in rvas)
+    runtime += "\nstatic const uint32_t water_expected[][3]={\n"+sigs+"\n};\n"
+    runtime += """
+bool water_guest_preflight(void) {
+    const unsigned count=sizeof(water_expected)/sizeof(water_expected[0]);
+    // Four private vtables each reserve drop, free, update and init stubs.
+    if (hook_count+count+16>GUEST_HOOK_CAPACITY || lookup_count+count>GUEST_LOOKUP_CAPACITY) return false;
+    for (unsigned i=0;i<count;i++) {
+        const uint32_t *row=water_expected[i];
+        uint32_t pc=0x200000u+row[0];
+        if (g_rd32(pc)!=row[1] || g_rd32(pc+4)!=row[2]) {
+            mhgu_guest_log("[WaterRuntime] original mismatch +%x",row[0]);return false;
+        }
+    }
+    return true;
+}
+"""
     runtime_path = output / "guest_runtime.c"
     runtime_path.write_text(runtime, encoding="utf-8")
     assembly = (legacy / "nro_port/arm_cpu_bridge.S").read_text(encoding="utf-8")

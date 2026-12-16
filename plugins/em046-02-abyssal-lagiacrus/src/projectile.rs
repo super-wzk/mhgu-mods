@@ -1,13 +1,13 @@
 use mhgu_sdk::monster::{
     ActionId, BehaviorEvent, MonsterSelector,
-    behavior::{self, BehaviorHooks, BehaviorRegistry},
+    behavior::BehaviorHooks,
     context::MonsterContext,
     world::{WorldCapsuleSweep, WorldShellAttack},
 };
 
 const _: () = assert!(core::mem::size_of::<WorldCapsuleSweep>() == 40);
-static SELECTOR: MonsterSelector = MonsterSelector::for_species(super::ABYSSAL);
-static HOOKS: BehaviorHooks = BehaviorHooks {
+pub(super) static SELECTOR: MonsterSelector = MonsterSelector::for_species(super::ABYSSAL);
+pub(super) static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),
     on_event: Some(event),
     on_action_tick: Some(tick),
@@ -37,29 +37,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, _: ActionId) {
     } else {
         unsafe { abyssal_shell_tick(actor, ctx.locally_owned()) };
     }
-}
-
-use core::sync::atomic::{AtomicBool, Ordering};
-
-static BOUND: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn bind() {
-    if BOUND.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let Some(registry) = BehaviorRegistry::current() else {
-        BOUND.store(false, Ordering::Release);
-        return;
-    };
-    if let Err(error) = registry.register_hooks(&SELECTOR, &HOOKS) {
-        forge::log::prelude::error!("abyssal-water behavior registration: {error:?}");
-    } else if super::query::bind(super::ABYSSAL) {
-        super::native::ready(1);
-    }
-}
-
-pub(super) fn register() {
-    behavior::when_ready(bind);
 }
 
 #[unsafe(no_mangle)]

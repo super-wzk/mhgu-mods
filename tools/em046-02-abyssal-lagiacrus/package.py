@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import struct
 import zlib
@@ -10,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from custom_stage_ui import localized_ui
-from frontier_quest import EXT, LINK, MESSAGE, archive, emit, members
+from frontier_quest import BOSS_SET, EXT, LINK, MESSAGE, archive, emit, members
 from gear import build_gear
 
 OLD_QUEST = "0011582"
@@ -114,6 +115,15 @@ def quest_rewards(data):
     return bytes(out)
 
 
+def face_camp(entry):
+    # Map 52, area 3 daytime SIS hunter start. SET yaw is measured from +Z.
+    version, count, flags, area, yaw, x, y, z = struct.unpack("<f3I4f", entry)
+    if (version, count, flags, area, yaw, x, y, z) != (1, 1, 0, 3, 0, -128, -28000, 225):
+        raise ValueError("Unexpected Abyssal Lagiacrus SET")
+    angle = math.degrees(math.atan2(3450 - x, 3600 - z)) % 360
+    return entry[:16] + struct.pack("<f", angle) + entry[20:]
+
+
 def build_quest(source, dest):
     path = source / f"loc/arc/quest/q{OLD_QUEST}.arc"
     original = list(members(path.read_bytes()))
@@ -135,6 +145,8 @@ def build_quest(source, dest):
             loose = Path(name.replace("\\", "/") + ext)
             if (source / loose).read_bytes() != data:
                 raise ValueError(f"002 ARC and loose resource disagree: {loose}")
+        if kind == BOSS_SET and new_leaf == "b_ab52_em046_02":
+            data = face_camp(data)
         if convert is not None:
             data = convert(data)
         if kind in QUEST_EXTENSIONS:

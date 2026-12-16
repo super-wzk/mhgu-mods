@@ -207,7 +207,7 @@ __attribute__((naked)) static void water_before_camera_clear(void) {
         "1: .word 0x21e964\n");
 }
 
-bool water_shared_sites_install(void) {
+static bool shared_sites(bool commit) {
     /* 1. Preflight check 1 R4 shell mid-hook and 1 camera mid-hook (WR02: BGM via SDK BGM1) */
     static const struct {
         uint32_t rva, first, second;
@@ -239,6 +239,7 @@ bool water_shared_sites_install(void) {
         }
     }
 
+    if (!commit) return true;
     /* 3. Install all 14 R3 shared hooks */
     for (unsigned i = 0; i < WATER_SHARED_ROLE_COUNT; i++) {
         uint32_t pc = MAIN + shared_chains[i].rva;
@@ -280,3 +281,6 @@ bool water_shared_sites_install(void) {
 
     return true;
 }
+
+bool water_shared_preflight(void) { return shared_sites(false); }
+bool water_shared_sites_install(void) { return shared_sites(true); }

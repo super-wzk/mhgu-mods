@@ -1,12 +1,11 @@
 //! Dire Miralis (0x050D) WR01 registration — independent of Map 52, Abyssal, and Ceadeus.
-use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::monster::{
     ActionDecision, ActionId, MonsterKind, MonsterSelector, TransitionMode,
-    behavior::{self, BehaviorHooks, BehaviorRegistry},
+    behavior::BehaviorHooks,
     context::MonsterContext,
     rewards,
     species::{
-        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
+        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesName,
     },
 };
 use mhgu_water_api::ShellResult;
@@ -53,50 +52,9 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
     ..BehaviorHooks::EMPTY
 };
 
-static REGISTERED: AtomicBool = AtomicBool::new(false);
-static BOUND: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn bind() {
-    if BOUND.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let Some(reg) = BehaviorRegistry::current() else {
-        BOUND.store(false, Ordering::Release);
-        return;
-    };
-    if reg.register_hooks(&SELECTOR, &HOOKS).is_ok() && super::query::bind(DIRE) {
-        super::native::ready(8);
-    } else {
-        forge::log::prelude::error!("Dire behavior registration failed");
-    }
-}
-
-pub(super) fn register(manager: SpeciesManager) {
-    if REGISTERED.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let Some(rt) = super::native::runtime() else {
-        return;
-    };
-    if !unsafe { dire_install() } {
-        forge::log::prelude::error!("Dire hook/shared installation failed");
-        return;
-    }
-    if let Err(err) = rt.register_shell_provider(10, dire_shell_provider) {
-        forge::log::prelude::error!("Dire shell provider failed: {err:?}");
-        return;
-    }
-    if let Err(err) = rt.register_world_origin_provider(10, dire_world_origin) {
-        forge::log::prelude::error!("Dire world-origin provider failed: {err:?}");
-        return;
-    }
-    if let Err(err) = rt.register_camera_observer(10, dire_camera) {
-        forge::log::prelude::error!("Dire camera observer failed: {err:?}");
-        return;
-    }
-
+static SPECIES: SpeciesDefinition = {
     let en = Some(c"Dire Miralis");
-    let species = SpeciesDefinition {
+     SpeciesDefinition {
         id: DIRE,
         base: MonsterBase::CommonLarge,
         resources: ResourceSource::Native {
@@ -122,10 +80,44 @@ pub(super) fn register(manager: SpeciesManager) {
         hunter_rank_points: None,
         alerts_hunters: None,
         on_create: Some(create),
+    }
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        emc_query: Some(super::query::dire),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+pub(super) fn register() {
+    let Some(rt) = super::native::runtime() else {
+        return;
     };
-    if manager.register(&species).is_ok() && rewards::register(DIRE, 4, &BREAKS).is_ok() {
-        behavior::when_ready(bind);
+    if !unsafe { dire_install() } {
+        forge::log::prelude::error!("Dire hook/shared installation failed");
+        return;
+    }
+    if let Err(err) = rt.register_shell_provider(10, dire_shell_provider) {
+        forge::log::prelude::error!("Dire shell provider failed: {err:?}");
+        return;
+    }
+    if let Err(err) = rt.register_world_origin_provider(10, dire_world_origin) {
+        forge::log::prelude::error!("Dire world-origin provider failed: {err:?}");
+        return;
+    }
+    if let Err(err) = rt.register_camera_observer(10, dire_camera) {
+        forge::log::prelude::error!("Dire camera observer failed: {err:?}");
+        return;
+    }
+
+    if let Err(error) = mhgu_sdk::monster::register(&DEFINITION) {
+        forge::log::prelude::error!("Dire species: {error:?}");
+    } else if rewards::register(DIRE, 4, &BREAKS).is_err() {
+        forge::log::prelude::error!("Dire rewards registration failed");
     } else {
-        forge::log::prelude::error!("Dire species/rewards registration failed");
+        super::native::ready(8);
     }
 }

@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::monster::{
     MonsterKind,
     species::{
-        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
+        MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesName,
     },
 };
 use mhgu_water_api::ShellResult;
@@ -41,7 +41,44 @@ static ABYSSAL_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static CEADEUS_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static DIRE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 
-fn register_abyssal(manager: SpeciesManager) {
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    id: ABYSSAL,
+    base: MonsterBase::CommonLarge,
+    resources: ResourceSource::Native {
+        base: LAGIACRUS,
+        overrides: resources::RESOURCES,
+    },
+    name: SpeciesName::Localized([
+        Some(c"ラギアクルス希少種"),
+        Some(c"Abyssal Lagiacrus"),
+        Some(c"Lagiacrus abyssal"),
+        Some(c"Lagiacrus abisal"),
+        Some(c"Abyss-Lagiacrus"),
+        Some(c"Lagiacrus abissale"),
+        None,
+        Some(c"冥海龍"),
+        Some(c"冥海龙"),
+    ]),
+    icon: SpeciesIcon::Texture {
+        code: 6003,
+        path: c"GUI\\abyssal\\species\\em046_02",
+    },
+    // Inherit HR points and awareness from resource_template (LAGIACRUS).
+    hunter_rank_points: None,
+    alerts_hunters: None,
+    on_create: Some(native::on_create),
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: projectile::SELECTOR,
+        hooks: Some(&projectile::HOOKS),
+        emc_query: Some(query::abyssal),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+fn register_abyssal() {
     if ABYSSAL_ATTEMPTED.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -65,34 +102,7 @@ fn register_abyssal(manager: SpeciesManager) {
         return;
     }
 
-    let definition = SpeciesDefinition {
-        id: ABYSSAL,
-        base: MonsterBase::CommonLarge,
-        resources: ResourceSource::Native {
-            base: LAGIACRUS,
-            overrides: resources::RESOURCES,
-        },
-        name: SpeciesName::Localized([
-            Some(c"ラギアクルス希少種"),
-            Some(c"Abyssal Lagiacrus"),
-            Some(c"Lagiacrus abyssal"),
-            Some(c"Lagiacrus abisal"),
-            Some(c"Abyss-Lagiacrus"),
-            Some(c"Lagiacrus abissale"),
-            None,
-            Some(c"冥海龍"),
-            Some(c"冥海龙"),
-        ]),
-        icon: SpeciesIcon::Texture {
-            code: 6003,
-            path: c"GUI\\abyssal\\species\\em046_02",
-        },
-        // Inherit HR points and awareness from resource_template (LAGIACRUS).
-        hunter_rank_points: None,
-        alerts_hunters: None,
-        on_create: Some(native::on_create),
-    };
-    if let Err(error) = manager.register(&definition) {
+    if let Err(error) = mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("abyssal-water species 0x022e: {error:?}");
         return;
     }
@@ -100,23 +110,27 @@ fn register_abyssal(manager: SpeciesManager) {
         forge::log::prelude::error!("abyssal-water: part rewards registration failed");
         return;
     }
-    // Quest 10011582 opens inside projectile::bind() only after BehaviorRegistry succeeds.
-    projectile::register();
+    native::ready(1);
 }
 
-extern "C" fn register_pending_species() {
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
+static MONSTER_READY: AtomicBool = AtomicBool::new(false);
+extern "C" fn on_monster_ready() {
+    bgm::bind_all();
+    MONSTER_READY.store(true, Ordering::Release);
+    register_pending_species();
+}
+
+fn register_pending_species() {
+    if !MONSTER_READY.load(Ordering::Acquire) { return; }
     if MAP52_OK.load(Ordering::Acquire) {
-        register_abyssal(manager);
+        register_abyssal();
         if !CEADEUS_ATTEMPTED.swap(true, Ordering::AcqRel) {
-            ceadeus::register(manager);
+            ceadeus::register();
         }
     }
     if MAP55_OK.load(Ordering::Acquire) {
         if !DIRE_ATTEMPTED.swap(true, Ordering::AcqRel) {
-            dire::register(manager);
+            dire::register();
         }
     }
 }
@@ -127,7 +141,7 @@ pub(crate) extern "C" fn on_map52_ready(_map_id: u8, ok: bool) {
         return;
     }
     MAP52_OK.store(true, Ordering::Release);
-    mhgu_sdk::monster::species::when_ready(register_pending_species);
+    register_pending_species();
 }
 
 pub(crate) extern "C" fn on_map55_ready(_map_id: u8, ok: bool) {
@@ -136,7 +150,7 @@ pub(crate) extern "C" fn on_map55_ready(_map_id: u8, ok: bool) {
         return;
     }
     MAP55_OK.store(true, Ordering::Release);
-    mhgu_sdk::monster::species::when_ready(register_pending_species);
+    register_pending_species();
 }
 
 #[forge::entry]
