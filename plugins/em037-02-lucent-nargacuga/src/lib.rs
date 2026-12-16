@@ -2,9 +2,9 @@
 
 extern crate alloc;
 use mhgu_sdk::{scene::Scene, monster::{MonsterSelector,species::MonsterBase,
-    behavior::{BehaviorHooks,BehaviorRegistry}}};
+    behavior::BehaviorHooks}};
 use core::sync::atomic::{AtomicBool, Ordering};
-use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{self, SpeciesDefinition, SpeciesManager, SpeciesIcon, ResourceSource}, world::{WorldCapsuleSweep, WorldShellAttack}}, stage};
+use mhgu_sdk::{monster::{MonsterKind, context::MonsterContext, species::{SpeciesDefinition, SpeciesIcon, ResourceSource}, world::{WorldCapsuleSweep, WorldShellAttack}}, stage};
 mod effects;
 mod native_hooks;
 mod resources;
@@ -89,27 +89,46 @@ unsafe extern "C" fn spawned(ctx:&mut MonsterContext<'_>) {
     }
 }
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    resources: ResourceSource::Native { base: MonsterKind(0x25), overrides: resources::RESOURCES },
+    name: names::NAME,
+    icon: SpeciesIcon::Texture { code:6000, path:c"GUI\\lucent\\species\\em037_02" },
+    on_create: Some(created),
+    id: KIND, base: MonsterBase::CommonLarge,
+    hunter_rank_points: None, alerts_hunters: None,
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+static MAP_READY: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if matches!(id, 10011400 | 10011501 | 10011502) && (!REGISTERED.load(Ordering::Acquire) || !MAP_READY.load(Ordering::Acquire)) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
 extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
     if REGISTERED.load(Ordering::Acquire) { return; }
-    let Some(manager)=SpeciesManager::current() else { return; };
-    let definition=SpeciesDefinition {
-        resources: ResourceSource::Native { base: MonsterKind(0x25), overrides: resources::RESOURCES },
-        name: names::NAME,
-        icon: SpeciesIcon::Texture { code:6000, path:c"GUI\\lucent\\species\\em037_02" },
-        on_create: Some(created),
-        id: KIND, base: MonsterBase::CommonLarge,
-        hunter_rank_points: None, alerts_hunters: None,
-    };
-    if let Err(error)=manager.register(&definition) {
+    if let Err(error)=mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("lucent species: {error:?}"); return;
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("lucent capture/part rewards unavailable"); return;
-    }
-    if let Some(registry)=BehaviorRegistry::current() {
-        if registry.register_hooks(&SELECTOR,&HOOKS).is_err() {
-            forge::log::prelude::error!("Lucent CommonLarge behavior unavailable");
-        }
     }
     if !native_hooks::install() { return; }
     REGISTERED.store(true,Ordering::Release);
@@ -120,6 +139,8 @@ extern "C" fn bind_stage() {
         if let Err(error)=manager.register(stage::MapId(50),2,names) {
             forge::log::prelude::error!("lucent tower: {error:?}");
             return;
+        } else {
+            MAP_READY.store(true, Ordering::Release);
         }
     }
 }
@@ -167,5 +188,5 @@ fn start() {
     forge::log::prelude::info!("Lucent joint patrol provided by Molten");
     unsafe { g_main_base=forge::mem::text_addr(); }
     stage::when_ready(bind_stage);
-    species::when_ready(bind);
+    mhgu_sdk::monster::when_ready(bind);
 }

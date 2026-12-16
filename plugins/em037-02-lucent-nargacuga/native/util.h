@@ -10,5 +10,4 @@ static inline void svc_output_debug_string(const char *s, size_t n)
     __asm__ volatile("svc #0x27" : "+r"(r0), "+r"(r1) : : "memory");
 }
 
-/* logf: %x (hex), %u (unsigned), %d, %s, %c; no width/flags. */
-void logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void lc_spike_fault(uint32_t fault);

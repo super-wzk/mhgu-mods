@@ -275,7 +275,7 @@ static void lc_spike_update(uint32_t self){
         if (!lc) return;
     }
     if (lc->busy || lc->draining) return;
-    if(lc->fault){logf("[Lucent ARM] spike fault %u; native AI continues\n",lc->fault);lc->draining=1;lc_cleanup(lc);return;}
+    if(lc->fault){lc_spike_fault(lc->fault);lc->draining=1;lc_cleanup(lc);return;}
     float dt = m_float(self + 0x1c);
     int advance = isfinite(dt) && dt > 0;
     lc->busy = 1;

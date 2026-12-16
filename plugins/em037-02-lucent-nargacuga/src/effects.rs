@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use core::{ffi::c_void, sync::atomic::{AtomicBool, Ordering}};
-use mhgu_sdk::{scene::Scene, sync::Shared, weapon::style::particle::{self, Anchor, Bank}};
+use mhgu_sdk::{scene::Scene, sync::Shared, particle::{self, Anchor, Bank}};
 
 // The sole LB024 flight record keeps its selector in the bank's world list.
 static FLIGHT: Bank = Bank::new(c"effect\\pel\\lucent\\lb024_flight", &[20, 0, 1, 0]);
@@ -89,4 +89,9 @@ extern "C" fn lc_effect_stop(spike: *const c_void) {
     if let Some(unit) = unit {
         unsafe { particle::stop_unit(unit) };
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lc_spike_fault(fault: u32) {
+    forge::log::prelude::error!("[Lucent ARM] spike fault {fault}, native AI continues");
 }
