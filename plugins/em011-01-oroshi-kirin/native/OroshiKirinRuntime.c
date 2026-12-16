@@ -23,7 +23,7 @@ U g_main_base;
 #define call2(addr,x,y) GU(addr,U,U,U,U)(a,x,y)
 #define call3(addr,x,y,z) GU(addr,U,U,U,U,U)(a,x,y,z)
 __attribute__((pcs("aapcs"))) float oroshi_sinf(float),oroshi_cosf(float);
-extern U ice_floor(U,Vec*),ice_effect(U,U,const Vec*),ice_submit(U,U,U,const Vec*);
+extern U ice_floor(U,Vec*),ice_effect(U,U,const Vec*,U),ice_submit(U,U,U,const Vec*,const Vec*);
 extern int ice_contact(U,U);
 extern void ice_stop(U),ice_cancel(U,U);
 
@@ -34,7 +34,7 @@ static const Shell11 fan[34]={
 typedef struct {Vec origin; float age; H yaw; B kind,next; bool active;} Fan;
 typedef struct {Vec origin; float remain,interval; H yaw; B kind,next,count;} Wave;
 typedef struct {
-    Vec pos; float age; U preview,main,hit,burst; B sub;
+    Vec pos,from,to; float age; U preview,main,hit,burst; H yaw; B sub;
     bool live,armed,finished,burst_finished;
 } Pillar;
 typedef struct {
@@ -70,7 +70,12 @@ static void clear(State *s,bool current){
         q->live=false;
     }
 }
+static U oroshi_psl(U a,U list,U header,U bit,U req);
 void oroshi_create(U a,U stamp,int roster){
+    // Same SDK-owned per-species dispatch as Molten. Never patch CommonLarge.
+    U *table=*(U**)a,*parent=(U*)(MAIN+0x1734d44);
+    if(table&&table!=parent&&table[5]!=parent[5]&&table[75]==parent[75])
+        __atomic_store_n(table+75,(U)oroshi_psl,__ATOMIC_RELEASE);
     State *s=find(a);
     if(!s&&roster>=0)for(int i=0;i<8;i++)if(states[i].actor&&states[i].roster==roster)s=states+i;
     if(!s){
@@ -136,30 +141,30 @@ static void post(U a,U id){
 }
 static void frost(State *s){
     U a=s->actor;stop(&s->frost);
-    s->frost=ice_effect(a,3223,&vec(AI(a),64));
+    s->frost=ice_effect(a,3223,&vec(AI(a),64),0);
 }
-/* The 4U forward event contributes 200 units before GU applies Shell01
- * FUP[4]'s own local Z offset. FUP[0..3] have no additional displacement. */
-static bool shell_position(U a,Vec *pos,H yaw,B sub){
-    if(sub==4)*pos=rotate(*pos,(Vec){0,0,650.f*GU(becf0,float,U)(a)},yaw);
-    // Resolve terrain once at the final X/Z, after all offsets.
-    return ice_floor(a,pos)!=0;
-}
+/* 7EDF2C passes its +200 origin and rotation to BOTH Shell3[6C] and
+ * em035_006. GU sh004's additional 650 belongs to a different shell. */
 static void pillar(State *s,Vec pos,H yaw,B sub){
-    if(!shell_position(s->actor,&pos,yaw,sub))return;
+    if(!ice_floor(s->actor,&pos))return;
     for(Pillar *q=s->pillars;q<s->pillars+144;q++)if(!q->live){
-        *q=(Pillar){.live=true,.pos=pos,.sub=sub,.armed=sub>=3};
-        if(sub<3)q->preview=ice_effect(s->actor,sub==2?3230:3204,&q->pos);
-        else q->main=ice_effect(s->actor,sub==4?3208:3203,&q->pos);
+        *q=(Pillar){.live=true,.pos=pos,.from=pos,.to=pos,.yaw=yaw,.sub=sub,.armed=sub>=3};
+        if(sub==4){
+            q->from=rotate(pos,(Vec){0,0,210},yaw);
+            q->to=rotate(pos,(Vec){0,0,1000},yaw);
+        }
+        if(sub<3)q->preview=ice_effect(s->actor,sub==2?3230:3204,&q->pos,yaw);
+        else q->main=ice_effect(s->actor,sub==4?3208:3203,&q->pos,yaw);
         return;
     }
 }
 static void attack(U a,Pillar *q,U *id,B row,float age,bool *done){
-    static const B delay[]={4,4,4,4,4,38,74},length[]={34,34,34,34,66,6,6};
+    static const B delay[]={20,20,20,4,0,38,28},length[]={8,8,8,34,50,6,99};
     if(*done||age<delay[row])return;
-    if(age>=delay[row]+length[row]){
+    // C84F6C renews the G contact duration every update until retirement.
+    if(row!=6&&age>=delay[row]+length[row]){
         ice_cancel(a,*id);*id=0;*done=true;
-    }else *id=ice_submit(a,*id,row,&q->pos);
+    }else *id=ice_submit(a,*id,row,&q->from,&q->to);
 }
 static void pillars(State *s,float dt,bool local){
     static const float start[]={46,36,46,0,0},life[]={360,60,106,44,80};
@@ -168,22 +173,30 @@ static void pillars(State *s,float dt,bool local){
         B sub=q->sub;
         q->age+=dt;
         if(!local){ice_cancel(a,q->hit);ice_cancel(a,q->burst);q->hit=q->burst=0;}
-        int contact=q->hit?ice_contact(a,q->hit):-1;
-        if((contact<0||contact==255)&&q->burst)contact=ice_contact(a,q->burst);
-        if((q->age>=life[sub]||(sub<3&&s->cancel)||(contact>=0&&contact!=255))){
+        int contact=-1;
+        if(sub==3){
+            if(q->hit)contact=ice_contact(a,q->hit);
+            if((contact<0||contact==255)&&q->burst)contact=ice_contact(a,q->burst);
+        }
+        if(q->age>=life[sub]||(sub<3&&s->cancel)||(contact>=0&&contact!=255)){
             stop(&q->preview);stop(&q->main);
             ice_cancel(a,q->hit);ice_cancel(a,q->burst);
             q->hit=q->burst=0;q->live=false;
-            ice_effect(a,3209,&q->pos);continue;
+            if(sub!=4)ice_effect(a,3209,&q->pos,q->yaw);
+            continue;
         }
         if(!q->armed&&q->age>=start[sub]){
             q->armed=true;stop(&q->preview);
-            q->main=ice_effect(a,3203,&q->pos);
+            q->main=ice_effect(a,3203,&q->pos,q->yaw);
         }
         if(q->armed&&local){
             float elapsed=q->age-start[sub];
             attack(a,q,&q->hit,sub,elapsed,&q->finished);
-            attack(a,q,&q->burst,sub==4?6:5,elapsed,&q->burst_finished);
+            // C84F0C installs row 2 only after the initial attack expires.
+            // Its own delay starts at that transition, not at preview onset.
+            if(sub<3&&q->finished)
+                attack(a,q,&q->burst,6,elapsed-(20+8),&q->burst_finished);
+            if(sub==3)attack(a,q,&q->burst,5,elapsed,&q->burst_finished);
         }
     }
 }
@@ -640,26 +653,28 @@ static void transition(State *s,U g,U k){
         }
     }
 }
-/* PSL type 4 selects the unique bank (GU 700D4). Its motion effects
- * use PEL list 1. GU 326804 indexes directly by list, not PSL type. */
-static const struct Dust {H motion,frame,id;} dust[]={
+/* GU 53B7E0 -> slot 75 -> 70028 -> slot 78. 31D1D4 needs the original
+ * return value to bind the PSL stop bit. Never create an untracked copy. */
+static bool terrain_dust(H id){
+    switch(id){
 #include "Dust.inc"
-};
-static void dust_events(U a,U motion){
-    for(U i=0;i<sizeof(dust)/sizeof(*dust);i++){
-        if(dust[i].motion!=motion||!crossed(a,dust[i].frame))continue;
-        U t=AI(a),mgr=u(MAIN,0x21270e0);
+        return true;
+        default:return false;
+    }
+}
+static U oroshi_psl(U a,U list,U header,U bit,U req){
+    U t=AI(a);
+    if(req&&t&&list==1&&header&&bit<32&&u(header,0x44+bit*4)==4&&
+       terrain_dust(*(H*)(header+4+bit*2))){
+        U mgr=u(MAIN,0x21270e0);
         _Alignas(16) float start[4]={f(t,64),f(t,0x5b4)+100,f(t,72),0};
         _Alignas(16) float end[4]={start[0],start[1]-400,start[2],0};
-        _Alignas(16) B hit[16]={0},out[256]={0},req[320]={0};
+        _Alignas(16) B hit[16]={0},out[256]={0};
         if(mgr)GU(183ad0,U,U,float*,float*,U,B*,B*,U)(mgr,start,end,b(a,4180),hit,out,64);
-        GU(40b10,U,B*)(req);
-        u(req,8)=1;u(req,20)|=0x80000;u(req,28)|=2;
-        u(req,0xd0)=((U(*)(U))u(u(a,0),304))(a);
+        u(req,20)|=0x80000;
         u(req,108)=*hit?GU(41e80,U,B*)(out):3;
-        GU(6fe48,U,U,U,U,U,B*,U)(a,u(a,0xb624),1,dust[i].id,req,u(a,0xb628));
-        GU(40b50,U,B*)(req);
     }
+    return GU(70028,U,U,U,U,U,U)(a,list,header,bit,req);
 }
 /* D71578. Preserve the live translation of the two mapped model joints. */
 static void update_joints(State *s,float dt){
@@ -696,7 +711,6 @@ static void body_update(State *s,U g,U k){
     }
     s->charged=call0(8172c)!=0;
     U motion=call0(b0a00);
-    dust_events(a,motion);
     if(motion==1038)turn(a,0x8000,30,80);
     if(!s->charged||(g==1&&k==6)){s->horn=s->armor=0;}
     bool hidden=(motion>=772&&motion<=776&&motion!=774)||motion==1030;

@@ -1,8 +1,8 @@
 #![no_std]
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::monster::{ActionId,BehaviorEvent,MonsterSelector,MonsterKind,
-    behavior::{BehaviorHooks,BehaviorRegistry},context::MonsterContext,
-    species::{self,MonsterBase,SpeciesDefinition,SpeciesManager,SpeciesIcon,ResourceSource}};
+    behavior::BehaviorHooks,context::MonsterContext,
+    species::{MonsterBase,SpeciesDefinition,SpeciesIcon,ResourceSource}};
 mod resources;
 mod rewards;
 mod names;
@@ -53,29 +53,47 @@ unsafe extern "C" fn tick(ctx:&mut MonsterContext<'_>,action:ActionId){
     }
 }
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    id: KIND,
+    base: MonsterBase::CommonLarge,
+    resources: ResourceSource::Native { base: HOST, overrides: resources::RESOURCES },
+    name: names::NAME,
+    icon: SpeciesIcon::Texture { code:6007, path:c"GUI\\oroshi\\species\\em011_01" },
+    on_create: Some(created),
+    hunter_rank_points: None,
+    alerts_hunters: None,
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        emc: Some(&scripts::OVERLAY),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if matches!(id, 10011587) && !REGISTERED.load(Ordering::Acquire) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
 extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
     if REGISTERED.load(Ordering::Acquire) { return; }
-    let Some(manager)=SpeciesManager::current() else { return; };
-    let definition=SpeciesDefinition {
-        id: KIND,
-        base: MonsterBase::CommonLarge,
-        resources: ResourceSource::Native { base: HOST, overrides: resources::RESOURCES },
-        name: names::NAME,
-        icon: SpeciesIcon::Texture { code:6007, path:c"GUI\\oroshi\\species\\em011_01" },
-        on_create: Some(created),
-        hunter_rank_points: None,
-        alerts_hunters: None,
-    };
-    if let Err(error)=manager.register(&definition) {
+    if let Err(error)=mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("oroshi species: {error:?}"); return;
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("oroshi part rewards unavailable"); return;
-    }
-    let Some(registry)=BehaviorRegistry::current()else{return};
-    if registry.register_emc_overlay(&scripts::OVERLAY).is_err()
-        || registry.register_hooks(&SELECTOR,&HOOKS).is_err(){
-        forge::log::prelude::error!("Oroshi CommonLarge registration failed");return
     }
     forge::log::prelude::info!("Oroshi CommonLarge 010B ready");
     REGISTERED.store(true,Ordering::Release);
@@ -85,7 +103,7 @@ extern "C" fn bind() {
 fn start() {
     forge::log::prelude::info!(concat!("OROSHI_SRC_", env!("OROSHI_SOURCE_FINGERPRINT"), "_END"));
     unsafe { g_main_base=forge::mem::text_addr(); }
-    species::when_ready(bind);
+    mhgu_sdk::monster::when_ready(bind);
 }
 
 #[unsafe(no_mangle)] extern "C" fn oroshi_sinf(x:f32)->f32 {libm::sinf(x)}

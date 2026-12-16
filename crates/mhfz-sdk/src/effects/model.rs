@@ -3,6 +3,8 @@
 use core::ffi::c_void;
 use mhgu_sdk::particle::{self, DrawModel, ModelRenderer};
 
+#[path = "model_light.rs"]
+mod light;
 #[path = "wide.rs"]
 mod wide;
 
@@ -11,6 +13,7 @@ const BIRTH: u32 = 0xa9958c;
 const SUBMIT: u32 = 0xc90380;
 const MODEL_PATH: u32 = 80;
 const MODEL_DRAW_RETURNS: [u32; 4] = [0xa95d10, 0xa96458, 0xa96b28, 0xa96fa8];
+const FIXED_TINT: u8 = 1 << 4;
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
 const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 const MESH_WINDOW: u8 = 1 << 4;
@@ -101,6 +104,7 @@ unsafe extern "C" fn advance(generator: u32, node: u32) -> u32 {
 // C90380 takes the first four words in r0-r3, six more on the stack,
 // and a specular multiplier in s0.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct DrawArgs {
     effect: u32,
     context: u32,
@@ -220,26 +224,15 @@ unsafe extern "C" fn frontier_model_packet(
         // A956D8 saves the generator at sp+0x44 in all four submit branches.
         let generator = *stack.add(0x44 / 4);
         let params: u32 = read(generator, 52);
-        if !matches(params) {
+        if !matches(params) || read::<[u8; 3]>(params, 136) != *b"FZF" {
             return submit(&args);
         }
 
-        let main_pass = read::<u32>(context, 360) & 0x2080000 == 0;
-        let blend = read::<u16>(args.particle, 0) >> 5;
-        let color: u32 = read(args.color, 0);
-        let color = if main_pass && matches!(blend, 0 | 1) {
-            // Match the 0.7 RGB gain in FZ HD's particle shader (0x37).
-            // B007FC maps these selectors to additive and alpha blending.
-            let [r, g, b, alpha] = color.to_le_bytes();
-            let scale = |channel: u8| ((7 * u16::from(channel) + 5) / 10) as u8;
-            u32::from_le_bytes([scale(r), scale(g), scale(b), alpha])
-        } else {
-            color
-        };
-        args.color = (&raw const color) as u32;
-
-        if read::<[u8; 3]>(params, 136) != *b"FZF" {
-            return submit(&args);
+        let shading = read::<u8>(params, 119);
+        // 81013748 overrides only the shared tint. Preserve the sampled RGBA otherwise.
+        let white = u32::MAX;
+        if shading & FIXED_TINT != 0 {
+            args.color = (&raw const white) as u32;
         }
         let mut matrix: [[f32; 4]; 4] = read(args.transform, 0);
         args.transform = (&raw const matrix) as u32;
@@ -295,9 +288,25 @@ unsafe extern "C" fn frontier_model_packet(
             }
         }
 
-        if !main_pass {
+        if read::<u32>(context, 360) & 0x2080000 != 0 {
             return submit(&args);
         }
+        if matches!((shading >> 2) & 3, 1 | 3) {
+            return light::draw(args, &matrix, params, shading, specular);
+        }
+        draw_main(args, params, specular)
+    }
+}
+
+unsafe fn draw_main(mut args: DrawArgs, params: u32, specular: u32) -> u32 {
+    unsafe {
+        let submit = |args: &DrawArgs| frontier_call_model(args, ORIGINAL_SUBMIT, specular);
+        let DrawArgs {
+            context, particle, ..
+        } = args;
+        let has_view = read::<u32>(context, 0xd7c) & !15 != 0;
+        let draw_flags: u8 = read(params, 139);
+        let color: u32 = read(args.color, 0);
         let threshold: f32 = read(params, 140);
         let soft = threshold > 0. && threshold.is_finite();
         let alpha = color >> 24;
@@ -338,10 +347,15 @@ unsafe extern "C" fn frontier_model_packet(
             return submit(&args);
         }
 
+        let base = GAME_TEXT;
+        let camera: unsafe extern "C" fn(u32) -> *const [[f32; 4]; 4] =
+            core::mem::transmute(base + 0x885824);
         let view: unsafe extern "C" fn(u32) -> *const [[f32; 4]; 4] =
             core::mem::transmute(base + 0x885804);
         let view = &*view(context);
         let eye = (*camera(context))[3];
+        let mut matrix: [[f32; 4]; 4] = read(args.transform, 0);
+        args.transform = (&raw const matrix) as u32;
         let depth = -(matrix[3][0] * view[0][2]
             + matrix[3][1] * view[1][2]
             + matrix[3][2] * view[2][2]
@@ -355,6 +369,7 @@ unsafe extern "C" fn frontier_model_packet(
             return submit(&args);
         }
         let original = matrix;
+        let blend = read::<u16>(particle, 0) >> 5;
         let [near_alpha, far_alpha] = super::fade::split(alpha as u8, blend);
         let mut result = 0;
         for (fraction, part) in [(0.25, near_alpha), (0.75, far_alpha)] {

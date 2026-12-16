@@ -39,6 +39,7 @@ const ENRAGED_STATE: Field<u8> = Field::at(1285);
 const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
 const SKIP_MONSTER_PUSH: Field<u8> = Field::at(1321);
+const SKIP_TERRAIN_PROBE: Field<u8> = Field::at(23765);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
 const QUEST_MAP: Field<u8> = Field::at(23734);
@@ -91,10 +92,28 @@ unsafe extern "C" fn play_motion(
     core::arch::naked_asm!("vldr s0,[sp]", "vmov s1,r2", "bx r3");
 }
 
-// GU B0870 reads the speed multiplier from hard-float s0 and updates status+920,
-// actor+1292 (rescaling active blends via 53A0F8), and actor+1612 (53A154).
+// B0170 takes both layer IDs and flags in r1..r3, with shared timing in s0/s1.
 #[unsafe(naked)]
-unsafe extern "C" fn set_speed(_actor: u32, _speed_bits: u32, _entry: usize) {
+unsafe extern "C" fn play_motion_pair(
+    _actor: u32,
+    _primary: u32,
+    _secondary: u32,
+    _flags: u32,
+    _blend: u32,
+    _first_frame: u32,
+    _entry: usize,
+) {
+    core::arch::naked_asm!(
+        "vldr s0,[sp]",
+        "vldr s1,[sp,#4]",
+        "ldr r12,[sp,#8]",
+        "bx r12"
+    );
+}
+
+// B0870 (motion speed) and 726DC (layer weight) both take one hard-float argument.
+#[unsafe(naked)]
+unsafe extern "C" fn set_motion_float(_actor: u32, _bits: u32, _entry: usize) {
     core::arch::naked_asm!("vmov s0, r1", "bx r2");
 }
 
@@ -204,6 +223,14 @@ impl<'a> MonsterContext<'a> {
     /// this byte independently of the hunter contact flag at status +1320.
     pub fn suppress_monster_push(&mut self) {
         self.status.set(SKIP_MONSTER_PUSH, 1);
+    }
+
+    /// Runtime only. Set before A6298 on an opted-in common actor, on every peer.
+    #[doc(hidden)]
+    pub fn suppress_terrain_correction(&mut self) {
+        self.status.set(SKIP_TERRAIN_PROBE, 1); // BDF1C, BF340 and BE010
+        self.status.set(Field::at(1468), 1u8); // BF340 floor clamp
+        self.status.set(Field::at(2328), 1u8); // A62D4 wall correction
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).
@@ -386,6 +413,34 @@ impl<'a> MonsterContext<'a> {
     /// Current position in GU's simulation status before visual offsets.
     pub fn simulation_position(&self) -> [f32; 3] {
         self.status.get(Field::at(64))
+    }
+
+    /// Switch a normal ground (0) or flying (1) actor with GU BC8B0. This
+    /// updates the wall probe as well as the movement mode used by BF340,
+    /// damage reactions and ground restraints. Landing snaps to GU's floor.
+    /// Call on each peer for a locally played motion, never to move a peer.
+    pub fn set_flying(&mut self, flying: bool) -> bool {
+        let mode = self.status.get(MOVE_MODE);
+        if mode == u8::from(flying) {
+            return true;
+        }
+        if mode > 1 {
+            return false;
+        }
+        // BC8B0 dereferences the DTB collision row returned by 712A4.
+        let Some(base) = (unsafe { Object::at(self.actor.get(Field::at(30184))) }) else {
+            return false;
+        };
+        let row = usize::from(self.status.get::<u8>(Field::at(23734)) == 103);
+        if usize::from(base.get::<u8>(Field::at(197))) <= row
+            || base.get::<u32>(Field::at(132)) == 0
+        {
+            return false;
+        }
+        let switch: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xbc8b0)) };
+        unsafe { switch(self.actor_address(), u32::from(flying)) };
+        true
     }
 
     pub fn primary_target_position(&self) -> Option<[f32; 3]> {
@@ -581,6 +636,17 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Rebase a terrain-independent motion on each peer after GU accepted the action.
+    /// Move the previous sample with it so this change of origin creates no velocity.
+    /// Keep ordinary AI movement on the owner via `set_simulation_position` / `set_yaw`.
+    pub fn set_motion_pose(&mut self, position: [f32; 3], heading: Angle) {
+        if self.status.get(SKIP_TERRAIN_PROBE) != 0 && position.iter().all(|n| n.is_finite()) {
+            self.status.set(Field::at(0), position);
+            self.status.set(Field::at(64), position);
+            self.status.set(STATUS_YAW_U16, u32::from(heading.units()));
+        }
+    }
+
     /// Apply the simulation owner's heading to the same status field as GU 77124.
     pub fn set_yaw(&mut self, heading: crate::geometry::Angle) {
         if self.locally_owned() {
@@ -637,6 +703,12 @@ impl<'a> MonsterContext<'a> {
     /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
     pub fn ailment_frames(&self) -> f32 {
         self.status.get(Field::at(24076))
+    }
+
+    /// GU A2C04 sets the paralysis bit. A synthetic ground restraint may
+    /// share its action and countdown without setting this bit.
+    pub fn is_paralyzed(&self) -> bool {
+        self.status.get::<u8>(Field::at(24072)) & 4 != 0
     }
 
     pub fn set_ailment_frames(&mut self, frames: f32) {
@@ -706,10 +778,42 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Start two simultaneous LMT clips with GU's common timing and motion flags.
+    /// ACD9C reserves two layers for enemies. Keep the primary on a single-layer actor.
+    pub fn play_clip_pair(
+        &mut self,
+        clips: [u16; 2],
+        first_frame: u32,
+        blend_frames: f32,
+        flags: u32,
+        weight: f32,
+    ) {
+        if self.actor.get::<u32>(Field::at(1188)) < 2 || !weight.is_finite() {
+            self.play_clip_blended(clips[0], first_frame, blend_frames);
+            return;
+        }
+        unsafe {
+            play_motion_pair(
+                self.actor.addr(),
+                clips[0].into(),
+                clips[1].into(),
+                flags,
+                blend_frames.to_bits(),
+                (first_frame as f32).to_bits(),
+                entry(0xb0170),
+            );
+            set_motion_float(
+                self.actor.addr(),
+                weight.clamp(0.0, 1.0).to_bits(),
+                entry(0x726dc),
+            );
+        }
+    }
+
     /// Apply a motion playback speed multiplier via GU B0870 (`status+920`, `actor+1292`, `actor+1612`).
     pub fn set_motion_speed(&mut self, speed: f32) {
         if speed.is_finite() && speed > 0.0 {
-            unsafe { set_speed(self.actor.addr(), speed.to_bits(), entry(0xb0870)) };
+            unsafe { set_motion_float(self.actor.addr(), speed.to_bits(), entry(0xb0870)) };
         }
     }
 
