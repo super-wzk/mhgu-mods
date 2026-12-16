@@ -206,7 +206,9 @@ fn play(ctx:&mut Ctx,clip:u16,start:u32){
  sound::begin(ctx,clip,start);
 }
 fn begin(ctx:&mut Ctx,id:Request){
- let d=delta(ctx);let yaw=target::current(ctx).map(|b|b.yaw);
+ let aim=target::motion_target(ctx).map(|p|target::bearing(ctx.simulation_position(),p));
+ let yaw=aim.map(|b|b.yaw);
+ let d=yaw.map_or(0,|to|to.units().wrapping_sub(ctx.yaw()));
  // 81C491F0 initializes +2680 to 1. With a recognized target,
  // 81C47FAE redirects 1:2 to the combat pivot 1:3.
  let id=if id==(1,2) && yaw.is_some(){(1,3)}else{id};
@@ -226,7 +228,7 @@ fn begin(ctx:&mut Ctx,id:Request){
  // does not apply its hunter-only correction to this target.
  let distance=if id==(1,29){500.}else{
   let correction=match id{(1,8..=12)=>-700.,(1,28)=>-200.,_=>0.};
-  target::current(ctx).map_or(1000.*scale,|b|(b.distance-correction*scale).max(0.))
+  aim.map_or(1000.*scale,|b|(b.distance-correction*scale).max(0.))
  };
  // 816991C2 samples +1096 on a request, never on each motion tick.
  let seed=unsafe{random_u32()} as u16;
@@ -291,7 +293,7 @@ fn run_z(clip:u16,x:f32)->f32{
 }
 fn translate(ctx:&mut Ctx,yaw:Angle,len:f32){
  let [x,y,z]=ctx.simulation_position();let (sn,cs)=yaw.sin_cos();
- ctx.set_simulation_position([x+sn*len,y,z+cs*len]);
+ ctx.set_motion_position([x+sn*len,y,z+cs*len]);
 }
 fn steer(ctx:&mut Ctx,id:Request,c:u16,prev:f32,t:f32,dt:f32)->bool{
  let yaw=Angle::from_units(ctx.yaw());
@@ -342,13 +344,14 @@ fn steer(ctx:&mut Ctx,id:Request,c:u16,prev:f32,t:f32,dt:f32)->bool{
   let sweep=|x:f32|(819.*(x-40.).clamp(0.,20.))as i32;
   ctx.set_yaw(yaw.offset(sign*(sweep(t)-sweep(prev))));
  }else if c==90{
-  if let Some(b)=target::current(ctx){ctx.set_yaw(yaw.step_toward(b.yaw,(overlap(26.,70.)*182.) as u16));}
   if t>=116.{with_state(ctx,|s|s.air=2);}
-  if let Some(p)=target::position(ctx){
+  if let Some(p)=target::motion_target(ctx){
    let q=ctx.simulation_position();
+   let b=target::bearing(q,p);
+   ctx.set_yaw(yaw.step_toward(b.yaw,(overlap(26.,70.)*182.) as u16));
    let distance=Bearing::between_xz((0.,0.),(Bearing::between_xz((q[0],q[2]),(p[0],p[2])).distance,p[1]-q[1])).distance;
    let length=15.*overlap(118.,290.);
-   if length>0. && distance>0.{ctx.set_simulation_position(core::array::from_fn(|i|q[i]+(p[i]-q[i])*(length/distance).min(1.)));}
+   if length>0. && distance>0.{ctx.set_motion_position(core::array::from_fn(|i|q[i]+(p[i]-q[i])*(length/distance).min(1.)));}
   }
  }else if c==91{
   let spin=|x:f32|(-26214.*(x-20.).clamp(0.,110.)/22.)as i32;
@@ -384,7 +387,7 @@ fn progress(ctx:&mut Ctx,a:ActionId,dt:f32,speed:f32){
   64=>{
    let mut p=ctx.simulation_position();
    let floor=ctx.character().floor_at([p[0],p[1]+500.,p[2]]).unwrap_or_else(||ctx.ground_height());
-   p[1]=(p[1]-25.*dt).max(floor);ctx.set_simulation_position(p);p[1]<=floor
+   p[1]=(p[1]-25.*dt).max(floor);ctx.set_motion_position(p);p[1]<=floor
   }
   11 if matches!(id,(1,28|29))=>{
    if ended && with_state(ctx,|s|s.travel>0.){play(ctx,11,0);return}

@@ -121,7 +121,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
         }
         (refresh, lost)
     });
-    if lost_primary {
+    if lost_primary && ctx.network_controller().is_none() {
         ctx.clear_primary_target();
     }
     for slot in 0..4 {
@@ -135,6 +135,7 @@ pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<(Bearing, f32)> {
     let origin = ctx.simulation_position();
     let chosen = with_state(ctx, |s| {
         let ai = &mut s.targeting;
+
         let mut candidates = [(0, 0., origin); 4];
         let mut count = 0;
         for (slot, hunter) in ai.hunters.iter().enumerate() {
@@ -178,6 +179,16 @@ pub fn position(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
             .primary
             .and_then(|slot| s.targeting.hunters[slot].position)
     })
+}
+
+// Match mhfz_sdk::monster::target. Use live sightings for AI choices,
+// and GU's accepted target point while playing a networked action.
+pub fn motion_target(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
+    if ctx.network_controller().is_some() {
+        ctx.primary_target_position()
+    } else {
+        position(ctx)
+    }
 }
 
 pub fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
