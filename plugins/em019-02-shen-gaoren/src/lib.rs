@@ -9,10 +9,10 @@ use core::{
 use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
-        behavior::{self, BehaviorHooks, BehaviorRegistry},
+        behavior::BehaviorHooks,
         context::MonsterContext,
         species::{
-            self, MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager,
+            MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon,
             SpeciesName,
         },
     },
@@ -122,7 +122,6 @@ static HOOKS: BehaviorHooks = BehaviorHooks {
     on_event: Some(on_event),
 };
 static REGISTERED: AtomicBool = AtomicBool::new(false);
-static BEHAVIOR_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     if !REGISTERED.load(Ordering::Acquire) {
@@ -185,58 +184,49 @@ unsafe extern "C" fn on_event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent
     }
 }
 
-extern "C" fn bind_behavior() {
-    if BEHAVIOR_READY.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(behavior) = BehaviorRegistry::current() else {
-        return;
-    };
-    if let Err(error) = behavior.register_hooks(&SELECTOR, &HOOKS) {
-        forge::log::prelude::error!("shen-gaoren behavior: {error:?}");
-        return;
-    }
-    BEHAVIOR_READY.store(true, Ordering::Release);
-}
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
+    id: SHEN,
+    base: MonsterBase::CommonLarge,
+    resources: ResourceSource::Native {
+        base: DAIMYO,
+        overrides: resources::RESOURCES,
+    },
+    name: SpeciesName::Localized([
+        Some(c"シェンガオレン"),
+        Some(c"Shen Gaoren"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(c"砦蟹"),
+        Some(c"砦蟹"),
+    ]),
+    icon: SpeciesIcon::Texture {
+        code: ICON,
+        path: c"GUI\\shen\\species\\em019_02",
+    },
+    hunter_rank_points: None,
+    alerts_hunters: None,
+    on_create: Some(created),
+};
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
 
 extern "C" fn register_species() {
-    let Some(species) = SpeciesManager::current() else {
-        return;
-    };
     if REGISTERED.load(Ordering::Acquire) {
         return;
     }
-    let definition = SpeciesDefinition {
-        id: SHEN,
-        base: MonsterBase::CommonLarge,
-        resources: ResourceSource::Native {
-            base: DAIMYO,
-            overrides: resources::RESOURCES,
-        },
-        name: SpeciesName::Localized([
-            Some(c"シェンガオレン"),
-            Some(c"Shen Gaoren"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(c"砦蟹"),
-            Some(c"砦蟹"),
-        ]),
-        icon: SpeciesIcon::Texture {
-            code: ICON,
-            path: c"GUI\\shen\\species\\em019_02",
-        },
-        hunter_rank_points: None,
-        alerts_hunters: None,
-        on_create: Some(created),
-    };
-    if let Err(error) = species.register(&definition) {
+    if let Err(error) = mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("shen-gaoren species: {error:?}");
         return;
     }
-    bind_behavior();
     if !rewards::register() {
         forge::log::prelude::error!("shen-gaoren: MRW1 registration failed");
         return;
@@ -249,6 +239,7 @@ extern "C" fn register_species() {
         let ec = unsafe { mhgu_sdk::service::publish(BACK_GROUND_V1, BACK_GROUND_TAG, &BACK_GROUND) };
         let ed = unsafe { mhgu_sdk::service::publish(DAMAGE_END_V1, DAMAGE_END_TAG, &DAMAGE_END) };
         if eb && ep && eg && ec && ed {
+            REGISTERED.store(true, Ordering::Release);
             forge::log::prelude::info!(
                 "em019: EB01/EP01/EG01/EC01/ED01 ready (CommonLarge, 38 hooks, 4 vtables, 6 private slots, src={SOURCE_FINGERPRINT})"
             );
@@ -257,7 +248,7 @@ extern "C" fn register_species() {
                 "shen-gaoren: shared service publish failed eb={eb} ep={ep} eg={eg} ec={ec} ed={ed}"
             );
         }
-        REGISTERED.store(true, Ordering::Release);
+
     }
 }
 
@@ -276,6 +267,8 @@ extern "C" fn register_fortress() {
         ];
         if let Err(error) = stages.register(FORTRESS, 7, names) {
             forge::log::prelude::error!("shen-gaoren stage: {error:?}");
+        } else {
+            MAP_READY.store(true, Ordering::Release);
         }
     }
 }
@@ -287,12 +280,34 @@ extern "C" fn scene_check() {
 }
 
 mod ashen;
+static ASH_READY: AtomicBool = AtomicBool::new(false);
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+static MAP_READY: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if (matches!(id, 10011580 | 11003127) && !MAP_READY.load(Ordering::Acquire))
+        || (id == 10011580 && !REGISTERED.load(Ordering::Acquire))
+        || (id == 11003127 && !ASH_READY.load(Ordering::Acquire)) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
+extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
+    register_species();
+    if ashen::register() { ASH_READY.store(true, Ordering::Release); }
+}
+
 #[forge::entry]
 fn start() {
     stage::when_ready(register_fortress);
-    species::when_ready(register_species);
-    ashen::start();
-    behavior::when_ready(bind_behavior);
+    mhgu_sdk::monster::when_ready(bind);
     scene::when_ready(scene_check);
 }
 

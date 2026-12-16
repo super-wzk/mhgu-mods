@@ -14,8 +14,8 @@ use mhgu_sdk::{
     monster::{
         ActionId, MonsterKind,
         context::MonsterContext as Ctx,
-        direction::{self, AttackDirection},
-        species::{self, ResourceSource, SpeciesDefinition, SpeciesManager, SpeciesName},
+        direction::AttackDirection,
+        species::{self, ResourceSource, SpeciesDefinition, SpeciesName},
     },
     sync::Shared,
 };
@@ -927,20 +927,8 @@ static DIRECTIONS: [AttackDirection; data::MARKER_ROW as usize + 1] = {
     rows
 };
 static REGISTERED: AtomicBool = AtomicBool::new(false);
-extern "C" fn bind() {
-    let b = config::get();
-    if b.species & 255 != 24
-        || b.species > 0xf18
-        || matches!(b.species, 24 | 0x218)
-        || matches!(b.quest, 0 | 21512)
-        || REGISTERED.load(Ordering::Acquire)
-    {
-        return;
-    }
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
-    let def = SpeciesDefinition {
+const fn species_def(kind: u16) -> SpeciesDefinition {
+    SpeciesDefinition {
         resources: ResourceSource::Native {
             base: HOST,
             overrides: data::SLOTS,
@@ -961,21 +949,63 @@ extern "C" fn bind() {
             Some(c"锈钢龙"),
         ]),
         on_create: Some(created),
-        ..SpeciesDefinition::variant_of(MonsterKind(b.species), HOST)
-    };
-    if manager.register(&def).is_ok() {
-        let active = direction::register(MonsterKind(b.species), &DIRECTIONS);
-        forge::log::prelude::info!(
-            "HC MAD1 kind={:x} relative={}",
-            b.species,
-            if active { data::RELATIVE_ROWS.len() } else { 0 }
-        );
-        REGISTERED.store(true, Ordering::Release)
+        ..SpeciesDefinition::variant_of(MonsterKind(kind), HOST)
     }
+}
+
+// HC84_BINDING remains patchable after linking. Each valid variant needs a static definition.
+macro_rules! hc_register {
+    ($kind:expr, $($id:literal),+) => {
+        match $kind {
+            $($id => {
+                static SPECIES: SpeciesDefinition = species_def($id);
+                static DEF: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+                    entities: &[mhgu_sdk::monster::MonsterEntity {
+                        directions: Some(&DIRECTIONS),
+                        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+                    }],
+                    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+                };
+                mhgu_sdk::monster::register(&DEF)
+            },)+
+            _ => return,
+        }
+    }
+}
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if id == config::get().quest && !REGISTERED.load(Ordering::Acquire) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
+extern "C" fn bind() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
+    let b = config::get();
+    if b.species & 255 != 24
+        || b.species > 0xf18
+        || matches!(b.species, 24 | 0x218)
+        || matches!(b.quest, 0 | 21512)
+        || REGISTERED.load(Ordering::Acquire)
+    {
+        return;
+    }
+    if let Err(err) = hc_register!(b.species, 0x118, 0x318, 0x418, 0x518, 0x618, 0x718,
+        0x818, 0x918, 0xa18, 0xb18, 0xc18, 0xd18, 0xe18, 0xf18) {
+        forge::log::prelude::error!("HC84 registration failed: {err:?}");
+        return;
+    }
+    REGISTERED.store(true, Ordering::Release);
 }
 #[forge::entry]
 fn start() {
     if config::get().species != 0 {
-        species::when_ready(bind)
+        mhgu_sdk::monster::when_ready(bind)
     }
 }

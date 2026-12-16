@@ -1,7 +1,7 @@
 use mhgu_sdk::{scene::Scene, sound::bgm};
 use mhgu_sdk::monster::{
     MonsterKind, context::MonsterContext,
-    species::{self,Resource,ResourceSlot,ResourceSource,SpeciesDefinition,SpeciesIcon,SpeciesManager,SpeciesName}
+    species::{Resource,ResourceSlot,ResourceSource,SpeciesDefinition,SpeciesIcon,SpeciesName}
 };
 const ASH:MonsterKind=MonsterKind(0x090c);
 const LAO:MonsterKind=MonsterKind(12);
@@ -29,30 +29,38 @@ extern "C" fn select_bgm(_:u16)->u32 {
         _ => bgm::NO_OVERRIDE,
     }
 }
-extern "C" fn register_bgm() {
+fn register_bgm() -> bool {
     if !bgm::register(ASH,c"sound\\bgm\\battle\\bgm_ashen_lao",select_bgm) {
         forge::log::prelude::error!("Ashen Lao BBG1 registration failed");
+        return false;
     }
+    true
 }
 extern "C" fn created(ctx:&mut MonsterContext<'_>){
  if ctx.kind()==ASH && unsafe{ash_attach(ctx.actor_address())}==0 {
     forge::log::prelude::error!("Ashen Lao: unexpected actor table");
  }
 }
-extern "C" fn register(){
- let Some(manager)=SpeciesManager::current() else{return};
- let def=SpeciesDefinition{
+static SPECIES: SpeciesDefinition = SpeciesDefinition {
    name:SpeciesName::Localized([Some(c"ラオシャンロン亜種"),Some(c"Ashen Lao-Shan Lung"),None,None,None,None,None,Some(c"岩山龍"),Some(c"岩山龙")]),
    resources:ResourceSource::Native{base:LAO,overrides:FILES},
    icon:SpeciesIcon::Texture{code:10050,path:c"GUI\\ashen\\species\\em012_09"},
    on_create:Some(created),
    ..SpeciesDefinition::variant_of(ASH,LAO)
  };
- if let Err(e)=manager.register(&def){forge::log::prelude::error!("Ashen Lao registration: {e:?}");}
-}
-pub fn start(){
-    species::when_ready(register);
-    mhgu_sdk::monster::when_ready(register_bgm);
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+pub(super) fn register() -> bool {
+    if let Err(e) = mhgu_sdk::monster::register(&DEFINITION) {
+        forge::log::prelude::error!("Ashen Lao registration: {e:?}");
+        return false;
+    }
+    register_bgm()
 }
 
 // Keep C / Rust arguments integral. The SDK puts the GU speed in s0.
