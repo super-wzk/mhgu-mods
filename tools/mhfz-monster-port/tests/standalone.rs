@@ -370,10 +370,26 @@ fn compare(plugin: &str, tag: &str) -> Result<(String, Layers, Layers)> {
     assert!(status.success());
     let bindings = fs::read_to_string(output.with_extension("bindings.rs"))?;
     assert!(!bindings.contains("ResourceSlot::Commands"));
-    assert!(!bindings.contains("BODY_GROUPS") && !bindings.contains("BREAK_CREDIT"));
+    assert!(!bindings.contains("BODY_GROUPS") && !bindings.contains("BODY_BREAKS"));
     assert!(!bindings.contains("SOURCE_MACROS") && !bindings.contains("pub const SELECTOR:"));
     let native = root.join(format!("dist/{plugin}/romfs/nativeNX"));
     let packaged = native.join(format!("arc/enemy/{tag}.arc"));
+    // The plugin adds DTP break rows. Carve points and detached objects must
+    // retain the standalone export's geometry and ordering.
+    let parts = |path: &Path| -> Result<Vec<u8>> {
+        arc::entries(&fs::read(path)?)?
+            .into_iter()
+            .find(|entry| entry.kind == arc::PARTS)
+            .context("missing DTP")?
+            .unpack()
+    };
+    let standalone = parts(&output)?;
+    let native_parts = parts(&packaged)?;
+    assert_eq!(standalone[8], 0);
+    assert!(native_parts[8] > 0);
+    let start = 77 + 4 * usize::from(native_parts[8]);
+    assert_eq!(&native_parts[9..77], &standalone[9..77]);
+    assert_eq!(&native_parts[start..], &standalone[77..]);
     let command = |path: &Path| -> Result<Option<Vec<u8>>> {
         arc::entries(&fs::read(path)?)?
             .into_iter()
@@ -424,7 +440,7 @@ fn native_draws_are_only_added_by_the_plugin() -> Result<()> {
 #[test]
 #[ignore = "requires MHFZ_DAT, MHGU_ROMFS, Python with Unicorn and the packaged Howling plugin"]
 fn moving_shell_playback_is_bound_only_by_the_plugin() -> Result<()> {
-    let (bindings, standard, packaged) = compare("em108-howling-zinogre", "em057_11")?;
+    let (bindings, standard, packaged) = compare("em057_11-howling-zinogre", "em057_11")?;
     assert!(!bindings.contains("FLYING_BUG_PARTICLES") && !bindings.contains("SCATTER_FLIGHTS"));
     assert_eq!(bindings.matches("pub const CHILD_").count(), 7);
     assert!(!bindings.contains("CHILD_1231_26:")); // Three controllers.

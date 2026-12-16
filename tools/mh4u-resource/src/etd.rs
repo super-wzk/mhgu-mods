@@ -99,7 +99,15 @@ pub struct SurfaceStrip {
 }
 
 #[derive(Clone, Debug)]
+pub struct BreakRow {
+    pub part: u8,
+    pub count: u8,
+    pub condition: u8,
+}
+
+#[derive(Clone, Debug)]
 pub struct EmdFile {
+    pub breaks: Vec<BreakRow>,
     pub scale: f32,
     pub area_priority: u8,
     pub wall_sphere: [u8; 52],
@@ -576,6 +584,56 @@ fn parse_surface_sets(data: &[u8], dir_off: usize) -> Result<Vec<Vec<SurfaceStri
     Ok(sets)
 }
 
+// EMD +0x80 precedes the optional +0x84 table and the +0x88 draw groups.
+fn break_rows(data: &[u8]) -> Result<Vec<BreakRow>> {
+    let start = u32_le(data, 0x80)? as usize;
+    if start == 0 {
+        return Ok(Vec::new());
+    }
+    ensure!(start >= 0xc0, "invalid EMD break table offset");
+    let end = [u32_le(data, 0x84)?, u32_le(data, 0x88)?]
+        .into_iter()
+        .filter(|&v| v != 0)
+        .min()
+        .map_or(data.len(), |v| v as usize);
+    let table = data.get(start..end).context("invalid EMD break table")?;
+    let mut rows = Vec::new();
+    for row in table.as_chunks::<32>().0 {
+        if row[0] == 0xff {
+            return Ok(rows);
+        }
+        ensure!(row[0] < 8 && row[1] > 0, "invalid EMD break condition");
+        rows.push(BreakRow {
+            part: row[0],
+            count: row[1],
+            condition: row[4],
+        });
+    }
+    anyhow::bail!("unterminated EMD break table")
+}
+
+#[test]
+fn break_table_ends_before_draw_groups() {
+    let mut data = vec![0; 0xc0 + 3 * 32];
+    assert!(break_rows(&data).unwrap().is_empty());
+    data[0x80..0x84].copy_from_slice(&0xc0u32.to_le_bytes());
+    data[0x88..0x8c].copy_from_slice(&0x100u32.to_le_bytes());
+    data[0xc0..0xc5].copy_from_slice(&[1, 3, 0, 4, 0x83]);
+    data[0xe0] = 255;
+    let rows = break_rows(&data).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].part, rows[0].count, rows[0].condition),
+        (1, 3, 0x83)
+    );
+    data[0xe0..0xe2].copy_from_slice(&[2, 3]);
+    data[0x100] = 255;
+    assert!(break_rows(&data).is_err());
+    data[0x84..0x88].copy_from_slice(&0xe0u32.to_le_bytes());
+    data[0xe0] = 255;
+    assert!(break_rows(&data).is_err());
+}
+
 impl EmdFile {
     pub fn parse(data: &[u8]) -> Result<Self> {
         ensure!(
@@ -631,6 +689,7 @@ impl EmdFile {
         };
         let surface_sets = parse_surface_sets(data, surf_off)?;
         Ok(Self {
+            breaks: break_rows(data)?,
             push_priority: data[0x10],
             push_sphere: sphere(0x54)?,
             wall_sphere: sphere(0x50)?,
@@ -644,7 +703,7 @@ impl EmdFile {
     }
 
     /// GU 538BC reads the actor push sphere between the wall and recognition rows.
-    pub fn encode_gu_dtb(&self) -> Vec<u8> {
+    pub fn encode_gu_dtb(&self, shiny_count: u8) -> Vec<u8> {
         let mut data = b"DTB\0".to_vec();
         data.extend(0x1502_2601u32.to_le_bytes());
         let mut sections = [0u8; 13];
@@ -652,6 +711,7 @@ impl EmdFile {
         sections[9] = 2; // 2 wall rows (set 103 reads row 1)
         sections[10] = 1; // 712E8 must return a row even before the first action tick.
         sections[11] = 1; // 1 recognition row
+        sections[12] = u8::from(shiny_count != 0);
         data.extend(sections);
         data.extend(self.scale.to_le_bytes());
         // MH4U BBE244 and GU 17CBF0 skip pairs when both have the special priority.
@@ -662,6 +722,11 @@ impl EmdFile {
         data.extend([priority, self.area_priority, 0, 0]);
         data.extend(0x02u32.to_le_bytes()); // enable part stagger thresholds
         data.extend([0u8; 21]);
+        // 538BC reads this optional byte before the wall spheres. GU 71340
+        // exposes the quota only when the matching PSB rows were supplied.
+        if shiny_count != 0 {
+            data.push(shiny_count);
+        }
         data.extend(self.wall_sphere);
         data.extend(self.wall_sphere);
         data.extend(self.push_sphere);

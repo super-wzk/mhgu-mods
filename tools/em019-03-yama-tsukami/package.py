@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins/em019-03-yama-tsukami"
-SDK = "0f44c0a79360ea3d912150a7b3a06829c887182c"
+SDK = "4d5c6fd817f4d7df901eed2369289f317af48d5c"
 SDK_NRO = ROOT / "plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro"
 SPECIES, STAGE, AREAS, QUEST, ICON = 0x0313, 90, 8, 10011581, 6002
 OLD_QUEST = 11581
