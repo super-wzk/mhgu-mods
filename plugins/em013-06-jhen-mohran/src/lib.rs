@@ -1,13 +1,13 @@
 #![no_std]
 extern crate alloc;
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mhgu_sdk::{
     monster::{
         MonsterKind,
         context::MonsterContext,
         species::{
-            self, MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager,
+            MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon,
         },
     },
     particle,
@@ -132,7 +132,9 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-static REGISTERED: AtomicBool = AtomicBool::new(false);
+static MAP_READY: AtomicU8 = AtomicU8::new(0);
+static READY: AtomicU8 = AtomicU8::new(0);
+static RESCUE_READY: AtomicBool = AtomicBool::new(false);
 static FX_OBSERVER_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_fx_release(unit: u32) {
@@ -176,51 +178,65 @@ extern "C" fn dahren(set_id: u16) -> u32 {
     }
 }
 
-extern "C" fn bind_bgm() {
-    if !bgm::register(KIND, BGM_STQR_PATH, ship) {
-        forge::log::prelude::error!("Jhen 060D BBG1 registration failed");
-    }
-    if !bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed) {
-        forge::log::prelude::error!("Hallowed Jhen 070D BBG1 registration failed");
-    }
-    if !bgm::register(DAHREN_KIND, DAHREN_BGM, dahren) {
-        forge::log::prelude::error!("Dahren 080D BBG1 registration failed");
+static PAIR: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[
+        mhgu_sdk::monster::MonsterEntity::new(&SPECIES),
+        mhgu_sdk::monster::MonsterEntity::new(&HALLOWED_SPECIES),
+    ],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+static DAHREN: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        ..mhgu_sdk::monster::MonsterEntity::new(&DAHREN_SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    let bit = match id {
+        10011498 => 1, 10011499 => 2, 10011497 => 4,
+        _ => return UnlockDecision::Native,
+    };
+    if MAP_READY.load(Ordering::Acquire) & bit == 0
+        || READY.load(Ordering::Acquire) & bit == 0
+        || !FX_OBSERVER_READY.load(Ordering::Acquire)
+        || !RESCUE_READY.load(Ordering::Acquire) {
+        UnlockDecision::Locked
     } else {
-        forge::log::prelude::info!("Dahren 080D BBG1 registered (dh68, 0d68..0d6a)");
+        UnlockDecision::Native
     }
 }
 
 extern "C" fn bind() {
-    if REGISTERED.load(Ordering::Acquire) {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
         return;
     }
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
-    if let Err(error) = manager.register(&SPECIES) {
-        forge::log::prelude::error!("jhen species: {error:?}");
+    if let Err(error) = mhgu_sdk::monster::register(&PAIR) {
+        forge::log::prelude::error!("Jhen pair: {error:?}");
         return;
     }
-    if let Err(error) = manager.register(&HALLOWED_SPECIES) {
-        forge::log::prelude::error!("hallowed jhen species: {error:?}");
-        return;
-    }
-    if let Err(error) = manager.register(&DAHREN_SPECIES) {
+    let third = mhgu_sdk::monster::register(&DAHREN);
+    if let Err(error) = &third {
         forge::log::prelude::error!("Dahren species: {error:?}");
     }
     if rewards::register() != 0 {
         forge::log::prelude::error!("jhen part rewards unavailable");
         return;
     }
+    let dahren_rewards = third.is_ok() && rewards::register_dahren() == 0;
     if !native_hooks::install() {
         forge::log::prelude::error!("Jhen native callbacks unavailable");
         return;
     }
     ensure_fx_observer();
-    forge::log::prelude::info!(
-        "Jhen 060D+070D+080D CommonLarge ready (61 global hooks, 8 CommonLarge private slots each, BBG1+MWS1+PUR1) [Jhen-CL04]"
-    );
-    REGISTERED.store(true, Ordering::Release);
+    let mut ready = u8::from(bgm::register(KIND, BGM_STQR_PATH, ship));
+    ready |= u8::from(bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed)) << 1;
+    ready |= u8::from(dahren_rewards && bgm::register(DAHREN_KIND, DAHREN_BGM, dahren)) << 2;
+    READY.store(ready, Ordering::Release);
+    forge::log::prelude::info!("Jhen species/rewards/BGM mask (060D=1 070D=2 080D=4): {ready}");
 }
 
 extern "C" fn scene_check() {
@@ -244,8 +260,7 @@ fn start() {
     assert!(unsafe { jhen_prepare() });
     stage::when_ready(register_map);
     controller::when_ready(register_sand);
-    species::when_ready(bind);
-    mhgu_sdk::monster::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(bind);
     scene::when_ready(scene_check);
 }
 
@@ -267,6 +282,8 @@ extern "C" fn register_map() {
             ],
         ) {
             forge::log::prelude::error!("Jhen map 56 {e:?}");
+        } else {
+            MAP_READY.fetch_or(1, Ordering::Release);
         }
         if let Err(e) = mgr.register(
             MapId(57),
@@ -284,6 +301,8 @@ extern "C" fn register_map() {
             ],
         ) {
             forge::log::prelude::error!("Hallowed Jhen map 57 {e:?}");
+        } else {
+            MAP_READY.fetch_or(2, Ordering::Release);
         }
         if let Err(e) = mgr.register(
             MapId(68),
@@ -301,6 +320,8 @@ extern "C" fn register_map() {
             ],
         ) {
             forge::log::prelude::error!("Dahren map 68 {e:?}");
+        } else {
+            MAP_READY.fetch_or(4, Ordering::Release);
         }
     }
 }
@@ -334,7 +355,9 @@ unsafe extern "C" fn dh_sand_landed(actor: u32) {
     }
 }
 extern "C" fn register_sand() {
-    if !unsafe { RESCUE.register() } {
+    if unsafe { RESCUE.register() } {
+        RESCUE_READY.store(true, Ordering::Release);
+    } else {
         forge::log::prelude::error!("Jhen rescue registration failed");
     }
 }

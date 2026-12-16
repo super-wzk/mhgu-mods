@@ -76,6 +76,10 @@ pub fn register() -> i32 {
     ) {
         return err_code(e);
     }
+    0
+}
+
+pub fn register_dahren() -> i32 {
     if let Err(e) = rewards::register(
         MonsterKind(0x080d),
         4,
