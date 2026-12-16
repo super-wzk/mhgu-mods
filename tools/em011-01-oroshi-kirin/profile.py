@@ -4,7 +4,7 @@ from pathlib import Path
 from hooks import HERE, REPO, P, NAME, digest, emit
 WORK = REPO.parent
 NX = Path('romfs/nativeNX')
-BASE = '0f44c0a79360ea3d912150a7b3a06829c887182c'
+BASE = '4d5c6fd817f4d7df901eed2369289f317af48d5c'
 def read(f):
     return json.loads(f.read_text('utf-8-sig'))
 def dump(f, obj):
