@@ -151,6 +151,18 @@ impl MefDef {
     }
 }
 
+/// MH4U 391B50 resolves MEF overrides before C08060 selects the common
+/// generators (bit 0) and just one surface (bits 1..6). C07440 uses the
+/// same mask for shells. GU 9BE8C4 tests this separately from the layer.
+pub fn surface_mask(flags: u32, surface: u8) -> Result<u32> {
+    ensure!(surface <= 5, "invalid effect surface {surface}");
+    let selected = [0, 3, 1, 2, 4, 5]
+        .into_iter()
+        .find(|&i| flags & (0x1000 << i) != 0)
+        .unwrap_or(surface);
+    Ok(1 | (2 << selected))
+}
+
 pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
     ensure!(
         data.len() >= 12 && &data[..4] == b"MEF\0" && u32_le(data, 4)? == 9,
@@ -205,7 +217,7 @@ pub struct LmtEffectSpan {
     pub bit: u8,
 }
 
-pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+fn lmt_clip_count(lmt: &[u8]) -> Result<usize> {
     ensure!(
         lmt.len() >= 8 && &lmt[..4] == b"LMT\0",
         "expected LMT\\0 header"
@@ -215,6 +227,25 @@ pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpa
         8 + clip_count * 4 <= lmt.len(),
         "truncated LMT clip directory"
     );
+    Ok(clip_count)
+}
+
+/// End sample in the LMT v67 clip header. An empty directory slot has no motion.
+pub fn lmt_clip_end(lmt: &[u8], slot: u8) -> Result<u32> {
+    let slot = usize::from(slot);
+    let count = lmt_clip_count(lmt)?;
+    ensure!(u16_le(lmt, 4)? == 67, "expected LMT v67");
+    ensure!(slot < count, "missing LMT slot {slot}");
+    let off = u32_le(lmt, 8 + 4 * slot)? as usize;
+    ensure!(
+        off >= 8 + count * 4 && off <= lmt.len().saturating_sub(56),
+        "missing or invalid LMT clip {slot}"
+    );
+    u32_le(lmt, off + 8)
+}
+
+pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+    let clip_count = lmt_clip_count(lmt)?;
     let mut out = Vec::new();
     for slot in 0..clip_count {
         let clip_off = u32_le(lmt, 8 + slot * 4)? as usize;
@@ -283,6 +314,7 @@ pub struct PelEntry {
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
     pub generator_mask: u32,
+    pub surface_mask: u32,
 }
 
 /// Keep GU's opacity, lifetime, visibility masks and animation defaults.
@@ -353,6 +385,7 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
         params[48..50].copy_from_slice(&entry.index.to_le_bytes());
         params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
         params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
+        params[76..80].copy_from_slice(&entry.surface_mask.to_le_bytes());
         out.extend_from_slice(&params);
     }
     out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0
