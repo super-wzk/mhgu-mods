@@ -17,7 +17,7 @@ OPTIONAL = {
     '1-frontier-weapons': {'dual_blades_extreme','great_sword_extreme','gunlance_extreme',
                            'long_sword_extreme','magnet_spike','switch_axe_extreme',
                            'sword_shield_extreme','tonfa'},
-    '2-frontier-monsters': {'em108_howling_zinogre','em110_supremacy_doragyurosu'},
+    '2-frontier-monsters': {'em057_11_howling_zinogre','em110_supremacy_doragyurosu'},
     '3-frontier-maps': {'frontier_maps'},
     '4-xr-weapons': {'accel_axe'},
 }
@@ -42,7 +42,11 @@ def prepare(a):
     expected={'mhgu-sdk':manifest['sdk_sha256'],LUCENT:manifest['plugin_sha256']}
     for name,files in frontier_hashes.items():
         nros={k:v for k,v in files.items() if k.lower().endswith('.nro')}
-        assert set(nros)=={f'romfs/nativeNX/plugins/{n}.nro' for n in OPTIONAL[name]},name
+        names = OPTIONAL[name]
+        if name == '2-frontier-monsters' and 'romfs/nativeNX/plugins/em111_voljang.nro' in nros:
+            names = names | {'em111_voljang'}
+        if set(nros) != {f'romfs/nativeNX/plugins/{n}.nro' for n in names}:
+            raise ValueError(f'Unexpected official plugins in {name}')
         expected.update({Path(k).stem:v for k,v in nros.items()})
     assert digest(sdk_source)==expected['mhgu-sdk']
     out.mkdir(parents=True)

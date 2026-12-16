@@ -15,6 +15,7 @@ pub const RS_MESH_CF: u32 = 0x2ab0_10eb;
 pub const RS_MESH_CN: u32 = 0x9233_30ec;
 pub const SS_ALBEDO: u32 = 0x7f6c_310b;
 const CB_MATERIAL_STD: u32 = 0x16a5_b126;
+const CB_MATERIAL_CONSTANT: u32 = 0xfd5f_7129;
 
 /// LtShaderPackage.lfx, CBMaterialStd. The UV matrices live in a
 /// different buffer (CBMaterial) and must not be read as colours.
@@ -22,7 +23,11 @@ const CB_MATERIAL_STD: u32 = 0x16a5_b126;
 pub struct MaterialStd {
     pub emission: [f32; 3],
     pub diffuse: [f32; 4],
+    pub specular: [f32; 3],
+    pub reflect: [f32; 3],
+    pub env_map: bool,
     pub albedo: [f32; 4],
+    pub pre_light: [f32; 3],
     pub vertex_alpha: bool,
     pub albedo_alpha: bool,
 }
@@ -41,7 +46,11 @@ impl MaterialStd {
         Ok(Self {
             emission: [r, g, b],
             diffuse: rgba(16)?,
+            specular: rgba(32)?[..3].try_into()?,
+            reflect: rgba(48)?[..3].try_into()?,
+            env_map: u32_le(block, 168)? != 0,
             albedo: rgba(80)?,
+            pre_light: rgba(96)?[..3].try_into()?,
             vertex_alpha: u32_le(block, 124)? != 0,
             albedo_alpha: u32_le(block, 132)? != 0,
         })
@@ -70,6 +79,8 @@ pub struct MrlMaterial {
     pub raster_state: u32,
     pub flags: u32,
     pub standard: Option<MaterialStd>,
+    /// CBMaterialConstant RGBA, separate from the UV transforms in CBMaterial.
+    pub constant_color: Option<[f32; 4]>,
     pub albedo_sampler: Option<u32>,
     /// 0-based texture index into `MrlFile::textures` for Albedo (`0xCD06F1A0`).
     pub albedo_tex: Option<usize>,
@@ -178,6 +189,7 @@ impl MrlFile {
             );
             let mut bindings = Vec::new();
             let mut standard = None;
+            let mut constant_color = None;
             let mut albedo_sampler = None;
             let mut albedo_tex = None;
             let mut normal_tex = None;
@@ -189,15 +201,26 @@ impl MrlFile {
                 let kind = u32_le(data, poff)? & 0xf;
                 let value = u32_le(data, poff + 4)?;
                 let slot_hash = u32_le(data, poff + 8)?;
-                if kind == 1 && slot_hash == CB_MATERIAL_STD {
+                if kind == 1 && matches!(slot_hash, CB_MATERIAL_STD | CB_MATERIAL_CONSTANT) {
                     let block = &data[param_off..param_off + param_size];
                     let offset = value as usize;
-                    ensure!(offset >= param_count * 12, "overlapping MH4U CBMaterialStd");
-                    standard = Some(MaterialStd::parse(
-                        block
-                            .get(offset..)
-                            .context("invalid MH4U CBMaterialStd offset")?,
-                    )?);
+                    ensure!(
+                        offset >= param_count * 12,
+                        "overlapping MH4U material constants"
+                    );
+                    let values = block
+                        .get(offset..)
+                        .context("invalid MH4U material offset")?;
+                    if slot_hash == CB_MATERIAL_STD {
+                        standard = Some(MaterialStd::parse(values)?);
+                    } else {
+                        constant_color = Some([
+                            f32_le(values, 0)?,
+                            f32_le(values, 4)?,
+                            f32_le(values, 8)?,
+                            f32_le(values, 12)?,
+                        ]);
+                    }
                 } else if kind == 2 && slot_hash == SS_ALBEDO {
                     albedo_sampler = Some(value);
                 } else if kind == 3 {
@@ -227,6 +250,7 @@ impl MrlFile {
                 raster_state,
                 flags,
                 standard,
+                constant_color,
                 albedo_sampler,
                 albedo_tex,
                 normal_tex,
@@ -254,15 +278,18 @@ mod tests {
 
     #[test]
     fn standard_colours_and_alpha_sources_are_independent() -> Result<()> {
-        let mut block = [0u8; 136];
-        for (at, value) in [(0, 0.25f32), (24, 0.5), (92, 0.75)] {
+        let mut block = [0u8; 176];
+        for (at, value) in [(0, 0.25f32), (24, 0.5), (92, 0.75), (100, 0.625)] {
             block[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         block[124] = 1;
+        block[168] = 1;
         let material = MaterialStd::parse(&block)?;
         assert_eq!(material.emission, [0.25, 0., 0.]);
         assert_eq!(material.diffuse, [0., 0., 0.5, 0.]);
         assert_eq!(material.albedo, [0., 0., 0., 0.75]);
+        assert!(material.env_map);
+        assert_eq!(material.pre_light, [0., 0.625, 0.]);
         assert!(material.vertex_alpha && !material.albedo_alpha);
         block[124] = 0;
         block[132] = 1;

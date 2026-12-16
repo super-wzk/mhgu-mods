@@ -447,8 +447,8 @@ def source_fingerprint():
             h=((h^b)*0x100000001b3)&0xffffffffffffffff
     return f'{h:016x}'
 
-SDK_BASELINE='9e4687b731daae0a5b5f4cafb984b624a8560f33'
-SDK_SHA256='f435901226944cfbd56effeeee516c38b62a8736301e0a4a4f18cd83b3277dd3'
+SDK_BASELINE='4d5c6fd817f4d7df901eed2369289f317af48d5c'
+SDK_SHA256='81e73ab85b45ec6fe15262bad39baac2017537d0d32ee0737d9612994f61c52c'
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -459,7 +459,7 @@ def main():
     sys.path.insert(0,str(tools));import arcpack
     a=Assembly(args);raw=a.source(args.mt022);assert SHA(raw)==PIN,'MT022 input differs from released pinned artifact'
     sdk=a.source(args.sdk)
-    if SHA(sdk)!=SDK_SHA256:raise ValueError('Expected the official 0642 SDK runtime')
+    if SHA(sdk)!=SDK_SHA256:raise ValueError('Expected the official 202612160012 SDK runtime')
     ss=sections(raw);lay=layouts(tools/'weapons4u.py')
     rewards_source(a,ss);names_source(ss)
     if args.prepare_only:
