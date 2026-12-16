@@ -3,7 +3,6 @@ use crate::with_state;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
-    scene::random_u32,
 };
 
 const SIGHT_SCORE: f32 = 10000.;
@@ -136,7 +135,6 @@ pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<(Bearing, f32)> {
     let origin = ctx.simulation_position();
     let chosen = with_state(ctx, |s| {
         let ai = &mut s.targeting;
-        
         let mut candidates = [(0, 0., origin); 4];
         let mut count = 0;
         for (slot, hunter) in ai.hunters.iter().enumerate() {
@@ -156,7 +154,8 @@ pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<(Bearing, f32)> {
             }
         }
         if best.1 == 0. && count > 1 {
-            best = candidates[unsafe { random_u32() } as usize % count];
+            // 816A46A2 indexes the tied candidate list with the script counter.
+            best = candidates[usize::from(s.seed) % count];
         }
         ai.primary = Some(best.0);
         Some((best.0, bearing(origin, best.2), best.2[1] - origin[1]))

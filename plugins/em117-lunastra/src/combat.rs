@@ -16,6 +16,22 @@ pub fn clear(ctx:&mut Ctx){
 fn fx(ctx:&Ctx,route:usize,p:[f32;3]){
  if ctx.in_active_area(){unsafe{EFFECTS.emit(route,Anchor::World(p,ctx.yaw()))};}
 }
+// 81C35EC2 at sample 36. Both visual objects are independent of the damage wave.
+fn ignition(ctx:&Ctx){
+ let Some(m)=ctx.character().joint_transform(JOINT_39 as u16) else{return};
+ let p=particle::transform_offset(&m,[0.,-25.,60.]);
+ for route in IGNITION{fx(ctx,route,p);}
+ let i=unsafe{particle::random_u32()} as usize%3;
+ fx(ctx,DETONATE[i],p);
+ fx(ctx,DETONATE[3],p);
+}
+fn ground_dust(ctx:&Ctx,joint:u16,index:usize){
+ let Some(mut p)=ctx.character().joint_position(joint) else{return};
+ p[1]=ctx.character().floor_at([p[0],p[1]+500.,p[2]]).unwrap_or_else(||ctx.ground_height());
+ for &route in &GROUND[index]{
+  unsafe{EFFECTS.emit(route,Anchor::ScaledWorld{position:p,angles:[0,ctx.yaw(),0],scale:ctx.character().scale()[0]});}
+ }
+}
 fn world(ctx:&mut Ctx,row:u16,position:[f32;3],delay:f32,elapsed:f32){
  if let Some(id)=ctx.spawn_world_attack(&WorldAttack{row,position,yaw:ctx.yaw(),scale:1.,delay,elapsed,damage_flags:0}){
   with_state(ctx,|s|s.hits.push(id));
@@ -57,7 +73,8 @@ impl Wave{
 }
 // Shen Test-008 MWS1: one retained GU contact. The two endpoints are
 // simultaneous FZ joint-space +68 and history node 7, never a swept center.
-pub struct Breath{id:u32,spin:bool,pitch:u16,n:u16,clock:f32,nodes:[[f32;3];8],dir:[f32;3]}
+pub struct Breath{id:u32,spin:bool,pitch:u16,n:u16,clock:f32,nodes:[[f32;3];8],dir:[f32;3],
+ jet:[Option<super::powder::Effect>;8],roll:[u16;8]}
 impl Breath{
  fn open(ctx:&Ctx,c:u16,elapsed:f32)->Option<Self>{
   let spin=c==91;
@@ -70,7 +87,8 @@ impl Breath{
   row[25]=0;
   let attack=WorldShellAttack{row,hts,group:BREATH_HDE[25],targets:31,monster_reaction:255};
   let id=unsafe{ctx.spawn_world_shell_attack(&attack)}?;
-  Some(Self{id,spin,pitch:match c{91=>5643,50=>8192,_=>0},n:0,clock:elapsed,nodes:[[0.;3];8],dir:[0.;3]})
+  Some(Self{id,spin,pitch:match c{91=>5643,50=>8192,_=>0},n:0,clock:elapsed,nodes:[[0.;3];8],dir:[0.;3],
+   jet:Default::default(),roll:core::array::from_fn(|_|unsafe{particle::random_u32() as u16})})
  }
  fn update(&mut self,ctx:&Ctx)->bool{
   let Some(m)=ctx.character().joint_transform(JOINT_37 as u16) else{return true};
@@ -91,13 +109,21 @@ impl Breath{
    self.nodes[1]=core::array::from_fn(|k|mouth[k]+d[k]*300.*(0.2+0.8*t)*mult);
    if self.n==0{let p=self.nodes[1];self.nodes[2..].fill(p);}
    self.dir=d;
-   if self.n%4==0{
-    // Clip 91 has its own authored mouth emitters on joint 36.
-    if !self.spin{fx(ctx,FX_310_1,self.nodes[1]);}
-    for i in [4,7]{fx(ctx,FX_310_1,self.nodes[i]);}
-   }
+   if self.n!=0{self.roll[0]=self.roll[0].wrapping_add(182);}
    self.n+=1;
   }
+  // 81E4468C: aim the nozzle along the jet, billboard the seven flame
+  // bodies. Move retained units once per GU update, even on a long frame.
+  if ctx.in_active_area(){
+   let yaw=Bearing::between_xz((0.,0.),(self.dir[0],self.dir[2])).yaw.units();
+   for (i,unit) in self.jet.iter_mut().enumerate(){
+    let angles=if i==0{[self.pitch,yaw.wrapping_add(0x4000),self.roll[i]]}else{[0,0,self.roll[i]]};
+    let pos=self.nodes[i];
+    if let Some(fx)=unit{fx.move_to(pos,angles);}
+    else{*unit=super::powder::Effect::new(BREATH_JET[self.spin as usize][i],Anchor::RotatedWorld(pos,angles));}
+   }
+  }else{self.jet=Default::default();}
+
   let z=if self.spin{550.}else{150.};
   let end=core::array::from_fn(|k|mouth[k]+m[8+k]*z);
   ctx.sweep_world_attack(self.id,&WorldCapsuleSweep{
@@ -147,9 +173,6 @@ pub fn tick(ctx:&mut Ctx,req:Request,c:u16,prev:f32,t:f32,dt:f32,speed:f32){
  let cross=|x:f32|prev<=x && t>x;
  let late=|x:f32|(t-x)/speed;
  let glow=with_state(ctx,|s|{
-  s.seed_time+=dt;
-  s.seed=s.seed.wrapping_add((s.seed_time*0.5)as u16);
-  s.seed_time%=2.;
   s.glow+=dt;
   let emit=s.glow>=16.;s.glow%=16.;emit&&s.active
  });
@@ -194,9 +217,16 @@ pub fn tick(ctx:&mut Ctx,req:Request,c:u16,prev:f32,t:f32,dt:f32,speed:f32){
   21..=23=>ctx.extend_attack_channel(AttackChannel::Primary,98.),
   41=>ctx.extend_attack_channel(AttackChannel::Primary,198.),
   33 if with_state(ctx,|s|s.time>=64.)=>ctx.close_attack_channel(AttackChannel::Primary),
+  43=>{
+   if cross(124.){ground_dust(ctx,JOINT_18 as u16,0);}
+   if cross(162.){ground_dust(ctx,JOINT_18 as u16,1);}
+  }
+  26 if cross(30.)=>ground_dust(ctx,JOINT_1 as u16,2),
   60=>{
+   if cross(36.){ignition(ctx);}
    let mut waves=with_state(ctx,|s|core::mem::take(&mut s.waves));
    for wave in &mut waves{wave.age+=dt;}
+   // One request seed for both waves. Resample only the authored joint and yaw.
    for stamp in [2.,36.]{
     if cross(stamp) && let Some(base)=ctx.character().joint_position(JOINT_1 as u16){
      waves.push(Wave{base,yaw:Angle::from_units(ctx.yaw()),seed:with_state(ctx,|s|s.seed),mode:req.1,damage:stamp==36.,next:0,age:late(stamp),bursts:Vec::new()});

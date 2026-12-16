@@ -1,11 +1,14 @@
 #![no_std]
 extern crate alloc;
 use alloc::{collections::BTreeMap,vec::Vec};
-use mhfz_sdk::monster::{self,MonsterPort};
+use mhfz_sdk::monster as frontier;
+use mhgu_sdk::monster;
+use core::sync::atomic::{AtomicBool,Ordering};
+static REGISTERED:AtomicBool=AtomicBool::new(false);
 use mhgu_sdk::{
  combat::collision::{hurt::MonsterSpawn,scene_frames},geometry::{Angle,Bearing},scene::random_u32,sync::Shared,
  monster::{ActionId,BehaviorEvent,MonsterSelector,TransitionMode,behavior::BehaviorHooks,
- context::{MonsterContext as Ctx,MotionSegment,AttackChannel},hit,species::{SpeciesDefinition,SpeciesIcon,SpeciesName}}};
+ context::{MonsterContext as Ctx,MotionSegment,AttackChannel},species::{SpeciesDefinition,SpeciesIcon,SpeciesName}}};
 mod data;
 mod combat;
 mod powder;
@@ -19,7 +22,8 @@ type Request=(u8,u8);
 const IDLE:ActionId=ActionId::new(3,128);
 const ACT:ActionId=ActionId::new(3,129);
 const DASH_BRANCH:Request=(255,2);
-const RETARGET:Request=(255,6);
+const RETARGET:Request=(255,0x13);
+const NEXT_SEED:Request=(255,0x84);
 static SPECIES:SpeciesDefinition=SpeciesDefinition{
  alerts_hunters:Some(true),on_create:Some(created),
  ..SpeciesDefinition::custom(port::SPECIES,port::RESOURCES,SpeciesName::Localized([
@@ -28,8 +32,22 @@ static SPECIES:SpeciesDefinition=SpeciesDefinition{
 static SELECTOR:MonsterSelector=MonsterSelector::for_species(port::SPECIES);
 static HOOKS:BehaviorHooks=BehaviorHooks{on_spawn:Some(spawned),on_action_tick:Some(tick),on_event:Some(event),..BehaviorHooks::EMPTY};
 static AILMENTS:mhgu_sdk::monster::ailments::AilmentRules=mhgu_sdk::monster::ailments::AilmentRules{
- allow_capture:false, on_reaction_enter:Some(reaction_enter),..monster::EMD_AILMENTS};
-static PORT:MonsterPort=MonsterPort{ailments:Some(&AILMENTS),hooks:Some((&SELECTOR,&HOOKS)),directions:Some(&port::ATTACK_DIRECTIONS),..MonsterPort::new(&SPECIES)};
+ allow_capture:false, on_reaction_enter:Some(reaction_enter),..frontier::EMD_AILMENTS};
+static PORT: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        ailments: Some(&AILMENTS),
+        hooks: Some(&HOOKS),
+        directions: Some(&port::ATTACK_DIRECTIONS),
+        on_damage_queued: Some(damaged),
+        on_damage_credit: Some(credit),
+        attack_rate_bonus: Some(bonus),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+
+
 
 #[derive(Default)]
 struct State {
@@ -37,7 +55,7 @@ struct State {
  spawn:Option<MonsterSpawn>,targeting:target::Tracking, rage:u16, parts:[u8;8], stage:u8, armor:bool, active:bool,
  air:u8, queued:Vec<Request>, req:Request, rest:&'static [u16], clip:u16, previous:f32,
  angle:Option<Angle>, pivot:u16, turn:f32, travel:f32, time:f32, hold:f32, dying:bool, done:bool,
- hits:Vec<u32>, breath:Option<combat::Breath>, waves:Vec<combat::Wave>, powder:powder::Warning, seed:u16, seed_time:f32, glow:f32,
+ hits:Vec<u32>, breath:Option<combat::Breath>, waves:Vec<combat::Wave>, powder:powder::Warning, seed:u16, glow:f32,
  spin_fx:Option<powder::Effect>, residue:Vec<powder::Residue>, flight_yaw:u16,
 }
 static STATES:Shared<BTreeMap<u32,State>>=Shared::new(BTreeMap::new());
@@ -151,10 +169,11 @@ fn decide(ctx:&mut Ctx,b:Bearing){
    (4,3|6)=>{
     let last=if slot==3{(3,10)}else{(3,21)};
     let mut q=alloc::vec![(1,25)];
-    if roll()>=16{q.extend([RETARGET,(1,29)])}
+    // 80 01 10: opcode 84. 80 02 10: 06 06 03 00, then 1:29.
+    q.push(if roll()<16{NEXT_SEED}else{(1,29)});
     q.extend([RETARGET,last]);with_state(ctx,|s|s.queued=q);return
    },
-   (4,5)=>&[(1,25),RETARGET,(1,29)], (4,7)=>&[RETARGET,(3,22)],
+   (4,5)=>&[(1,25),(1,29)], (4,7)=>&[RETARGET,(3,22)],
    _=>data::script(dir as u8,slot)
   }
  };
@@ -202,14 +221,17 @@ fn begin(ctx:&mut Ctx,id:Request){
  let Some((&first,rest))=clips.split_first() else{finish(ctx);return};
  let scale=ctx.character().scale()[2];
  // 816A2C1E: a live hunter uses mode 1, the fallback is 1000.
- // Calls at 81C48932, 81C48A24 and 81C48A60 supply -700, -200 and +500.
- let correction=match id{(1,8..=12)=>-700.,(1,28)=>-200.,(1,29)=>500.,_=>0.};
- let distance=match target::current(ctx){
-  None=>1000.*scale,
-  Some(b)=>(b.distance-correction*scale).max(0.),
+ // Every 1:29 in the normal G scripts follows 06 06 03 00.
+ // 81696E72 mode 6:3 targets a point 500 behind the actor. 816A2C1E
+ // does not apply its hunter-only correction to this target.
+ let distance=if id==(1,29){500.}else{
+  let correction=match id{(1,8..=12)=>-700.,(1,28)=>-200.,_=>0.};
+  target::current(ctx).map_or(1000.*scale,|b|(b.distance-correction*scale).max(0.))
  };
+ // 816991C2 samples +1096 on a request, never on each motion tick.
+ let seed=unsafe{random_u32()} as u16;
  with_state(ctx,|s|{
-  s.req=id;s.rest=rest;s.travel=distance;s.turn=0.;s.pivot=(d as i16).unsigned_abs();
+  s.seed=seed;s.req=id;s.rest=rest;s.travel=distance;s.turn=0.;s.pivot=(d as i16).unsigned_abs();
   s.angle=yaw;
   match id{
     (0,16|17)=>{s.stage=id.1-15;s.armor=true;},
@@ -227,6 +249,9 @@ fn finish(ctx:&mut Ctx){
 fn advance(ctx:&mut Ctx){
  loop{
   let Some(mut id)=with_state(ctx,|s|(!s.queued.is_empty()).then(||s.queued.remove(0))) else {finish(ctx);return};
+  if id==NEXT_SEED{
+   with_state(ctx,|s|s.seed=s.seed.wrapping_add(1));continue
+  }
   if id==RETARGET{target::choose(ctx);continue}
   if target::current(ctx).is_none() && target::choose(ctx).is_none(){finish(ctx);return}
   // A hover flinch (4:2) preserves the queue but interrupts the landing.
@@ -468,17 +493,49 @@ unsafe fn lunastra_heat(roster:u32, area:u32, hunter:u32)->u32{
  }
  0
 }
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+static MAP_READY: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if id == 11023344 && (!MAP_READY.load(Ordering::Acquire) || !REGISTERED.load(Ordering::Acquire)) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
+    }
+}
+
 extern "C" fn bind(){
- if let Err(e)=monster::register(&PORT){forge::log::prelude::error!("Lunastra: {e:?}");}
- else if !hit::register_damage_queued(port::SPECIES,damaged)||!hit::register_damage_credit(port::SPECIES,credit)||!hit::register_attack_rate_bonus(port::SPECIES,bonus){
- forge::log::prelude::error!("Lunastra: damage callbacks unavailable");
- }else{
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
+ if !powder::bind() {
+  forge::log::prelude::error!("Lunastra particle release service unavailable");
+  return;
+ }
+ if let Err(e)=frontier::register_port(&PORT){forge::log::prelude::error!("Lunastra: {e:?}");}
+ else {
   forge::install_hook!(forge::mem::text_addr(),lunastra_heat);
-  bgm::bind();
+  if !bgm::bind() { return; }
+  REGISTERED.store(true, Ordering::Release);
   forge::log::prelude::info!("Lunastra Test-005 em117_00 registered");
  }
 }
 #[forge::entry]
-fn start(){monster::when_ready(bind);}
+fn start(){mhgu_sdk::stage::when_ready(bind_stage);monster::when_ready(bind);}
+
+// Match the stage provider exactly. StageRegistry accepts equal definitions.
+extern "C" fn bind_stage() {
+    if let Some(manager)=mhgu_sdk::stage::StageManager::current() {
+        let mut names=[Some(c"Tower Summit");9]; names[7]=Some(c"古塔之顶");names[8]=Some(c"古塔之顶");
+        if let Err(error)=manager.register(mhgu_sdk::stage::MapId(54),2,names) {
+            forge::log::prelude::error!("Lunastra tower: {error:?}");
+            return;
+        } else {
+            MAP_READY.store(true, Ordering::Release);
+        }
+    }
+}
 
 

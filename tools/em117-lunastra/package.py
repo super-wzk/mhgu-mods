@@ -152,7 +152,8 @@ def package():
  emit(native,f'loc/arc/quest/q{q}.arc',arc)
  manifest=dict(quest_id=q,category='hub',star=14,prowler=False,group=[0,0,1],required_map=54,required_species=117,unlock={'kind':'always'},icons=[10064])
  emit(native,'table/quest/lunastra.json',dump([manifest]))
- enemy=(assets/'em117_00.arc').read_bytes()
+ from lunastra_effects import warning_arc
+ enemy=warning_arc(assets/'em117_00.arc',l,l/'em117_lunastra.nro')
  emit(native,'arc/enemy/em117_00.arc',enemy)
  emc,=[f() for n,k,_,_,f in members(enemy) if k==0x3aabba02]
  emit(native,'enemy/em117_00/main.emc',emc)

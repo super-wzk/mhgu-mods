@@ -15,6 +15,12 @@ extern "C" fn release(unit: u32) {
     LIVE.with(|live| live.remove(&unit));
 }
 
+// The SDK only accepts observer registration on its startup thread.
+// Register once before register_port can publish the actor callbacks.
+pub(crate) fn bind() -> bool {
+    particle::observe_release(release)
+}
+
 /// Owned GU particle unit group guarded against slot reuse via `particle::observe_release`.
 pub struct Effect {
     units: Vec<u32>,
@@ -27,9 +33,6 @@ impl Effect {
     }
 
     pub fn follow(route: usize, anchor: Anchor, mask: u32) -> Option<Self> {
-        if !particle::observe_release(release) {
-            return None;
-        }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut units = Vec::new();
         unsafe {
