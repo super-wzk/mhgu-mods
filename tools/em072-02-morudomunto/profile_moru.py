@@ -10,7 +10,7 @@ from check_hooks import Site,read_table,write_table,overlaps
 version='Moru-Main-001'
 base=Path.home()/'MHGU-Moru-SDK-20261212/Moru-Test-002'
 profile=work/version
-delivery=repo.parent/'delivery-0f44c0a'
+delivery=repo.parent/'delivery-4d5c6fd'
 moru='9-'+plugin.name
 nx=Path('romfs/nativeNX')
 nro=plugin/'em072_02_morudomunto.nro'
@@ -53,7 +53,7 @@ def emit_hooks():
         if x.module!='mhgu-sdk' or x.handler=='shared_entries::enter':continue
         rel=x.source.split('src/')[-1]
         assert hex(x.start)[2:] in blob
-        official.append(Site(x.module,x.start,x.size,x.kind,x.handler,'0f44c0a/src/'+rel,'官方 SDK 预留范围，含条件安装'))
+        official.append(Site(x.module,x.start,x.size,x.kind,x.handler,'4d5c6fd/src/'+rel,'官方 SDK 预留范围，含条件安装'))
     assert {int(a,16)for a in re.findall(r'forge::hook\(\s*offset\s*=\s*(0x[0-9a-f]+)',blob)} <= {x.start for x in official}
     assert len(official)==396 and not list(overlaps(official+rows))
     write_table(delivery/(version+'.csv'),rows)
@@ -66,13 +66,13 @@ def emit_hooks():
     for m,count in sorted(collections.Counter(s.module for s in foreign).items()):
         hits=[(x,y)for x,y in overlaps([s for s in foreign if s.module==m]+rows) if 'moru' in (x.module,y.module)]
         checks.append([m,count,len(hits),','.join(hex(x.start)for x,_ in hits),'Oroshi-Main-001' if m=='oroshi_kirin' else 'All11 其他内容区间，仅供对照'])
-    savecsv(delivery/'cross-check.csv',[['对照模块','登记区间数','与本插件重叠数','重叠位置','来源'],['mhgu-sdk',len(official),0,'','0f44c0a 预留并集']]+checks)
+    savecsv(delivery/'cross-check.csv',[['对照模块','登记区间数','与本插件重叠数','重叠位置','来源'],['mhgu-sdk',len(official),0,'','4d5c6fd 预留并集']]+checks)
     print('GU, private, SDK reserved, external references, own collisions',len(sites),len(private),len(official),len(foreign),sum(r[2] for r in checks))
 def main():
     # A plugin-only commit changes HEAD. Anchor the SDK to the official trees.
-    commit='0f44c0a79360ea3d912150a7b3a06829c887182c'
-    assert git('rev-parse','HEAD:crates/mhgu-sdk')=='ca90e183336c61e9a574a3958dc0cf970d3a8de9'
-    assert git('rev-parse','HEAD:plugins/mhgu-sdk-runtime')=='f992316e21a75268b830901c20e4e30506e23e2a'
+    commit='4d5c6fd817f4d7df901eed2369289f317af48d5c'
+    assert git('rev-parse','HEAD:crates/mhgu-sdk')=='5e375b1db15afa649e645bcf401b6e73a4eab62e'
+    assert git('rev-parse','HEAD:plugins/mhgu-sdk-runtime')=='a78e98004653534ecc47828f613d4fe1b6cf5416'
     assert not git('status','--porcelain','--','crates/mhgu-sdk','plugins/mhgu-sdk-runtime')
     assert not profile.exists() and not delivery.exists()
     assert all(not any(tag in x.read_bytes() for tag in (b'MRT1',b'MSE1',b'MPS1')) for x in (nro,sdk))

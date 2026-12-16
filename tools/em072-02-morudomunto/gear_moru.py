@@ -366,14 +366,14 @@ def generate(nx, converter, scratch):
 
 def main():
     cli = argparse.ArgumentParser()
-    cli.add_argument('--source', type=Path, default=repo.parent/'delivery-0f44c0a')
-    cli.add_argument('--dest', type=Path, default=repo.parent/'delivery-gear-002-0f44c0a')
+    cli.add_argument('--source', type=Path, default=repo.parent/'delivery-4d5c6fd')
+    cli.add_argument('--dest', type=Path, default=repo.parent/'delivery-gear-002-4d5c6fd')
     cli.add_argument('--converter', type=Path, default=work/'equipment-tools/release/moru-axe-model.exe')
     args = cli.parse_args()
     src, dest = args.source.resolve(), args.dest.resolve()
     check(not dest.exists() and not dest.is_relative_to(src), 'choose a new destination')
     meta = json.loads((src/'manifest.json').read_text('utf8'))
-    check(meta['content'] == CONTENT and meta['main'].startswith('0f44c0a'), src)
+    check(meta['content'] == CONTENT and meta['main'].startswith('4d5c6fd'), src)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         scratch = Path(tmp)
         stage = scratch/'delivery'
@@ -400,7 +400,7 @@ def main():
         dump(stage/'manifest.json', meta)
         guide = (plugin/'README.md').read_text('utf8').split('## 装备增量安装')[1].split('## 原独立包')[0]
         ids = (repo/'docs/morudomunto-ids.md').read_text('utf8').split('### 6600 ')[1].split('## 怪物内部资源与挂钩')[0]
-        (stage/'README.md').write_text('# 黑冠龙 Moru-Gear-002 · 官方 main 0f44c0a' + guide + '## 6600 ' + ids, 'utf8')
+        (stage/'README.md').write_text('# 黑冠龙 Moru-Gear-002 · 官方 main 4d5c6fd' + guide + '## 6600 ' + ids, 'utf8')
         stage.rename(dest)
         print(f'{dest}: {len(old)} unchanged + 23 new files, {len(audit)} verified models')
 

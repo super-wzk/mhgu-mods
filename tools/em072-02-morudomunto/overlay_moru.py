@@ -4,7 +4,7 @@ import os,sys,zlib,json,struct,re,ast,types,csv,collections
 repo=Path(__file__).resolve().parents[2]
 lab=Path(os.environ.get('MHGU_PORT_LAB',repo.parents[1]))
 plugin=repo/'plugins/em072-02-morudomunto'
-work=Path.home()/'MHGU-Moru-Main-0f44c0a'
+work=Path.home()/'MHGU-Moru-Main-4d5c6fd'
 out=work/'overlay/romfs/nativeNX'
 source=lab/'mg006-independent-002/package/10-MHGU-SevenMonsters/romfs/nativeNX'
 sys.path[:0]=[str(lab/'molten-sdk-20261212/mhgu-mods/plugins/molten-tigrex'),str(repo/'tools'),str(lab/'ceadeus-sdk-20261212/mhgu-mods/tools/abyssal-water'),str(lab/'vendor/MHGU-DE-upstream/tools')]
