@@ -11,11 +11,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
-        behavior::{self, BehaviorHooks, BehaviorRegistry},
+        behavior::BehaviorHooks,
         context::MonsterContext,
-        hit,
         species::{
-            self, MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon, SpeciesManager,
+            MonsterBase, ResourceSource, SpeciesDefinition, SpeciesIcon,
         },
     },
     scene::{self, Scene},
@@ -148,37 +147,39 @@ unsafe extern "C" fn on_event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
-static BEHAVIOR_READY: AtomicBool = AtomicBool::new(false);
+static DEFINITION: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity {
+        selector: SELECTOR,
+        hooks: Some(&HOOKS),
+        attack_rate_bonus: Some(attack_rate_bonus),
+        ..mhgu_sdk::monster::MonsterEntity::new(&SPECIES)
+    }],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
 
-extern "C" fn bind_behavior() {
-    if BEHAVIOR_READY.load(Ordering::Acquire) {
-        return;
+// QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
+extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
+    use mhgu_sdk::quest::UnlockDecision;
+    if matches!(id, 10010295) && !READY.load(Ordering::Acquire) {
+        UnlockDecision::Locked
+    } else {
+        UnlockDecision::Native
     }
-    let Some(reg) = BehaviorRegistry::current() else {
-        return;
-    };
-    if let Err(err) = reg.register_hooks(&SELECTOR, &HOOKS) {
-        forge::log::prelude::error!("nef: register_hooks failed: {err:?}");
-        return;
-    }
-    if !hit::register_attack_rate_bonus(KIND, attack_rate_bonus) {
-        forge::log::prelude::error!("nef: register_attack_rate_bonus failed");
-    }
-    BEHAVIOR_READY.store(true, Ordering::Release);
 }
 
 extern "C" fn register() {
+    if !mhgu_sdk::quest::QuestManager::current().is_some_and(|m| m.register_unlock(quest_guard).is_ok()) {
+        forge::log::prelude::error!("QST4 registration failed");
+        return;
+    }
     if READY.load(Ordering::Acquire) {
         return;
     }
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
     unsafe { g_main_base = forge::mem::text_addr() };
     if !native_hooks::install() {
         return;
     }
-    if let Err(err) = manager.register(&SPECIES) {
+    if let Err(err) = mhgu_sdk::monster::register(&DEFINITION) {
         forge::log::prelude::error!("nef: species register failed: {err:?}");
         return;
     }
@@ -186,7 +187,7 @@ extern "C" fn register() {
         forge::log::prelude::error!("nef: rewards failed: {err:?}");
         return;
     }
-    bind_behavior();
+    if !bind_bgm() { return; }
     READY.store(true, Ordering::Release);
     forge::log::prelude::info!(
         "em024-02-nef-garmat CL08 CommonLarge ready (10 global hooks, 6 private vtable slots, SDK BBG1, XR Nando3 A05, src={SOURCE_FINGERPRINT})"
@@ -195,10 +196,12 @@ extern "C" fn register() {
 
 extern "C" fn nef_track(_: u16) -> u32 { 0x09f3 }
 
-extern "C" fn bind_bgm() {
+fn bind_bgm() -> bool {
     if !bgm::register(KIND, c"sound\\bgm\\battle\\bgm_nef", nef_track) {
         forge::log::prelude::error!("Nef 0218 BBG1 registration failed");
+        return false;
     }
+    true
 }
 
 extern "C" fn scene_check() {
@@ -209,8 +212,6 @@ extern "C" fn scene_check() {
 
 #[forge::entry]
 fn main() {
-    species::when_ready(register);
-    behavior::when_ready(bind_behavior);
-    mhgu_sdk::monster::when_ready(bind_bgm);
+    mhgu_sdk::monster::when_ready(register);
     scene::when_ready(scene_check);
 }
