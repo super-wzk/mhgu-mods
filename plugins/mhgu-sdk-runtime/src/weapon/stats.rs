@@ -150,7 +150,11 @@ unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32
 }
 
 /// F4724 reads the seven cumulative boundaries of the selected kireajiData row.
-pub(super) fn sharpness_curve(kind: u8) -> Option<[u16; 7]> {
+pub(super) fn sharpness_curve(shown: records::DisplayEquipment) -> Option<[u16; 7]> {
+    if let Some(&Some(bounds)) = shown.definition.sharpness.get(usize::from(shown.upgrade)) {
+        return Some(bounds);
+    }
+    let kind = shown.level().sharpness_type;
     unsafe {
         let base = forge::mem::text_addr();
         let tables = *((base + 0x1856b18) as *const u32);
@@ -190,7 +194,7 @@ unsafe fn ranged_weapon(actor: u32, mode: u32) -> u32 {
 unsafe fn sharpness_grade(actor: u32, remaining: u32) -> u32 {
     if actor != 0
         && let Some(shown) = unsafe { records::display(inventory::actor_equipment(actor)) }
-        && let Some(curve) = sharpness_curve(shown.level().sharpness_type)
+        && let Some(curve) = sharpness_curve(shown)
     {
         return curve[..6].partition_point(|&limit| u32::from(limit) < remaining) as u32;
     }

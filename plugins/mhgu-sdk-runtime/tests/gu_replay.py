@@ -98,6 +98,7 @@ class Game:
         self.next, self.allocs, self.hooks = HEAP, {}, {}
         self.trampolines = {}
         self.traps, self.files, self.romfs, self.opened = {}, {}, {}, {}
+        self._init_callbacks = set()
         self.dirs, self.open_dirs = set(), {}
         self.logs = []
         self.write_success, self.io_mount = True, False
@@ -245,7 +246,11 @@ class Game:
         self._fault = f"low-address {op} at {address:#x} ({size} bytes), "
         cpu.emu_stop()
 
-    def run(self, pc, *args, until=STOP, count=4500000):
+    def run(self, pc, *args, until=STOP, count=None):
+        if count is None:
+            # On reverse load the SDK can register multiple complete equipment
+            # trees in one forge_onInit. Keep every other guest call bounded as before.
+            count = 45_000_000 if pc in self._init_callbacks else 4_500_000
         c = self.cpu
         self._fault = ""
         c.reg_write(arm.UC_ARM_REG_SP, STACK)
@@ -597,6 +602,8 @@ class Game:
                             ),
                         )
                     self.put(base + dest, imports[name])
+        if "forge_onInit" in ex:
+            self._init_callbacks.add(ex["forge_onInit"])
         return ex
 
 
