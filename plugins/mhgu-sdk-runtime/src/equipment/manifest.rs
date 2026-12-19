@@ -474,7 +474,19 @@ pub(crate) struct ExtendedDerivationJson {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct DerivationStepJson {
+    pub level: u16,
+    pub target_level: u16,
+    pub recipe: RecipeJson,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ExtendedReverseDerivationJson {
+    #[serde(default)]
+    pub steps: Vec<DerivationStepJson>,
+    #[serde(default = "default_one_u16")]
+    pub target_level: u16,
     pub from: u16,
     pub level: u16,
     pub recipe: RecipeJson,
@@ -674,6 +686,8 @@ pub(crate) struct NativeWeaponJson {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExtendedLevelJson {
+    #[serde(default)]
+    pub sharpness: Option<[u16; 7]>,
     pub attack: i16,
     #[serde(default)]
     pub sharpness_type: u8,
@@ -691,6 +705,9 @@ pub(crate) struct ExtendedLevelJson {
     pub element_value2: i16,
     #[serde(default)]
     pub upgrade_recipe: Option<RecipeJson>,
+    /// GU material category and required points, in addition to fixed materials.
+    #[serde(default)]
+    pub upgrade_points: Option<[u16; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -990,6 +1007,8 @@ pub(crate) struct ParsedNativeDerivation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedExtendedDerivation {
+    pub steps: Vec<(u16, u16, Recipe)>,
+    pub target_upgrade: u16,
     pub weapon: WeaponId,
     pub from: EquipmentId,
     pub min_upgrade: u16,
@@ -999,6 +1018,7 @@ pub(crate) struct ParsedExtendedDerivation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedExtendedWeapon {
+    pub sharpness: Vec<Option<[u16; 7]>>,
     pub equipment: WeaponEquipment,
     pub levels: Vec<EquipmentLevel>,
     pub name: LocalizedText,
@@ -1008,7 +1028,7 @@ pub(crate) struct ParsedExtendedWeapon {
     pub offhand_model: Option<CString>,
     pub shop: Option<NativeShopEntry>,
     pub forge_recipe: Option<Recipe>,
-    pub upgrades: Vec<(u16, Recipe)>,
+    pub upgrades: Vec<(u16, Recipe, Option<[u16; 2]>)>,
     pub effects: Vec<ParsedEffectBinding>,
     pub traits: Vec<ParsedEffectBinding>,
 }
@@ -1689,6 +1709,15 @@ fn parse_extended_weapon_entry(
     let mut upgrades = Vec::new();
     for (i, lvl) in w.levels.iter().enumerate() {
         let element_values = [lvl.element_value, lvl.element_value2];
+        if let Some(bounds) = lvl.sharpness
+            && (bounds[6] != 450 || bounds.windows(2).any(|pair| pair[0] > pair[1]))
+        {
+            return Err(format!(
+                "Invalid extended sharpness on {} at level {}",
+                w.id,
+                i + 1
+            ));
+        }
         if lvl.attack < 0
             || lvl.sharpness_type >= 164
             || lvl.sharpness_level > 12
@@ -1718,7 +1747,25 @@ fn parse_extended_weapon_entry(
                     i + 1
                 ));
             }
-            upgrades.push((i as u16, rec.to_recipe()?));
+            let recipe = rec.to_recipe()?;
+            if let Some([category, points]) = lvl.upgrade_points
+                && (!(1..=337).contains(&category)
+                    || !(1..=255).contains(&points)
+                    || recipe.materials[3].item != 0)
+            {
+                return Err(format!(
+                    "Invalid upgrade points on equipment {} Lv.{}",
+                    w.id,
+                    i + 1
+                ));
+            }
+            upgrades.push((i as u16, recipe, lvl.upgrade_points));
+        } else if lvl.upgrade_points.is_some() {
+            return Err(format!(
+                "Missing upgrade_recipe on equipment {} Lv.{}",
+                w.id,
+                i + 1
+            ));
         }
     }
     let mut seen_targets = Vec::with_capacity(w.derivations.len());
@@ -1748,6 +1795,8 @@ fn parse_extended_weapon_entry(
         }
         seen_targets.push(target);
         out.extended_derivations.push(ParsedExtendedDerivation {
+            steps: Vec::new(),
+            target_upgrade: 0,
             weapon,
             from: eq_id,
             min_upgrade: d.level - 1,
@@ -1781,8 +1830,35 @@ fn parse_extended_weapon_entry(
                 r.from, w.id
             ));
         }
+        if r.target_level == 0 || usize::from(r.target_level) > levels.len() {
+            return Err(format!(
+                "Invalid derivation target level {} on {}",
+                r.target_level, w.id
+            ));
+        }
+        let mut steps = Vec::with_capacity(r.steps.len());
+        let mut previous = (r.level, r.target_level);
+        for step in &r.steps {
+            if step.level <= previous.0
+                || step.target_level <= previous.1
+                || usize::from(step.target_level) > levels.len()
+            {
+                return Err(format!(
+                    "Invalid derivation step from {} on {}",
+                    r.from, w.id
+                ));
+            }
+            previous = (step.level, step.target_level);
+            steps.push((
+                step.level - 1,
+                step.target_level - 1,
+                step.recipe.to_recipe()?,
+            ));
+        }
         seen_from.push(from);
         out.extended_derivations.push(ParsedExtendedDerivation {
+            steps,
+            target_upgrade: r.target_level - 1,
             weapon,
             from,
             min_upgrade: r.level - 1,
@@ -1793,6 +1869,11 @@ fn parse_extended_weapon_entry(
     let effects = compile_effect_bindings(&w.effects)?;
     let traits = compile_trait_bindings(&w.traits)?;
     out.extended_weapons.push(ParsedExtendedWeapon {
+        sharpness: if w.levels.iter().any(|l| l.sharpness.is_some()) {
+            w.levels.iter().map(|l| l.sharpness).collect()
+        } else {
+            Vec::new()
+        },
         equipment: WeaponEquipment {
             id: eq_id,
             weapon,
@@ -2374,6 +2455,8 @@ pub(crate) fn parse_manifest_bytes(bytes: &[u8], hint: DirHint) -> Result<Parsed
                 .map_err(|e| format!("Invalid extended derivation recipe: {e}"))?
                 .to_recipe()?;
             out.extended_derivations.push(ParsedExtendedDerivation {
+                steps: Vec::new(),
+                target_upgrade: 0,
                 weapon,
                 from,
                 min_upgrade: d.level - 1,

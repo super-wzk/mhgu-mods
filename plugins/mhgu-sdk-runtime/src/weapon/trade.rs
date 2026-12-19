@@ -35,11 +35,16 @@ enum Kind {
     Purchase,
     Forge,
     Upgrade(u16),
-    Derive { min_upgrade: u16, target: u16 },
+    Derive {
+        min_upgrade: u16,
+        target: u16,
+        target_upgrade: u16,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Derivation {
+    pub target_upgrade: u16,
     pub min_upgrade: u16,
     pub target: u16,
     pub recipe: Recipe,
@@ -47,7 +52,13 @@ pub(super) struct Derivation {
 
 static SHOP_ENTRIES: Shared<BTreeMap<u16, (i32, i32)>> = Shared::new(BTreeMap::new());
 static RECIPES: Shared<BTreeMap<(u16, Kind), Recipe>> = Shared::new(BTreeMap::new());
-static DERIVATIONS: Shared<BTreeMap<u16, Vec<Derivation>>> = Shared::new(BTreeMap::new());
+static POINTS: Shared<BTreeMap<(u16, u16), [u16; 2]>> = Shared::new(BTreeMap::new());
+struct Branch {
+    base: Derivation,
+    steps: Vec<(u16, u16, Recipe)>,
+}
+
+static DERIVATIONS: Shared<BTreeMap<u16, Vec<Branch>>> = Shared::new(BTreeMap::new());
 
 fn valid_recipe(recipe: &Recipe) -> bool {
     !recipe.materials.iter().enumerate().any(|(i, m)| {
@@ -106,22 +117,44 @@ fn register(equipment: u16, kind: Kind, recipe: Recipe) -> u32 {
 }
 
 extern "C" fn derive(equipment: u16, min_upgrade: u16, target: u16, recipe: Recipe) -> u32 {
-    let (Some((_, from_def)), Some((_, to_def))) =
-        (inventory::definition(equipment), inventory::definition(target))
-    else {
+    register_derivation_parsed(equipment, min_upgrade, target, 0, recipe, Vec::new())
+}
+
+pub(crate) fn register_derivation_parsed(
+    equipment: u16,
+    min_upgrade: u16,
+    target: u16,
+    target_upgrade: u16,
+    recipe: Recipe,
+    steps: Vec<(u16, u16, Recipe)>,
+) -> u32 {
+    let (Some((_, from_def)), Some((_, to_def))) = (
+        inventory::definition(equipment),
+        inventory::definition(target),
+    ) else {
         return 1;
     };
     if equipment == target
         || from_def.equipment.weapon != to_def.equipment.weapon
+        || target_upgrade > to_def.max_upgrade()
         || min_upgrade > from_def.max_upgrade()
+        || steps.iter().any(|(level, dest, cost)| {
+            *level > from_def.max_upgrade() || *dest > to_def.max_upgrade() || !valid_recipe(cost)
+        })
         || !valid_recipe(&recipe)
     {
         return 1;
     }
     DERIVATIONS.with(|rows| {
         let list = rows.entry(equipment).or_default();
-        if let Some(existing) = list.iter().find(|d| d.target == target) {
-            return if existing.min_upgrade == min_upgrade && existing.recipe == recipe {
+        let base = Derivation {
+            target_upgrade,
+            min_upgrade,
+            target,
+            recipe,
+        };
+        if let Some(existing) = list.iter().find(|d| d.base.target == target) {
+            return if existing.base == base && existing.steps == steps {
                 0
             } else {
                 2
@@ -130,11 +163,7 @@ extern "C" fn derive(equipment: u16, min_upgrade: u16, target: u16, recipe: Reci
         if list.len() >= trade::MAX_DERIVATIONS {
             return 1;
         }
-        list.push(Derivation {
-            min_upgrade,
-            target,
-            recipe,
-        });
+        list.push(Branch { base, steps });
         0
     })
 }
@@ -245,8 +274,30 @@ fn upgrade_offer(item: WeaponInstance) -> Option<Offer> {
     })
 }
 
-pub(super) fn derivations(equipment: u16) -> Vec<Derivation> {
-    DERIVATIONS.with(|rows| rows.get(&equipment).cloned().unwrap_or_default())
+pub(super) fn derivations(item: WeaponInstance) -> Vec<Derivation> {
+    // Resolve one offer per target. Keep the original unlock level for menu ordering.
+    let mut branches: Vec<Derivation> = DERIVATIONS.with(|rows| {
+        rows.get(&item.equipment.get())
+            .into_iter()
+            .flatten()
+            .map(|branch| {
+                let mut d = branch.base;
+                if let Some(&(_, level, recipe)) = branch
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|step| item.upgrade >= step.0)
+                {
+                    d.target_upgrade = level;
+                    d.recipe = recipe;
+                }
+                d
+            })
+            .collect()
+    });
+    // Preserve registration order for equal requirements, including legacy trees.
+    branches.sort_by_key(|branch| branch.min_upgrade);
+    branches
 }
 
 pub(super) fn derivation_zenny(target: u16) -> u32 {
@@ -258,8 +309,9 @@ pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Of
     Some(Offer {
         equipment: item.equipment.get(),
         kind: Kind::Derive {
-            min_upgrade: d.min_upgrade,
+            min_upgrade: item.upgrade.max(d.min_upgrade),
             target: d.target,
+            target_upgrade: d.target_upgrade,
         },
         instance: Some(item.id),
         zenny: trade::derivation_price(target_def.equipment),
@@ -270,12 +322,13 @@ pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Of
 pub(super) fn decoration_overflow_for(
     jewels: super::decorations::Jewels,
     target: u16,
+    target_upgrade: u16,
 ) -> Option<super::decorations::Jewels> {
     if jewels == [0; 3] {
         return None;
     }
     let target_slots = inventory::definition(target)
-        .and_then(|(_, d)| d.levels.first())
+        .and_then(|(_, d)| d.levels.get(usize::from(target_upgrade)))
         .map_or(0, |lvl| lvl.slots);
     let used: u16 = jewels
         .iter()
@@ -288,8 +341,13 @@ pub(super) fn decoration_overflow_for(
 pub(super) fn decoration_overflow(
     item: WeaponInstance,
     target: u16,
+    target_upgrade: u16,
 ) -> Option<super::decorations::Jewels> {
-    decoration_overflow_for(super::decorations::installed(item.id), target)
+    decoration_overflow_for(
+        super::decorations::installed(item.id),
+        target,
+        target_upgrade,
+    )
 }
 
 fn item_box_can_receive(jewels: super::decorations::Jewels) -> bool {
@@ -324,17 +382,19 @@ pub(crate) fn register_forge_parsed(equipment: u16, recipe: Recipe) -> u32 {
     forge(equipment, recipe)
 }
 
-pub(crate) fn register_upgrade_parsed(equipment: u16, level: u16, recipe: Recipe) -> u32 {
-    upgrade(equipment, level, recipe)
-}
-
-pub(crate) fn register_derivation_parsed(
+pub(crate) fn register_upgrade_parsed(
     equipment: u16,
-    min_upgrade: u16,
-    target: u16,
+    level: u16,
     recipe: Recipe,
+    points: Option<[u16; 2]>,
 ) -> u32 {
-    derive(equipment, min_upgrade, target, recipe)
+    let result = upgrade(equipment, level, recipe);
+    if result == 0
+        && let Some(cost) = points
+    {
+        POINTS.with(|rows| rows.insert((equipment, level), cost));
+    }
+    result
 }
 
 pub(crate) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
@@ -413,6 +473,60 @@ enum Blocked {
 }
 
 impl Offer {
+    fn points(self) -> Option<[u16; 2]> {
+        let Kind::Upgrade(level) = self.kind else {
+            return None;
+        };
+        POINTS.with(|rows| rows.get(&(self.equipment, level)).copied())
+    }
+
+    // GU keeps the player-selected contribution list separately from the
+    // four fixed slots. Merge duplicate IDs before checking the native debit.
+    fn payment(self, owner: u32) -> Result<Vec<Material>, Blocked> {
+        let mut all: Vec<_> = materials(&self.materials).collect();
+        let Some([category, required]) = self.points() else {
+            return Ok(all);
+        };
+        if owner == 0 {
+            return Err(Blocked::Changed);
+        }
+        let count = unsafe { read::<u32>(owner + 132) };
+        if !(1..=160).contains(&count) {
+            return Err(Blocked::Material);
+        }
+        let mut score = 0u32;
+        for i in 0..count {
+            let entry = owner + 10836 + 4 * i;
+            let item = unsafe { read::<u16>(entry) };
+            let quantity = unsafe { read::<u16>(entry + 2) };
+            if quantity == 0 {
+                continue;
+            }
+            let record = item_record(item);
+            if item == 0
+                || quantity > i16::MAX as u16
+                || record == 0
+                || !(0..8).any(|j| unsafe { read::<u16>(record + 38 + 2 * j) } == category)
+            {
+                return Err(Blocked::Material);
+            }
+            score += u32::from(quantity) * u32::from(unsafe { read::<u8>(record + 36) });
+            if let Some(m) = all.iter_mut().find(|m| m.item == item) {
+                m.quantity = m.quantity.checked_add(quantity).ok_or(Blocked::Material)?;
+            } else {
+                all.push(Material { item, quantity });
+            }
+        }
+        if score < u32::from(required)
+            || all
+                .iter()
+                .any(|m| available(m.item) < u32::from(m.quantity))
+        {
+            return Err(Blocked::Material);
+        }
+        Ok(all)
+    }
+
     fn check(self, bag: &crate::equipment::inventory::Inventory) -> Result<(), Blocked> {
         if let Some(id) = self.instance {
             let Some(item) = bag.weapon(id).copied() else {
@@ -423,12 +537,18 @@ impl Offer {
             }
             match self.kind {
                 Kind::Upgrade(level) if item.upgrade == level => {}
+                // Match inventory::owned for saves made before a tree was
+                // shortened, but reject offers built for a different level.
                 Kind::Derive {
                     min_upgrade,
                     target,
-                } if item.upgrade >= min_upgrade && inventory::definition(target).is_some() => {
+                    target_upgrade,
+                } if inventory::definition(item.equipment)
+                    .is_some_and(|(_, def)| item.upgrade.min(def.max_upgrade()) == min_upgrade)
+                    && inventory::definition(target).is_some() =>
+                {
                     let jewels = item.decorations;
-                    if let Some(overflow) = decoration_overflow_for(jewels, target)
+                    if let Some(overflow) = decoration_overflow_for(jewels, target, target_upgrade)
                         && !item_box_can_receive(overflow)
                     {
                         return Err(Blocked::Space);
@@ -451,6 +571,10 @@ impl Offer {
     }
 
     fn complete(self, spend: impl FnOnce()) -> Result<u32, Blocked> {
+        self.complete_at(0, spend)
+    }
+
+    fn complete_at(self, owner: u32, spend: impl FnOnce()) -> Result<u32, Blocked> {
         if !character_loaded() {
             return Err(Blocked::Changed);
         }
@@ -458,23 +582,35 @@ impl Offer {
         let id = CHARACTER.with(|data| {
             let bag = &mut data.equipment_box;
             self.check(bag)?;
-            let overflow =
-                if let (Some(id), Kind::Derive { target, .. }) = (self.instance, self.kind) {
-                    let jewels = bag.weapon(id).ok_or(Blocked::Changed)?.decorations;
-                    decoration_overflow_for(jewels, target)
-                } else {
-                    None
-                };
-            if !spend_checked(self.zenny, &self.materials, spend) {
+            let overflow = if let (
+                Some(id),
+                Kind::Derive {
+                    target,
+                    target_upgrade,
+                    ..
+                },
+            ) = (self.instance, self.kind)
+            {
+                let jewels = bag.weapon(id).ok_or(Blocked::Changed)?.decorations;
+                decoration_overflow_for(jewels, target, target_upgrade)
+            } else {
+                None
+            };
+            let payment = self.payment(owner)?;
+            if !spend_checked(self.zenny, &payment, spend) {
                 return Err(Blocked::Deduction);
             }
             if let Some(id) = self.instance {
                 let entry = bag.weapon_mut(id).unwrap();
                 match self.kind {
                     Kind::Upgrade(_) => entry.upgrade += 1,
-                    Kind::Derive { target, .. } => {
+                    Kind::Derive {
+                        target,
+                        target_upgrade,
+                        ..
+                    } => {
                         entry.equipment = target;
-                        entry.upgrade = 0;
+                        entry.upgrade = target_upgrade;
                         if overflow.is_some() {
                             entry.decorations = [0; 3];
                             returned_jewels = overflow;
@@ -502,9 +638,9 @@ impl Offer {
     }
 }
 
-fn spend_checked(zenny: u32, mats: &[Material; 4], spend: impl FnOnce()) -> bool {
+fn spend_checked(zenny: u32, mats: &[Material], spend: impl FnOnce()) -> bool {
     let money = balance();
-    if materials(mats).next().is_none() {
+    if mats.is_empty() {
         spend();
         let remaining = balance();
         if remaining == money - zenny {
@@ -519,13 +655,10 @@ fn spend_checked(zenny: u32, mats: &[Material; 4], spend: impl FnOnce()) -> bool
     let restore_box = crate::item::snapshot_box(global(0x1858438));
     unsafe {
         let pouch_before = core::slice::from_raw_parts(pouch, 50 * 4).to_vec();
-        let counts = mats.map(|m| {
-            if m.item == 0 {
-                0
-            } else {
-                available(m.item) - u32::from(m.quantity)
-            }
-        });
+        let counts: Vec<_> = mats
+            .iter()
+            .map(|m| available(m.item) - u32::from(m.quantity))
+            .collect();
         spend();
         if balance() == money - zenny
             && mats

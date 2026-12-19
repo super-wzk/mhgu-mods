@@ -30,7 +30,7 @@ fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
     if let Some(offer) = upgrade_offer(item) {
         rows.push(UpgradeRow::LevelUp(offer));
     }
-    let valid: Vec<Derivation> = derivations(item.equipment.get())
+    let valid: Vec<Derivation> = derivations(item)
         .into_iter()
         .filter(|d| inventory::definition(d.target).is_some())
         .collect();
@@ -72,15 +72,36 @@ unsafe fn write_locked_label(owner: u32, slot: usize, req_lv: u16) -> u32 {
     } else {
         b""
     };
-    let lv_text = format!("{req_lv}");
+    // GU uses a space-padded level in e.g. chS "？？（LV%2d开放）".
+    let field = fmt.iter().enumerate().find_map(|(pos, byte)| {
+        if *byte != b'%' {
+            return None;
+        }
+        match &fmt[pos + 1..] {
+            [b'd' | b'u', ..] => Some((pos, 2, format!("{req_lv}"))),
+            [b'2', b'd' | b'u', ..] => Some((pos, 3, format!("{req_lv:2}"))),
+            _ => None,
+        }
+    });
     let mut out = Vec::with_capacity(64);
-    if let Some(pos) = fmt.windows(2).position(|w| w == b"%d" || w == b"%u") {
+    if let Some((pos, size, lv_text)) = field {
         out.extend_from_slice(&fmt[..pos]);
         out.extend_from_slice(lv_text.as_bytes());
-        out.extend_from_slice(&fmt[pos + 2..]);
+        out.extend_from_slice(&fmt[pos + size..]);
     } else {
-        out.extend_from_slice(b"Lv.");
-        out.extend_from_slice(lv_text.as_bytes());
+        let title = if messages != 0 {
+            unsafe { gu!(0x55bc7c, messages, 14, 51) }
+        } else {
+            0
+        };
+        if title != 0
+            && unsafe { CStr::from_ptr(title as *const core::ffi::c_char) }.to_bytes()
+                == "提升等级".as_bytes()
+        {
+            out.extend_from_slice(format!("？？（LV{req_lv:2}开放）").as_bytes());
+        } else {
+            out.extend_from_slice(format!("Lv.{req_lv}").as_bytes());
+        }
     }
     let len = out.len().min(63);
     unsafe {
@@ -151,7 +172,10 @@ unsafe fn box_details(
             put(owner + 11952 + branch_slot * 24 + 14, 0x7FFFu16);
         }
         let mut written = 0usize;
-        for d in derivations(item.equipment.get()).into_iter().take(5) {
+        for d in derivations(item)
+            .into_iter()
+            .take(mhgu_sdk::weapon::trade::MAX_DERIVATIONS)
+        {
             let Some((_, target_entry)) = inventory::definition(d.target) else {
                 continue;
             };
@@ -220,8 +244,9 @@ pub(super) unsafe fn details(owner: u32, item: WeaponInstance) -> u32 {
                 ..
             }) => (
                 derivation.target,
-                1,
-                if decoration_overflow(item, derivation.target).is_some() {
+                u32::from(derivation.target_upgrade) + 1,
+                if decoration_overflow(item, derivation.target, derivation.target_upgrade).is_some()
+                {
                     [0; 3]
                 } else {
                     src.2
@@ -340,6 +365,19 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         });
                         put(rec, status);
                         put(rec + 2, offer.equipment);
+                        // GU 6FC8BC subtracts fixed costs from selectable stock.
+                        // +36..48 are separate extra items, not category points.
+                        if let Some([category, points]) = offer.points() {
+                            let table = global(0x18583a8);
+                            let info = if table != 0 && read::<u32>(table + 40) != 0 {
+                                gu!(0x194fbc, table, u32::from(category))
+                            } else {
+                                0
+                            };
+                            put(rec + 6, category);
+                            put(rec + 8, if info != 0 { read::<u8>(info + 10) } else { 0 });
+                            put(rec + 10, points as u8);
+                        }
                         put(rec + 12, 1u16);
                         put(rec + 16, offer.zenny);
                         for (i, mat) in offer.materials.iter().enumerate() {
@@ -448,7 +486,7 @@ unsafe fn finish(owner: u32) -> u32 {
             _ => None,
         };
         if let Some((offer, is_derive)) = chosen
-            && let Ok(id) = offer.complete(|| {
+            && let Ok(id) = offer.complete_at(owner, || {
                 gu!(0x6fbcfc, owner);
             })
         {
