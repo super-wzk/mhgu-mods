@@ -10,6 +10,7 @@
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
+| Node.js 20 及以上 | 运行 `node --version` 确认版本。[磁斩锤](../plugins/magnet-spike/README.md)默认打包时用 Node.js 生成三款模型，只需内置模块。提供三份现成 GLB 并传入 `--designs DIR` 可跳过建模 |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
 | `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
 | `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
