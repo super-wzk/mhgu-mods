@@ -150,7 +150,7 @@ def equipment(overlay, formats, tools, args):
         creates = [layouts.CREATE.dec(row) for row in tables[f"table\\weaponCreateW{tag}"][1]]
         processes = [layouts.PROCESS.dec(row) for row in tables[f"table\\weaponProcessW{tag}"][1]]
         text_base, localized = text[f"weapon{tag}MsgData"]
-        ids = {base + i: 215 + i for i in range(len(rows))}
+        ids = {base + i: (212 if i == 0 and kind in (0, 7, 12) else 215 + i) for i in range(len(rows))}
         archive = f"arc/weapon/shen-gaoren/w{tag}/model"
         model_data = overlay.read(overlay.source / f"arc/weapon/w{tag}/{old_model:03}.arc")
         members = overlay.arcpack.read(model_data)[1]

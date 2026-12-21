@@ -213,9 +213,14 @@ shen_facility_spawn_tramp:
     msr APSR_nzcvqg, r0
     pop {r0-r12, lr}
 .Lshen_facility_spawn_replay:
-    sub r1, r8, #10
-    .inst 0xe3510011
-    SHEN_JUMP 0x502518
+    @ The incoming SUB/CMP and any DE selector have already run.
+    @ The custom-type mismatch above did its own CMP. Re-test r1 on both paths.
+    cmp r1, #17
+    bhi .Lshen_spawn_out
+    lsl r1,r1,#2
+    SHEN_JUMP 0x502520
+.Lshen_spawn_out:
+    SHEN_JUMP 0x502994
 .ltorg
 .global shen_facility_camera_tramp
 .align 2
@@ -475,17 +480,20 @@ shen_facility_flags_spawn_tramp:
     msr APSR_nzcvqg, r0
     pop {r0-r12, lr}
     movw r1, #0x31d
-    .inst 0xe3110004
-    SHEN_JUMP 0x502618
+    tst r1,#4
+    b .Lshen_flags_store
 .Lshen_facility_flags_spawn_normal:
     vpop {d0-d7}
     pop {r0, r1}
     vmsr fpscr, r1
     msr APSR_nzcvqg, r0
     pop {r0-r12, lr}
-    ldrh r1, [r1]
-    .inst 0xe3110004
-    SHEN_JUMP 0x502618
+.Lshen_flags_store:
+    str r1,[sp,#4]
+    beq .Lshen_flags_skip
+    SHEN_JUMP 0x502620
+.Lshen_flags_skip:
+    SHEN_JUMP 0x5026a0
 .ltorg
 
 /* The draw submits with r3 -> matrix, r6 -> UV, and saved generator at sp+44.
