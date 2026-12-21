@@ -29,10 +29,13 @@ def package(dat, romfs, designs=None):
     assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as staging:
         stage = Path(staging)
+        names = ("M05.glb", "M06.glb", "M10.glb")
         if designs is None:
-            designs = stage / "designs"
-            generate_designs(dat, designs)
-        for name in ("M05.glb", "M06.glb", "M10.glb"):
+            designs = ROOT / "designs"
+            if not all((designs / name).is_file() for name in names):
+                designs = stage / "designs"
+                generate_designs(dat, designs)
+        for name in names:
             if not (designs / name).is_file():
                 raise FileNotFoundError(designs / name)
         arc = stage / "magnet_spike.arc"
@@ -75,7 +78,7 @@ def package(dat, romfs, designs=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--designs", type=Path, help="Skip generation and use M05, M06 and M10 GLBs from this directory")
+    parser.add_argument("--designs", type=Path, help="Override the bundled M05, M06 and M10 GLBs")
     parser.add_argument("dat", type=Path)
     parser.add_argument("romfs", type=Path)
     args = parser.parse_args()

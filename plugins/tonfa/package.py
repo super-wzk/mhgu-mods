@@ -14,7 +14,7 @@ from frontier_package import CONVERTER, build_forge, stage_overlay
 
 
 def package(dat, romfs, wh989=None):
-    source = wh989 if wh989 is not None else dat / "weapon/wh989.bin"
+    source = wh989 if wh989 is not None else ROOT / "models/wh989.bin"
     if not source.is_file():
         raise FileNotFoundError(f"Missing Tonfa 4383 model: {source}. Pass --wh989 PATH.")
     assets = ROOT / "target/assets"
@@ -70,6 +70,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dat", type=Path)
     parser.add_argument("romfs", type=Path)
-    parser.add_argument("--wh989", type=Path, help="Tonfa 4383 model (default: DAT/weapon/wh989.bin)")
+    parser.add_argument("--wh989", type=Path, help="Tonfa 4383 model (default: bundled models/wh989.bin)")
     args = parser.parse_args()
     print(package(args.dat.resolve(), args.romfs.resolve(), args.wh989))

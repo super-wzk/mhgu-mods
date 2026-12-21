@@ -123,7 +123,7 @@
 
 ## 构建与验证
 
-默认打包需要 Node.js 20 或更高版本，只用内置模块。打包脚本从本地 MHF-Z 客户端提取部件、骨架和贴图，运行[建模脚本](designs/generate.cjs)生成 M05、M06、M10，再将三套外观转换进 ARC。中间文件在临时目录中自动清理。已有这三份 GLB 时可传入 `--designs DIR` 跳过生成。详见[转换器说明](../../tools/mhfz-weapon-port/README.md#批量武器外观)。
+默认打包读取 [designs](designs/) 内的三份 GLB。未提供完整的一组文件时，脚本需要 Node.js 20+，从本地 MHF-Z 客户端提取部件、骨架和贴图，运行[建模脚本](designs/generate.cjs)生成 M05、M06、M10，再将三套外观转换进 ARC。中间文件在临时目录中自动清理。可传入 `--designs DIR` 指定其他目录。详见[转换器说明](../../tools/mhfz-weapon-port/README.md#批量武器外观)。
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时结束移动、磁力弹和磁缚镜头，保留形态与磁力资源。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
 
