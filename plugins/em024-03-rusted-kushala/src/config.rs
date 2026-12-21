@@ -9,7 +9,7 @@ pub struct Binding {
 }
 #[used]
 pub static HC84_BINDING: Binding = Binding {
-    species: 0x318,
+    species: 0x418,
     every: 1,
     quest: 11024084,
 };

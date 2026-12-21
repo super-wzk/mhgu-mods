@@ -44,13 +44,13 @@ def addr(name):
 
 
 cfg = struct.unpack_from("<HHI", nro, addr("HC84_BINDING"))
-assert cfg == (0x318, 1, 11024084), "HC84 Test-002 binding"
+assert cfg == (0x418, 1, 11024084), "HC84 Test-002 binding"
 for k in [
     rb"enemy\em024\hc84\attackdata",rb"enemy\em024\hc84\hitsize",
     rb"effect\rust_hc_wind\particles",b"mhgu::MonsterAttachedAttack::Handle",b"mhgu::MonsterWorldAttack",
     rb"enemy\em024\hc84\mod\hc84rust",
     rb"enemy\em024\hc84\mod\hc84rust_tail",
-    rb"enemy\cmd_tbl\em024_03_cmdtbl",
+    rb"enemy\cmd_tbl\em024_04_cmdtbl",
     rb"enemy\em024\hc84\mot\hc84_2",
     rb"effect\psl\enemy\em024\hc84\mot\hc84_2",
     rb"effect\rust_hc84_private\particles",

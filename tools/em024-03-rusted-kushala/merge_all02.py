@@ -1,5 +1,6 @@
 """Install HC84-Test-002 content with the branch-built BBG1 plugin. No saves or runtime binaries are copied."""
 import argparse
+from hc84_variant import migrate
 import csv
 import hashlib
 import io
@@ -18,7 +19,7 @@ PREFIX = MOD + "/romfs/nativeNX/"
 PLUGIN = PREFIX + "plugins/rust_hc84.nro"
 TABLE = PREFIX + "table/quest/hc84.json"
 Q = 11024084
-SID = 0x0318
+SID = 0x0418
 SDK = "81e73ab85b45ec6fe15262bad39baac2017537d0d32ee0737d9612994f61c52c"
 TYPES = set(range(15)) - {5}
 ITEMS = set(range(20491, 20496))
@@ -89,14 +90,17 @@ def inspect(payload, slots, sdk):
         require(w["model"] in models, key)
         weapons.add(data["weapon"])
     require(weapons == TYPES, "weapon types")
-    files = {(n, t): sha(unpack()) for n, t, *_, unpack in members(read("arc/enemy/em024_03.arc"))}
+    files = {(n, t): sha(unpack()) for n, t, *_, unpack in members(read("arc/enemy/em024_04.arc"))}
     rows = list(csv.DictReader(slots.open(encoding="utf-8-sig")))
     require([int(r["slot"]) for r in rows] == list(range(51)), "FILES")
     for r in rows:
+        # HC84-Test-002's FILES digest still applies to each unpacked member.
+        r["carrier"] = r["carrier"].replace("em024_03", "em024_04")
+        r["key"] = r["key"].replace("em024_03", "em024_04")
         if r["mode"] == "empty":
             require(not r["key"], r["slot"])
             continue
-        require(r["carrier"] == "em024_03.arc" and files[r["key"],int(r["type"],16)] == r["sha256"], r["slot"])
+        require(r["carrier"] == "em024_04.arc" and files[r["key"],int(r["type"],16)] == r["sha256"], r["slot"])
         if r["mode"] == "private":
             require(r["key"].encode()+b"\0" in nro, r["name"])
     kinds = {EXT:".ext", LINK:".qdl", MESSAGE:".gmd"}
@@ -111,7 +115,7 @@ def inspect(payload, slots, sdk):
                 require(buf[20:22] == bytes([20,0]) and struct.unpack_from("<I",buf,12)[0] == Q, rel)
                 require(all(struct.unpack_from("<H",buf,k)[0] == SID for k in (32,100)), "target")
             if typ == LINK:
-                require(buf[12:28].rstrip(b"\0") == b"b_m20em024_03", rel)
+                require(buf[12:28].rstrip(b"\0") == b"b_m20em024_04", rel)
     require(len(matched) == 9, "EXT/QDL/GMD")
     print(f"Checked {len(services)} SDK names, 51 FILES slots, 14 models and {len(matched)} quest mirrors")
 
@@ -123,7 +127,7 @@ def launcher(path):
         ("Count -ne 21", "Count -ne 22", 2),
         ("questIds.Count -ne 32", "questIds.Count -ne 33", 1),
         ("28 NRO, 32 quests", "29 NRO, 33 quests", 2),
-        ("                [int]$q.quest_id", """                if ($q.quest_id -eq 11024084 -and ($mod -ne '20-em024-03-rusted-kushala' -or $q.required_species -ne 792 -or $q.star -ne 14 -or ($q.icons -join ',') -ne '10060')) {throw '锈钢龙任务依赖异常。'}
+        ("                [int]$q.quest_id", """                if ($q.quest_id -eq 11024084 -and ($mod -ne '20-em024-03-rusted-kushala' -or $q.required_species -ne 1048 -or $q.star -ne 14 -or ($q.icons -join ',') -ne '10060')) {throw '锈钢龙任务依赖异常。'}
                 [int]$q.quest_id""", 1),
         ("if ($CheckOnly -and $Quick) {", """foreach ($entry in $manifest.hc84_files.PSObject.Properties) {
     if ((Get-FileHash -LiteralPath (Join-Path $mods $entry.Name)).Hash -ne $entry.Value) {throw "锈钢龙文件变化 $($entry.Name)"}
@@ -152,9 +156,11 @@ def plan(src, dest, plugin):
     for k,v in old["hc84_files"].items():
         require(k.startswith(SRC+"/romfs/nativeNX/") and not set(Path(k).parts)&{"..","."}, k)
         rel = k.split("/",1)[1]
-        require(not any(mods.glob("*/"+rel)) and "\\" not in rel, rel)
+        require("\\" not in rel, rel)
         buf = (src/"mods"/k).read_bytes()
         require(sha(buf)==v, k)
+        rel, buf = migrate(rel, buf)
+        require(not any(mods.glob("*/"+rel)) and MOD+"/"+rel not in payload, rel)
         payload[MOD+"/"+rel] = buf
     require(len(payload)==44 and PLUGIN in payload, "payload")
     payload[PLUGIN] = plugin.read_bytes()
@@ -184,7 +190,7 @@ def plan(src, dest, plugin):
     ext = PREFIX+f"loc/quest/questData/questData_{Q}.ext"
     link = PREFIX+f"loc/quest/questLink/questLink_{Q}.qdl"
     quest_arc = PREFIX+f"loc/arc/quest/q{Q}.arc"
-    files[path] = csv_append(path,[Q,"不和谐音之风鸣响","锈钢龙","hub",14,SID,3,20,"","","新增",TABLE,ext,quest_arc,hashes[ext],hashes[link]])
+    files[path] = csv_append(path,[Q,"不和谐音之风鸣响","锈钢龙","hub",14,SID,4,20,"","","新增",TABLE,ext,quest_arc,hashes[ext],hashes[link]])
     files[dest/"核对/锈钢龙/FILES.csv"] = slots.read_bytes()
     path = dest/"测试说明.md"
     text = path.read_text(encoding="utf-8-sig").replace("合包现有 21 个模组目录、28 个 NRO 和 32 个任务。","")
@@ -192,7 +198,7 @@ def plan(src, dest, plugin):
 
 ## 锈钢龙 HC
 
-集会所 G★4《不和谐音之风鸣响》11024084，极圈 m20 昼。物种 792（0x0318），图标 10060。
+集会所 G★4《不和谐音之风鸣响》11024084，极圈 m20 昼。物种 1048（0x0418），图标 10060。
 合包共 22 个模组目录、29 个 NRO 和 33 个任务。原存档和金手指设置保留。
 五种新素材为 20491–20495，工房 14 类终阶各用 233。防具尚未加入工房。
 [编号与验收](核对/锈钢龙/README.md) · [资源逐槽核对](核对/锈钢龙/FILES.csv)

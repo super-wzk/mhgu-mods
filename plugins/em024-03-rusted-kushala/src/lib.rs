@@ -937,7 +937,7 @@ const fn species_def(kind: u16) -> SpeciesDefinition {
         },
         icon: species::SpeciesIcon::Texture {
             code: 10060,
-            path: c"GUI\\hc84\\species\\em024_03",
+            path: c"GUI\\hc84\\species\\em024_04",
         },
         name: SpeciesName::Localized([
             None,

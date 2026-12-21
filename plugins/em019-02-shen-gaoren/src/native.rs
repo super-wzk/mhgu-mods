@@ -4,7 +4,6 @@ unsafe extern "C" {
     fn shen_sdk_init(base: u32);
     fn shen_sdk_set_motion_hook(motion: *const c_void);
     fn shen_sdk_set_back_hooks(
-        bones: *const c_void,
         ground: *const c_void,
         ray: *const c_void,
         bomb: *const c_void,
@@ -17,7 +16,7 @@ unsafe extern "C" {
     fn shen_sdk_part_175300();
     fn shen_sdk_part_17777c();
     fn shen_sdk_reaction_entry();
-    fn shen_sdk_back_bones();
+    fn shen51_bones_exit();
     fn shen_back_ground_entry();
     fn shen_sdk_back_ray();
     fn shen_sdk_back_bomb();
@@ -62,7 +61,7 @@ unsafe extern "C" {
 const SITES: [(u32, u32, unsafe extern "C" fn()); 38] = [
     (0x951168, 0xe92d4830, shen_sdk_motion_entry),
     (0x9a844, 0xe19010b1, shen_sdk_reaction_entry),
-    (0xa8138, 0xe92d4830, shen_sdk_back_bones),
+    (0xae22c, 0xe1a00005, shen51_bones_exit),
     (0x2e846c, 0xe92d4df0, shen_back_ground_entry),
     (0x18192c, 0xe92d41f0, shen_sdk_back_ray),
     (0x2a86b4, 0xe92d48f0, shen_sdk_back_bomb),
@@ -76,14 +75,14 @@ const SITES: [(u32, u32, unsafe extern "C" fn()); 38] = [
     (0x492ab0, 0xe240000a, shen_facility_spear_resource_tramp),
     (0x4940e0, 0xe2400009, shen_facility_ballista_a_tramp),
     (0x4941e8, 0xe2400009, shen_facility_ballista_b_tramp),
-    (0x502510, 0xe248100a, shen_facility_spawn_tramp),
+    (0x502518, 0x8a00011d, shen_facility_spawn_tramp),
     (0x503ab4, 0xe240100a, shen_facility_camera_tramp),
     (0x503b68, 0xe3000000, shen_facility_duration_tramp),
     (0x504018, 0xe3081889, shen_facility_cooldown_tramp),
     (0x5040c0, 0xe3110002, shen_facility_ready_tramp),
     (0x502490, 0xe1d000b0, shen_facility_flags_get_tramp),
     (0x4febc0, 0xe1d050b0, shen_facility_flags_register_tramp),
-    (0x502610, 0xe1d110b0, shen_facility_flags_spawn_tramp),
+    (0x502618, 0xe58d1004, shen_facility_flags_spawn_tramp),
     (0x3ae930, 0xe1a00001, shen_castle_hud_entry),
     (0x57ad90, 0xe1a04000, shen_castle_rows_entry),
     (0x61537c, 0xe5970000, shen_castle_detail_entry),
@@ -123,7 +122,7 @@ const SHARED_CALLSITE_GUARDS: [(u32, u32); 5] = [
 fn requires_original(site: u32) -> bool {
     matches!(
         site,
-        0x951168 | 0xa8138 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954
+        0x951168 | 0x2e846c | 0x18192c | 0x2a86b4 | 0x1de34 | 0x1e954
     )
 }
 
@@ -139,21 +138,37 @@ pub fn install() -> bool {
     let base = forge::mem::text_addr();
     for (site, expected, _) in SITES {
         let word = unsafe { ((base + site) as *const u32).read() };
-        if word != expected {
+        let second = match site {
+            0xae22c => Some(0xeb005183),
+            0x502518 => Some(0xe1a01101),
+            0x502618 => Some(0x0a00001f),
+            _ => None,
+        };
+        if word != expected || second.is_some_and(|v| unsafe { ((base + site + 4) as *const u32).read() != v }) {
             forge::log::prelude::error!("shen-gaoren: GU entry {site:x} has instruction {word:x}");
             return false;
         }
     }
     for (site, expected) in PART_CALLS {
         let word = unsafe { ((base + site) as *const u32).read() };
-        if word != expected {
+        let second = match site {
+            0x502518 => Some(0xe1a01101),
+            0x502618 => Some(0x0a00001f),
+            _ => None,
+        };
+        if word != expected || second.is_some_and(|v| unsafe { ((base + site + 4) as *const u32).read() != v }) {
             forge::log::prelude::error!("shen-gaoren: GU damage call {site:x} has instruction {word:x}");
             return false;
         }
     }
     for (site, expected) in SHARED_CALLSITE_GUARDS {
         let word = unsafe { ((base + site) as *const u32).read() };
-        if word != expected {
+        let second = match site {
+            0x502518 => Some(0xe1a01101),
+            0x502618 => Some(0x0a00001f),
+            _ => None,
+        };
+        if word != expected || second.is_some_and(|v| unsafe { ((base + site + 4) as *const u32).read() != v }) {
             forge::log::prelude::error!(
                 "shen-gaoren: shared callsite {site:x} already patched ({word:x}); ensure em019-02 loads before em019-03"
             );
@@ -168,7 +183,6 @@ pub fn install() -> bool {
         }
     }
     let mut motion_orig = core::ptr::null();
-    let mut bones_orig = core::ptr::null();
     let mut ground_orig = core::ptr::null();
     let mut ray_orig = core::ptr::null();
     let mut bomb_orig = core::ptr::null();
@@ -177,20 +191,20 @@ pub fn install() -> bool {
 
     for (site, _, detour) in SITES {
         let mut original = core::ptr::null();
-        unsafe {
+        let installed = unsafe {
             forge::sys::hook::forge_hook_create(
                 (base + site) as *const c_void,
                 detour as *const c_void,
-                &mut original,
-            );
-        }
+                if site == 0xae22c {core::ptr::null_mut()} else {&mut original},
+            )
+        };
+        if site==0xae22c && (installed.target as u32 != base+site || installed.detour != detour as *const c_void){return false}
         if original.is_null() && requires_original(site) {
             forge::log::prelude::error!("shen-gaoren: missing continuation for {site:x}");
             return false;
         }
         match site {
             0x951168 => motion_orig = original,
-            0xa8138 => bones_orig = original,
             0x2e846c => ground_orig = original,
             0x18192c => ray_orig = original,
             0x2a86b4 => bomb_orig = original,
@@ -201,7 +215,7 @@ pub fn install() -> bool {
     }
     unsafe {
         shen_sdk_set_motion_hook(motion_orig);
-        shen_sdk_set_back_hooks(bones_orig, ground_orig, ray_orig, bomb_orig);
+        shen_sdk_set_back_hooks(ground_orig, ray_orig, bomb_orig);
         shen_sdk_set_camera_hooks(cam_update_orig, cam_reset_orig);
         shen_sdk_init(base);
     }
@@ -218,3 +232,30 @@ pub fn install() -> bool {
     }
     true
 }
+
+// GU enemy_update. The original BL at AE228 has returned. Preserve the
+// caller's argument bank through observer dispatch, then replay MOV and
+// branch to C2844 with the original LR. No call back into A8138.
+core::arch::global_asm!(r#"
+.syntax unified
+.arm
+.text
+.balign 4
+.global shen51_bones_exit
+.hidden shen51_bones_exit
+.type shen51_bones_exit,%function
+shen51_bones_exit:
+ push {r0-r3,ip,lr}
+ vpush {d0-d7}
+ mov r0,r5
+ bl shen51_after_bones
+ vpop {d0-d7}
+ str r0,[sp,#20]
+ pop {r0-r3,ip,lr}
+ movw ip,#0x4610
+ movt ip,#1
+ add ip,lr,ip
+ mov r0,r5
+ bx ip
+.size shen51_bones_exit,.-shen51_bones_exit
+"#,options(raw));
