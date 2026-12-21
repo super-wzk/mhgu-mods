@@ -35,7 +35,7 @@ const SITES: [(usize, u32, u32, u32); 61] = [
     (21, 0x98e4c, 0xe28dd004, 0xe8bd4ff0),
     (22, 0x72d44, 0xe3010420, 0xe7980000),
     (23, 0x723dc, 0xe30103c4, 0xe7940000),
-    (24, 0x4a18b4, 0xe92d4830, 0xe1a04000),
+    (24, 0x4a18bc, 0xe59f0214, 0xe1a05004),
     (25, 0x3aeab8, 0xe92d4bf0, 0xe1a07000),
     (26, 0x1de3c, 0xe1a05004, 0xe5f50230),
     (27, 0x149c8, 0xed2d8b0e, 0xe24dd010),
@@ -112,7 +112,7 @@ pub(super) unsafe fn bind_private(actor: u32) -> bool {
         return false;
     }
     let packed_kind = unsafe { *((actor + 0xb5f0) as *const u16) };
-    if packed_kind != 0x060d && packed_kind != 0x070d && packed_kind != 0x080d {
+    if packed_kind != 0x0a0d && packed_kind != 0x070d && packed_kind != 0x080d {
         forge::log::prelude::error!("jhen: unexpected species {packed_kind:x}");
         return false;
     }

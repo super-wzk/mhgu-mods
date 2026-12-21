@@ -134,7 +134,7 @@
 #define JHEN_CLIP_SAND_FLINCH      114u    /* 271f one-shot, hipY=0 (Stage 1 Sand Gong/Dragonator Flinch) */
 #define JHEN_CLIP_S2_SAND_BREATH   200u    /* 2021f one-shot, 0xC8 (3U Cat 7/19 0x024AD554 Super Sand-Wave Breath!) */
 
-/* Private STQR BGM sequence IDs (em013_06.arc, sound/bgm/battle/bgm_jhen) */
+/* Private STQR BGM sequence IDs (em013_10.arc, sound/bgm/battle/bgm_jhen) */
 #define JHEN_BGM_SHIP_SEQ          0x9F4u  /* MQ_FIGHTD1 (Stage 1 Dragonship) */
 #define JHEN_BGM_SHOWDOWN_SEQ      0x9F5u  /* MQ_FIGHTD2 (Stage 2 Final Showdown) */
 #define JHEN_BGM_HERO_SEQ          0x9F6u  /* MQ_FIGHTEY (Proof of a Hero on Dragonator) */
@@ -215,7 +215,7 @@ typedef struct JhenState {
         Dahren4uShake shake;
         float shake_origin[3],shake_interval;
     } dah;
-    bool is_hallowed;          /* false = em013_06 (3U em025), true = em013_07 (3U em085) */
+    bool is_hallowed;          /* false = em013_10 (3U em025), true = em013_07 (3U em085) */
     uint8_t area;              /* 1 = m06a01 Dragonship, 2 = m06a02 Final Showdown */
     uint8_t mode;              /* 4/6 = sand sea (Stage 1), 0 = land showdown (Stage 2) */
     uint8_t enraged;

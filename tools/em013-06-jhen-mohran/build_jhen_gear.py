@@ -199,7 +199,7 @@ WEAPONS = [
     ),
     dict(
         nn=7, prefix='swo', src_model=6,
-        id=240, model_id=320, sort_id=240,
+        id=238, model_id=320, sort_id=240,
         sound_request=183, sound_material=1,
         pwl=dict(gmk_mot_no=0, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=9, price=110000, element=4, element2=0, color_index=101,  # Dragon + crimson tassel pigment
@@ -247,7 +247,7 @@ WEAPONS = [
     ),
     dict(
         nn=4, prefix='hbg', src_model=6,
-        id=240, model_id=320, sort_id=240,
+        id=238, model_id=320, sort_id=240,
         sound_request=143, sound_material=1,
         pwl=dict(gmk_mot_no=0, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=9, price=110000, element=0, element2=0,
@@ -268,7 +268,7 @@ WEAPONS = [
     ),
     dict(
         nn=10, prefix='bow', src_model=11,
-        id=240, model_id=320, sort_id=240,
+        id=238, model_id=320, sort_id=240,
         sound_request=159, sound_material=1,
         pwl=dict(gmk_mot_no=20, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=9, price=110000, element=4, element2=0,  # Dragon

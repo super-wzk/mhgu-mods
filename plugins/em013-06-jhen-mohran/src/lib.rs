@@ -27,7 +27,7 @@ mod rewards;
 mod shells;
 
 const DAHREN_KIND: MonsterKind = MonsterKind(0x080d);
-const KIND: MonsterKind = MonsterKind(0x060d);
+const KIND: MonsterKind = MonsterKind(0x0a0d);
 const HALLOWED_KIND: MonsterKind = MonsterKind(0x070d);
 const BGM_STQR_PATH: &core::ffi::CStr = c"sound\\bgm\\jhen\\bgm_jhen_sdk";
 const BGM_SEQ_SHIP: u32 = 0x09f4;
@@ -64,7 +64,7 @@ static SPECIES: SpeciesDefinition = SpeciesDefinition {
     name: names::NAME,
     icon: SpeciesIcon::Texture {
         code: 6066,
-        path: c"GUI\\jhen\\species\\em013_06",
+        path: c"GUI\\jhen\\species\\em013_10",
     },
     hunter_rank_points: None,
     alerts_hunters: None,
@@ -108,7 +108,7 @@ static DAHREN_SPECIES: SpeciesDefinition = SpeciesDefinition {
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     ensure_fx_observer();
     forge::log::prelude::info!("Jhen spawn {:x}", ctx.kind().0);
-    let is_jhen = ctx.kind() == KIND && ctx.sub_kind() == 6;
+    let is_jhen = ctx.kind() == KIND && ctx.sub_kind() == 10;
     let is_hallowed = ctx.kind() == HALLOWED_KIND && ctx.sub_kind() == 7;
     let is_dahren = ctx.kind() == DAHREN_KIND && ctx.sub_kind() == 8
         && matches!(Scene::current(), Some(Scene::Quest(q)) if q.number()==10011497);
@@ -178,11 +178,12 @@ extern "C" fn dahren(set_id: u16) -> u32 {
     }
 }
 
-static PAIR: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
-    entities: &[
-        mhgu_sdk::monster::MonsterEntity::new(&SPECIES),
-        mhgu_sdk::monster::MonsterEntity::new(&HALLOWED_SPECIES),
-    ],
+static JHEN: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity::new(&SPECIES)],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+static HALLOWED: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity::new(&HALLOWED_SPECIES)],
     ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
 };
 static DAHREN: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
@@ -214,29 +215,34 @@ extern "C" fn bind() {
         forge::log::prelude::error!("QST4 registration failed");
         return;
     }
-    if let Err(error) = mhgu_sdk::monster::register(&PAIR) {
-        forge::log::prelude::error!("Jhen pair: {error:?}");
-        return;
+    let mut registered = 0u8;
+    for (bit, definition, reward) in [
+        (1, &JHEN, rewards::register as fn() -> i32),
+        (2, &HALLOWED, rewards::register_hallowed as fn() -> i32),
+        (4, &DAHREN, rewards::register_dahren as fn() -> i32),
+    ] {
+        if let Err(error) = mhgu_sdk::monster::register(definition) {
+            forge::log::prelude::error!("Sand ship species bit {bit}: {error:?}");
+            continue;
+        }
+        let code = reward();
+        if code != 0 {
+            forge::log::prelude::error!("Sand ship rewards bit {bit}: {code}");
+            continue;
+        }
+        registered |= bit;
     }
-    let third = mhgu_sdk::monster::register(&DAHREN);
-    if let Err(error) = &third {
-        forge::log::prelude::error!("Dahren species: {error:?}");
-    }
-    if rewards::register() != 0 {
-        forge::log::prelude::error!("jhen part rewards unavailable");
-        return;
-    }
-    let dahren_rewards = third.is_ok() && rewards::register_dahren() == 0;
+    if registered == 0 { return; }
     if !native_hooks::install() {
         forge::log::prelude::error!("Jhen native callbacks unavailable");
         return;
     }
     ensure_fx_observer();
-    let mut ready = u8::from(bgm::register(KIND, BGM_STQR_PATH, ship));
-    ready |= u8::from(bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed)) << 1;
-    ready |= u8::from(dahren_rewards && bgm::register(DAHREN_KIND, DAHREN_BGM, dahren)) << 2;
+    let mut ready = u8::from(registered & 1 != 0 && bgm::register(KIND, BGM_STQR_PATH, ship));
+    ready |= u8::from(registered & 2 != 0 && bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed)) << 1;
+    ready |= u8::from(registered & 4 != 0 && bgm::register(DAHREN_KIND, DAHREN_BGM, dahren)) << 2;
     READY.store(ready, Ordering::Release);
-    forge::log::prelude::info!("Jhen species/rewards/BGM mask (060D=1 070D=2 080D=4): {ready}");
+    forge::log::prelude::info!("Jhen species/rewards/BGM mask (0A0D=1 070D=2 080D=4): {ready}");
 }
 
 extern "C" fn scene_check() {
@@ -305,7 +311,7 @@ extern "C" fn register_map() {
             MAP_READY.fetch_or(2, Ordering::Release);
         }
         if let Err(e) = mgr.register(
-            MapId(68),
+            MapId(58),
             3,
             [
                 Some(c"大砂漠"),
@@ -319,7 +325,7 @@ extern "C" fn register_map() {
                 Some(c"大沙漠"),
             ],
         ) {
-            forge::log::prelude::error!("Dahren map 68 {e:?}");
+            forge::log::prelude::error!("Dahren map 58 {e:?}");
         } else {
             MAP_READY.fetch_or(4, Ordering::Release);
         }

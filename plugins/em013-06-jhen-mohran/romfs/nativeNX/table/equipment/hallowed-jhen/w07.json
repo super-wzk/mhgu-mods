@@ -2,7 +2,7 @@
   "weapon": 7,
   "equipments": [
     {
-      "id": 241,
+      "id": 239,
       "model_id": 321,
       "archive": "arc\\weapon\\hallowed-jhen\\w07\\model",
       "model": "weapon\\w07\\swo321\\ken321",

@@ -310,6 +310,19 @@ replay_23:
     .inst 0xe7940000
     resume 23
 
+@ 4A18B4 remains available to DE. Its native continuation and vanilla
+@ have consumed push {r4,r5,fp,lr}, mov r4,r0. Restore caller before C.
+local_24:
+    pop {r4,r5,fp,lr}
+    b jhen_boundary_24
+replay_24:
+    push {r4,r5,fp,lr}
+    mov r4,r0
+    ldr r0,=0x0139c510  @ GU [4A1AD8], PC relative operand of 4A18C4
+    mov r5,r4
+    resume 24
+    .ltorg
+
 @ hook_ucamera_update GU 0x1de34 + 0x8
 local_26:
     pop {r4, r5, r6, lr}
@@ -610,7 +623,7 @@ jhen_boundary_entries:
 .word facility_tail
 .word local_22
 .word local_23
-.word jhen_boundary_24
+.word local_24
 .word jhen_boundary_25
 .word local_26
 .word local_27
@@ -706,7 +719,7 @@ jhen_replays:
 .word 0
 .word replay_22
 .word replay_23
-.word 0
+.word replay_24
 .word 0
 .word replay_26
 .word replay_27

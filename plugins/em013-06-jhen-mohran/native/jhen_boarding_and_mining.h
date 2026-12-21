@@ -73,7 +73,7 @@ typedef struct JhenBoardMineRuntime {
     uint16_t mining_remaining[JHEN_BACK_MINING_COUNT];
     float mining_world_pos[JHEN_BACK_MINING_COUNT][3];
     uint32_t mining_updates;
-    uint8_t loot_species_tag; /* 0=unset, 1=em013_06, 2=em013_07 */
+    uint8_t loot_species_tag; /* 0=unset, 1=em013_10, 2=em013_07 */
 } JhenBoardMineRuntime;
 
 static JhenBoardMineRuntime g_jhen_bm = {

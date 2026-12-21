@@ -851,6 +851,11 @@ static void hook_jhen_facility_damage(Cpu *cpu) {
     g_facility.damage_consumed=false;
     bool gate=g_jhen.is_dahren && a==g_jhen.actor_va && !read8(rec+0x5D34u) &&
               !dh_stagger_window();
+    /* Reassert on the record being hit, even during a pending transfer.
+     * Independent of the stagger window and of which damage source won. */
+    if (g_jhen.is_dahren && a==g_jhen.actor_va && g_jhen.area==1 &&
+        g_jhen.result==JHEN_RESULT_ACTIVE && readf32(rec+0x380u)!=g_jhen.hp_floor_8c8)
+        writef32(rec+0x380u,g_jhen.hp_floor_8c8);
     if (gate) write8(rec+0x5D34u,2);
     call_prev_or_orig(cpu,80u); /* actual98B04/997A4 HP consumers */
     if (gate && read8(rec+0x5D34u)==2) write8(rec+0x5D34u,0);

@@ -6,7 +6,7 @@ Reuses the proven MH3U Cafe -> MHGU Switch conversion pipeline from build_jhen_g
   - Armor (IDs 6704-6707): native 3U Hallowed Jhen models (pl145 / pl146), exact 3U
     MH3G_Cafe.rpx skills/slots/resistances, defense calibrated to Jhen/Lao-Shan Lung,
     names strictly without middle dot ('大和极', '日向极', '陆奥极', '天城极').
-  - Weapons (IDs 241, model_id 321, sort_id 241): 7 final-tier weapons balanced on par
+  - Weapons (IDs 239/241, model_id 321, sort_id 241): 7 final-tier weapons balanced on par
     with Jhen Mohran (differentiated strengths across raw, affinity, sharpness, phial,
     siege, and shot types):
       - w11 (双刀 灵山大太刀): authentic 3U Hallowed Jhen purple kodachi (w01_46 one046
@@ -128,7 +128,7 @@ HALLOWED_HBG_AMMO_COUNT = [
 ]
 HALLOWED_HBG_AMMO_ENABLE = [1 if c > 0 else 0 for c in HALLOWED_HBG_AMMO_COUNT]
 
-# 7 Hallowed Jhen Final-Tier Weapons (ID=241, model_id=321, sort_id=241)
+# 7 Hallowed Jhen Final-Tier Weapons (ID=239/241, model_id=321, sort_id=241)
 HALLOWED_WEAPONS = [
     dict(
         nn=0, prefix='two', src_nn=0, src_model=6, recolor=True,
@@ -148,7 +148,7 @@ HALLOWED_WEAPONS = [
     ),
     dict(
         nn=7, prefix='swo', src_nn=7, src_model=6, recolor=True,
-        id=241, model_id=321, sort_id=241,
+        id=239, model_id=321, sort_id=241,
         sound_request=183, sound_material=1,
         pwl=dict(gmk_mot_no=0, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=10, price=120000, element=4, element2=0, color_index=HALLOWED_COLOR_INDEX,  # Dragon + violet tassel
@@ -212,7 +212,7 @@ HALLOWED_WEAPONS = [
     ),
     dict(
         nn=4, prefix='hbg', src_nn=4, src_model=6, recolor=True,
-        id=241, model_id=321, sort_id=241,
+        id=239, model_id=321, sort_id=241,
         sound_request=143, sound_material=1,
         pwl=dict(gmk_mot_no=0, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=10, price=120000, element=0, element2=0,
@@ -233,7 +233,7 @@ HALLOWED_WEAPONS = [
     ),
     dict(
         nn=10, prefix='bow', src_nn=10, src_model=11, recolor=True,
-        id=241, model_id=321, sort_id=241,
+        id=239, model_id=321, sort_id=241,
         sound_request=159, sound_material=1,
         pwl=dict(gmk_mot_no=20, disp_type=0, carry_type=0, sub_param=[0, 0, 0, 0]),
         rarity=10, price=120000, element=4, element2=0,  # Dragon

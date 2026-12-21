@@ -32,7 +32,7 @@ def verify():
         data=json.loads(x.read_text('utf-8-sig'))
         if x.parent.name=='quest':
             for q in data:
-                assert q['quest_id']!=10011497 and q.get('required_map')!=68 and q.get('required_species')!=0x80d and 6068 not in q.get('icons',[]),x
+                assert q['quest_id']!=10011497 and q.get('required_map')!=58 and q.get('required_species')!=0x80d and 6068 not in q.get('icons',[]),x
         if x.parent.name=='item':
             for i in data.get('items',[]): assert i['id'] not in range(6140,6156),x
 def read(p):
@@ -520,11 +520,11 @@ def stage_environment(area,source):
 
 def stage_visuals(area,dst,original):
     import sdl,stage4u2gu as st
-    root=fr'stage\m68d\m68a0{area}d'
-    main=root+fr'\m68a0{area}d'
-    sched=root+fr'\sdl\m68a0{area}d'
+    root=fr'stage\m58d\m58a0{area}d'
+    main=root+fr'\m58a0{area}d'
+    sched=root+fr'\sdl\m58a0{area}d'
     ty=0x4c0db839
-    dst[sched+'-f',ty]=stage_environment(area,original[sched.replace('m68','m06')+'-f',ty])
+    dst[sched+'-f',ty]=stage_environment(area,original[sched.replace('m58','m06')+'-f',ty])
     if area==0:
         # MH4U keeps the cabin inside its -a00 scheduler. GU expects the
         # interior in the main MOD/MRL pair (same binding as m66 and m67).
@@ -537,13 +537,13 @@ def stage_visuals(area,dst,original):
         doc=sdl.parse(dst[k,ty])
         if area==0 and k==sched+'-a00':
             objects=sdl.objects(doc)
-            pivot=next(i for i,name,cl,tr in objects if name=='m68a00d-a00')
+            pivot=next(i for i,name,cl,tr in objects if name=='m58a00d-a00')
             # c00 was parented to the cabin at the origin. Its authored
             # camera volume and local placement now share the static hull.
-            child=next(tr for _,name,cl,tr in objects if name=='m68a00d-c00')
+            child=next(tr for _,name,cl,tr in objects if name=='m58a00d-c00')
             assert sdl.values(doc,child['mpParent'])==[pivot]
             sdl.set_values(doc,child['mpParent'],[0])
-            assert sdl.remove_objects(doc,lambda c,name:name=='m68a00d-a00')==['m68a00d-a00']
+            assert sdl.remove_objects(doc,lambda c,name:name=='m58a00d-a00')==['m58a00d-a00']
             assert len(sdl.objects(doc))==4
         for _,name,cl,tr in sdl.objects(doc):
             if cl==st.USTAGESET and 'mCameraCheck'in tr and 'mDrawMode'in tr and sdl.values(doc,tr['mCameraCheck'])[0]:
@@ -619,8 +619,8 @@ def stage():
     import stage4u2gu as st,sdl,sbc
     deck=runpy.run_path(str(D/'生成动态甲板.py'))
     deck['run'].__globals__['here']=lab/'build'
-    deck['run'](68)
-    path=lab/'build/动态甲板候选/m68'
+    deck['run'](58)
+    path=lab/'build/动态甲板候选/m58'
     st.GUU=str(lab/'build/mrl')
     for area in ['a01','a02']:
         for (k,t),z in read(gu/('arc/stage/m26d/'+area+'.arc')).items():
@@ -636,8 +636,8 @@ def stage():
     for record in srcs:
         for key,val in record.items():
             if key[1] in (MOD,MRL,TEX):assert S.setdefault(key,val)==val,key
-    def rename(k):return k.replace('m06','m68')
-    def private(z):return z.replace(b'm06',b'm68')
+    def rename(k):return k.replace('m06','m58')
+    def private(z):return z.replace(b'm06',b'm58')
     common={};shared={};regions=[{}, {}, {}]
     for (k,t),z in srcs[0].items():
         if t==0x51fc779f:common[rename(k),t]=sbc.convert_4u(z)
@@ -715,7 +715,7 @@ def stage():
     carrier=read(ref/'loc/arc/stage/map_com/m66.arc')
     for (k,t),z in carrier.items():
         if t in (0x6ff78212,0xc6d4399):
-            common[k.replace('m66','m68'),t]=z
+            common[k.replace('m66','m58'),t]=z
         elif k.startswith(('jhen\\facility\\','shell\\','arc\\shell\\','effect\\','sound\\se\\com\\','water\\')):
             common[k,t]=z
     for i,dst in enumerate(regions):
@@ -723,26 +723,26 @@ def stage():
             if k.startswith(('jhen\\facility\\','water\\')): dst[k,t]=z
     putmodel(common,r'stage\m06d\m06-item\m06-item')
     for k,t in list(common):
-        if 'm68-item' in k and t in (MOD,MRL):
-            common[k.replace('m68-item','m68d-item'),t]=common.pop((k,t))
+        if 'm58-item' in k and t in (MOD,MRL):
+            common[k.replace('m58-item','m58d-item'),t]=common.pop((k,t))
     # The SDK requests distinct projectile terrain keys even in the cabin.
     # As in m66, bind aliases to this map's actual floor and wall.
     for surface in ('g00','w00'):
         k=r'stage\m66d\m66a00d\collision\m66a00d-a-'+surface
         ty=0x51fc779f
         assert carrier[k,ty]==carrier[k+'-shell',ty]
-        k=k.replace('m66','m68')
+        k=k.replace('m66','m58')
         common.setdefault((k+'-shell',ty),common[k,ty])
     deck_pickups(common,carrier)
     stage_dependencies(common,carrier)
-    pack('arc/stage/m68d/m68d.arc',shared)
-    pack('loc/arc/stage/map_com/m68.arc',common)
-    for i,dst in enumerate(regions):pack('arc/stage/m68d/a0%d.arc'%i,dst)
+    pack('arc/stage/m58d/m58d.arc',shared)
+    pack('loc/arc/stage/map_com/m58.arc',common)
+    for i,dst in enumerate(regions):pack('arc/stage/m58d/a0%d.arc'%i,dst)
     crc=lambda k:zlib.crc32(k.encode())^0xffffffff
     with (plugin/'native/dahren_props.h').open('w')as f:
         assert sd.TG['REQ']==0x1bcc4966
-        cabin=r'stage\m68d\m68a00d\m68a00d'
-        light=r'stage\m68d\m68a00d\sdl\m68a00d-f'
+        cabin=r'stage\m58d\m58a00d\m58a00d'
+        light=r'stage\m58d\m58a00d\sdl\m58a00d-f'
         assert regions[0][cabin,MOD] and regions[0][cabin,MRL] and regions[0][light,sdltype]
         print('#define DAHREN_CABIN 0x%08xu'%crc(cabin),file=f)
         print('#define DAHREN_LIGHT 0x%08xu'%crc(light),file=f)
@@ -781,18 +781,18 @@ def stage_hud():
     atlas=tex.encode_gu(np.concatenate(charts,axis=1),'rgba8',1)
     panels=[tex.encode_gu(im,'rgba8',1) for im in charts]
     def private(key):
-        return (key.replace('m66','m68').replace('map66','map68')
-                   .replace('66dn','68dn').replace('j66','j68'))
+        return (key.replace('m66','m58').replace('map66','map58')
+                   .replace('66dn','58dn').replace('j66','j58'))
     emitted=[]
     for lang in quest4u.QLANGS:
         for area in (None,0,1,2):
             folder=f'{lang}/arc/stage/'
             if area is None:
                 rel=folder+f'map_com/m66_{lang}.arc'
-                leaf='map68dn'
+                leaf='map58dn'
             else:
                 rel=folder+f'mapUI/m66d/a{area:02d}_ui_{lang}.arc'
-                leaf=f'm68a{area:02d}dn'
+                leaf=f'm58a{area:02d}dn'
             src_entries=read(ref/rel)
             art_key,=[k for k,ty in src_entries if ty==TEX and
                       k.endswith(('HD_map_66dn_BM_NOMIP' if area is None else
@@ -805,7 +805,7 @@ def stage_hud():
                         data=data.replace(token,private(token.decode()).encode())
                 dst[private(key),kind]=data
             assert len(dst)==len(src_entries)
-            lookup='eng\\GUI\\01_quest\\map\\m68\\'+leaf
+            lookup='eng\\GUI\\01_quest\\map\\m58\\'+leaf
             assert (lookup,gui) in dst, (lang,lookup)
             for (key,kind),data in dst.items():
                 if kind!=gui: continue
@@ -1065,7 +1065,7 @@ def quest():
         return data.ljust(184,b'\0')
     # The native H/L quest container carries the ship and rescue assets, never the old stat rows.
     Q=10011497
-    rekey=lambda k:k.replace('11498','11497').replace('m66em013_06','m68em013_08')
+    rekey=lambda k:k.replace('11498','11497').replace('m66em013_06','m58em013_08').replace('m56em013_10','m58em013_08')
     data={}
     for (k,t),z in read(ref/'loc/arc/quest/q10011498.arc').items():
         new=rekey(k)
@@ -1073,7 +1073,7 @@ def quest():
         if t==q.T_QD:
             assert len(b)==369 and b[20:22]==bytes([66,0])
             struct.pack_into('<I',b,12,Q)
-            b[20:23]=bytes((68,0,35))
+            b[20:23]=bytes((58,0,35))
             # DH02 is slay-only. No GU repel threshold or repel flag.
             b[30]=0
             for p in [32,100]:struct.pack_into('<H',b,p,0x80d)
@@ -1110,7 +1110,7 @@ def quest():
     def table(path,obj):
         write(out/('table/'+path+'/dahren.json'),(json.dumps(obj,indent=2,ensure_ascii=False)+'\n').encode())
     table('quest',[dict(quest_id=Q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},
-                        required_species=0x80d,required_map=68,player_start_area=0,icons=[6068])])
+                        required_species=0x80d,required_map=58,player_start_area=0,icons=[6068])])
     texts=json.loads(Path(__file__).with_name('dahren_items.json').read_text('utf8'))
     shared=json.loads((ref/'table/item/jhen.json').read_text('utf-8-sig'))
     template=shared['items'][0]
@@ -1135,7 +1135,7 @@ def quest():
 
 def area_audio(S,dst,area):
     old=fr'sound\se\map\m06\m06a0{area}d\snd_m06a0{area}d'
-    key=fr'sound\se\map\m68d\m68a0{area}d\snd_m68a0{area}d'
+    key=fr'sound\se\map\m58d\m58a0{area}d\snd_m58a0{area}d'
     req=sd.req4_parse(S[old,sd.T4['REQ']])
     bank=sd.bank_parse(S[old,sd.T4['BANK']])
     assert req['strs']==[old]

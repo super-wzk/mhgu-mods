@@ -2,7 +2,7 @@
   "weapon": 10,
   "equipments": [
     {
-      "id": 240,
+      "id": 238,
       "model_id": 320,
       "archive": "arc\\weapon\\jhen-mohran\\w10\\model",
       "model": "weapon\\w10\\bow320\\bow320",
