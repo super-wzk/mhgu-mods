@@ -46,7 +46,14 @@ node plugins/magnet-spike/designs/generate.cjs target/magnet-designs
 
 程序化建模和原作部件组合共用 wk407 的绑定姿态。M05 为狱狼龙双翼造型，M06 组合 wk407 与 wk405 的翼部，M10 使用 wk391 的拳面。转换器从客户端 `extend/wk000.abn` 和 `extend/wi500.abn` 读取模型和贴图。中间 JSON、RGBA 和 GLB 仅供本地构建使用，不提交到仓库。
 
-穿龙棍按源文件分别拆分主副手。咒具需要 `$MHFZ_DAT/weapon/wh989.bin`，其双根分开处理。清单可分别引用不同来源的主手和 `_off` 副手。wi989 中没有纹理绑定的灰色小面使用纯色材质。
+咒具【缚杀】（4383）需要单独的双根模型。默认读取 `$MHFZ_DAT/weapon/wh989.bin`。客户端缺少该文件时，给 `tonfa` 子命令或下方打包脚本传入 `--wh989`，无需写入客户端。已验证的输入为 32,972 字节，SHA-256 为 `59987ada5b4d6a78d8202b1b306f33ab26a59f91bbcdb67a8715adac4f3d1dbb`。原文件只用于本地构建。
+
+```sh
+python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS" --wh989 "$WH989_BIN"
+python3 plugins/tonfa/tests/verify_port.py
+```
+
+打包后核对 `wh989` 和 `wh989_off` 各 466 个顶点、各自的材质和共用贴图。清单可分别引用不同来源的主手和 `_off` 副手。另一个模型 wi989 中没有纹理绑定的灰色小面使用纯色材质。
 
 穿龙棍转换器从 wi500.abn 的 wi737.bin 同时生成迅龙与白疾风两套双手资源。白疾风使用独立路径 wi737_sw，在生成各级贴图前调整冷色区域，沿用原骨架、网格和透明度。
 

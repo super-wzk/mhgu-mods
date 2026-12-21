@@ -98,6 +98,9 @@ enum Command {
     /// Build the Extreme Tonfa equipment and private battle resources.
     Tonfa {
         dat: PathBuf,
+        /// Separate paired model for Tonfa 4383 (default: DAT/weapon/wh989.bin).
+        #[arg(long)]
+        wh989: Option<PathBuf>,
         #[arg(long)]
         gu_weapon: PathBuf,
         #[arg(long)]
@@ -354,10 +357,14 @@ fn main() -> Result<()> {
         }
         Command::Tonfa {
             dat,
+            wh989,
             material_template,
             gu_weapon,
             output,
-        } => tonfa::build(&dat, &material_template, &gu_weapon, &output),
+        } => {
+            let source = wh989.unwrap_or_else(|| dat.join("weapon/wh989.bin"));
+            tonfa::build(&dat, &material_template, &gu_weapon, &output, &source)
+        }
         Command::MagnetSpikeInputs { dat, output } => magnet_inputs::export(&dat, &output),
         Command::MagnetSpikeBattle {
             dat,

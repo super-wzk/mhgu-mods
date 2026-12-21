@@ -549,7 +549,14 @@ def replay():
     first, peak, last = (outside_icon(frame) for frame in (338, 354, 446))
     assert any(first) and sum(peak) > sum(first) > sum(last)
 
+    table = json.loads((NX / "table/equipment/weapon/w17/tonfa.json").read_bytes())
+    curse, = [row for row in table["equipments"] if row["id"] == 4383]
+    base = r"weapon\frontier\tonfa\wh989"
+    assert (curse["model"], curse["offhand_model"]) == (base, base + "_off")
+    for suffix in ("_BM000", "_spec"):
+        assert archive[base + suffix, 0x241F5DEB].startswith(b"TEX\0")
     for weapon, counts in (("wi010", (590, 590)), ("wk007", (501, 501)),
+                           ("wh989", (466, 466)),
                            ("wh681", (690, 692)), ("wh669", (716, 718))):
         for suffix, vertices in zip(("", "_off"), counts):
             model = archive[rf"weapon\frontier\tonfa\{weapon}{suffix}", 0x58A15856]

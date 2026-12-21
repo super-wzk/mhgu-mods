@@ -64,7 +64,14 @@ fn weapon_parts(source: Vec<u8>, material: &Path, name: &str) -> Result<(Vec<Ass
     Ok((assets, rig))
 }
 
-pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Result<()> {
+pub fn build(
+    dat: &Path,
+    material: &Path,
+    gu_weapon: &Path,
+    output: &Path,
+    wh989: &Path,
+) -> Result<()> {
+    let curse = read(wh989).context("missing Tonfa 4383 model, supply --wh989 PATH")?;
     fs::create_dir_all(output)?;
     // Share motion tracks, but split each pair using its own bind pose.
     let mut assets = Vec::new();
@@ -114,8 +121,11 @@ pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Re
         }
     }
     let rig = template.context("missing wi010 motion template")?;
-    let curse = read(&dat.join("weapon/wh989.bin"))?;
-    assets.extend(weapon_parts(curse, material, "wh989")?.0);
+    assets.extend(
+        weapon_parts(curse, material, "wh989")
+            .context("invalid wh989 pair")?
+            .0,
+    );
     assets.extend(hunter::motion_assets(dat, hunter::Weapon::Tonfa)?);
     // Both forearms have their own root, grip tracks (tags 0/2) and piston
     // tracks (tags 1/3). Preserve the source slot numbers and sparse tracks.

@@ -108,7 +108,7 @@ C 槽计时向左扫过半圆。持刀冲刺和普通格挡受击反应以四分
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除蓄力、飞行和派生输入，保留棍形态与槽值。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
 
-按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
+按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。咒具【缚杀】（4383）额外需要 `$MHFZ_DAT/weapon/wh989.bin`。若客户端缺少此文件，可在下方打包命令后加 `--wh989 "$WH989_BIN"`，变量指向单独提供的模型文件。不要用 `wi989.bin` 替代。来源和核对方法见[批量武器外观](../../tools/mhfz-weapon-port/README.md#批量武器外观)。在仓库根目录执行。
 
 ```sh
 python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"

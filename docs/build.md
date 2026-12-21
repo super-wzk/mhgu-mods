@@ -85,6 +85,8 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 需要**当前全部内容**时，在六个风格构建成功后执行下列命令。合包与验证的内容开关保持一致。`--7z` 仅传给打包器。
 
+磁斩锤默认用 Node.js 20+ 生成三款外观，也可在打包命令后加 `--designs DIR`，目录需含 M05、M06、M10 三份 GLB。穿龙棍需要 `$MHFZ_DAT/weapon/wh989.bin`，缺少时在穿龙棍打包命令后加 `--wh989 "$WH989_BIN"` 指定单独的咒具源文件。详见[模型输入和验收](../tools/mhfz-weapon-port/README.md#批量武器外观)。
+
 ```sh
 (
   set -e
