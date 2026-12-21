@@ -18,7 +18,7 @@ em013_06_jhen_mohran.nro,0x000BF350,8,Forge,hook_uenemy_floor_snap,src/native_ho
 em013_06_jhen_mohran.nro,0x00171350,8,Forge,hook_jhen_facility_contact,src/native_hooks.rs,81 0xe92d4ff0 0xe24dd004
 em013_06_jhen_mohran.nro,0x001813BC,8,Forge,hook_stage_ground_point,src/native_hooks.rs,71 0xe92d41f0 0xe24dd010
 em013_06_jhen_mohran.nro,0x00181934,8,Forge,hook_stage_ground_actor,src/native_hooks.rs,阶段地面射线（含流沙救援 Y 保持；撤销 #45 避免 0x2E846C 绕过 EG01）
-em013_06_jhen_mohran.nro,0x002806E8,8,Forge,hook_jhen_sand_timed,src/native_hooks.rs,43 0xe301047c 0xe0845000
+em013_06_jhen_mohran.nro,0x002806E8,8,Forge,hook_jhen_sand_timed,src/native_hooks.rs,索引 43。落沙接管或 replay_43 重放前四条并续 2806F0。
 em013_06_jhen_mohran.nro,0x002807A8,8,Forge,hook_jhen_sand_yaw,src/native_hooks.rs,47 0xe30114a8 0xe7901001
 em013_06_jhen_mohran.nro,0x002819A0,8,Forge,hook_jhen_facility_hunter_motion,src/native_hooks.rs,83 0xe1a05000 0xe1a04001
 em013_06_jhen_mohran.nro,0x00299F60,8,Forge,hook_jhen_sand_destroy,src/native_hooks.rs,49 0xe92d41f0 0xe1a08000
@@ -40,7 +40,7 @@ em013_06_jhen_mohran.nro,0x00492DBC,8,Forge,hook_jhen_facility_motion,src/native
 em013_06_jhen_mohran.nro,0x00494074,8,Forge,hook_jhen_ballista_setup,src/native_hooks.rs,74 0xe1a04000 0xe3010370
 em013_06_jhen_mohran.nro,0x00494180,8,Forge,ballista_a,src/native_hooks.rs,87 0xe59f01a4 0xe79f2000
 em013_06_jhen_mohran.nro,0x00494288,8,Forge,ballista_b,src/native_hooks.rs,88 0xe59f00a4 0xe79f2000
-em013_06_jhen_mohran.nro,0x004A18B4,8,Forge,hook_shell_common_dtor,src/native_hooks.rs,公共弹体析构（仅设施销毁通知；怪物弹体已迁 SDK MWS1）
+em013_06_jhen_mohran.nro,0x004A18BC,8,中段,hook_shell_common_dtor,DE-Coexist-01 / GU1.4,0x4a18b4 改绑，原始 14029fe50450a0e1
 em013_06_jhen_mohran.nro,0x004A2368,8,Forge,hook_jhen_shell_contact,src/native_hooks.rs,弹体接触（仅设施击龙枪/铜锣端点；怪物弹体已迁 SDK MWS1）
 em013_06_jhen_mohran.nro,0x004D7504,8,Forge,hook_mss_command,src/native_hooks.rs,36 0xe5d23001 0xe3530001
 em013_06_jhen_mohran.nro,0x00500064,8,Forge,hook_jhen_area_exit_check,src/native_hooks.rs,70 0xe24dd004 0xed2d8b04

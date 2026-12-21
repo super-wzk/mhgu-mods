@@ -53,7 +53,7 @@ fn err_code(e: rewards::Error) -> i32 {
 
 pub fn register() -> i32 {
     if let Err(e) = rewards::register(
-        MonsterKind(0x60d),
+        super::KIND,
         4,
         &[
             Group::new(20, R4_0),
@@ -63,6 +63,10 @@ pub fn register() -> i32 {
     ) {
         return err_code(e);
     }
+    0
+}
+
+pub fn register_hallowed() -> i32 {
     if let Err(e) = rewards::register(
         MonsterKind(0x70d),
         4,

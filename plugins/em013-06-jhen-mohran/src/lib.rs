@@ -26,7 +26,7 @@ mod resources;
 mod rewards;
 mod shells;
 
-const KIND: MonsterKind = MonsterKind(0x060d);
+const KIND: MonsterKind = MonsterKind(0x0a0d);
 const HALLOWED_KIND: MonsterKind = MonsterKind(0x070d);
 const BGM_STQR_PATH: &core::ffi::CStr = c"sound\\bgm\\jhen\\bgm_jhen_sdk";
 const BGM_SEQ_SHIP: u32 = 0x09f4;
@@ -62,7 +62,7 @@ static SPECIES: SpeciesDefinition = SpeciesDefinition {
     name: names::NAME,
     icon: SpeciesIcon::Texture {
         code: 6066,
-        path: c"GUI\\jhen\\species\\em013_06",
+        path: c"GUI\\jhen\\species\\em013_10",
     },
     hunter_rank_points: None,
     alerts_hunters: None,
@@ -89,7 +89,7 @@ static HALLOWED_SPECIES: SpeciesDefinition = SpeciesDefinition {
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     ensure_fx_observer();
     forge::log::prelude::info!("Jhen spawn {:x}", ctx.kind().0);
-    let is_jhen = ctx.kind() == KIND && ctx.sub_kind() == 6;
+    let is_jhen = ctx.kind() == KIND && ctx.sub_kind() == 10;
     let is_hallowed = ctx.kind() == HALLOWED_KIND && ctx.sub_kind() == 7;
     if is_jhen || is_hallowed {
         let actor = ctx.actor_address();
@@ -140,11 +140,12 @@ fn select_jhen_bgm(quest: u32) -> u32 {
 extern "C" fn ship(_: u16) -> u32 { select_jhen_bgm(10011498) }
 extern "C" fn hallowed(_: u16) -> u32 { select_jhen_bgm(10011499) }
 
-static PAIR: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
-    entities: &[
-        mhgu_sdk::monster::MonsterEntity::new(&SPECIES),
-        mhgu_sdk::monster::MonsterEntity::new(&HALLOWED_SPECIES),
-    ],
+static JHEN: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity::new(&SPECIES)],
+    ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
+};
+static HALLOWED: mhgu_sdk::monster::MonsterDefinition = mhgu_sdk::monster::MonsterDefinition {
+    entities: &[mhgu_sdk::monster::MonsterEntity::new(&HALLOWED_SPECIES)],
     ..mhgu_sdk::monster::MonsterDefinition::DEFAULT
 };
 // QST4 runs before manifest evaluation. Defer success and all unrelated quests to GU.
@@ -169,23 +170,32 @@ extern "C" fn bind() {
         forge::log::prelude::error!("QST4 registration failed");
         return;
     }
-    if let Err(error) = mhgu_sdk::monster::register(&PAIR) {
-        forge::log::prelude::error!("Jhen pair: {error:?}");
-        return;
+    let mut registered = 0u8;
+    for (bit, definition, reward) in [
+        (1, &JHEN, rewards::register as fn() -> i32),
+        (2, &HALLOWED, rewards::register_hallowed as fn() -> i32),
+    ] {
+        if let Err(error) = mhgu_sdk::monster::register(definition) {
+            forge::log::prelude::error!("Sand ship species bit {bit}: {error:?}");
+            continue;
+        }
+        let code = reward();
+        if code != 0 {
+            forge::log::prelude::error!("Sand ship rewards bit {bit}: {code}");
+            continue;
+        }
+        registered |= bit;
     }
-    if rewards::register() != 0 {
-        forge::log::prelude::error!("jhen part rewards unavailable");
-        return;
-    }
+    if registered == 0 { return; }
     if !native_hooks::install() {
         forge::log::prelude::error!("Jhen native callbacks unavailable");
         return;
     }
     ensure_fx_observer();
-    let mut ready = u8::from(bgm::register(KIND, BGM_STQR_PATH, ship));
-    ready |= u8::from(bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed)) << 1;
+    let mut ready = u8::from(registered & 1 != 0 && bgm::register(KIND, BGM_STQR_PATH, ship));
+    ready |= u8::from(registered & 2 != 0 && bgm::register(HALLOWED_KIND, BGM_STQR_PATH, hallowed)) << 1;
     READY.store(ready, Ordering::Release);
-    forge::log::prelude::info!("Jhen species/rewards/BGM mask (060D=1 070D=2): {ready}");
+    forge::log::prelude::info!("Jhen species/rewards/BGM mask (0A0D=1 070D=2): {ready}");
 }
 
 extern "C" fn scene_check() {

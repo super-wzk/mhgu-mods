@@ -1,7 +1,7 @@
 """Build Hallowed Jhen Mohran (em013_07 / 0x070D, 3U em085) monster archive, Night Great Desert (m57d, 3U m20),
 G★4 quest 10011499《沙海的大游宴！！》, icon 6067, items 6132-6135, and C header jhen_hallowed_gen.h.
 
-Reuses the proven Jhen Mohran (em013_06 / m56d) conversion pipeline.
+Reuses the proven Jhen Mohran (em013_10 / m56d) conversion pipeline.
 """
 
 import copy
@@ -293,10 +293,10 @@ def build_hallowed_enemy(wua):
     assert hallowed_clips[50][0] == 61 and hallowed_clips[51][0] == 1099 and hallowed_clips[52][0] == 59
     assert hallowed_clips[120][0] == 209 and hallowed_clips[121][0] == 471
 
-    # 4. Patch em013_06_dttune -> em013_07_dttune with exact 3U em085 hitzones + 19500 base HP (+5.4% over Jhen 18500)
+    # 4. Patch em013_10_dttune -> em013_07_dttune with exact 3U em085 hitzones + 19500 base HP (+5.4% over Jhen 18500)
     _, st85 = by_name_type[(r'enemy\em085\em_status00', int('4dee8265', 16))]
-    em06_rows = arcpack.read((WR06_JHEN / 'arc/enemy/em013_06.arc').read_bytes())[1]
-    dtt_orig = next(b for n, t, b in em06_rows if n.endswith('em013_06_dttune'))
+    em06_rows = arcpack.read((WR06_JHEN / 'arc/enemy/em013_10.arc').read_bytes())[1]
+    dtt_orig = next(b for n, t, b in em06_rows if n.endswith('em013_10_dttune'))
     dtt_new = bytearray(dtt_orig)
     assert struct.unpack_from('<H', dtt_new, 56)[0] == 18500
     struct.pack_into('<H', dtt_new, 56, 19500)  # G4 slightly stronger than Jhen's 18500
@@ -305,8 +305,8 @@ def build_hallowed_enemy(wua):
     dtt_new[142:212] = st85[224:294]
     print(f'[EM085] dttune patched: base_hp=19500 (vs 18500), 7 hitzone rows copied from 3U em085')
 
-    # 5. Patch hagi_s4_em013_06 -> hagi_s4_em013_07 (replace Jhen carve items with Hallowed Jhen items)
-    hagi_orig = next(b for n, t, b in em06_rows if n.endswith('hagi_s4_em013_06'))
+    # 5. Patch hagi_s4_em013_10 -> hagi_s4_em013_07 (replace Jhen carve items with Hallowed Jhen items)
+    hagi_orig = next(b for n, t, b in em06_rows if n.endswith('hagi_s4_em013_10'))
     hagi_new = bytearray(hagi_orig)
     # Map Jhen items -> Hallowed Jhen items in carve table:
     # 6120 (岩壳)->6133, 6121 (苍鳞)->6132, 6122 (腕甲)->6134, 6126/6127/6128->6132/6133/6134, 6130->6135
@@ -316,37 +316,37 @@ def build_hallowed_enemy(wua):
         if iid in hagi_map:
             struct.pack_into('<H', hagi_new, off + 2, hagi_map[iid])
 
-    # 6. Assemble em013_07.arc starting from proven em013_06.arc!
+    # 6. Assemble em013_07.arc starting from proven em013_10.arc!
     # Drop old em013_00 model textures (em013_00_01..05) and replace with renamed_tex_rows (em013_07_*)
     final_rows = []
     # First insert our new em013_07 textures (respecting TEX -> MRL -> MOD order!)
     for tn, tt, td in renamed_tex_rows:
         final_rows.append((tn, tt, td))
 
-    old_bank = b'sound\\se\\em\\em013_06\\snd_em013_06'
+    old_bank = b'sound\\se\\em\\em013_10\\snd_em013_10'
     new_bank = b'sound\\se\\em\\em013_07\\snd_em013_07'
     for n, t, b in em06_rows:
         # Skip old em013_00 body textures (replaced by em013_07_* above)
         if t == common.TEX_HASH and n.startswith(r'enemy\em013\em013_00\mod\em013_00_'):
             continue
         # Replace model, MRL, motion0, dttune, hagi
-        if n == r'enemy\em013\em013_06\mod\em013_06' and t == common.MOD_HASH:
+        if n == r'enemy\em013\em013_10\mod\em013_10' and t == common.MOD_HASH:
             final_rows.append((r'enemy\em013\em013_07\mod\em013_07', t, gu_mod))
             continue
-        if n == r'enemy\em013\em013_06\mod\em013_06' and t == common.MRL_HASH:
+        if n == r'enemy\em013\em013_10\mod\em013_10' and t == common.MRL_HASH:
             final_rows.append((r'enemy\em013\em013_07\mod\em013_07', t, gu_mrl))
             continue
-        if n == r'enemy\em013\em013_06\mot\em013_06_0' and t == common.LMT_HASH:
+        if n == r'enemy\em013\em013_10\mot\em013_10_0' and t == common.LMT_HASH:
             final_rows.append((r'enemy\em013\em013_07\mot\em013_07_0', t, merged_lmt))
             continue
-        if n == r'enemy\dt_tune\em013_06_dttune':
+        if n == r'enemy\dt_tune\em013_10_dttune':
             final_rows.append((r'enemy\dt_tune\em013_07_dttune', t, bytes(dtt_new)))
             continue
-        if n == r'enemy\hagi\hagi_s4_em013_06':
+        if n == r'enemy\hagi\hagi_s4_em013_10':
             final_rows.append((r'enemy\hagi\hagi_s4_em013_07', t, bytes(hagi_new)))
             continue
-        # Rename all remaining em013_06 species-owned slots to em013_07
-        new_n = n.replace('em013_06', 'em013_07')
+        # Rename all remaining em013_10 species-owned slots to em013_07
+        new_n = n.replace('em013_10', 'em013_07')
         new_b = b.replace(old_bank, new_bank) if old_bank in b else b
         final_rows.append((new_n, t, new_b))
 
@@ -828,13 +828,13 @@ def build_hallowed_quest():
     }
     final = []
     for n, k, d in src_arc:
-        new_n = n.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_06', 'm57em013_07').replace('em013_06', 'em013_07')
+        new_n = n.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_10', 'm57em013_07').replace('em013_10', 'em013_07')
         b = bytearray(d)
         if k == quest4u.T_QD:
             # Verify base offsets from questData_10011498.ext
             assert struct.unpack_from('<I', b, 12)[0] == 10011498
             assert b[20] == 56 and b[21] == 0
-            assert struct.unpack_from('<H', b, 32)[0] == 1549 and struct.unpack_from('<H', b, 100)[0] == 1549
+            assert struct.unpack_from('<H', b, 32)[0] == 2573 and struct.unpack_from('<H', b, 100)[0] == 2573
             struct.pack_into('<I', b, 12, QID)
             b[20] = 57  # Dedicated Night Great Desert custom MapId 57 (arc/stage/m57d/*)!
             b[21] = 0   # start type (0 = base camp / cabin)
@@ -847,7 +847,7 @@ def build_hallowed_quest():
         elif k == quest4u.T_LINK:
             for i in range(12, len(b), 20):
                 key = d[i : i + 16].split(b'\0')[0].decode()
-                nk = key.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_06', 'm57em013_07').replace('em013_06', 'em013_07')
+                nk = key.replace('10011498', str(QID)).replace('11498', str(QID - 10000000)).replace('m56em013_10', 'm57em013_07').replace('em013_10', 'em013_07')
                 assert len(nk) < 16, nk
                 b[i : i + 16] = nk.encode().ljust(16, b'\0')
         elif k == quest4u.T_GMD:

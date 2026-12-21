@@ -33,7 +33,7 @@ def pack(n,r):
     assert arc(out/n)==r,n
 def quest():
     q=10011498
-    names={'b_m01em013_05':'b_m56em013_06','11498':str(q),'questPlus_11498':'questPlus_'+str(q),
+    names={'b_m01em013_05':'b_m56em013_10','11498':str(q),'questPlus_11498':'questPlus_'+str(q),
            'supp_0011454':'supp_'+str(q)}
     final=[]
     for n,k,d in arc(nx/'loc/arc/quest/q0011498.arc'):
@@ -42,7 +42,7 @@ def quest():
         if k==quest4u.T_QD:
             assert U(b,12)==11498 and b[20]==1 and b[22]==50 and b[31:36]==bytes([1,13,0,1,0]) and b[105:109]==bytes([60,100,141,0])
             struct.pack_into('<I',b,12,q);b[20]=56
-            for i in (32,100):struct.pack_into('<H',b,i,1549)
+            for i in (32,100):struct.pack_into('<H',b,i,2573)
             b[214:219]=bytes(5)
             for i,l in enumerate(quest4u.QLANGS):
                 o=223+20*i;assert U(b,o)==quest4u.T_GMD
@@ -81,7 +81,7 @@ def quest():
         final.append((n,k,bytes(b)))
     assert len(final)==26
     pack('loc/arc/quest/q10011498.arc',final)
-    save('table/quest/jhen.json',[dict(quest_id=q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},required_species=1549,required_map=56,player_start_area=0,icons=[6066])])
+    save('table/quest/jhen.json',[dict(quest_id=q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},required_species=2573,required_map=56,player_start_area=0,icons=[6066])])
 def enemy(bank_data):
     bindings=rows(4);overrides={}
     for slot,path in re.findall(r'ResourceSlot::(\w+)\s*,\s*path:\s*c"([^"]+)"',(plugin/'src/resources.rs').read_text()):
@@ -105,7 +105,7 @@ def enemy(bank_data):
     assert len(final)==686
     # The 686 J001 members plus the private battle sequence table.
     final.append((r'sound\bgm\battle\bgm_jhen',0x167dbbff,bank_data))
-    p='arc/enemy/em013_06.arc';pack(p,final)
+    p='arc/enemy/em013_10.arc';pack(p,final)
     live=arc(out/p);audit=[]
     paired={(n,t):d for n,t,d in live}
     mrl=paired[overrides['Model'],0x2749c8a8]
@@ -186,7 +186,7 @@ def items():
     save('table/item/jhen.json',dict(items=result))
 def av():
     tile=np.array(Image.open(base/'icons/峯山龙.png').convert('RGBA').resize((144,144),Image.Resampling.LANCZOS))
-    put('GUI/jhen/species/em013_06.tex',tex.encode_gu(tile,'rgba8',1))
+    put('GUI/jhen/species/em013_10.tex',tex.encode_gu(tile,'rgba8',1))
     path=lab/'vendor/MHGU-DE-upstream/tools/snd_bgm.py'
     tree=ast.parse(path.read_text('utf8'))
     ctx={'struct':struct,'zlib':zlib}

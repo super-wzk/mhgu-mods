@@ -31,7 +31,7 @@ extern uint8_t jhen_mws_sweep_one(
     uint32_t actor, uint32_t id, const JhenMwsCapsule *shape);
 extern void jhen_mws_cancel(uint32_t actor, uint32_t id);
 
-/* Exact 56-byte HDS rows 0..4 parsed from em013_06.arc -> jhen\shell\shl_hitdata. */
+/* Exact 56-byte HDS rows 0..4 parsed from em013_10.arc -> jhen\shell\shl_hitdata. */
 static const uint8_t kJhenShellHdsRows[5][56] = {
     /* 0: v0_rock_s1 (power=80, react=2, r=200) */
     {
@@ -70,7 +70,7 @@ static const uint8_t kJhenShellHdsRows[5][56] = {
     }
 };
 
-/* Exact group radii parsed from em013_06.arc -> jhen\shell\shl_hitsize. */
+/* Exact group radii parsed from em013_10.arc -> jhen\shell\shl_hitsize. */
 static const float kJhenShellHtsRadius[5] = {
     200.0f, 200.0f, 600.0f, 750.0f, 1200.0f
 };

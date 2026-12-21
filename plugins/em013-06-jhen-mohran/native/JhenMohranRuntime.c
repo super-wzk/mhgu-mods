@@ -27,7 +27,7 @@ enum {
     JHEN_HALLOWED_STAGE      = 57u,
     JHEN_STAGE_FOLDER        = 56u,    /* private arc/stage/m56d & map_com/m56.arc (0 arcmerge!) */
     JHEN_HOST_SPEC           = 13u,    /* em013 */
-    JHEN_ENEMY_SUB           = 6u,     /* private arc/enemy/em013_06.arc */
+    JHEN_ENEMY_SUB           = 10u,     /* private arc/enemy/em013_10.arc */
     JHEN_BONE_COUNT          = 44u,    /* 3U em025 skeletal bone count */
     MAP_NAME_MARKER          = 0x7FFFFFFEu,
     SHOWDOWN_NOTICE_MARKER   = 0x7FFFFFFDu,
@@ -465,7 +465,7 @@ static inline bool is_jhen_quest_record(uint32_t rec) {
 static inline bool is_jhen_host_candidate(uint32_t actor) {
     if (actor < 0x10000u || !is_jhen_quest()) return false;
     uint16_t k = read16(actor+0xB5F0u);
-    return actor==jhen_instance && (k==0x060Du || k==JHEN_HALLOWED_SPECIES);
+    return actor==jhen_instance && (k==0x0A0Du || k==JHEN_HALLOWED_SPECIES);
 }
 
 static inline bool is_jhen_actor(uint32_t actor) {
@@ -717,7 +717,7 @@ static bool poll_jhen_audio_srqr(Cpu *cpu) {
     if (!g_audio_resource) {
         const char *bank_path = (g_jhen_is_hallowed || is_hallowed_quest())
             ? "sound\\se\\em\\em013_07\\snd_em013_07"
-            : "sound\\se\\em\\em013_06\\snd_em013_06";
+            : "sound\\se\\em\\em013_10\\snd_em013_10";
         uint32_t path_va = g_cam_scratch_guest + 128u;
         write_bytes(path_va, bank_path, strlen(bank_path) + 1u);
         uint32_t vtbl = read32(mgr);
@@ -913,7 +913,7 @@ static void jhen_service_showdown_transfer(Cpu *cpu) {
 
 /* 8: CommonLarge slot 6 init (0xC9EB0 -> 0xAD59C) with staged async archive gate.
  * 0x6F250 -> vtable[82] (0x7051C) is idempotent once actor+0x7652 is set, so gating here
- * prevents 0xAD59C from running before em013_06.arc finishes async decompression without
+ * prevents 0xAD59C from running before em013_10.arc finishes async decompression without
  * double-initializing the model. */
 static void hook_em013_init(Cpu *cpu) {
     uint32_t actor = cpu->r[0];
@@ -1054,7 +1054,7 @@ static void hook_em013_spawn(Cpu *cpu) {
     cpu->r[0] = 0u;
 }
 
-/* Spawn all body carve zones (type == 0) defined in em013_06_dtbparts (actor+0x75F0)
+/* Spawn all body carve zones (type == 0) defined in em013_10_dtbparts (actor+0x75F0)
  * using GU's universal 0xABA9C(actor, idx, 1, 0), storing handle 0 in CommonLarge's
  * standard rec+0x5D38 slot and tracking all handles locally (zero Fatalis +0xCAC0). */
 static void jhen_spawn_death_carves(Cpu *cpu, uint32_t actor, uint32_t rec) {
@@ -1327,7 +1327,7 @@ static void hook_model_final_blend(Cpu *cpu) {
     }
 }
 
-/* Bypass GU's outer EMC interpreter (0x82DDC) unconditionally for Jhen (0x060D) across
+/* Bypass GU's outer EMC interpreter (0x82DDC) unconditionally for Jhen (0x0A0D) across
  * spawn, combat, transition, death, and ship failure so slot 37 em013_00_cmdtbl is never
  * executed on any production path; all action selection comes from Jhen's 3U EMC VM. */
 static void hook_uenemy_ai_think(Cpu *cpu) {
@@ -2235,7 +2235,7 @@ static void jhen_nando_hook(Cpu *c) {
     if(column!=2 || c->r[0]!=140 || !jhen_other_row)return;
     uint32_t live=read32(MAIN+0x188ad90), desc=live?read32(live+164):0;
     if(desc && is_jhen_quest_record(desc) &&
-       (read16(desc+28)==0x060D || read16(desc+28)==JHEN_HALLOWED_SPECIES))
+       (read16(desc+28)==0x0A0D || read16(desc+28)==JHEN_HALLOWED_SPECIES))
         c->r[0]=jhen_other_row;
 }
 
