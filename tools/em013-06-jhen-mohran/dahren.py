@@ -16,6 +16,7 @@ sys.path.insert(0,str(tools))
 os.environ['GU_ROMFS']=str(gu.parent)
 import arcpack,emdata4u,mrl,mrl_build,mod4u2gu,mod,tex,efl4u2gu as eu,snd4u2gu as sd
 from hashlib import sha256
+from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 mrl.PKG[0x22]=(str(gu/'system/app_shader/AppShaderPackage.mfx'),16,24)
 mrl.PKG[0x20]=(str(src/'system/ltshader/LtShaderPackage.lfx'),32,44)
 emdata4u.EM_DATA=str(src/'data/em_data.arc')
@@ -736,6 +737,7 @@ def stage():
     deck_pickups(common,carrier)
     stage_dependencies(common,carrier)
     pack('arc/stage/m58d/m58d.arc',shared)
+    common[CARRY_BANK] = carry_bank(gu)
     pack('loc/arc/stage/map_com/m58.arc',common)
     for i,dst in enumerate(regions):pack('arc/stage/m58d/a0%d.arc'%i,dst)
     crc=lambda k:zlib.crc32(k.encode())^0xffffffff
@@ -1066,7 +1068,7 @@ def quest():
     # The native H/L quest container carries the ship and rescue assets, never the old stat rows.
     Q=10011497
     rekey=lambda k:k.replace('11498','11497').replace('m66em013_06','m58em013_08').replace('m56em013_10','m58em013_08')
-    data={}
+    quest_rows=[]
     for (k,t),z in read(ref/'loc/arc/quest/q10011498.arc').items():
         new=rekey(k)
         b=bytearray(z)
@@ -1103,10 +1105,11 @@ def quest():
                 strings=['劈开沙海的古战艇','公会会长','终于来了啊，如此威猛的豪山龙登场了！\r\n公会这边已经为你备好了最精锐的\r\n击龙船与迎击兵器。去大沙漠一展身手，\r\n把这艘横行沙海的古战艇彻底讨伐吧！','无',
                          '讨伐豪山龙','时间耗尽、报酬金归零或击龙船被破坏','无']
             b=q.gmd(f'questData_{Q}',strings,q.gmd_unpack(z)[2])
-        ext={q.T_QD:'ext',q.T_LINK:'qdl',q.T_GMD:'gmd'}.get(t)
+        ext={q.T_QD:'ext',q.T_GMD:'gmd'}.get(t)
         if ext:write(out/(new+'.'+ext),bytes(b))
-        data[new,t]=bytes(b)
-    pack(f'loc/arc/quest/q{Q}.arc',data)
+        quest_rows.append((new,t,bytes(b)))
+    bind_spawn(quest_rows, lambda path, payload: write(out / path, payload))
+    pack(f'loc/arc/quest/q{Q}.arc', {(name, kind): payload for name, kind, payload in quest_rows})
     def table(path,obj):
         write(out/('table/'+path+'/dahren.json'),(json.dumps(obj,indent=2,ensure_ascii=False)+'\n').encode())
     table('quest',[dict(quest_id=Q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},
