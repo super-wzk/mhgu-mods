@@ -2,7 +2,7 @@
   "weapon": 7,
   "equipments": [
     {
-      "id": 231,
+      "id": 223,
       "model_id": 308,
       "archive": "arc\\weapon\\lunastra\\w07\\model",
       "model": "weapon\\frontier\\lunastra\\wh830",

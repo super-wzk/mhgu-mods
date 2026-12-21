@@ -1,0 +1,2 @@
+模块,起始RVA,字节数,方式,处理函数,依据,备注
+em117_lunastra.nro,0x0006A2F8,8,中段,lunastra_heat_exit,Fix51 / src/lib.rs,"替换6A160；r6/r5/r9保存原参数，仅原值0时追加炎妃，原栈退出；GU 2A3814,2A5344"

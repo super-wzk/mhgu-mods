@@ -472,10 +472,42 @@ fn motion_speed(ctx:&Ctx)->f32{if ctx.is_enraged(){port::BASE_SPEED}else{1.}}
 // GU 2A3814 (red health recovery) and 2A5344 (heat damage) share
 // 6A160. Keep its native result, including coexisting Teostra. FZ
 // 81847CCA uses joint 2 and 750 * scale, even for G rank.
-#[forge::hook(offset = 0x6a160)]
-unsafe fn lunastra_heat(roster:u32, area:u32, hunter:u32)->u32{
- let native=original!(roster,area,hunter);
- if native!=0{return native}
+// MHXR em092 owns the entry. Both GU returns converge at 6A2F8.
+// r6=roster, r5=area, r9=hunter throughout the GU loop. The frame
+// still owns the incoming LR, r4-r11 and d8-d11. SP is 16-byte aligned.
+core::arch::global_asm!(r#"
+.syntax unified
+.arm
+.text
+.balign 4
+.global lunastra_heat_exit
+.hidden lunastra_heat_exit
+.type lunastra_heat_exit,%function
+lunastra_heat_exit:
+ cmp r0,#0
+ bne 2f
+ mov r0,r6
+ mov r1,r5
+ mov r2,r9
+ bl {check}
+2:
+ sub sp,r11,#64
+ vpop {{d8-d11}}
+ add sp,sp,#4
+ pop {{r4-r11,pc}}
+.size lunastra_heat_exit,.-lunastra_heat_exit
+"#,check=sym lunastra_heat);
+unsafe extern "C" { fn lunastra_heat_exit(); }
+fn install_heat()->bool {
+ let p=(forge::mem::text_addr()+0x6a2f8) as *const u32;
+ unsafe {
+  if core::ptr::read_volatile(p.cast::<[u32;4]>())!=[0xe24bd040,0xecbd8b08,0xe28dd004,0xe8bd8ff0] {return false}
+  let detour=lunastra_heat_exit as *const core::ffi::c_void;
+  let hook=forge::sys::hook::forge_hook_create(p.cast(),detour,core::ptr::null_mut());
+  hook.target==p.cast() && hook.detour==detour
+ }
+}
+unsafe extern "C" fn lunastra_heat(roster:u32, area:u32, hunter:u32)->u32{
  // 5CEB4 is a sparse table of ten live slots. Never dereference a
  // cached actor from a prior quest or an unloaded area.
  for slot in 0..mhgu_sdk::scene::MONSTER_CAPACITY as u32{
@@ -519,7 +551,7 @@ extern "C" fn bind(){
  }
  if let Err(e)=frontier::register_port(&PORT){forge::log::prelude::error!("Lunastra: {e:?}");}
  else {
-  forge::install_hook!(forge::mem::text_addr(),lunastra_heat);
+  if !install_heat(){forge::log::prelude::error!("Lunastra heat exit unavailable at 6A2F8");return}
   if !bgm::bind() { return; }
   REGISTERED.store(true, Ordering::Release);
   forge::log::prelude::info!("Lunastra Test-005 em117_00 registered");
