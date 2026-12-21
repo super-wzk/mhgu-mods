@@ -1,5 +1,9 @@
 # 浮岳龙 SDK 插件
 
+## mods5.0 Fix53 兼容更新
+
+与砦蟹一起使用时先加载砦蟹。浮岳龙通过共享回调取得骨骼和地面信息，单装仍走独立分支。地图查询只在命中浮岳龙记录时替换返回值。两种安装方式的地址分别见 hooks.csv 和 hooks-standalone.csv。
+
 主线 906780cd 由 BBG1 选择本体 09E0。古塔默认分支 4E656C 在任务 10011581 下检查地图及候选，提交库 4 和 09E1。编译依赖 plugins/quest_stqr.rs，保留与内容插件的相对目录。下文 Test 系列仅为历史记录。
 
 分支 `monster-port/em019-03-yama-tsukami` 对应 GU 资源 `em019_03`。插件和装配工具分别位于 [plugins/em019-03-yama-tsukami](../../plugins/em019-03-yama-tsukami/) 和 [tools/em019-03-yama-tsukami](../../tools/em019-03-yama-tsukami/)。更新时请用 `em019_03_yama_tsukami.nro` 替换 `yama_tsukami.nro`，避免重复加载。
@@ -84,6 +88,6 @@ Test-013 修正砦蟹登背所需的两个 GU 返回地址。浮岳的骨骼和�
 
 ## 共享骨骼更新
 
-砦蟹在原生 0xA8138 更新后，通过主线 SDK 的 service 模块发布 em019::AfterBonesV1（EB01）。砦蟹要先于浮岳龙注册。只有返回位置 0xAE22C 才做登背后处理，原生更新一次。砦蟹先识别自身，浮岳龙回调仅处理已登记的实例，包括离背清理。两端只共享常驻函数地址。
+砦蟹保留原生骨骼更新调用 0xAE228，返回 0xAE22C 后分发 em019::AfterBonesV1（EB01）。装配顺序为砦蟹先于浮岳龙。
 
-合装时应依次出现 AfterBonesV1 ready at A8138、AfterBonesV1 attached, AE224 omitted。若出现 standalone AE224、服务错误或 main+ae224 安装记录，组合交接没有通过。浮岳龙单装或未找到提供者时仍走原 0xAE224 路径。仅安装砦蟹时不调用额外观察者。实机复核登背、离背、中止后切换，以及其他怪物的 SDK 更新。
+合装时浮岳龙应订阅砦蟹的骨骼更新，并跳过独立 0xAE224 安装。

@@ -301,7 +301,7 @@ const BONES_TAG: u32 = u32::from_le_bytes(*b"EB01");
 type AfterBones = unsafe extern "C" fn(u32);
 #[repr(C)]
 struct BonesV1 {
-    attach: unsafe extern "C" fn(AfterBones) -> u32,
+    attach: Option<unsafe extern "C" fn(AfterBones) -> u32>,
 }
 
 const PART_DAMAGE_V1: &core::ffi::CStr = c"em019::PartDamageV1";
@@ -311,7 +311,7 @@ type PartDamageObserver = unsafe extern "C" fn(*const u32, i32);
 struct PartDamageV1 {
     size: u32,
     version: u32,
-    attach: unsafe extern "C" fn(PartDamageObserver) -> u32,
+    attach: Option<unsafe extern "C" fn(PartDamageObserver) -> u32>,
 }
 
 const BACK_RAY_V1: &core::ffi::CStr = c"em019::BackRayV1";
@@ -321,7 +321,7 @@ type BackRayObserver = unsafe extern "C" fn(u32, *mut f32, *mut c_void, *mut c_v
 struct BackRayV1 {
     size: u32,
     version: u32,
-    attach: unsafe extern "C" fn(BackRayObserver) -> u32,
+    attach: Option<unsafe extern "C" fn(BackRayObserver) -> u32>,
 }
 
 const BACK_GROUND_V1: &core::ffi::CStr = c"em019::BackGroundV1";
@@ -331,7 +331,7 @@ type BackGroundCallback = unsafe extern "C" fn(u32);
 struct BackGroundV1 {
     size: u32,
     version: u32,
-    attach: unsafe extern "C" fn(BackGroundCallback, BackGroundCallback) -> u32,
+    attach: Option<unsafe extern "C" fn(BackGroundCallback, BackGroundCallback) -> u32>,
 }
 
 const DAMAGE_END_V1: &core::ffi::CStr = c"em019::DamageEndV1";
@@ -341,12 +341,12 @@ type DamageEndObserver = unsafe extern "C" fn(u32);
 struct DamageEndV1 {
     size: u32,
     version: u32,
-    attach: unsafe extern "C" fn(DamageEndObserver) -> u32,
+    attach: Option<unsafe extern "C" fn(DamageEndObserver) -> u32>,
 }
 
 unsafe extern "C" fn shared_after_bones(actor: u32) {
     unsafe {
-        if m90_back_bones_owned(actor) != 0 {
+        if active() && m90_back_bones_owned(actor) != 0 {
             m90_back_after_bones(actor);
         }
     }
@@ -457,7 +457,7 @@ unsafe extern "C" fn tower_map_layer() {
 }
 
 macro_rules! map_record {
-    ($name:ident, $callback:ident, $original:ident) => {
+    ($name:ident, $callback:ident, $original:ident, $publish:literal) => {
         #[unsafe(naked)]
         unsafe extern "C" fn $name() {
             naked_asm!(
@@ -465,6 +465,10 @@ macro_rules! map_record {
                 "vpush {{d0-d7}}",
                 "mov r1,r4",
                 "bl {record}",
+                // Only publish the replacement when Yama changed the selected record.
+                "ldr r1,[sp,#64]",
+                "cmp r0,r1",
+                $publish,
                 "str r0,[sp,#64]",
                 "vpop {{d0-d7}}",
                 "pop {{r0-r3,r12,lr}}",
@@ -479,8 +483,8 @@ macro_rules! map_record {
     };
 }
 
-map_record!(tower_whole_record, yama_whole_map_record, WHOLE_MAP_ORIGINAL);
-map_record!(tower_area_record, yama_area_map_record, AREA_MAP_ORIGINAL);
+map_record!(tower_whole_record, yama_whole_map_record, WHOLE_MAP_ORIGINAL, "strne r0,[r4,#0xe0]");
+map_record!(tower_area_record, yama_area_map_record, AREA_MAP_ORIGINAL, "strne r0,[r4,#0x15c]");
 
 #[unsafe(naked)]
 unsafe extern "C" fn tower_delivery_cat() {
@@ -633,7 +637,26 @@ observe_native!(
     "mov r0,r9",
     "mov r1,r8"
 );
-observe_native!(suctions_consumer, gu_suction_live_consumer, CONSUMER_ORIGINAL,);
+// Leave the 2EE508 prologue available to the other hunter observer.
+// Nine saved registers at +8. Align SP for C and undo the pad before the trampoline.
+#[unsafe(naked)]
+unsafe extern "C" fn suctions_consumer() {
+    naked_asm!(
+        "sub sp,sp,#4",
+        "push {{r0-r3,r12,lr}}",
+        "vpush {{d0-d7}}",
+        "bl {callback}",
+        "vpop {{d0-d7}}",
+        "pop {{r0-r3,r12,lr}}",
+        "add sp,sp,#4",
+        "ldr r12, 1f",
+        "2: ldr r12,[pc,r12]",
+        "bx r12",
+        "1: .word {original} - (2b + 8)",
+        callback = sym gu_suction_live_consumer,
+        original = sym CONSUMER_ORIGINAL,
+    );
+}
 observe_native!(suctions_guard, gu_suction_live_guard, GUARD_ORIGINAL, "mov r0,r4");
 observe_native!(suctions_finish, gu_suction_live_finish, FINISH_ORIGINAL, "mov r0,r9");
 
@@ -737,101 +760,53 @@ pub struct InstallSummary {
     pub shared_damage_end: bool,
 }
 
+fn active() -> bool {
+    super::REGISTERED.load(Ordering::Acquire)
+}
+unsafe extern "C" fn shared_contact(hit: *const u32, accepted: i32) {
+    if active() { unsafe { m2_threat_contact(hit, accepted) } }
+}
+unsafe extern "C" fn shared_ray(h: u32, y: *mut f32, hit: *mut c_void, attr: *mut c_void, native: i32) -> i32 {
+    if !active() { return native; }
+    unsafe { m90_source_ground(h, y, hit, attr, native) }
+}
+unsafe extern "C" fn shared_before(h: u32) {
+    if active() { unsafe { m90_ride_before(h) } }
+}
+unsafe extern "C" fn shared_after(h: u32) {
+    if active() { unsafe { m90_ride_after(h) } }
+}
+unsafe extern "C" fn shared_end(actor: u32) {
+    if active() { unsafe { m1_damage_end(actor) } }
+}
+
 pub fn install() -> Option<InstallSummary> {
+    use mhgu_sdk::service::find_on_game_thread as find;
+    static ATTEMPTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if ATTEMPTED.swap(true, Ordering::AcqRel) { return None; }
     let base = forge::mem::text_addr();
-    unsafe { yama_native_init(base) };
-
-    // Discover Shen's optional shared services (combined mode vs standalone mode).
-    let shared_bones = match unsafe {
-        mhgu_sdk::service::find_on_game_thread::<BonesV1>(BONES_V1, BONES_TAG)
-    } {
-        Some(provider) => {
-            if unsafe { (provider.attach)(shared_after_bones) } != 1 {
-                forge::log::prelude::error!("yama-tsukami: AfterBonesV1 registration rejected");
-                return None;
-            }
-            forge::log::prelude::info!("em019: AfterBonesV1 attached, AE224 omitted");
-            true
-        }
-        None => false,
-    };
-
-    let shared_part_damage = match unsafe {
-        mhgu_sdk::service::find_on_game_thread::<PartDamageV1>(PART_DAMAGE_V1, PART_DAMAGE_TAG)
-    } {
-        Some(provider) => {
-            if provider.size < core::mem::size_of::<PartDamageV1>() as u32
-                || provider.version != 1
-                || unsafe { (provider.attach)(m2_threat_contact) } != 1
-            {
-                forge::log::prelude::error!("yama-tsukami: PartDamageV1 registration rejected");
-                return None;
-            }
-            forge::log::prelude::info!(
-                "em019: PartDamageV1 attached, 171B74/17420C/177780 omitted"
-            );
-            true
-        }
-        None => false,
-    };
-
-    let shared_back_ray = match unsafe {
-        mhgu_sdk::service::find_on_game_thread::<BackRayV1>(BACK_RAY_V1, BACK_RAY_TAG)
-    } {
-        Some(provider) => {
-            if provider.size < core::mem::size_of::<BackRayV1>() as u32
-                || provider.version != 1
-                || unsafe { (provider.attach)(m90_source_ground) } != 1
-            {
-                forge::log::prelude::error!("yama-tsukami: BackRayV1 registration rejected");
-                return None;
-            }
-            forge::log::prelude::info!("em019: BackRayV1 attached, 2E859C omitted");
-            true
-        }
-        None => false,
-    };
-
-    let shared_back_ground = match unsafe {
-        mhgu_sdk::service::find_on_game_thread::<BackGroundV1>(BACK_GROUND_V1, BACK_GROUND_TAG)
-    } {
-        Some(provider) => {
-            if provider.size < core::mem::size_of::<BackGroundV1>() as u32
-                || provider.version != 1
-                || unsafe { (provider.attach)(m90_ride_before, m90_ride_after) } != 1
-            {
-                forge::log::prelude::error!("yama-tsukami: BackGroundV1 registration rejected");
-                return None;
-            }
-            forge::log::prelude::info!("em019: BackGroundV1 attached, 2E847C/2E895C omitted");
-            true
-        }
-        None => false,
-    };
-
-    let shared_damage_end = match unsafe {
-        mhgu_sdk::service::find_on_game_thread::<DamageEndV1>(DAMAGE_END_V1, DAMAGE_END_TAG)
-    } {
-        Some(provider) => {
-            if provider.size < core::mem::size_of::<DamageEndV1>() as u32
-                || provider.version != 1
-                || unsafe { (provider.attach)(m1_damage_end) } != 1
-            {
-                forge::log::prelude::error!("yama-tsukami: DamageEndV1 registration rejected");
-                return None;
-            }
-            forge::log::prelude::info!("em019: DamageEndV1 attached, 9A838 omitted");
-            true
-        }
-        None => false,
-    };
-
+    // EB01 v1 is exactly one function pointer. Never read a fictitious size field.
+    const _: () = assert!(core::mem::size_of::<BonesV1>() == 4);
+    let bones = unsafe { find::<BonesV1>(BONES_V1, BONES_TAG) }?.attach?;
+    macro_rules! checked {
+        ($ty:ty, $key:ident, $tag:ident) => {{
+            let svc = unsafe { find::<$ty>($key, $tag) }?;
+            if svc.size < core::mem::size_of::<$ty>() as u32 || svc.version != 1 { return None; }
+            svc.attach?
+        }};
+    }
+    let part = checked!(PartDamageV1, PART_DAMAGE_V1, PART_DAMAGE_TAG);
+    let ray = checked!(BackRayV1, BACK_RAY_V1, BACK_RAY_TAG);
+    let ground = checked!(BackGroundV1, BACK_GROUND_V1, BACK_GROUND_TAG);
+    let damage = checked!(DamageEndV1, DAMAGE_END_V1, DAMAGE_END_TAG);
+    let (shared_bones, shared_part_damage, shared_back_ray, shared_back_ground, shared_damage_end) =
+        (true, true, true, true, true);
     type Detour = unsafe extern "C" fn();
     let hooks: &[(u32, u32, Detour, *mut *const c_void, bool)] = &[
         // 25 always-installed hooks (down from 43 in baseline 23; 0xA5C40 -> private slot 125, 0x38211C -> static REM)
-        (0x61b608, 0xe58400e0, tower_whole_record, &raw mut WHOLE_MAP_ORIGINAL, false),
+        (0x61b610, 0xe590101c, tower_whole_record, &raw mut WHOLE_MAP_ORIGINAL, false),
         (0x61bacc, 0xe3500000, tower_map_layer, ptr::null_mut(), false),
-        (0x61c394, 0xe584015c, tower_area_record, &raw mut AREA_MAP_ORIGINAL, false),
+        (0x61c39c, 0xe590101c, tower_area_record, &raw mut AREA_MAP_ORIGINAL, false),
         (0x6a0d28, 0xe3031cff, tower_delivery_cat, ptr::null_mut(), false),
         (0xa3fac, 0xe92d4c70, rage_visual, &raw mut RAGE_ORIGINAL, false),
         (0xbd8b0, 0xe30b15f4, red_blood, &raw mut BLOOD_ORIGINAL, false),
@@ -864,7 +839,7 @@ pub fn install() -> Option<InstallSummary> {
         (0xbf340, 0xe92d4830, recovery_floor, &raw mut FLOOR_ORIGINAL, false),
         (0x16be98, 0xe1a00006, contact_call, ptr::null_mut(), false),
         (0x1796d0, 0xe5d60000, suctions_pending, &raw mut PENDING_ORIGINAL, false),
-        (0x2ee508, 0xe92d4ff0, suctions_consumer, &raw mut CONSUMER_ORIGINAL, false),
+        (0x2ee510, 0xe24dd004, suctions_consumer, &raw mut CONSUMER_ORIGINAL, false),
         (0x2ef930, 0xe1d700f0, suctions_reaction, &raw mut REACTION_ORIGINAL, false),
         (0x2f0790, 0xe5940000, suctions_guard, &raw mut GUARD_ORIGINAL, false),
         (0x2efba8, 0xe30103c4, suctions_finish, &raw mut FINISH_ORIGINAL, false),
@@ -885,9 +860,10 @@ pub fn install() -> Option<InstallSummary> {
 
     // Second displaced instruction checks (only for active hooks).
     let displaced: &[(u32, u32, bool)] = &[
-        (0x61b60c, 0xe3a03000, false),
+        (0x2ee514, 0xed2d8b04, false),
+        (0x61b614, 0xe5841098, false),
         (0x61bad0, 0xda000043, false),
-        (0x61c398, 0xe28d9020, false),
+        (0x61c3a0, 0xe584109c, false),
         (0x6a0d2c, 0xe6af0070, false),
         (0x16be9c, 0xeb003317, false),
         (0x2e85a0, 0xebfa64e1, shared_back_ray),
@@ -911,17 +887,28 @@ pub fn install() -> Option<InstallSummary> {
         }
     }
 
+    // Permanent subscriptions stay inert until local hooks, species and BGM all succeed.
+    unsafe { yama_native_init(base) };
+    if unsafe {
+        bones(shared_after_bones) != 1 || part(shared_contact) != 1 ||
+        ray(shared_ray) != 1 || ground(shared_before, shared_after) != 1 ||
+        damage(shared_end) != 1
+    } {
+        forge::log::prelude::error!("yama-tsukami: Shen subscription rejected");
+        return None;
+    }
     let mut installed_hooks = 0usize;
     for &(offset, _, replacement, original, omit) in hooks {
         if omit {
             continue;
         }
         unsafe {
-            forge::sys::hook::forge_hook_create(
+            let hook = forge::sys::hook::forge_hook_create(
                 (base + offset) as *const c_void,
                 replacement as *const c_void,
                 original,
             );
+            if hook.target as u32 != base + offset { return None; }
         }
         if !original.is_null() && unsafe { (*original).is_null() } {
             forge::log::prelude::error!("yama-tsukami: missing continuation at {offset:x}");

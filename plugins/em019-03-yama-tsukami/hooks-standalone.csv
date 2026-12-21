@@ -19,16 +19,16 @@ yama,0x002BB164,8,函数,suctions_flight,CL01 / plugins/em019-03-yama-tsukami/sr
 yama,0x002E847C,8,函数,back_before,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,单装登背前后置(联装由砦蟹EC01分发)
 yama,0x002E859C,8,中段,back_ray_call,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,单装登背射线(联装由砦蟹EG01分发)
 yama,0x002E895C,8,函数,back_after,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,单装登背前后置(联装由砦蟹EC01分发)
-yama,0x002EE508,8,函数,suctions_consumer,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x002EE510,8,中段,suctions_consumer,DE-Coexist-01 / GU1.4,0x2ee508 改绑，原始 04d04de2048b2ded
 yama,0x002EF930,8,中段,suctions_reaction,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,接管 0x2EFBA8 / 回退跳板
 yama,0x002EFBA8,8,函数,suctions_finish,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002F0790,8,函数,suctions_guard,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002FDE74,8,函数,bomb_create,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x0045FB3C,8,函数,bomb_update,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x004E656C,8,函数,default_music,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,仅游戏线程: 古塔默认曲0x09E1经BGM1 preload并返回virtual_seq; 四处0x4E60D4调用点与0xB6D734已全撤
-yama,0x0061B608,8,函数,tower_whole_record,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x0061B610,8,中段,tower_whole_record,DE-Coexist-01 / GU1.4,0x61b608 改绑，原始 1c1090e5981084e5
 yama,0x0061BACC,8,中段,tower_map_layer,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,"古塔 0x61BB14 / GU LE 0x61BBE4, GT 0x61BAD4"
-yama,0x0061C394,8,函数,tower_area_record,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x0061C39C,8,中段,tower_area_record,DE-Coexist-01 / GU1.4,0x61c394 改绑，原始 1c1090e59c1084e5
 yama,0x006A0D28,8,中段,tower_delivery_cat,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,0x6A0D30
 yama,0x0094E2A4,8,函数,bug_fk,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x00A6D3B4,8,函数,effect_matrix,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板

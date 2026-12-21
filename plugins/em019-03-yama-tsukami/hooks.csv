@@ -11,16 +11,16 @@ yama,0x001796D0,8,函数,suctions_pending,CL01 / plugins/em019-03-yama-tsukami/s
 yama,0x002AB678,8,函数,suctions_action,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002BA82C,8,函数,suctions_blow,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002BB164,8,函数,suctions_flight,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
-yama,0x002EE508,8,函数,suctions_consumer,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x002EE510,8,中段,suctions_consumer,DE-Coexist-01 / GU1.4,0x2ee508 改绑，原始 04d04de2048b2ded
 yama,0x002EF930,8,中段,suctions_reaction,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,接管 0x2EFBA8 / 回退跳板
 yama,0x002EFBA8,8,函数,suctions_finish,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002F0790,8,函数,suctions_guard,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x002FDE74,8,函数,bomb_create,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x0045FB3C,8,函数,bomb_update,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x004E656C,8,中段,default_music,em019-03/src/native.rs default_music,10011581 塔内地图默认候选，排除 0313。命中 bank4/09E1，未命中 original 重放两条至 4E6574
-yama,0x0061B608,8,函数,tower_whole_record,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x0061B610,8,中段,tower_whole_record,DE-Coexist-01 / GU1.4,0x61b608 改绑，原始 1c1090e5981084e5
 yama,0x0061BACC,8,中段,tower_map_layer,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,"古塔 0x61BB14 / GU LE 0x61BBE4, GT 0x61BAD4"
-yama,0x0061C394,8,函数,tower_area_record,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
+yama,0x0061C39C,8,中段,tower_area_record,DE-Coexist-01 / GU1.4,0x61c394 改绑，原始 1c1090e59c1084e5
 yama,0x006A0D28,8,中段,tower_delivery_cat,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,0x6A0D30
 yama,0x0094E2A4,8,函数,bug_fk,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
 yama,0x00A6D3B4,8,函数,effect_matrix,CL01 / plugins/em019-03-yama-tsukami/src/native.rs,原函数跳板
