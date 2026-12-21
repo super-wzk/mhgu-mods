@@ -118,6 +118,8 @@ def quests(overlay):
             struct.pack_into("<I", data, 12, QUEST)
             data[20] = STAGE
             struct.pack_into("<H", data, 100, SPECIES)
+            # Preserve HP, other difficulty and the original variance profile.
+            data[106] = 100  # GU attack row 100 = 6.50
             data[214:219] = bytes(5)
             for index, lang in enumerate(LANGUAGES):
                 offset = 223 + 20 * index
@@ -281,6 +283,7 @@ def monster(overlay, game):
     rename = lambda name: name.replace("em019_00", "em019_03")
     rows = []
     emitted_tune = False
+    suction_rows = 0
     for name, kind, data in source:
         if name in (HOST_TUNE, PRIVATE_TUNE):
             if not emitted_tune:
@@ -294,6 +297,17 @@ def monster(overlay, game):
                 old = u16(data, offset + 2)
                 if u16(data, offset) != 0xFFFF and old in ITEMS:
                     struct.pack_into("<H", data, offset + 2, ITEMS[old])
+        if kind == 0x70BB64BA and rename(name) == r"enemy\hit_data\em019_03_attackdata":
+            # ID 16 carries damage. ID 100 only captures living targets.
+            pos = 16 + 68 * 32
+            if (len(data) != 2480 or data[:4] != b"HDE\0"
+                    or data[pos+6] != 2 or data[pos+25] != 41
+                    or u16(data, pos+4) not in (1, 200)
+                    or u16(data, pos+36) != 0 or data[pos+38] != 31):
+                raise ValueError("Unexpected Yama suction profile")
+            data = bytearray(data)
+            struct.pack_into("<H", data, pos+4, 200)
+            suction_rows += 1
         if kind == 0x5653C1B0 and name.endswith("em019_00_hitsize"):
             # HDE row 71 selects HTS group 44. The original FU object fixes its
             # center in world space when emitted. SDK world shapes use 0xffff.
@@ -307,6 +321,8 @@ def monster(overlay, game):
         if kind == 0x5A525C16 and name == r"effect\pel\yama\storm":
             data = sdk_particle_bank(data)
         rows.append((rename(name), kind, rename_paths(bytes(data), rename)))
+    if suction_rows != 1:
+        raise ValueError("Expected one Yama attack table")
     bug_keys = {
         0x70BB64BA: ("attackdata", 112),
         0x5653C1B0: ("hitsize", 128),
