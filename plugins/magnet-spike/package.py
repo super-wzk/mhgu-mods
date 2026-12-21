@@ -52,6 +52,13 @@ def package(dat, romfs, designs=None):
             "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
             "magnet-spike-icon", dat, "-o", icon,
         ], check=True)
+        relics = ROOT / "relics"
+        subprocess.run([
+            "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
+            "relics", dat, "--wk476", relics / "wk476.bin",
+            "--material-template", romfs / "nativeNX/arc/enemy/em030_00.arc",
+            "-o", stage / "relics.arc",
+        ], check=True)
         shutil.copy2(stage / "magnet_spike.fmsa", assets)
         shutil.copy2(stage / "frontier_ms_sound.flse", assets)
         shutil.copy2(stage / "effects/routes.bin", assets / "frontier_ms_routes.bin")
@@ -62,6 +69,7 @@ def package(dat, romfs, designs=None):
         def populate(nx):
             for src, dest in (
                 (arc, nx / "arc/frontier"),
+                (stage / "relics.arc", nx / "arc/frontier"),
                 (icon, nx / "GUI/frontier_magnet_spike"),
                 (ROOT / "magnet_spike.nro", nx / "plugins"),
             ):
@@ -72,6 +80,12 @@ def package(dat, romfs, designs=None):
             manifest_path = ROOT / "equipment.json"
             json.loads(manifest_path.read_text(encoding="utf-8"))
             shutil.copy2(manifest_path, equip / "magnet_spike.json")
+            for kind in ("w00", "w01", "w11"):
+                source = relics / f"{kind}.json"
+                json.loads(source.read_bytes())
+                folder = equip.parent / kind
+                folder.mkdir()
+                shutil.copy2(source, folder / "frontier_relics.json")
 
         return stage_overlay(ROOT / "dist/magnet-spike", populate) / "romfs/nativeNX"
 

@@ -1,5 +1,6 @@
 """Check packed ARC directory ordering, shared references and runtime mounting."""
 from collections import Counter
+import json
 from pathlib import Path
 import argparse
 import struct
@@ -186,6 +187,58 @@ def verify_monster_effects(native, plugin, species, banks):
     verify_model_effects(resources, list(resources), f"frontier_{species}", sum(map(len, routes.values())))
 
 
+def verify_relics(nx):
+    source = PLUGINS / MAGNET_SPIKE / "dist/magnet-spike/romfs/nativeNX"
+    arc = "arc/frontier/relics.arc"
+    assert (nx / arc).read_bytes() == (source / arc).read_bytes()
+    bank = assets(nx / arc)
+    seen = set()
+    for kind, count, final, attack, element, value, affinity, white in (
+        (0, 10, "wk321", 340, 8, 45, 25, 380),
+        (1, 3, "wk478", 330, 7, 32, 20, 370),
+        (11, 3, "wk477", 320, 4, 38, 15, 360),
+        (16, 1, "wk476", 330, 9, 40, 0, 410),
+    ):
+        filename = "magnet_spike" if kind == 16 else "frontier_relics"
+        path = f"table/equipment/weapon/w{kind:02}/{filename}.json"
+        assert (nx / path).read_bytes() == (source / path).read_bytes()
+        table = json.loads((nx / path).read_bytes())
+        assert table["weapon"] == kind
+        rows = table["equipments"]
+        if kind == 16:
+            rows = [r for r in rows if r["id"] == 4129]
+            assert rows[0]["derived_from"]["from"] == 4123
+            assert rows[0]["derived_from"]["level"] == 3
+            assert [l["attack"] for l in rows[0]["levels"]] == [285, 295, 330]
+        else:
+            assert [r["id"] for r in rows] == list(range(200, 200 + count))
+            assert rows[1]["forge_recipe"]["materials"] and rows[0]["shop"]
+            for parent, child in zip(rows[1:], rows[2:] + rows[:1]):
+                edge = child["derived_from"]
+                assert (edge["from"], edge["level"]) == (parent["id"], len(parent["levels"]))
+                assert edge["recipe"]["materials"]
+        assert len(rows) == count and rows[0]["model"].endswith("\\" + final)
+        end = rows[0]["levels"][-1]
+        assert (end["attack"], end["affinity"], end["slots"]) == (attack, affinity, 3)
+        assert (rows[0]["element"], end["element_value"]) == (element, value)
+        assert end["sharpness"][-2:] == [white, 450]
+        if kind == 11:
+            assert (rows[0]["element2"], end["element_value2"]) == (6, 25)
+        for row in rows:
+            assert row.get("archive", table["archive"]) == r"arc\frontier\relics"
+            for field in (("model", "offhand_model") if kind in (1, 11) else ("model",)):
+                model = row[field]
+                seen.add(model)
+                mesh = bank[model, KINDS[".mod"]]
+                assert mesh.startswith(b"MOD\0") and struct.unpack_from("<I", mesh, 12)[0]
+                if kind == 16:
+                    assert struct.unpack_from("<H", mesh, 6)[0] == 11
+                refs = material_refs(bank[model, KINDS[".mrl"]])
+                assert refs and all(bank[ref, KINDS[".tex"]].startswith(b"TEX\0") for ref in refs)
+    assert len(seen) == 17
+    print("Three native weapon trees and BBQ Magnet Spike: recipes, stats and 17 meshes passed")
+
+
 def verify_payloads(
     release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
@@ -212,7 +265,7 @@ def verify_payloads(
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
+    expected_files = 14 + 8 * int(include_magnet_spike) + 4 * int(include_tonfa)
     native = Path("romfs/nativeNX")
     if include_utilities:
         nro = native / "plugins/mhgu-utilities.nro"
@@ -373,6 +426,7 @@ def verify_payloads(
         verify_model_effects(resources, list(resources), "frontier_tf", last_start + last_count)
     if include_magnet_spike:
         magnet = release / WEAPONS_FOLDER
+        verify_relics(magnet / native)
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
         arc = Path(path) / "magnet_spike.arc"
         for relative in ("romfs/nativeNX/plugins/magnet_spike.nro", arc,
@@ -578,7 +632,7 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
     load_weapon(g, release, "switch-axe-extreme", 0x9200000)
     load_weapon(g, release, "gunlance-extreme", 0x9500000)
     if include_magnet_spike:
-        bundles.append("magnet_spike")
+        bundles.extend(("magnet_spike", "relics"))
         # Register the actual equipment archive so the runtime selects sequential loading.
         load_weapon(g, release, MAGNET_SPIKE, 0x9300000)
     if include_tonfa:

@@ -195,7 +195,8 @@ def package(
             ) if equip_dir.is_dir() else []
             if not manifests:
                 raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
-            for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
+            extra = ("arc/frontier/relics.arc",) if name == MAGNET_SPIKE else ()
+            for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc", *extra,
                              f"GUI/{namespace}_{tag}/icon.tex", *manifests):
                 src = root / relative
                 if not src.is_file():

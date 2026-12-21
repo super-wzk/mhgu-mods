@@ -85,6 +85,8 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 需要**当前全部内容**时，在六个风格构建成功后执行下列命令。合包与验证的内容开关保持一致。`--7z` 仅传给打包器。
 
+磁斩锤包还包含大剑、片手剑、双剑的[名剑路线](../plugins/magnet-spike/README.md#烤肉斩锤与三条名剑路线)与烤肉斩锤。转换需要客户端 `extend/` 下的 `wf000.abn`、`wh000.abn`、`wi500.abn`、`wk000.abn` 和仓库中的 `plugins/magnet-spike/relics/wk476.bin`。合包时 `--include-magnet-spike` 一并带入三份原生武器表及 `relics.arc`。
+
 打包脚本默认读取 `plugins/magnet-spike/designs/` 下的 M05、M06、M10 三份 GLB 和 `plugins/tonfa/models/wh989.bin`。如需另选输入，分别传入 `--designs DIR` 或 `--wh989 FILE`。详见[模型输入和验收](../tools/mhfz-weapon-port/README.md#批量武器外观)。
 
 ```sh

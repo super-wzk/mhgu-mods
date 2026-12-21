@@ -4,6 +4,7 @@ mod hunter_hud;
 mod magnet_design;
 mod magnet_inputs;
 mod package;
+mod relics;
 mod sound;
 mod tonfa;
 
@@ -103,6 +104,16 @@ enum Command {
         wh989: Option<PathBuf>,
         #[arg(long)]
         gu_weapon: PathBuf,
+        #[arg(long)]
+        material_template: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Convert three native weapon trees and the event Magnet Spike.
+    Relics {
+        dat: PathBuf,
+        #[arg(long)]
+        wk476: PathBuf,
         #[arg(long)]
         material_template: PathBuf,
         #[arg(short, long)]
@@ -365,6 +376,12 @@ fn main() -> Result<()> {
             let source = wh989.unwrap_or_else(|| dat.join("weapon/wh989.bin"));
             tonfa::build(&dat, &material_template, &gu_weapon, &output, &source)
         }
+        Command::Relics {
+            dat,
+            wk476,
+            material_template,
+            output,
+        } => save(&output, relics::build(&dat, &wk476, &material_template)?),
         Command::MagnetSpikeInputs { dat, output } => magnet_inputs::export(&dat, &output),
         Command::MagnetSpikeBattle {
             dat,

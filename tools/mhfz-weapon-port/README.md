@@ -33,6 +33,14 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 - [穿龙棍的格挡粒子与音库](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)
 - [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)
 
+## 名剑与烤肉斩锤
+
+磁斩锤打包时自动调用 `relics`。大剑从 wf000、wh000、wi500 和 wk000 取各阶段模型。双剑和片手剑按两棵根骨架拆分主副手，以 GU 握把为原点缩放，沿用原始 UV。部分客户端的 wk476 已换成其他造型，因此使用仓库提供的烤肉模型，保留 11 节点变形骨架。独立转换命令如下。
+
+```sh
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- relics "$MHFZ_DAT" --wk476 plugins/magnet-spike/relics/wk476.bin --material-template "$MHGU_ROMFS/nativeNX/arc/enemy/em030_00.arc" -o target/relics.arc
+```
+
 ## 批量武器外观
 
 磁斩锤的 `magnet-spike-battle` 在传入 `--material-template` 时写入原版外观。再传入 `--designs DIR` 会导入目录中的 `M05.glb`、`M06.glb`、`M10.glb`，生成共用 w13w 骨架的三套外观。导入器针对这三份刚性绑定模型，使用 wk407 的绑定姿态。M10 的横向跨度保持不变，厚度方向离中轴超过 8 的部分缩至原来 65%，按逆转置变换法线。预览器的金属度和自发光效果不保证在 GU 中还原。

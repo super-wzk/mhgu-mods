@@ -228,7 +228,16 @@ pub(crate) fn weapon_assets(
     name: &str,
     texture_v: TextureV,
 ) -> Result<Vec<Asset>> {
-    let pac = pac::decode(pac::mha_member(source, member)?.to_vec())?;
+    weapon_parts(pac::mha_member(source, member)?, material, name, texture_v)
+}
+
+pub(crate) fn weapon_parts(
+    source: &[u8],
+    material: &Path,
+    name: &str,
+    texture_v: TextureV,
+) -> Result<Vec<Asset>> {
+    let pac = pac::decode(source.to_vec())?;
     let model = pac::member(&pac, 0)?;
     let rig = mhfz_resource::rig::Rig::parse(&pac::member(&pac, 1)?)?;
     appearance(
