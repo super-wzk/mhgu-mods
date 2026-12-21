@@ -6,12 +6,11 @@ extern void shen_back_after_bones(void *);
 extern int shen_back_source_ground(unsigned, float *, void *, void *, int);
 extern unsigned shen_back_bomb_attachment(unsigned, unsigned *, unsigned *, float *);
 
-typedef void (*Bones)(void *);
 typedef unsigned (*Ground)(unsigned);
 typedef int (*Ray)(unsigned, void *, const float *, const float *, unsigned,
                    float *, void *, void *, unsigned, unsigned);
 typedef unsigned (*Bomb)(unsigned, unsigned *, unsigned *, float *);
-static Bones original_bones;
+static unsigned bones_ready;
 typedef void (*AfterBones)(unsigned);
 static AfterBones after_bones;
 typedef int (*BackRayObserver)(unsigned, float *, void *, void *, int);
@@ -22,7 +21,7 @@ static BackGroundCallback back_ground_after;
 
 /* Called during serialized species startup. Both NROs live until process exit. */
 unsigned shen_attach_after_bones(AfterBones callback) {
-    if (!original_bones || !callback || (after_bones && after_bones != callback))
+    if (!bones_ready || !callback || (after_bones && after_bones != callback))
         return 0;
     after_bones = callback;
     return 1;
@@ -59,22 +58,19 @@ void shen_back_ground_notify_after(unsigned hunter) {
         back_ground_after(hunter);
 }
 
-void shen_sdk_set_back_hooks(Bones bones, Ground ground, Ray ray, Bomb bomb) {
-    original_bones = bones;
+void shen_sdk_set_back_hooks(Ground ground, Ray ray, Bomb bomb) {
+    bones_ready = 1;
     original_ground = ground;
     original_ray = ray;
     original_bomb = bomb;
 }
 
-void shen_sdk_back_bones(void *actor) {
-    unsigned caller = (unsigned)__builtin_return_address(0);
-    original_bones(actor);
-    /* Only AE228 in enemy_update owns this post-pass. Keep the other caller native. */
-    if (caller != shen_game_base + 0xae22cu) return;
+unsigned shen51_after_bones(void *actor) {
     if (shen_sdk_identity(actor))
         shen_back_after_bones(actor);
     else if (after_bones)
         after_bones((unsigned)actor);
+    return shen_game_base + 0xae234u;
 }
 
 unsigned shen_back_original_ground(unsigned hunter) {
