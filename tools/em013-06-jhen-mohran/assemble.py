@@ -6,6 +6,7 @@ lab=base/'port-lab'
 sys.path.insert(0,str(lab/'jhen-mohran/tools'))
 from bridge import RUNTIME,VENDOR_TOOLS
 import arcpack,quest4u
+from sandship_audio import area_audio_rows, monster_audio
 from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 import numpy as np
 from PIL import Image
@@ -107,6 +108,7 @@ def enemy(bank_data):
     assert len(final)==686
     # The 686 J001 members plus the private battle sequence table.
     final.append((r'sound\bgm\battle\bgm_jhen',0x167dbbff,bank_data))
+    final = monster_audio(final, 10)
     p='arc/enemy/em013_10.arc';pack(p,final)
     live=arc(out/p);audit=[]
     paired={(n,t):d for n,t,d in live}
@@ -145,7 +147,7 @@ def stage():
         return k
     pattern=re.compile(rb'(?:stage\\m01d\\|sound\\(?:se|bgm|call)\\map\\m01d\\|[a-zA-Z]{3}\\GUI\\99_texture\\map\\HD_|[a-zA-Z]{3}\\GUI\\01_quest\\map\\m01\\|effect\\pel\\st\\m01_|table\\stage\\setItemData\\m01d|table\\snd_fs_ase01)[A-Za-z0-9_\\.\-]*')
     hits=collections.defaultdict(list);audit=[]
-    for path in nx.glob('**/stage/**/*.arc'):
+    for path in sorted(nx.glob('**/stage/**/*.arc')):
         rel=Path(to56(path.relative_to(nx).as_posix()));final=[]
         for n,k,d in arc(path):
             b=pattern.sub(lambda m:new(m[0].decode()).encode(),d)
@@ -156,6 +158,9 @@ def stage():
         if rel.as_posix() == 'loc/arc/stage/map_com/m56.arc':
             i, = (j for j, row in enumerate(final) if row[:2] == CARRY_BANK)
             final[i] = (*CARRY_BANK, carry_bank(GU_ROMFS))
+        if rel.as_posix() == 'arc/stage/m56d/a02.arc':
+            deck = arc(out / 'arc/stage/m56d/a01.arc')
+            final = area_audio_rows(final, 56, 2, deck)
         pack(rel,final)
         for n,k,d in arc(out/rel):hits[n,k].append(str(rel))
     for a in rows(6):
