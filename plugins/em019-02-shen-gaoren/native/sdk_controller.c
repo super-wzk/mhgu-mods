@@ -13,6 +13,13 @@ u32 shen_game_base;
 volatile unsigned shen_test_start_area, shen_test_initial_hp;
 static void *quest_actor;
 static u32 update_serial;
+/* The FU controller consumes a whole logic + root pair, including discrete
+ * yaw, foot contacts and missiles. One pair costs two GU 60 Hz units.
+ * Keep the first pose immediate, then wait until the next interval starts.
+ * A long update keeps its debt: the native 71DBC wrapper can consume only
+ * one pending sample per pass. Never run two actions against one motion. */
+#define SHEN_GU_UNITS_PER_STEP 2.0f
+static float shen_scene_credit;
 static u32 spawn_set_id, spawn_revision, spawn_bound;
 static void (*original_motion)(void *);
 
@@ -97,6 +104,22 @@ static void shen_cl_action_125(void *actor) {
         if (rec && FIELD(int, rec, 0x370) > 0)
             shen_body_resource_apply(main_base, actor);
     }
+    float dt = FIELD(float, actor, 0x1c);
+    if (__builtin_isfinite(dt) && dt > 0.f) {
+        /* Waiting/claim and the initial death handoff must run immediately.
+         * No elapsed time from loading or an earlier phase is replayed. */
+        int dying = death_owned(&runtime, actor);
+        int running = runtime.life == RT_RUNNING && runtime.owner == (u32)actor && cat == 0;
+        if (!running && !dying)
+            shen_scene_credit = 0.f;
+        shen_scene_credit += dt;
+        if (shen_scene_credit <= 0.f) {
+            if (running && rt_owned(&runtime, actor, 0))
+                stop_host(&runtime.driver.control.gu, actor);
+            return;
+        }
+        shen_scene_credit -= SHEN_GU_UNITS_PER_STEP;
+    }
     shen_module_token = ++update_serial;
     if (runtime.life == RT_RUNNING && runtime.owner == (u32)actor &&
         FIELD(float, actor, 0x1c) > 0)
@@ -161,9 +184,20 @@ int shen_sdk_motion_return(u32 caller) {
 }
 
 void shen_sdk_motion(void *actor) {
-    if (runtime.owner == (u32)actor && quest_actor == actor)
-        shen_m1_runtime_motion(&runtime, actor);
-    else
+    if (runtime.owner == (u32)actor && quest_actor == actor) {
+        /* 71D9C clears root-disable on every GU pass. Retain the owned pose
+         * on intervening passes without replaying the last root or end pulse.
+         * The bridge still validates lifetime and handles native handback. */
+        int held = (runtime.life == RT_RUNNING && !runtime.driver.pending) ||
+                   (death_owned(&runtime, actor) && !shen_death_runtime.driver.pending);
+        int result = shen_m1_runtime_motion(&runtime, actor);
+        if (held && result != DRIVER_NO_WORK && FIELD(float, actor, 0x1c) > 0.f) {
+            FIELD(u32, actor, 0x4bc) |= 1u;
+            FIELD(u32, actor, 0x4a8) |= 1u;
+            FIELD(float, actor, 0x4c8) = 0.f;
+            FIELD(u16, actor, 0x4b6) &= ~4u;
+        }
+    } else
         original_motion(actor);
 }
 
@@ -179,6 +213,7 @@ int shen_sdk_created(u32 actor) {
     extern void shen_m2_hunters_reset(void);
     shen_m2_hunters_reset();
     shen_ai_reset(actor);
+    shen_scene_credit = 0.f;
     quest_actor = (void *)actor;
     spawn_set_id = 0;
     spawn_revision = 0;
@@ -264,6 +299,7 @@ void shen_sdk_release_actor(void *actor) {
         shen_shot_retire((u32)actor);
         shen_m1_runtime_destroy(&runtime, actor);
         shen_intro_reset_scene();
+        shen_scene_credit = 0.f;
         quest_actor = 0;
         spawn_bound = 0;
     }
