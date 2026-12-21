@@ -38,6 +38,7 @@ for _fb in (
         sys.path.append(str(_fb))
 import arc3u
 import arcpack
+from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 import common
 import convert_map_assets as cv
 import lmt
@@ -784,6 +785,9 @@ def build_night_stage_m56n(wua):
                 nd = d.replace(b'm56', b'm57').replace(b'map56', b'map57').replace(b'56dn', b'57dn').replace(b'j56', b'j57')
                 assert len(nd) == len(d)
             out.append((nn, t, nd))
+        if dst_rel == 'loc/arc/stage/map_com/m57.arc':
+            i, = (j for j, row in enumerate(out) if row[:2] == CARRY_BANK)
+            out[i] = (*CARRY_BANK, carry_bank(GU_ROMFS))
         blob = arcpack.build(out)
         assert arcpack.read(blob)[1] == out
         emit(dst_rel, blob)
@@ -865,11 +869,12 @@ def build_hallowed_quest():
                             struct.pack_into('<H', b, pos + 4 * i, rem_item_map[iid])
                     pos += 4 * (count + 1)
             assert pos <= len(b)
-        ext = {quest4u.T_QD: 'ext', quest4u.T_LINK: 'qdl', quest4u.T_GMD: 'gmd'}.get(k)
+        ext = {quest4u.T_QD: 'ext', quest4u.T_GMD: 'gmd'}.get(k)
         if ext:
             emit(new_n.replace('\\', '/') + '.' + ext, bytes(b))
         final.append((new_n, k, bytes(b)))
 
+    bind_spawn(final, emit)
     qarc = arcpack.build(final)
     assert arcpack.read(qarc)[1] == final
     emit(f'loc/arc/quest/q{QID}.arc', qarc)

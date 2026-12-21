@@ -6,6 +6,7 @@ lab=base/'port-lab'
 sys.path.insert(0,str(lab/'jhen-mohran/tools'))
 from bridge import RUNTIME,VENDOR_TOOLS
 import arcpack,quest4u
+from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 import numpy as np
 from PIL import Image
 import tex
@@ -76,10 +77,11 @@ def quest():
                     for i in range(count):mapped(b,pos+4*i)
                     pos+=4*(count+1)
             assert pos<=len(b)
-        ext={quest4u.T_QD:'ext',quest4u.T_LINK:'qdl',quest4u.T_GMD:'gmd'}.get(k)
+        ext={quest4u.T_QD:'ext',quest4u.T_GMD:'gmd'}.get(k)
         if ext:put(n.replace('\\','/')+'.'+ext,bytes(b))
         final.append((n,k,bytes(b)))
     assert len(final)==26
+    bind_spawn(final, put)
     pack('loc/arc/quest/q10011498.arc',final)
     save('table/quest/jhen.json',[dict(quest_id=q,star=14,group=[0,0,1],category='hub',unlock={'kind':'always'},required_species=2573,required_map=56,player_start_area=0,icons=[6066])])
 def enemy(bank_data):
@@ -125,6 +127,7 @@ def enemy(bank_data):
     with (work/'FILES.csv').open('w',encoding='utf-8-sig',newline='')as f:
         csv.writer(f).writerows([['槽','SDK','类型','实际键','宿主对比','载体','SHA256'],*audit])
 def stage():
+    from bridge import GU_ROMFS
     # Substitute only stage-owned resource names and embedded path strings.
     to56=lambda s:s.replace('m66','m56').replace('map66','map56').replace('ase66','ase56').replace('j66','j56').replace('map_66','map_56')
     rules={a[2]:to56(a[3]) for a in rows(6)}
@@ -150,6 +153,9 @@ def stage():
             final.append((new(n),k,b))
             if n[:3] in ('fre','ita','ger','spa') and new(n)[3:].startswith(r'\GUI\01_quest\map\m56'):
                 final.append(('eng'+new(n)[3:],k,b.replace(new(n).encode(),('eng'+new(n)[3:]).encode())))
+        if rel.as_posix() == 'loc/arc/stage/map_com/m56.arc':
+            i, = (j for j, row in enumerate(final) if row[:2] == CARRY_BANK)
+            final[i] = (*CARRY_BANK, carry_bank(GU_ROMFS))
         pack(rel,final)
         for n,k,d in arc(out/rel):hits[n,k].append(str(rel))
     for a in rows(6):
@@ -162,7 +168,6 @@ def stage():
                 assert target in files,(a[3],target,files)
                 audit.append([a[0],a[1],to56(a[3]),target])
     assert sum('\\collision\\' in a[2]for a in audit)==15
-    from bridge import GU_ROMFS
     stqr=next(d for n,t,d in arc(out/'arc/stage/m56d/m56d.arc')if t==0x167dbbff)
     streams=set(re.findall(rb'sound\\bgm\\map\\m01d\\wav\\[\w-]+',stqr))
     assert len(streams)==13 and all((GU_ROMFS/(s.decode()+'.opus')).is_file()for s in streams)
