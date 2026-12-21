@@ -8,9 +8,53 @@ import sys
 from frontier_quest import archive, emit, members
 
 
+
+def abyssal_lance_materials(path, gu):
+    """Match GU w03/028 solid eye pass. Preserve names, textures and the separate tip overlay."""
+    donor, = (unpack() for name, typ, _, _, unpack in members(
+        (gu / "arc/weapon/w03/028.arc").read_bytes())
+        if typ == 0x2749C8A8 and name.endswith(r"\lan028"))
+    if hashlib.sha256(donor).hexdigest() != "5c7352cf38c1cecb4776e63bac86af6a36c4bc4472a2bfb0978df31ed28fea66":
+        raise ValueError("Unexpected GU lance donor")
+    def offsets(raw):
+        return range(struct.unpack_from("<I", raw, 24)[0],
+                     struct.unpack_from("<I", raw, 24)[0] + 60 * struct.unpack_from("<I", raw, 8)[0], 60)
+    tmpl, = (list(struct.unpack_from("<15I", donor, pos)) for pos in offsets(donor)
+             if struct.unpack_from("<I", donor, pos + 4)[0] == 2090713254)
+    block = donor[tmpl[13]:tmpl[13] + tmpl[2]]
+    seen = set()
+    def transform(name, typ, unpack):
+        if typ != 0x2749C8A8:
+            return None
+        data = bytearray(unpack())
+        if hashlib.sha256(data).hexdigest() not in (
+            "35c6491699d66de6e416a31e7bf8412d3b8d0ab383b6b2bb1a6535847acc5511",
+            "4292f1e572f5c81cc26687e34152a2e8a924651c1191f1d606353474aaa2d723",
+        ):
+            raise ValueError("Unexpected Abyssal lance material")
+        rows = [(pos, list(struct.unpack_from("<15I", data, pos))) for pos in offsets(data)]
+        pos, old = next((pos, r) for pos, r in rows if r[1] == 0x3348CEBE)
+        start = old[13]
+        delta = len(block) - old[2]
+        data[start:start + old[2]] = block
+        for off, row in rows:
+            if off == pos:
+                row = tmpl.copy()
+                row[1], row[13] = old[1], start
+            elif row[13] > start:
+                row[13] += delta
+            struct.pack_into("<15I", data, off, *row)
+        seen.add(name.rsplit("\\", 1)[-1])
+        return name, bytes(data)
+    result = archive(path, transform)
+    if seen != {"lan199", "sld199"}:
+        raise ValueError("Missing Abyssal lance or shield")
+    return result
+
+
 def greatsword_display(entry):
     """Route the two group-1 charge meshes through GU's pl_w00_g01."""
-    if (entry["id"], entry["model_id"], entry["model"]) != (225, 303, r"weapon\w00\two124\two124"):
+    if (entry["id"], entry["model_id"], entry["model"]) != (218, 303, r"weapon\w00\two124\two124"):
         raise ValueError("Unexpected Abyssal greatsword model")
     pwl = entry["pwl"]
     if pwl["gmk_mot_no"] != 1 or pwl["disp_type"] not in (0, 1):
@@ -206,6 +250,8 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
         model = row["mModelID"]
         model_path = source / f"arc/weapon/w{tag}/{model:03}.arc"
         model_arc = greatsword_materials(model_path, resident.parents[2]) if kind == 0 and namespace=="abyssal-water" else model_path.read_bytes()
+        if kind == 3 and namespace == "abyssal-water":
+            model_arc = abyssal_lance_materials(model_path, resident.parents[2])
         models = {name.rsplit("\\", 1)[-1]: name for name, kind, *_ in members(model_arc)
                   if kind == 0x58A15856}
         primary, *offhand = [models[f"{prefix}{model:03}"] for prefix in prefixes]
@@ -240,7 +286,7 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
             sound_request=row["mSrqrNo"], sound_material=row["mSndMaterial"],
             limit_level=row["mMaxLvForLimit"], rarity=row["mRare"],
             price=row["mPrice"], price_change_level=row["mPriceChangeLv"],
-            element=row.get("mElement", 0),
+            element=row["mElement1"] if kind == 11 else row.get("mElement", 0),
             element2=row.get("mElement2", row.get("mBinType", row.get("mShootType", 0))),
             color_index=row["mColorIndex"], sort_id=row["mSortID"], named=row["mNamed"],
             special_skill=row["mSpecialSkill"],

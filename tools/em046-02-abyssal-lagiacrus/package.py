@@ -388,7 +388,7 @@ def main():
     manifest = {
         "002_inputs": QUEST_SOURCE,
         "quest": int(QUEST), "map": MAP, "start_area": 3, "species": SPECIES, "host": HOST,
-        "items": ITEMS, "icon": ICON, "equipment": 225, "equipment_model": 303,
+        "items": ITEMS, "icon": ICON, "equipment": 218, "equipment_model": 303,
         "files": outputs, "species_files_row": files_row, "flight_rows": flight_rows,
     }
     (args.output / "assembly.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
