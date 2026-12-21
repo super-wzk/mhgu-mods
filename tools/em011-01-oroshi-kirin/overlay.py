@@ -141,6 +141,10 @@ def equipment():
     for n in weapons:
         rel=f'table/equipment/weapon/oroshi/w{n:02}.json'
         obj=readj(out/rel);e=obj['equipments'][0]
+        if n in (1,6):
+            assert e['id']==228
+            e['id']=220
+            jsonout(rel,obj)
         if n==11:
             assert e['creates'][0]['items']==[6051,6050,6021,6018] and e['creates'][0]['nums']==[7,3,3,6]
             assert (e['element'],e['element2'],e['levels'][0]['element_value2'])==(5,7,18)
