@@ -1,0 +1,51 @@
+{
+  "main_rewards": [
+    {
+      "item": 26780,
+      "quantity": 2,
+      "weight": 26
+    },
+    {
+      "item": 26781,
+      "quantity": 2,
+      "weight": 26
+    },
+    {
+      "item": 26782,
+      "quantity": 1,
+      "weight": 18
+    },
+    {
+      "item": 26783,
+      "quantity": 1,
+      "weight": 18
+    },
+    {
+      "item": 26784,
+      "quantity": 1,
+      "weight": 12
+    }
+  ],
+  "quests": [
+    {
+      "quest_id": 11023602,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [
+        0,
+        0,
+        1
+      ],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": 107,
+      "required_map": 72,
+      "icons": [
+        10107
+      ]
+    }
+  ]
+}

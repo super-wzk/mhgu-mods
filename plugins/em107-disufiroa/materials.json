@@ -1,0 +1,89 @@
+{
+  "items": [
+    {
+      "id": 26780,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 12,
+      "icon_color": 1,
+      "name": {
+        "chS": "炽冻龙的炎鳞",
+        "jpn": "熾凍龍の炎鱗"
+      },
+      "description": {
+        "chS": "炽冻龙的高温鳞片。\r\n四周热浪灼人，令人难以靠近。",
+        "jpn": "熾凍龍の高温の鱗。鱗の周囲\r\nの温度は灼熱のように熱く\r\n近寄ることは困難である。"
+      }
+    },
+    {
+      "id": 26781,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chS": "炽冻龙的冰鳞",
+        "jpn": "熾凍龍の氷鱗"
+      },
+      "description": {
+        "chS": "炽冻龙的低温鳞片。\r\n四周寒气刺骨，令人难以靠近。",
+        "jpn": "熾凍龍の低温の鱗。鱗の周囲\r\nの温度は凍えるほど低く\r\n近寄ることは困難である。"
+      }
+    },
+    {
+      "id": 26782,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 7200,
+      "buy_price": 72000,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "chS": "炽冻龙的炎爪",
+        "jpn": "熾凍龍の炎爪"
+      },
+      "description": {
+        "chS": "炽冻龙灼热的利爪。\r\n凡是被它撕裂之物，\r\n无不熔化殆尽。",
+        "jpn": "熾凍龍の灼熱の爪。\r\n引き裂く物は全て溶かして\r\nしまう究極の爪。"
+      }
+    },
+    {
+      "id": 26783,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 7200,
+      "buy_price": 72000,
+      "icon_type": 10,
+      "icon_color": 5,
+      "name": {
+        "chS": "炽冻龙的冰角",
+        "jpn": "熾凍龍の氷角"
+      },
+      "description": {
+        "chS": "炽冻龙极寒的角。\r\n能令四周骤然凝出冰块，\r\n将猎物尽数歼灭。",
+        "jpn": "熾凍龍の極氷の角。\r\n周囲一帯に氷塊を発現し\r\n標的を殲滅する。"
+      }
+    },
+    {
+      "id": 26784,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 24000,
+      "buy_price": 240000,
+      "icon_type": 22,
+      "icon_color": 6,
+      "name": {
+        "chS": "炽冻龙的对玉",
+        "jpn": "熾凍龍の対玉"
+      },
+      "description": {
+        "chS": "相传这颗宝玉能驾驭烈焰\r\n与绝对零度的坚冰。\r\n冰中可见火光摇曳。",
+        "jpn": "灼熱の炎と絶対零度の氷を制御\r\nしているとされる熾凍龍の玉。\r\n氷の中に炎が揺らめいている。"
+      }
+    }
+  ]
+}
