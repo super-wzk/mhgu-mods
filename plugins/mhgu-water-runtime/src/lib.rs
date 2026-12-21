@@ -309,6 +309,42 @@ fn current_gu_quest_id() -> u32 {
     id
 }
 
+// Absence of an active water quest is ambiguous during load, transfer
+// and teardown. Only a matching live descriptor confirms a land quest.
+#[unsafe(no_mangle)]
+pub extern "C" fn water_rt_confirmed_land() -> bool {
+    if !water_core_ready() || !service::on_game_thread() {
+        return false;
+    }
+    let id = current_gu_quest_id();
+    // Legacy mixed land/water quest also uses the monster callbacks on land.
+    if id == 0 || id == 11503 || find_quest(id).is_some() {
+        return false;
+    }
+    let live = rd32(MAIN + 0x188ad90);
+    if live == 0 || rd32(MAIN + 0x188ca48) == 0 {
+        return false;
+    }
+    let desc = rd32(live + 164);
+    if desc == 0 || rd32(desc + 8) != id {
+        return false;
+    }
+    // Use the logical map, never the carrier. A registered map keeps the
+    // full path even when its ready flag is clear or a quest alias is used.
+    let map = rd8(desc + 16);
+    if map == 0 || map == 0xff {
+        return false;
+    }
+    unsafe {
+        for i in 0..MAX_MAPS {
+            if MAPS[i].used && MAPS[i].map_id == map {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn current_active_water_quest() -> Option<QuestEntry> {
     let id = current_gu_quest_id();
     if id == 0 {

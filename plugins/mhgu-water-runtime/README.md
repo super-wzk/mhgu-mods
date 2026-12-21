@@ -2,7 +2,15 @@
 
 [水战四怪编号总表](../../docs/sea-dragons-ids.md) · [公共接口 crate](../../crates/mhgu-water-api/src/lib.rs) · [水战内容插件](../em046-02-abyssal-lagiacrus/README.md) · [运行时挂钩表（121 处）](../../tools/em046-02-abyssal-lagiacrus/hooks/water-wr06ab-runtime-hooks.csv)
 
-本插件发布独立的水战框架 NRO（编译输出 `mhgu_water_runtime.nro`，模组内安装名 `mhgu-water-runtime.nro`），不包含任何具体怪物物种 ID、怪物控制器或硬编码任务号。当未加载任何水战内容插件时，仅发布 `mhgu::WaterRuntimeV1` 与 `mhgu::WaterCpuBridgeV1` 服务，不安装全局 GU 挂钩。
+本插件发布独立的水战框架 NRO（编译输出 `mhgu_water_runtime.nro`，模组内安装名 `mhgu-water-runtime.nro`），不包含具体怪物物种 ID 或怪物控制器。当未加载任何水战内容插件时，仅发布 `mhgu::WaterRuntimeV1` 与 `mhgu::WaterCpuBridgeV1` 服务，不安装全局 GU 挂钩。
+
+## W01 陆地任务的怪物调度
+
+已确认的非水战任务在角色 3 至 9 的物理入口恢复原调用现场，直接转到 Forge 保存的原函数跳板。七处入口覆盖受击完成、AI 调度、目标指令、伤害、动作播放、坡面朝向和目标刷新。后续层回调、猎人控制、资源、镜头与清理继续使用原有路径。挂钩位置与 SDK 接口不变。
+
+只有在核心已就绪、主线程、任务编号与实时描述符一致，且任务和逻辑地图均未登记为水战时才走直通路径。旧混合任务 11503 仍走水战分派。已登记水战的加载、转场和暂时离水不依赖地图 ready 标志。
+
+验证时保留原有加载顺序。先在霸种冥雷龙任务检查索敌、连续出招和受击恢复，再从大海龙任务回村后重进。另检查冥海龙、皇海龙和炼黑龙的开场、水陆切换与退出。
 
 ## 职责与 WR06-AB 成果
 

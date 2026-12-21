@@ -7,6 +7,11 @@ typedef struct GuestHook { GuestFn fn; uint32_t target, original, stub, words[2]
 #define GUEST_LOOKUP_CAPACITY 256u
 #endif
 static GuestHook hooks[GUEST_HOOK_CAPACITY];
+/* Only physical monster entries may tail-return. Never bypass a nested
+ * shared-next call, where a provider can still have work after GU returns. */
+static bool monster_entry[GUEST_HOOK_CAPACITY];
+extern bool water_rt_confirmed_land(void);
+_Static_assert(offsetof(Cpu, pad) == 128, "arm_cpu_bridge tail PC");
 static uint32_t hook_count;
 static uint32_t active_slot;
 extern const uint32_t mhgu_hook_stubs[GUEST_HOOK_CAPACITY];
@@ -40,10 +45,17 @@ static uint32_t guest_register(const char *name, GuestFn fn) {
     hooks[i].stub = (uintptr_t)mhgu_hook_stubs + mhgu_hook_stubs[i];
     return hooks[i].stub;
 }
+uint32_t mhgu_guest_register_monster(const char *name, GuestFn fn) {
+    uint32_t i = hook_count;
+    uint32_t stub = guest_register(name, fn);
+    if (stub) monster_entry[i] = true;
+    return stub;
+}
 /* Wrap the existing water callback in-place. The previous C function
  * takes Cpu*, not a guest PC. Native original always remains the same. */
 GuestFn water_outer(uint32_t pc,GuestFn fn) {
     for(uint32_t i=0;i<hook_count;i++) if(hooks[i].target==pc){
+        monster_entry[i] = false;
         GuestFn old=hooks[i].fn;hooks[i].fn=fn;return old;
     }
     return NULL;
@@ -118,6 +130,13 @@ static void guest_original(Cpu *c, uint32_t target) {
 }
 void mhgu_guest_dispatch(uint32_t slot, Cpu *c) {
     extern bool water_core_ready(void);
+    /* The bridge restores entry SP, LR, flags and VFP registers before
+     * branching to this saved Forge trampoline. Do not call the patched
+     * address, skip its prologue, or execute the normal dispatcher as well. */
+    if (monster_entry[slot] && hooks[slot].original && water_rt_confirmed_land()) {
+        memcpy(c->pad, &hooks[slot].original, sizeof(uint32_t));
+        return;
+    }
     uint32_t saved=active_slot; active_slot=slot;
     memset(c->pad,0,4);
     /* Same GU nn::os::GetCurrentThread import as SDK service::on_game_thread. */

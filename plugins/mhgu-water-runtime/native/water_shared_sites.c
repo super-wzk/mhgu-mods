@@ -19,6 +19,7 @@ enum { MAIN = 0x200000u };
 extern void water_swim_main_hook(Cpu *c);
 extern void water_swim_gl_camera_hook(Cpu *c);
 extern void water_swim_shell_bind_hook(Cpu *c);
+extern uint32_t mhgu_guest_register_monster(const char *name, GuestFn fn);
 
 /* Rust runtime provider dispatchers */
 extern uint32_t water_rt_select_shell(uint32_t request, uint32_t native_root);
@@ -245,7 +246,11 @@ static bool shared_sites(bool commit) {
     /* 3. Install all 14 R3 shared hooks */
     for (unsigned i = 0; i < WATER_SHARED_ROLE_COUNT; i++) {
         uint32_t pc = MAIN + shared_chains[i].rva;
-        uint32_t stub = mhgu_guest_register(shared_chains[i].name, shared_entries[i]);
+        /* ReactionComplete through TargetRefresh are monster-only roles.
+         * Keep the shared camera, hunter, shell and cleanup chains intact. */
+        uint32_t stub = (i >= 3u && i <= 9u)
+            ? mhgu_guest_register_monster(shared_chains[i].name, shared_entries[i])
+            : mhgu_guest_register(shared_chains[i].name, shared_entries[i]);
         if (!stub || !mhgu_guest_set(pc, stub)) {
             mhgu_guest_log("[WaterRuntime] failed shared install +%x\n", shared_chains[i].rva);
             return false;
