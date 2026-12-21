@@ -38,6 +38,7 @@ for _fb in (
         sys.path.append(str(_fb))
 import arc3u
 import arcpack
+from sandship_audio import area_audio_rows, monster_audio
 from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 import common
 import convert_map_assets as cv
@@ -351,6 +352,7 @@ def build_hallowed_enemy(wua):
         new_b = b.replace(old_bank, new_bank) if old_bank in b else b
         final_rows.append((new_n, t, new_b))
 
+    final_rows = monster_audio(final_rows, 7)
     arc_bytes = arcpack.build(final_rows)
     assert arcpack.read(arc_bytes)[1] == final_rows
 
@@ -773,14 +775,17 @@ def build_night_stage_m56n(wua):
             slot += 1
 
         # Copy Jhen ship facility & ballista/cannon/gong/dragonator sound assets from verified m56d/a01.arc!
-        if area_num == 1:
+        if area_num in (1, 2):
             _, day_a01_rows = arcpack.read((WR06_JHEN / 'arc/stage/m56d/a01.arc').read_bytes())
+        if area_num == 1:
             for dn, dt, dd in day_a01_rows:
                 dl = dn.lower()
                 if dl.startswith('jhen\\facility\\') or dl.startswith('sound\\se\\map\\m25d\\') or dl.startswith('sound\\se\\map\\m26d\\'):
                     out_rows.append((dn, dt, dd))
 
         out_rows = ordered(out_rows)
+        if area_num in (1, 2):
+            out_rows = area_audio_rows(out_rows, 57, area_num, day_a01_rows)
         arc_bytes = arcpack.build(out_rows)
         assert arcpack.read(arc_bytes)[1] == out_rows
         emit(f'arc/stage/m57d/a{area_num:02d}.arc', arc_bytes)

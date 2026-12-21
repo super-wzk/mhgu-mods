@@ -16,6 +16,7 @@ sys.path.insert(0,str(tools))
 os.environ['GU_ROMFS']=str(gu.parent)
 import arcpack,emdata4u,mrl,mrl_build,mod4u2gu,mod,tex,efl4u2gu as eu,snd4u2gu as sd
 from hashlib import sha256
+from sandship_audio import area_audio_rows, monster_audio
 from sandship_resources import CARRY_BANK, bind_spawn, carry_bank
 mrl.PKG[0x22]=(str(gu/'system/app_shader/AppShaderPackage.mfx'),16,24)
 mrl.PKG[0x20]=(str(src/'system/ltshader/LtShaderPackage.lfx'),32,44)
@@ -75,6 +76,10 @@ def pack(path,data):
         # Same dependency order as the shared GU sandship assembler.
         # Keep questData/link ordering untouched outside model archives.
         rows=ordered_models(rows)
+    if path == 'arc/enemy/em013_08.arc':
+        rows = monster_audio(rows, 8)
+    elif path in ('arc/stage/m58d/a01.arc', 'arc/stage/m58d/a02.arc'):
+        rows = area_audio_rows(rows, 58, int(p.stem[-1]))
     write(p,arcpack.build(rows))
     assert read(p)==data
     print(path,len(data),sha256(p.read_bytes()).hexdigest())
