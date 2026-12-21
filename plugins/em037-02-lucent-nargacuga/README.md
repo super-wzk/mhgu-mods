@@ -1,5 +1,9 @@
 # 月迅龙内容插件
 
+## mods5.0 Fix53 兼容更新
+
+普通任务改为 10011509。打包时仍读取来源任务 11400，生成新任务档案、报酬与补给键。10011501 和联动任务 10011502 的判断保留。清理本插件旧输出后重新打包，避免仍发布 10011400。
+
 分支 `monster-port/em037-02-lucent-nargacuga` 对应 GU 资源 `em037_02`。插件和装配工具分别位于 [plugins/em037-02-lucent-nargacuga](../../plugins/em037-02-lucent-nargacuga/) 和 [tools/em037-02-lucent-nargacuga](../../tools/em037-02-lucent-nargacuga/)。更新时请用 `em037_02_lucent_nargacuga.nro` 替换 `lucent_nargacuga.nro`，避免重复加载。
 
 适用于 MHGU Switch 1.4 与 Forge。内容包有月迅龙战斗、古塔夜晚、普通与高难两项单怪任务、六种专属素材、月光与白影两套防具，以及 11 类共 18 把武器。
@@ -88,6 +92,6 @@ python tools/em037-02-lucent-nargacuga/prepare_runtime.py --runtime $Runtime --s
 
 新建含月迅的任务请查物种、图标和出生文件的接法。[接入说明](../../docs/lucent-registration.md) · [编号登记表](../../docs/lucent-ids.md)
 
-「不可视的迅龙」（10011400）和高难度「星天月地」（10011501）均取消了六种月迅素材各 1 份的固定报酬。随机任务报酬、剥取、捕获和部位破坏报酬不变。
+「不可视的迅龙」（10011509）和高难度「星天月地」（10011501）均取消了六种月迅素材各 1 份的固定报酬。随机任务报酬、剥取、捕获和部位破坏报酬不变。
 
 两份单怪任务均保留 selector 2 的第 3 行，部位倍率为 0.95。首部位首次与重置均为 171，普通任务旧值 324，高难旧值 372。实机重点核对连续硬直、尾破与倒地频率。

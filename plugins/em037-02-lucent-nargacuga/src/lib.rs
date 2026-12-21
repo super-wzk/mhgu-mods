@@ -111,7 +111,7 @@ static MAP_READY: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn quest_guard(id: u32) -> mhgu_sdk::quest::UnlockDecision {
     use mhgu_sdk::quest::UnlockDecision;
-    if matches!(id, 10011400 | 10011501 | 10011502) && (!REGISTERED.load(Ordering::Acquire) || !MAP_READY.load(Ordering::Acquire)) {
+    if matches!(id, 10011509 | 10011501 | 10011502) && (!REGISTERED.load(Ordering::Acquire) || !MAP_READY.load(Ordering::Acquire)) {
         UnlockDecision::Locked
     } else {
         UnlockDecision::Native

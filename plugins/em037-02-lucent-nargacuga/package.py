@@ -228,7 +228,7 @@ def patch_rewards(b):
 
 def quests(a,arcpack):
     manifests=[]
-    for old,new in [(11400,10011400),(11501,10011501)]:
+    for old,new in [(11400,10011509),(11501,10011501)]:
         src=a.args.native/f'loc/arc/quest/q{old:07}.arc';rows=arcpack.read(a.source(src))[1]
         oldid=f'{old:07}';newid=str(new);renames={}
         for name,kind,b in rows:

@@ -1,5 +1,5 @@
 #pragma once
-#define LC_QUEST_ID 10011400u
+#define LC_QUEST_ID 10011509u
 #define LC_CHALLENGE_QUEST_ID 10011501u
 /* Mixed quests reserved for a later content dependency; never registered here. */
 #define LC_FOUR_HUNT_QUEST_ID 10011500u
