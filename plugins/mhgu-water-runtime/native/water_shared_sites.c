@@ -1,5 +1,5 @@
 /* mhgu-water-runtime shared dispatch (14 R3 sites, including 0x4A1C84 ShellBind
- * transferred in WR06-A), shell resource router (1 R4 site: 0x48C5E8; battle &
+ * transferred in WR06-A), shell resource router (1 R4 site: 0x48C5EC; battle &
  * event BGM moved to official SDK BGM1 in WR02), and cutscene camera event
  * router (2 sites: 0x1C4AC LR=0x21B08, 0x1E95C).
  *
@@ -145,28 +145,30 @@ void water_shared_call_next(uint32_t role, uint32_t layer, Cpu *c) {
 
 /* -------------------------------------------------------------------------
  * 1 R4 resource mid-hook (WR02: 0x4E60DC, 0xB6D73C, 0xB6D770 retired to SDK BGM1):
- *   0x48C5E8 shell_resource_site (family 230/231)
+ *   0x48C5EC shell_resource_site (family 230/231)
  * ------------------------------------------------------------------------- */
 __attribute__((used, noinline))
 static uint32_t shell_select_c(uint32_t request, uint32_t native_root) {
     return water_rt_select_shell(request, native_root);
 }
 
-/* 48C5E8 is before the null-slot rejection, reference acquire, factory and
- * instance initializer. Reproduce LDR r7,[r1,#28] and CMP r7,#0 on both paths. */
+/* 48C5EC is before the null-slot rejection, reference acquire, factory and
+ * instance initializer. Consume the previously selected r7 and replay CMP/BEQ on both paths. */
 __attribute__((naked)) static void water_shell_resource_site(void) {
     __asm__ volatile(
         "push {r0-r3,r12,lr}\n"
         "vpush {d0-d7}\n"
         "mov r0,r6\n"
-        "ldr r1,[r1,#28]\n"
+        "mov r1,r7\n"
         "bl shell_select_c\n"
         "mov r7,r0\n"
         "vpop {d0-d7}\n"
         "pop {r0-r3,r12,lr}\n"
         "cmp r7,#0\n"
+        "ldreq pc,2f\n"
         "ldr pc,1f\n"
-        "1: .word 0x0068c5f0\n");
+        "1: .word 0x0068c5f4\n"
+        "2: .word 0x0068c698\n");
 }
 
 /* -------------------------------------------------------------------------
@@ -213,7 +215,7 @@ static bool shared_sites(bool commit) {
         uint32_t rva, first, second;
         void (*detour)(void);
     } mid_sites[] = {
-        { 0x48c5e8u, 0xe591701cu, 0xe3570000u, water_shell_resource_site },
+        { 0x48c5ecu, 0xe3570000u, 0x0a000028u, water_shell_resource_site },
         { 0x01e95cu, 0xe3a06000u, 0xe5846230u, water_before_camera_clear },
     };
     for (unsigned i = 0; i < sizeof(mid_sites) / sizeof(*mid_sites); i++) {

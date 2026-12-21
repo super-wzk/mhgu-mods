@@ -314,6 +314,11 @@ def equipment():
                 entry['processes'].append(recipe)
             assert entry['creates'] or entry['processes']
             out.append(entry)
+        # Renumber only existing nodes of this class, including their outgoing links.
+        moved = {e['id']: e['id'] - 8 for e in out if e['id'] in (229, 230)}
+        for e in out:
+            e['id'] = moved.get(e['id'], e['id'])
+            e['derive_id'] = [moved.get(child, child) for child in e['derive_id']]
         gear.emit_json(dest,path,dict(weapon=kind,equipments=out))
 if __name__=='__main__':
     quest()

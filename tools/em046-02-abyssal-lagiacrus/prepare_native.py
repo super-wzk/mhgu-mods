@@ -931,6 +931,16 @@ def compile_controllers(legacy, output, zig, include):
         source = source[:first] + source[last:]
         source = source.replace("uninstall();", "")
         path.write_text(source, encoding="utf-8")
+    # The facilities, particle colour and GL reaction use dedicated ARM sites.
+    # These three handlers now have dedicated ARM callers in hunter_bridge.c.
+    src = swim.read_text(encoding="utf-8")
+    for rva in (0x503b88, 0x503bb0, 0x503c7c):
+        src, count = re.subn(r"(?m)^\s*\{"+hex(rva)+r',0,"mg001_water_fac_[^\n]+', '', src)
+        if count != 1: raise ValueError(hex(rva))
+    for rva, label in [(0x327bac, "water_ls_trail_colour_consumer"), (0x2f147c, "water_gl_action_reaction_timer")]:
+        src,count=re.subn(r"(?m)^\s*\{"+hex(rva)+',0,"'+label+'",[^\\n]+','',src)
+        if count!=1: raise ValueError(label)
+    swim.write_text(src, encoding="utf-8")
     table = swim.read_text().split("static Hook hooks[]={")[1].split("};")[0]
     shared = (runtime_bridge / "water_shared_sites.c").read_text()
     rvas = [int(x,16) for x in re.findall(r"\{\s*(0x\w+?),0,",table)]

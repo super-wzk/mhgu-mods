@@ -20,7 +20,7 @@ typedef void (*GuestFn)(Cpu*);
 #endif
 
 
-enum { MAIN=0x200000u, ENTRY_RVA=0x3bcac4u, OTOMO_RVA=0x259894u, A033_QUEST=11582u };
+enum { MAIN=0x200000u, ENTRY_RVA=0x3bcaccu, OTOMO_RVA=0x259894u, A033_QUEST=11582u };
 static uint32_t (*reg_hle)(const char*,GuestFn);
 static bool (*set_hook)(uint32_t,uint32_t);
 static uint32_t (*get_hook)(uint32_t);

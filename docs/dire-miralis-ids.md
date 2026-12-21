@@ -13,7 +13,7 @@
 | 地图 | **`MapId(55)`（`0x37` · 厄海）** | `loc/arc/stage/map_com/m55.arc`、`arc/stage/m55d/{m55d,a00,a01}.arc`；水陆混合场景、岸线扫掠、击龙枪与弩炮设施 |
 | 任务 | **`10011584`**（G4★） | 清单 `table/quest/dire_miralis.json`，`required_map=55`、`required_species=1293`、`icons=[6008]` |
 | 素材（9 种） | **`6052–6060`** | 清单 `table/item/dire_miralis.json`（明细见下表） |
-| 原生武器（12 类 22 把） | **装备 ID `229` / `230`，模型 ID `307`** | `table/equipment/weapon/dire_miralis/w{00,01,02,03,04,06,07,08,09,10,11,12}.json`（明细见下表） |
+| 原生武器（12 类 22 把） | **装备 ID `221` / `222`，模型 ID `307`** | `table/equipment/weapon/dire_miralis/w{00,01,02,03,04,06,07,08,09,10,11,12}.json`（明细见下表） |
 | 防具 | **本版未新增** | 暂未移植炼黑龙防具系列，后续分配须避开 `1436–1441` 与 `6600–6601` |
 | 战斗与过场音乐 | **`sound/bgm/battle/bgm_miralis.stqr`** | 经官方 SDK `mhgu::BattleBgmV1`（`BBG1`）注册：战斗曲 `0x09E7`（`sound/bgm/miralis/MQ_FIGHTLB.opus`）、`de067` 开场过场曲 `0x09E8`（`sound/bgm/miralis/de067_intro.opus`） |
 | 弹体与特效 | 私有壳体虚表 `0x017CBB6C`（family 231） | 经共享 Role 13 `0x4A1C84` Layer 0 绑定私有壳体虚表；世界坐标发射点经 `register_world_origin_provider` 路由；火球拖尾/落水/落地/受击与双肩喷发特效接入官方粒子系统 |
@@ -35,11 +35,11 @@
 
 部位破坏报酬见 `plugins/em046-02-abyssal-lagiacrus/src/dire_resources.rs`（`BREAKS`）；本体三点独立剥取（每点基础 3 次，自动区分陆地/水中/岸边地面高度）由私有 CommonLarge 槽 `264`（`0x0AC6C4`）驱动。
 
-## 十二类武器（装备 ID `229` / `230`，模型 ID `307`）
+## 十二类武器（装备 ID `221` / `222`，模型 ID `307`）
 
-清单位于 `table/equipment/weapon/dire_miralis/wNN.json`，每类武器由 `229` 生产并派生至 `230`（重弩 `w04` 与轻弩 `w06` 为单阶 `229`）：
+清单位于 `table/equipment/weapon/dire_miralis/wNN.json`，每类武器由 `221` 生产并派生至 `222`（重弩 `w04` 与轻弩 `w06` 为单阶 `221`）：
 
-| 种类 | 装备 `229` | 装备 `230`（派生） | 模型 ID |
+| 种类 | 装备 `221` | 装备 `222`（派生） | 模型 ID |
 | --- | --- | --- | --- |
 | `w00` 大剑 | 炼狱大剑 | 死神亦灭之炽剑 | 307 |
 | `w01` 片手剑 | 炼狱利刃 | 其刃宛如曙光 | 307 |

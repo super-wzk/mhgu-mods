@@ -224,7 +224,7 @@ def load_gear(a,dest,id,v,formats):
     if v==5:
         weapons={k:(ts[rf'table\weapon{k:02}BaseData'][0],*gear.WEAPONS[k][1:])for k in (1,3,4,10,11)}
         gear.equipment(a.source,dest,formats,a.weapons_tool,a.resident,sections,ts,text,ITEMS,
-                       namespace=id,weapons=weapons,equipment_id=226,model_id=304)
+                       namespace=id,weapons=weapons,equipment_id=219 if id=="goldbeard_ceadeus" else 226,model_id=304)
     data=sections['BUI ']
     assert struct.unpack_from('<II',data)==(3,12) and data[8:12]==bytes([20,50,30,4])
     offset=16

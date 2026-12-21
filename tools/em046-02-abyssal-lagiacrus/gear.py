@@ -236,7 +236,7 @@ def equipment(source, dest, formats, weapons_tool, resident, sections, tables, t
                     raise ValueError("missing GU sharpness curve")
                 sharpness[kind,old,level["mLevel"]] = curve,struct.unpack_from("<7H", curves, 8+14*curve)
         entry = dict(
-            id=equipment_id, model_id=model_id, archive=archive.replace("/", "\\"), model=primary,
+            id=218 if namespace=="abyssal-water" and equipment_id==225 and kind in (0,1,2,3,4,6,7,8,9,10,11,12) else equipment_id, model_id=model_id, archive=archive.replace("/", "\\"), model=primary,
             sound_request=row["mSrqrNo"], sound_material=row["mSndMaterial"],
             limit_level=row["mMaxLvForLimit"], rarity=row["mRare"],
             price=row["mPrice"], price_change_level=row["mPriceChangeLv"],

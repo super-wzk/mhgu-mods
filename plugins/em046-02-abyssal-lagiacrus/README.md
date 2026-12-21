@@ -1,5 +1,9 @@
 # 水战四怪内容插件（em046_02_abyssal_lagiacrus）
 
+## mods5.0 Fix53 兼容更新
+
+四条编号分支共用一份水战运行时和内容。运行时挂钩表见 plugins/mhgu-water-runtime/hooks.csv。组装前使用本分支 prepare_native.py 重新生成原生对象。任务入口移至 0x3BCACC，设施按调用点转发。冥海龙、皇海龙、炼黑龙装备分别使用 218、219、221–222，派生目标同步更新。
+
 [水战四怪编号总表](../../docs/sea-dragons-ids.md) · [冥海龙](../../docs/abyssal-lagiacrus-ids.md) · [大海龙](../../docs/ceadeus-ids.md) · [皇海龙](../../docs/goldbeard-ceadeus-ids.md) · [炼黑龙](../../docs/dire-miralis-ids.md) · [水战公共运行时](../mhgu-water-runtime/README.md) · [内容挂钩表（29 处）](../../tools/em046-02-abyssal-lagiacrus/hooks/water-wr06ab-content-hooks.csv)
 
 > **四条编号分支共享同一套水战实现**：`monster-port/em046-02-abyssal-lagiacrus`（冥海龙，共同维护入口）、`monster-port/em058-04-ceadeus`（大海龙）、`monster-port/em058-05-goldbeard-ceadeus`（皇海龙）与 `monster-port/em013-05-dire-miralis`（炼黑龙）指向**完全相同的提交**。整套水战只包含一份公共运行时（`mhgu-water-runtime.nro`）与一份四怪内容插件（`em046_02_abyssal_lagiacrus.nro`），**用户只需任选一条分支并安装一次**。

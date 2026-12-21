@@ -550,10 +550,181 @@ static void dire_pattern_site(uint32_t material, float dt) {
     apply(material,dt);
 }
 
+
+/* Only the private water managers own their clocks. All other callers go
+ * through the live GU entry (including DE and the sand-ship observers).
+ * DE reads [saved_regs+28] before dispatch. Replay LDR and tail-transfer
+ * with the actual GU return PC. The following CMP/MOV stays native.
+ * The old entry hooks are omitted by prepare_native.py. */
+__attribute__((used,noinline))
+static bool water_fac_owns(uint32_t manager) {
+    if (!manager || !water_running || !quest_active()) return false;
+    return (quest_is_a033() && manager == dragon.manager) ||
+           (quest_is_m14() && manager == facility.manager);
+}
+
+__attribute__((used,noinline))
+static uint32_t water_ready_2ed440_call(uint32_t actor,uint32_t b,uint32_t c,uint32_t d) {
+    return call_water_frame(u_fac_ready,0x503b88,MAIN+0x503b88,actor,b,c,d,MAIN+0x2ed448,NULL);
+}
+__attribute__((naked)) static void water_ready_2ed440(void) {
+    __asm__ volatile(
+        "ldr r0,[r0]\n"
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "bl water_fac_owns\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "ldreq lr,4f\n"
+        "ldreq pc,3f\n"
+        "bl water_ready_2ed440_call\n"
+        "ldr lr,4f\n"
+        "bx lr\n"
+        "3: .word 0x703b88\n"
+        "4: .word 0x4ed448\n");
+}
+
+__attribute__((used,noinline))
+static uint32_t water_ready_60eec0_call(uint32_t actor,uint32_t b,uint32_t c,uint32_t d) {
+    return call_water_frame(u_fac_ready,0x503b88,MAIN+0x503b88,actor,b,c,d,MAIN+0x60eec8,NULL);
+}
+__attribute__((naked)) static void water_ready_60eec0(void) {
+    __asm__ volatile(
+        "ldr r0,[r0]\n"
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "bl water_fac_owns\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "ldreq lr,4f\n"
+        "ldreq pc,3f\n"
+        "bl water_ready_60eec0_call\n"
+        "ldr lr,4f\n"
+        "bx lr\n"
+        "3: .word 0x703b88\n"
+        "4: .word 0x80eec8\n");
+}
+
+__attribute__((used,noinline))
+static uint32_t water_fire_2d950c_call(uint32_t actor,uint32_t b,uint32_t c,uint32_t d) {
+    return call_water_frame(u_fac_fire,0x503bb0,MAIN+0x503bb0,actor,b,c,d,MAIN+0x2d9514,NULL);
+}
+__attribute__((naked)) static void water_fire_2d950c(void) {
+    __asm__ volatile(
+        "ldr r0,[r0]\n"
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "bl water_fac_owns\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "ldreq lr,4f\n"
+        "ldreq pc,3f\n"
+        "bl water_fire_2d950c_call\n"
+        "ldr lr,4f\n"
+        "bx lr\n"
+        "3: .word 0x703bb0\n"
+        "4: .word 0x4d9514\n");
+}
+
+__attribute__((used,noinline))
+static uint32_t water_fire_120f800_call(uint32_t actor,uint32_t b,uint32_t c,uint32_t d) {
+    return call_water_frame(u_fac_fire,0x503bb0,MAIN+0x503bb0,actor,b,c,d,MAIN+0x120f808,NULL);
+}
+__attribute__((naked)) static void water_fire_120f800(void) {
+    __asm__ volatile(
+        "ldr r0,[r0]\n"
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "bl water_fac_owns\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "ldreq lr,4f\n"
+        "ldreq pc,3f\n"
+        "bl water_fire_120f800_call\n"
+        "ldr lr,4f\n"
+        "bx lr\n"
+        "3: .word 0x703bb0\n"
+        "4: .word 0x140f808\n");
+}
+
+/* At 503C8C GU has pushed r4,r5,fp,lr and saved manager in r4.
+ * The skipped water path used to return without running the GU clock. */
+__attribute__((naked)) static void water_manager_mid(void) {
+    __asm__ volatile(
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "mov r0,r4\n"
+        "bl water_fac_owns\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "movne r0,r4\n"
+        "popne {r4,r5,fp,pc}\n"
+        "ldr r0,[r0]\n"
+        "ldr r1,[r0,#0x60]\n"
+        "ldr pc,1f\n"
+        "1: .word 0x703c94\n");
+}
+
+/* XR fire Rathalos takes 327BAC, Nef takes +8. At +16 r6 contains
+ * the incoming r1. The registered effects only modify object data.
+ * A null continuation consumes the old native_original call in
+ * water_original; the actual native body runs here exactly once. */
+__attribute__((noinline,used)) static void water50_colour(uint32_t obj,uint32_t desc,uint32_t c,uint32_t d) {
+    if (water_running)
+        (void)call_water_frame(water_room_fx_colour_hook,0x327bac,0,obj,desc,c,d,0,NULL);
+}
+__attribute__((naked)) static void water50_colour_mid(void) {
+    __asm__ volatile(
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "mov r1,r6\n"
+        "bl water50_colour\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "mov r4,r3\n"
+        "mov r5,r2\n"
+        "ldr pc,1f\n"
+        "1: .word 0x527bc4\n");
+}
+/* The old GL handler only claims LR=2EF28C. Use that one call, and
+ * leave the XR reaction chain at 2F147C intact. Decline keeps r0=actor
+ * with the null continuation. The original caller tests r0 == 1. */
+__attribute__((noinline,used)) static bool water50_guard(uint32_t actor,uint32_t reaction) {
+    return water_running && actor>1 &&
+        call_water_frame(water_gl_reaction_hook,0x2f147c,0,actor,reaction,0,0,MAIN+0x2ef28c,NULL)==1;
+}
+__attribute__((naked)) static void water50_gl_site(void) {
+    __asm__ volatile(
+        "mov r1,r5\n"
+        "push {r0-r3,ip,lr}\n"
+        "vpush {d0-d7}\n"
+        "bl water50_guard\n"
+        "cmp r0,#0\n"
+        "vpop {d0-d7}\n"
+        "pop {r0-r3,ip,lr}\n"
+        "ldr lr,1f\n"
+        "movne r0,#1\n"
+        "bxne lr\n"
+        "ldr pc,2f\n"
+        "1: .word 0x4ef28c\n"
+        "2: .word 0x4f147c\n");
+}
 static const struct {
     uint32_t rva, first, second;
     void (*detour)(void);
 } water_sites[] = {
+    {0x327bbc, 0xe1a04003, 0xe1a05002, water50_colour_mid},
+    {0x2ef284, 0xe1a01005, 0xeb00087b, water50_gl_site},
+    {0x2ed440, 0xe5900000, 0xeb0859cf, water_ready_2ed440},
+    {0x60eec0, 0xe5900000, 0xebfbd32f, water_ready_60eec0},
+    {0x2d950c, 0xe5900000, 0xeb08a9a6, water_fire_2d950c},
+    {0x120f800, 0xe5900000, 0xebcbd0e9, water_fire_120f800},
+    {0x503c8c, 0xe5900000, 0xe5901060, water_manager_mid},
     {0xb0ffc4, 0xe5901074, 0xe3510000, (void (*)(void))dire_pattern_site},
     {0x2a84d8, 0xe92d4070, 0xed2d8b02, dire_land_site},
     {0x29bda0, 0xeb0149d8, 0xe2209001, water_incoming_site},

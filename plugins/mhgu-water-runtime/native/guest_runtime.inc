@@ -52,12 +52,45 @@ static uint32_t guest_get(uint32_t target) {
     if (g_rd32(target) == 0xe51ff004u) return g_rd32(target+4u);
     return 0;
 }
+
+/* 5.0: Estrellian owns the 3BCAC4 entry. Its trampoline or the native
+ * entry already pushed 6 words and set r6=r3. Rebuild the original
+ * six-argument frame for the unchanged WaterQuestAccess callback.
+ * The native fallback below never re-enters Estrellian or this site. */
+static uint32_t water50_entry_stub __attribute__((used));
+__attribute__((naked)) static void water50_entry_local(void) {
+    __asm__ volatile(
+        "pop {r4-r7,fp,lr}\n"
+        "ldr ip,1f\n"
+        "0: ldr pc,[pc,ip]\n"
+        "1: .word water50_entry_stub-(0b+8)\n");
+}
+__attribute__((naked)) static void water50_entry_native(void) {
+    __asm__ volatile(
+        "push {r4-r7,fp,lr}\n"
+        "mov r6,r3\n"
+        "cmp r1,#0\n"
+        "ldreq pc,1f\n"
+        "ldr pc,2f\n"
+        "1: .word 0x005bcde8\n"
+        "2: .word 0x005bcad4\n");
+}
 static bool guest_set(uint32_t target, uint32_t stub) {
     for (uint32_t i=0; i<hook_count; i++) {
         GuestHook *h = &hooks[i];
         if (h->stub != stub || h->target) continue;
         if (guest_get(target)) return false;
         h->words[0]=g_rd32(target); h->words[1]=g_rd32(target+4);
+        if (target == 0x005bcaccu) {
+            if (h->words[0]!=0xe3510000u || h->words[1]!=0x0a0000c4u) return false;
+            water50_entry_stub=stub;
+            h->target=target;
+            h->original=(uint32_t)(uintptr_t)water50_entry_native;
+            ForgeHook installed=forge_hook_create((void *)(uintptr_t)target,
+                                                  (void *)water50_entry_local,NULL);
+            return installed.target==target &&
+                guest_get(target)==(uint32_t)(uintptr_t)water50_entry_local;
+        }
         void *original=NULL;
         ForgeHook installed=forge_hook_create((void *)(uintptr_t)target,
                                               (void *)(uintptr_t)stub, &original);
