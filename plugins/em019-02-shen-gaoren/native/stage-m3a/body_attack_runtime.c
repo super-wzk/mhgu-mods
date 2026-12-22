@@ -164,6 +164,8 @@ static void arm(U slot) {
     V(U,s->owner,0x75d4)=old_hde;V(U,s->owner,0x75dc)=old_hts;
     f->attempted=1;f->serial=V(unsigned short,attack(slot),0x34);
     if(result!=1 || !V(unsigned char,attack(slot),5)) {close_slot(slot,10);return;}
+    if(f->id>=26 && f->id<=31 && same_instance(slot))
+        V(unsigned char,attack(slot),0x36)|=0x10u; /* radial, FU record 9 +5 */
     s->arms++;log_event(2,slot,V(unsigned char,s->owner,0xb720)?11u:0u,0);
 }
 void shen_foot_sample(U base,void *owner,U update,U clip,const ShenBodyAttackClock *clock) {

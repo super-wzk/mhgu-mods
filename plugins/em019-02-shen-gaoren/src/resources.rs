@@ -7,7 +7,7 @@ pub static RESOURCES: &[Resource] = &[
     Resource { slot: ResourceSlot::Motion2, path: c"enemy\\em019\\em019_02\\mot\\em019_02_2" },
     Resource { slot: ResourceSlot::Motion3, path: c"enemy\\em019\\em019_02\\mot\\em019_02_3" },
     Resource { slot: ResourceSlot::CameraMotion, path: c"enemy\\em019\\em019_02\\mot\\em019_02_cam" },
-    Resource { slot: ResourceSlot::SoundCall, path: c"sound\\call\\em\\em019" },
+    Resource { slot: ResourceSlot::SoundCall, path: c"sound\\call\\em\\em019_02" },
     Resource { slot: ResourceSlot::SoundBank, path: c"sound\\se\\em\\em019_02\\snd_em019_02" },
     Resource { slot: ResourceSlot::SoundPointsCommon, path: c"sound\\pts\\em\\em019_02c" },
     Resource { slot: ResourceSlot::SoundPointsUnique, path: c"sound\\pts\\em\\em019_02u" },

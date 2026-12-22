@@ -20,4 +20,6 @@ static const ShenAttackSource shen_attack_sources[] = {
     {21, 0, 5},
     {24, 0, 30},
     {25, 0, 30},
+    /* Generic FU 9, lead 0, duration 10 / 2. */
+    {26,0,5},{27,0,5},{28,0,5},{29,0,5},{30,0,5},{31,0,5},
 };
