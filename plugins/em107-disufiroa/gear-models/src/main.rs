@@ -41,6 +41,30 @@ fn main() -> Result<()> {
     let bytes = fs::read(out.join("input.fmod"))?;
     if name == "wh673" {
         ensure!(rig.roots.len() == 2);
+        // Each half of wh673 has an opaque shell and a second object
+        // with a black-backed flame decal. Use the existing skin writer.
+        use mhfz_resource::fmod::{SRC_BLEND_WORD, DEST_BLEND_WORD, BLEND_OP_WORD};
+        use mhgu_resource::mrl::{self, Material, SkinBlend};
+        let f = Fmod::parse(&bytes)?;
+        ensure!(f.objects().count() == 4 && f.materials().count() == 2);
+        for (index, obj) in f.objects().enumerate() {
+            let layer = index % 2;
+            let part = extract_mesh(obj, Some(&rig), TextureV::Source)?;
+            ensure!(part.strips.keys().copied().eq([layer as u32]));
+            let blend = f.rendering_block(index)?.map(|r| {
+                (r.words[SRC_BLEND_WORD], r.words[DEST_BLEND_WORD], r.words[BLEND_OP_WORD])
+            });
+            ensure!(blend == (layer == 1).then_some((1, 1, 0)));
+        }
+        let paths = [format!(r"weapon\disu\{name}_BM000"), format!(r"weapon\disu\{name}_spec")];
+        let mats = [0, 1].map(|i| Material {
+            name: material_name(i), albedo: 0, cutout: false,
+        });
+        let mrl = mrl::encode_skin(
+            &fs::read(out.join("input.mrl"))?, &paths, &mats, 1,
+            &[(1, SkinBlend::Add)].into(), None,
+        )?;
+        fs::write(out.join("tonfa.mrl"), mrl)?;
         for (i, r) in rig.roots.iter().enumerate() {
             fs::write(
                 out.join(format!("{i}.mod")),
@@ -74,7 +98,8 @@ fn main() -> Result<()> {
         }
         let mut parts = vec![];
         for (object, o) in f.objects().enumerate() {
-            let group = extract_mesh(o, Some(&rig), TextureV::Flip)?;
+            // BM000 preserves the PNG row order. GU samples FMOD UVs directly.
+            let group = extract_mesh(o, Some(&rig), TextureV::Source)?;
             let off = |m: u32| match name {
                 "wi271" => object >= 2,
                 "wg685" => matches!(m, 0 | 5),

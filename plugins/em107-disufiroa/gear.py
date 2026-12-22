@@ -39,15 +39,18 @@ def model_arc(name,kind,host_id):
         skeletons=[read()for _,k,_,_,read in members(host.read_bytes())if k==0x58a15856]
         assert len(skeletons)==len(paths)
         for i,b in enumerate(skeletons):(stage/f'base{i}.mod').write_bytes(b)
-    subprocess.run([w/'host/release/disu-parts.exe',source,stage,name],check=True)
     src=models/('GU-inferred-bow' if kind==10 else 'GU-preview')/(name+'.arc')
+    if name=='wh673':
+        template,=[read() for _,k,_,_,read in members(src.read_bytes()) if k==0x2749c8a8]
+        (stage/'input.mrl').write_bytes(template)
+    subprocess.run([w/'host/release/disu-parts.exe',source,stage,name],check=True)
     old=rf'weapon\disu\{name}'
     def transform(n,k,read):
         assert n.startswith(old)
         if k==0x58a15856:
             return [(v,k,(stage/f'{i}.mod').read_bytes()) for i,v in enumerate(paths)]
         if k==0x2749c8a8:
-            mat=bytearray(read())
+            mat=bytearray((stage/'tonfa.mrl').read_bytes() if name=='wh673' else read())
             for i in range(struct.unpack_from('<I',mat,12)[0]):
                 at=40+i*76
                 ref=mat[at:at+64].split(b'\0')[0].decode()
