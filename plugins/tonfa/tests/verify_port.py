@@ -340,12 +340,12 @@ def verify_iron_branches(g, smith, api, records, pouch, wallet):
     smith.press(B)
     smith.press(B)
     smith.open_upgrades()
-    for instance, path in ((1, [4357, 4428]), (2, [4357, 4381])):
-        check(instance, 4357, 0)
+    for instance, path in ((1, [10051, 10070]), (2, [10051, 10057])):
+        check(instance, 10051, 0)
         for key in path:
             weapon = weapons[key]
             for level, _ in enumerate(weapon["levels"]):
-                if key == 4357 and not level:
+                if key == 10051 and not level:
                     continue
                 recipe = (weapon["levels"][level - 1]["upgrade_recipe"] if level
                           else weapon["derived_from"]["recipe"])
@@ -359,7 +359,7 @@ def verify_iron_branches(g, smith, api, records, pouch, wallet):
                 if g.cpu.mem_read(smith.owner + 5, 1) == bytes([25]):
                     smith.press(B)
                 smith.press(A)
-                if key in (4428, 4381) and not level:
+                if key in (10070, 10057) and not level:
                     assert set(smith.rows.values()) == {"迅龙穿龙棍", "轰龙穿龙棍"}, smith.rows
                     if smith.rows[0] != weapon["name"]:
                         smith.press(DOWN)
@@ -378,8 +378,8 @@ def verify_iron_branches(g, smith, api, records, pouch, wallet):
             if g.cpu.mem_read(smith.owner + 5, 1) == bytes([25]):
                 smith.press(B)
             smith.press(RIGHT)
-    check(1, 4428, 3)
-    check(2, 4381, 3)
+    check(1, 10070, 3)
+    check(2, 10057, 3)
 
 
 def verify_smithy(g, api, *, forge_trial=False, branches=False):
@@ -483,6 +483,7 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
     smith.press(B)
     smith.press(B)
     smith.open_upgrades()
+    g.stub(0x3F8398, lambda *_: 0)
     verify_grimclaw(g, smith, api, records, wallet, pouch, out, ROOT / "equipment.json")
     # The existing trial occupies slot 0. The newly forged Tigrex is in slot 1.
     smith.press(0x20)
@@ -517,7 +518,7 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
         smith.press()
     verify_save(g, g.get(api + 16), out, expected_upgrade=14, last_instance=2)
     assert g.half(out + 4) == equipment and g.half(out + 6) == 3
-    assert g.run(g.get(api + 16), 1, out) and g.half(out + 4) == 4430
+    assert g.run(g.get(api + 16), 1, out) and g.half(out + 4) == 10071
 
 
 def replay():
@@ -550,7 +551,7 @@ def replay():
     assert any(first) and sum(peak) > sum(first) > sum(last)
 
     table = json.loads((NX / "table/equipment/weapon/w17/tonfa.json").read_bytes())
-    curse, = [row for row in table["equipments"] if row["id"] == 4383]
+    curse, = [row for row in table["equipments"] if row["id"] == 10059]
     base = r"weapon\frontier\tonfa\wh989"
     assert (curse["model"], curse["offhand_model"]) == (base, base + "_off")
     for suffix in ("_BM000", "_spec"):
@@ -577,9 +578,9 @@ def replay():
                             ("battle", (PROVIDER, PLUGIN))):
         initial = character_save({}, equipment=0x1101, upgrade=7) if scenario == "forge" else saved
         if scenario == "branches":
-            state = json.loads(character_save({}, equipment=4357))
+            state = json.loads(character_save({}, equipment=10051))
             box = state["data"]["equipment_box"]
-            box["instances"]["2"] = {"equipment": 4357}
+            box["instances"]["2"] = {"equipment": 10051}
             box["next_id"] = 3
             initial = json.dumps(state).encode()
         g = boot(elf, initial, order=())
@@ -652,6 +653,8 @@ def replay():
         elif scenario == "upgrade":
             verify_guide(g)
             verify_smithy(g, api)
+            g.cpu.hook_del(g.traps.pop(0x3F8398))
+            g.put(0x1885B58, 0)
             verify_guard_assets(g, archive)
         elif scenario == "forge":
             verify_smithy(g, api, forge_trial=True)

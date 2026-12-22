@@ -3,12 +3,11 @@
   "archive": "arc\\frontier\\relics",
   "equipments": [
     {
-      "id": 200,
-      "sort_id": 200,
+      "id": 10119,
       "name": "邪剑【戴因斯雷夫】",
       "details": "暗色双刃，剑锋染毒。\r\n龙 38　毒 25",
       "rarity": 10,
-      "price": 90000,
+      "price": 30000,
       "shop": true,
       "sound_request": 120,
       "sound_material": 1,
@@ -20,11 +19,10 @@
       "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
       "offhand_model": "weapon\\frontier\\relics\\wk477_off",
       "element2": 6,
-      "derived_from": {"from": 202, "level": 3, "recipe": {"materials": [[1457, 1], [1460, 2], [453, 5], [1778, 1]]}}
+      "derived_from": {"from": 10121, "level": 3, "recipe": {"materials": [[1457, 1], [1460, 2], [453, 5], [1778, 1]]}}
     },
     {
-      "id": 201,
-      "sort_id": 201,
+      "id": 10120,
       "name": "戴因斯雷夫",
       "details": "强化至Lv.3可派生为\r\n魔剑【戴因斯雷夫】。",
       "rarity": 8,
@@ -45,8 +43,7 @@
       "forge_recipe": {"materials": [[1444, 3], [453, 2], [334, 3]], "keys": [2, 0, 0, 0]}
     },
     {
-      "id": 202,
-      "sort_id": 202,
+      "id": 10121,
       "name": "魔剑【戴因斯雷夫】",
       "details": "强化至Lv.3可派生为\r\n邪剑【戴因斯雷夫】。",
       "rarity": 9,
@@ -64,7 +61,7 @@
       "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
       "offhand_model": "weapon\\frontier\\relics\\wi867_off",
       "element2": 6,
-      "derived_from": {"from": 201, "level": 3, "recipe": {"materials": [[1451, 2], [1456, 1], [444, 2]]}}
+      "derived_from": {"from": 10120, "level": 3, "recipe": {"materials": [[1451, 2], [1456, 1], [444, 2]]}}
     }
   ]
 }

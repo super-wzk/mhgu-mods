@@ -4,6 +4,27 @@
 
 先确定需要增加哪种内容。已有武器类型追加一件装备时，直接使用该类型的装备表。新增武器类型还需要在插件注册类型、风格和控制器，衔接[武器移植](weapons.md)。
 
+## 原生类型和独立武器的装备 ID
+
+按[分配表](../../tools/weapon_ids.json)选定全局编号。顶层 `weapon` 决定类型，条目 `id` 决定装备。原生类型的高编号使用该类原生字段，独立武器使用自己的字段。两者都使用 SDK 实例、配方和角色 JSON。建议将原生高编号放在单独的文件中，以便旧运行时仍能加载旧行。模型号和装备号分别分配。
+
+下面的示例只用于本地回放，发布前按系列分配实际编号。
+
+```json
+{
+  "weapon": 0,
+  "equipments": [
+    {
+      "id": 60000, "model_id": 1, "name": "测试大剑", "details": "编号回放",
+      "price": 100, "shop": true, "forge_recipe": {"materials": [[9, 1]]},
+      "levels": [{"attack": 100, "sharpness_type": 12, "sharpness_level": 4}]
+    }
+  ]
+}
+```
+
+在武器商店的「购买武器」或工房的「武器生产」选中大剑，按 A 打开列表。示例中的「测试大剑」会排在原有大剑之后。商店按 `shop` 判断是否解锁，工房按 `forge_recipe` 登记生产。高编号原生武器的生产和强化使用固定素材。首造可在 `forge_recipe.keys` 对应素材的位置填 `2`，按 GU 取得记录解锁，其他位置填 `0`。派生两端需同类且都使用 SDK 实例，写 `derivations` 或 `derived_from`，可设七个目标。原生高编号派生附目标 Lv.1 配方。独立武器的反向派生可用 `target_level` 和 `steps` 指定起始等级与分段配方。旧行与高编号间的派生会在登记时被拒绝。详见[读写与联机](../design/weapon-equipment-ids.md)。
+
 ## 阶段与产物
 
 | 阶段 | 需要完成 | 通过条件 |
@@ -35,6 +56,8 @@
 ```sh
 python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_ids.py
+python3 -m unittest tools.tests.test_weapon_ids tools.tests.test_package_release
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py
 ```
@@ -45,13 +68,13 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py
 - **保存与多人**。保存退出、重启读档、切换角色、返回集会所，检查实例与模型分别恢复。联机核对队员显示、名片、装备资料和归属。
 - **交付**。按[合包流程](../build.md#整合包与归档)核对模型、图标、清单及其依赖。交易与角色相关的脚本见[分项验收](../validation.md)。
 
-## 磁斩锤与穿龙棍的派生设计和验收
+## 边境武器的派生设计和验收
+
+[三条名剑路线](../../plugins/frontier-equipment/README.md#三条名剑路线)使用原生武器类型和[全局编号](../content-ids.md)。每条路线的首个编号是商店终点，第二个编号是工房起点。用[名剑回放](../../plugins/frontier-equipment/tests/verify_relics.py)核对关键素材、售价、整条强化路线和读档。三条名剑路线使用 `arc/frontier/relics.arc`。烤肉斩锤（10009）和母装备碎光斩锤（10007）都由磁斩锤包提供，使用 `arc/frontier/magnet_spike.arc`。
 
 ### 连续强化上限
 
-[三条名剑路线](../../plugins/magnet-spike/README.md#烤肉斩锤与三条名剑路线)在 w00 使用 200–209，w01 和 w11 各用 200–202。各系终点 200、起点 201。成品使用逐级 sharpness，保留原版共用斩味表。三条路线和 4129 共用 arc/frontier/relics.arc。
-
-磁斩锤和穿龙棍的所有普通路线从入手等级往后逐级检查。到达新等级时若解锁新的派生目标，连续计数归零。已有选项仍可选、换配方、改变斩味或提高面板都不算新分支。连续纯数值强化最多三次，若与每个位阶两次成长的旧规则冲突，优先遵守三次上限。二名例外，保留 Lv.11 换型和 Lv.12～15 四次逐证强化。雷狼龙保留 3／5／8 分流。纯爆破经碎龙、临界碎龙后，磁斩锤派生烤肉斩锤（4129），穿龙棍派生红黑龙。
+磁斩锤和穿龙棍的所有普通路线从入手等级往后逐级检查。到达新等级时若解锁新的派生目标，连续计数归零。已有选项仍可选、换配方、改变斩味或提高面板都不算新分支。连续纯数值强化最多三次，若与每个位阶两次成长的旧规则冲突，优先遵守三次上限。二名例外，保留 Lv.11 换型和 Lv.12～15 四次逐证强化。雷狼龙保留 3／5／8 分流。纯爆破路线经碎龙、临界碎龙后，磁斩锤转烤肉斩锤，穿龙棍转红黑龙。已发布编号沿用[分配表](../../tools/weapon_ids.json)，终强数值见[平衡表](frontier-terminal-balance.md)。
 
 合并时保留稀有素材、G 位狞猛化和固定加凑点门槛，逐一重算子项的开放等级与分段配方。缩短后的普通武器按新上限读取旧高等级实例。核对孔位、旧档满级换型、初次开放、延后换型、两类武器回放和金钱素材扣除。迅龙从 Lv.1 到 Lv.4 恰好强化三次，再转白疾风 Lv.11。
 

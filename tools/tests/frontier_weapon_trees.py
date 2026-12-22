@@ -1,15 +1,45 @@
-"""Check both Frontier weapon trees and replay their smithy upgrades."""
+"""Check Frontier weapon trees and replay their smithy upgrades."""
 
 import json
 import struct
 
 
+def setup_smithy(g):
+    """Provide a local hunter, wallet and full item table for the GU facilities."""
+    from verify_trade import setup_items
+
+    manager = g.alloc(40032)
+    g.put(0x1885B58, manager)
+    local = manager + 124
+    g.put(local + 28, 7 | (1 << 16))
+    g.stub(0x276278, lambda *_: 0)
+    g.stub(0x275A30, lambda *_: local)
+    g.put(0x188C670, g.alloc(27704))
+    money = g.get(0x1897F78) + 36
+    pouch, _, _ = setup_items(g)
+    table = g.get(0x18583A8)
+    entries, records = g.get(table + 28), g.alloc(2991 * 56)
+    g.put(entries + 100, 2991)
+    g.put(entries + 108, records)
+    g.stub(0xB84114, lambda *_: 0)
+    return local, money, pouch, records
+
+
+def supply_recipe(g, pouch, records, recipe, price):
+    g.put(g.get(0x1897F78) + 36, price)
+    g.cpu.mem_write(pouch + 26, bytes(200))
+    for i, (item, qty) in enumerate(recipe["materials"]):
+        g.put(records + 56 * item + 8, item)
+        g.cpu.mem_write(records + 56 * item + 14, b"\x63")
+        g.put(pouch + 26 + 4 * i, item | (qty << 16))
+
+
 def verify_fire_routes(data):
     weapons = {w["id"]: w for w in data["equipments"]}
     if data["weapon"] == 16:
-        ids = (4103, 4130, 4108, 4112, 4119, 4131, 4132, 4133, 4113, 4126, 4134)
+        ids = (10001, 10010, 10002, 10004, 10006, 10011, 10012, 10013, 10005, 10008, 10014)
     else:
-        ids = (4360, 4399, 4365, 4369, 4382, 4400, 4401, 4371, 4402, 4394, 4403)
+        ids = (10052, 10065, 10053, 10055, 10058, 10066, 10067, 10056, 10068, 10062, 10069)
     parents = [(), (0,), (0,), (1,), (2,), (3,), (4,), (3, 4), (5,), (6,), (7,)]
     for i, key in enumerate(ids):
         w = weapons[key]
@@ -40,7 +70,7 @@ def verify_catalog(g, api, manifest):
     data = json.loads(manifest.read_text(encoding="utf-8"))
     verify_fire_routes(data)
     by_id = {w["id"]: w for w in data["equipments"]}
-    iron, fast, wind = (4357, 4381, 4398) if data["weapon"] == 17 else (4101, 4159, 4161)
+    iron, fast, wind = (10051, 10057, 10064) if data["weapon"] == 17 else (10000, 10016, 10018)
     assert by_id[fast]["derived_from"]["from"] == iron
     assert by_id[wind]["derived_from"]["from"] == fast
     final = by_id[wind]["levels"][-1]
@@ -54,9 +84,10 @@ def verify_catalog(g, api, manifest):
             branch = gates.setdefault(edge["from"], {})
             assert edge["level"] not in branch
             branch[edge["level"]] = child["id"]
-    trial, wolf = (4353, 4446) if data["weapon"] == 17 else (4097, 4176)
+    trial, wolf = (4353, 10086) if data["weapon"] == 17 else (4097, 10033)
     assert sorted(gates[trial]) == [1, 2, 3, 4, 5, 6, 8]
-    assert gates[wolf] == {3: wolf + 1, 5: (4194 if wolf == 4176 else 4465), 8: wolf + 2}
+    children = (10087, 10095, 10088) if data["weapon"] == 17 else (10034, 10042, 10035)
+    assert gates[wolf] == dict(zip((3, 5, 8), children))
     assert len(by_id[fast]["levels"]) == 4 and gates[fast] == {4: wind}
     for key, w in by_id.items():
         if w["rarity"] == 11 and len(w["levels"]) == 15:
@@ -66,8 +97,8 @@ def verify_catalog(g, api, manifest):
             run = 0 if level in gates.get(key, {}) else run + 1
             assert run <= 3, (key, level)
     if data["weapon"] == 17:
-        assert by_id[4383]["levels"][-1]["attack"] == 310
-        last = by_id[4474]["levels"][-1]
+        assert by_id[10059]["levels"][-1]["attack"] == 310
+        last = by_id[10103]["levels"][-1]
         assert (last["sharpness_type"], last["sharpness_level"]) == (144, 10)
         assert last["sharpness"] == [30, 30, 30, 30, 30, 390, 450]
     else:
@@ -135,7 +166,7 @@ def verify_grimclaw(g, smith, api, records, wallet, pouch, out, manifest):
 
     data = verify_catalog(g, api, manifest)
     catalog = {w["id"]: w for w in data["equipments"]}
-    route = (4101, 4158, 4160) if data["weapon"] == 16 else (4357, 4428, 4430)
+    route = (10000, 10015, 10017) if data["weapon"] == 16 else (10051, 10070, 10071)
     instance = g.get(api + 16)
     # At Lv.1 only the iron branch and normal upgrade are unlocked.
     for target in route:
@@ -229,12 +260,12 @@ def verify_steps(g, smith, api, records, wallet, pouch, out, item):
     start = (incoming[0] if isinstance(incoming, list) else incoming).get("target_level", 1)
     for rank, level in enumerate(item["levels"][start - 1:-1], start):
         materials = level["upgrade_recipe"]["materials"]
-        if target in (4160, 4430):
+        if target in (10017, 10071):
             assert materials[0] == [1993 + rank, 1]
         for i, (kind, count) in enumerate(materials):
             g.cpu.mem_write(records + 56 * kind + 14, bytes([99]))
             g.put(pouch + 26 + 4 * i, kind | count << 16)
-        overlap = target in (4101, 4357) and rank == 1
+        overlap = target in (10000, 10051) and rank == 1
         supply_points(g, records, pouch, level, overlap=overlap)
         g.put(wallet + 36, item["price"] * (rank + 1))
         if g.cpu.mem_read(smith.owner + 5, 1) == bytes([25]):

@@ -372,5 +372,5 @@ if __name__ == "__main__":
     # Both Lv.3 Stygian Zinogre weapons have two slots and curve 127 at
     # sharpness level 10. The trial weapons no longer reach purple with Handicraft.
     for carrier in ((10, 0x174E9E0), (4, 0x174C694), (6, 0x174CF64)):
-        verify("tonfa", 4465, "tf", (1002, 1211, 1401), 14, carrier)
-        verify("magnet-spike", 4194, "ms", (1002, 1201, 1440), 78, carrier)
+        verify("tonfa", 10095, "tf", (1002, 1211, 1401), 14, carrier)
+        verify("magnet-spike", 10042, "ms", (1002, 1201, 1440), 78, carrier)

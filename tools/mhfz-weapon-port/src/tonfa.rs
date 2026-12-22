@@ -71,7 +71,7 @@ pub fn build(
     output: &Path,
     wh989: &Path,
 ) -> Result<()> {
-    let curse = read(wh989).context("missing Tonfa 4383 model, supply --wh989 PATH")?;
+    let curse = read(wh989).context("missing Tonfa 10059 model, supply --wh989 PATH")?;
     fs::create_dir_all(output)?;
     // Share motion tracks, but split each pair using its own bind pose.
     let mut assets = Vec::new();

@@ -4,6 +4,8 @@
 
 ## 获取与强化
 
+[全局装备编号](../../tools/weapon_ids.json)保留 4353、4354，另分配 10051–10105，共 57 款、335 行等级数据。
+
 请配套支持七条派生和 `derived_from.steps` 的标准 MHGU SDK。试作型攻击从 60 升至 80，旧等级与孔位保留。Lv.1、2、3、4、5、6、8 依次开放铁制、白速龙王、黄速龙王、水兽、白电龙、眠丝和雷狼龙。已解锁的路线持续可选。固定材料和另缴素材点数分别计算，已预留的材料不能重复缴交。
 
 普通路线连续只增加数值的强化最多三次。迅龙 Lv.1～4 攻击依次为 95、160、220、235，Lv.4 可转白疾风 Lv.11。迅龙与白疾风保留原双手模型和独立配色。旧档超过新上限时显示新上限。
@@ -108,12 +110,13 @@ C 槽计时向左扫过半圆。持刀冲刺和普通格挡受击反应以四分
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除蓄力、飞行和派生输入，保留棍形态与槽值。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
 
-按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。咒具【缚杀】（4383）默认使用随源码提供的 [wh989.bin](models/wh989.bin)。如需另选输入，可在下方打包命令后加 `--wh989 "$WH989_BIN"`，变量指向单独提供的模型文件。不要用 `wi989.bin` 替代。来源和核对方法见[批量武器外观](../../tools/mhfz-weapon-port/README.md#批量武器外观)。在仓库根目录执行。
+按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。咒具【缚杀】（10059）默认使用随源码提供的原创模型 [wh989.bin](models/wh989.bin)。如需另选输入，可在下方打包命令后加 `--wh989 "$WH989_BIN"`，变量指向单独提供的模型文件。不要用 `wi989.bin` 替代。来源和核对方法见[批量武器外观](../../tools/mhfz-weapon-port/README.md#批量武器外观)。在仓库根目录执行。
 
 ```sh
 python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 cargo test --manifest-path plugins/tonfa/Cargo.toml
 python3 plugins/tonfa/tests/verify_port.py
+python3 plugins/tonfa/tests/verify_sharpness.py
 python3 plugins/tonfa/tests/verify_sockets.py
 python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"
 ```

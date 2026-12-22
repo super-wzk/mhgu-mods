@@ -3,12 +3,11 @@
   "archive": "arc\\frontier\\relics",
   "equipments": [
     {
-      "id": 200,
-      "sort_id": 200,
+      "id": 10116,
       "name": "神剑【加拉廷】",
       "details": "剑锋所及，猎物四肢麻痹。\r\n麻痹 32",
       "rarity": 10,
-      "price": 90000,
+      "price": 30000,
       "shop": true,
       "sound_request": 134,
       "sound_material": 1,
@@ -19,11 +18,10 @@
       ],
       "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
       "offhand_model": "weapon\\frontier\\relics\\wk478_off",
-      "derived_from": {"from": 202, "level": 3, "recipe": {"materials": [[1257, 1], [1246, 2], [456, 5], [1778, 1]]}}
+      "derived_from": {"from": 10118, "level": 3, "recipe": {"materials": [[1257, 1], [1246, 2], [456, 5], [1778, 1]]}}
     },
     {
-      "id": 201,
-      "sort_id": 201,
+      "id": 10117,
       "name": "加拉廷",
       "details": "强化至Lv.3可派生为\r\n神剑【加拉廷】·原型。",
       "rarity": 8,
@@ -43,8 +41,7 @@
       "forge_recipe": {"materials": [[1240, 3], [456, 2], [334, 3]], "keys": [2, 0, 0, 0]}
     },
     {
-      "id": 202,
-      "sort_id": 202,
+      "id": 10118,
       "name": "神剑【加拉廷】·原型",
       "details": "强化至Lv.3可派生为\r\n神剑【加拉廷】。",
       "rarity": 9,
@@ -61,7 +58,7 @@
       ],
       "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
       "offhand_model": "weapon\\frontier\\relics\\wi565_off",
-      "derived_from": {"from": 201, "level": 3, "recipe": {"materials": [[1249, 2], [1256, 1], [444, 2]]}}
+      "derived_from": {"from": 10117, "level": 3, "recipe": {"materials": [[1249, 2], [1256, 1], [444, 2]]}}
     }
   ]
 }

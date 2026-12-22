@@ -8,19 +8,13 @@ use mhgu_resource::{
 };
 use std::path::Path;
 
-pub fn build(dat: &Path, meat: &Path, material: &Path) -> Result<Vec<u8>> {
+pub fn build(dat: &Path, material: &Path) -> Result<Vec<u8>> {
     let dir = dat.join("extend");
     let wk = read(&dir.join("wk000.abn"))?;
     let wi = read(&dir.join("wi500.abn"))?;
     let wh = read(&dir.join("wh000.abn"))?;
     let wf = read(&dir.join("wf000.abn"))?;
-    // Some clients replace the event hammer in wk000.abn.
-    let mut assets = package::weapon_parts(
-        &read(meat)?,
-        material,
-        r"weapon\frontier\relics\wk476",
-        model::TextureV::Source,
-    )?;
+    let mut assets = Vec::new();
     for (source, prefix, id) in [
         (&wk, "wk", 321),
         (&wk, "wk", 477),
@@ -46,7 +40,7 @@ pub fn build(dat: &Path, meat: &Path, material: &Path) -> Result<Vec<u8>> {
             .enumerate()
             .map(|(i, _)| model::material_name(i))
             .collect::<Vec<_>>();
-        // Both paired models have independent root trees at 0 and 3.
+        // Paired models have independent root trees at 0 and 3.
         for hand in 0..if great { 1 } else { 2 } {
             let name = if hand == 0 {
                 stem.clone()
@@ -70,7 +64,10 @@ pub fn build(dat: &Path, meat: &Path, material: &Path) -> Result<Vec<u8>> {
             for obj in f.objects() {
                 let mut group = model::extract_mesh(&obj, Some(&rig), model::TextureV::Source)?;
                 let side = |b: u8| usize::from(!great && b >= 3);
-                if side(group.vertices[0].bones[0]) != hand {
+                let Some(first) = group.vertices.first() else {
+                    continue;
+                };
+                if side(first.bones[0]) != hand {
                     continue;
                 }
                 for v in &mut group.vertices {

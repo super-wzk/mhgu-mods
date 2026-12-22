@@ -20,6 +20,7 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 | `weapon-model` | 从 MHA 武器包按成员名取出 PAC，将 FMOD/FSKL/贴图转为 GU 的 MOD/MRL/TEX。 |
 | `magnet-spike-icon` | 从 `mhf.bin` 导出磁斩锤 64×64 武器图标 TEX。 |
 | `magnet-spike-battle` | 导出磁斩锤动作/武器 ARC、HTS、音效表 `frontier_ms_sound.flse`、状态表 `magnet_spike.fmsa` 及粒子路由。 |
+| `relics` | 为三条原生名剑路线生成 `relics.arc`。 |
 | 通用武器转换（`src/hunter.rs` 等） | 导出各极之型武器动作、音效、粒子、HUD 与 `feedback.vib` 手柄震动波形。 |
 
 `weapon-model` 从 MHA 武器包按成员名取出 PAC，将 FMOD 网格、FSKL 骨骼和原贴图转换为 GU 的 MOD、MRL 和 TEX。磁斩锤打包脚本提供资源路径与材质模板。[磁斩锤构建](../../plugins/magnet-spike/README.md)
@@ -35,17 +36,19 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 
 ## 名剑与烤肉斩锤
 
-磁斩锤打包时自动调用 `relics`。大剑从 wf000、wh000、wi500 和 wk000 取各阶段模型。双剑和片手剑按两棵根骨架拆分主副手，以 GU 握把为原点缩放，沿用原始 UV。部分客户端的 wk476 已换成其他造型，因此使用仓库提供的烤肉模型，保留 11 节点变形骨架。独立转换命令如下。
+[边境装备打包脚本](../../plugins/frontier-equipment/package.py)调用 `relics` 生成 16 个主副手模型。转换器从本地 `extend/` 下的 `wf000.abn`、`wh000.abn`、`wi500.abn`、`wk000.abn` 提取部件。双剑和片手剑按骨架根节点拆分主副手，沿用原始 UV。
 
 ```sh
-cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- relics "$MHFZ_DAT" --wk476 plugins/magnet-spike/relics/wk476.bin --material-template "$MHGU_ROMFS/nativeNX/arc/enemy/em030_00.arc" -o target/relics.arc
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- relics "$MHFZ_DAT" --material-template "$MHGU_ROMFS/nativeNX/arc/enemy/em030_00.arc" -o target/relics.arc
 ```
+
+[磁斩锤打包脚本](../../plugins/magnet-spike/package.py)调用 `magnet-spike-battle`，将 `wk000.abn` 的 `wk476.bin` 写入 `magnet_spike.arc`，保留 11 个骨骼节点。若客户端替换了该成员，磁斩锤打包脚本和该子命令均支持 `--wk476 "$WK476_BIN"` 指定原始文件。输入为 41,202 字节，CRC32 为 `5c6574db`。模型输入与生成资源只保留在本地。
 
 ## 批量武器外观
 
 磁斩锤的 `magnet-spike-battle` 在传入 `--material-template` 时写入原版外观。再传入 `--designs DIR` 会导入目录中的 `M05.glb`、`M06.glb`、`M10.glb`，生成共用 w13w 骨架的三套外观。导入器针对这三份刚性绑定模型，使用 wk407 的绑定姿态。M10 的横向跨度保持不变，厚度方向离中轴超过 8 的部分缩至原来 65%，按逆转置变换法线。预览器的金属度和自发光效果不保证在 GU 中还原。
 
-[打包脚本](../../plugins/magnet-spike/package.py) 默认使用随源码提供的三份 GLB，缺少时自动执行以下两步。单独检查模型时，在仓库根目录运行下列命令。需要 Node.js 20+，无需安装 npm 依赖。
+[打包脚本](../../plugins/magnet-spike/package.py)默认在临时目录执行以下两步，传入 `--designs DIR` 时直接读取该目录的三份 GLB。单独检查模型时，在仓库根目录运行下列命令。需要 Node.js 20+，无需安装 npm 依赖。
 
 ```sh
 cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- magnet-spike-inputs "$MHFZ_DAT" -o target/magnet-designs
@@ -54,7 +57,7 @@ node plugins/magnet-spike/designs/generate.cjs target/magnet-designs
 
 程序化建模和原作部件组合共用 wk407 的绑定姿态。M05 为狱狼龙双翼造型，M06 组合 wk407 与 wk405 的翼部，M10 使用 wk391 的拳面。转换器从客户端 `extend/wk000.abn` 和 `extend/wi500.abn` 读取模型和贴图。中间 JSON 和 RGBA 仅用于本地构建。
 
-咒具【缚杀】（4383）需要单独的双根模型。打包脚本默认读取 `plugins/tonfa/models/wh989.bin`。直接运行转换器的 `tonfa` 子命令时，传入 `--wh989 plugins/tonfa/models/wh989.bin` 可替代默认的 `$MHFZ_DAT/weapon/wh989.bin`。已验证的输入为 32,972 字节，SHA-256 为 `59987ada5b4d6a78d8202b1b306f33ab26a59f91bbcdb67a8715adac4f3d1dbb`。
+咒具【缚杀】（10059）使用单独设计的双根模型。打包脚本默认读取 `plugins/tonfa/models/wh989.bin`。直接运行转换器的 `tonfa` 子命令时，传入 `--wh989 plugins/tonfa/models/wh989.bin` 可替代默认的 `$MHFZ_DAT/weapon/wh989.bin`。已验证的输入为 32,972 字节，SHA-256 为 `59987ada5b4d6a78d8202b1b306f33ab26a59f91bbcdb67a8715adac4f3d1dbb`。
 
 ```sh
 python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS" --wh989 plugins/tonfa/models/wh989.bin
