@@ -323,14 +323,42 @@ void shen_sdk_set_camera_hooks(void *update, void *reset) {
     original_camera_reset = reset;
 }
 
+/* Same decay, distance and sign as Yama 74. Apply only on the scene camera
+ * after 1DE34 and before 1C4AC. Presentation never advances the FU clock. */
+static void shen_apply_step(void *camera) {
+    static const float wave[30]={0.00000000f,0.62803147f,-1.25434156f,-1.87721358f,2.49494029f,3.10582854f,-3.70820393f,-4.30041539f,4.88083972f,5.44788600f,-6.00000000f,-6.53566842f,7.05342303f,7.55184469f,-8.02956728f,-8.48528137f,8.91773791f,9.32575154f,-9.70820393f,-10.06404682f,10.39230485f,10.69207829f,-10.96254549f,-11.20296512f,11.41267820f,11.59110992f,-11.73777121f,-11.85226009f,11.93426274f,11.98355442f};
+    unsigned tick=shen_feedback.remaining;
+    if(!tick || !quest_actor || shen_feedback.owner!=(unsigned)quest_actor ||
+       shen_intro_scene.camera!=(unsigned)camera || !shen_intro_scene.player ||
+       shen_intro_scene.player_area!=shen_feedback.area ||
+       shen_intro_scene.scene_area!=shen_feedback.area ||
+       FIELD(unsigned,camera,0x85c)!=shen_intro_scene.player ||
+       !intro_transition_finished())return;
+    unsigned rec=FIELD(unsigned,quest_actor,0x1428);
+    if(!rec || FIELD(int,rec,0x370)<=0)return;
+    float d2=0;
+    for(unsigned k=0;k<3;k++) {
+        float dx=FIELD(float,camera,0x40+4*k)-shen_feedback.origin[k];
+        d2+=dx*dx;
+    }
+    if(!(d2<4000000.f))return;
+    float dist;
+    __asm__("vsqrt.f32 %0,%1" : "=t"(dist) : "t"(d2));
+    float height=wave[tick]*(1.f-dist/2000.f);
+    FIELD(float,camera,0x44)+=height;
+    FIELD(float,camera,0x64)+=height;
+}
 void shen_sdk_camera_update(void *camera) {
     unsigned caller = (unsigned)__builtin_return_address(0);
     original_camera_update(camera);
-    if (caller == main_base + 0x21b00u)
+    if (caller == main_base + 0x21b00u) {
         shen_intro_camera_sampled(camera);
+        shen_apply_step(camera);
+    }
 }
 
 void shen_sdk_camera_reset(void *camera) {
+    if(shen_intro_scene.camera==(unsigned)camera)shen_feedback.remaining=0;
     shen_intro_camera_reset(camera, (unsigned)__builtin_return_address(0));
     original_camera_reset(camera);
 }

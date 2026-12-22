@@ -7,6 +7,8 @@
 #define GU_Q3_EXPLICIT_ROOT_OWNER 1
 #include "gu_m1.c"
 #include "fu_pose_clock.c"
+#include "../stage-m3a/fu_body_attack.h"
+#include "../stage-m3a/shen_present.h"
 #include "gu_pose_consumer.c"
 #include "gu_pose_hierarchy.c"
 #include "fu_root_interval.c"
@@ -132,6 +134,10 @@ static int shen_m1_driver_motion_impl_owned(GuM1Driver *d,void *obj,unsigned eng
     shen_gu_bridge_hold=0;
     if(!root_ok)
         return driver_release(d,DRIVER_BAD_INTERVAL);
+#ifdef SHEN_FULL_QUEST
+    if(idle_clip)shen_present(d->control.gu.config.game_base,obj,idle_clip->fu_clip,
+                              &req.clock,separate_owner_checked);
+#endif
     d->clock.current=d->receipt.next;d->clock.flags=d->receipt.next_flags;
 #ifdef SHEN_FULL_QUEST
     if(!was_bridge) {

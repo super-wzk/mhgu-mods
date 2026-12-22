@@ -230,6 +230,9 @@ int shen_m1_runtime_init(GuM1Runtime *r,const RuntimeConfig *config) {
     rt_zero(r,sizeof(*r));r->config=*config;r->initialized=1;return 1;
 }
 static void rt_release(GuM1Runtime *r,void *obj,u32 reason) {
+    if(shen_feedback.owner==(unsigned)obj) {
+        shen_feedback.owner=0;shen_feedback.remaining=0;
+    }
 #ifdef SHEN_INTRO
     intro_cancel(&r->driver.control.gu,obj);
 #endif
