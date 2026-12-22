@@ -1,0 +1,193 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,7 +7,7 @@
+ 
+ [dependencies]
+ libm = "0.2"
+-mhgu-sdk = { path = "../mhgu-sdk" }
++mhgu-sdk = { path = "../../../crates/mhgu-sdk" }
+ 
+ [target.'cfg(all(target_arch = "arm", target_endian = "little"))'.dependencies]
+ mhgu-forge-sys = "1.5.0"
+--- a/src/effects.rs
++++ b/src/effects.rs
+@@ -5,12 +5,8 @@
+ mod children;
+ #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+ mod fade;
+-#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+-mod lighting;
+ #[cfg(all(target_arch = "arm", target_endian = "little"))]
+ pub mod model;
+-#[cfg(all(target_arch = "arm", target_endian = "little"))]
+-pub(crate) mod vertices;
+ pub use children::{ChildClock, ChildEmitter};
+ 
+ #[cfg(all(target_arch = "arm", target_endian = "little"))]
+--- a/src/trail.rs
++++ b/src/trail.rs
+@@ -97,7 +97,18 @@
+             .iter_mut()
+             .find(|b| **b == 0 || read::<i32>(**b, 4) < retired)?;
+         if *slot == 0 {
+-            *slot = crate::effects::vertices::allocate(SIZE as u32)?;
++            let alloc: unsafe extern "C" fn(u32, u32) -> u32 =
++                core::mem::transmute(entry(0xb0b26c));
++            let allocation = alloc(120, 16);
++            if allocation == 0 {
++                return None;
++            }
++            let init: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
++                core::mem::transmute(entry(0xb0b2a8));
++            *slot = init(allocation, SIZE as u32, 0, 0);
++            if *slot == 0 {
++                return None;
++            }
+         }
+         let dest = read::<u32>(*slot, 24);
+         if dest == 0 {
+--- a/src/effects/model.rs
++++ b/src/effects/model.rs
+@@ -3,8 +3,6 @@
+ use core::ffi::c_void;
+ use mhgu_sdk::particle::{self, DrawModel, ModelRenderer};
+ 
+-#[path = "model_light.rs"]
+-mod light;
+ #[path = "wide.rs"]
+ mod wide;
+ 
+@@ -13,7 +11,6 @@
+ const SUBMIT: u32 = 0xc90380;
+ const MODEL_PATH: u32 = 80;
+ const MODEL_DRAW_RETURNS: [u32; 4] = [0xa95d10, 0xa96458, 0xa96b28, 0xa96fa8];
+-const FIXED_TINT: u8 = 1 << 4;
+ const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
+ const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
+ const MESH_WINDOW: u8 = 1 << 4;
+@@ -104,7 +101,6 @@
+ // C90380 takes the first four words in r0-r3, six more on the stack,
+ // and a specular multiplier in s0.
+ #[repr(C)]
+-#[derive(Clone, Copy)]
+ struct DrawArgs {
+     effect: u32,
+     context: u32,
+@@ -227,13 +223,6 @@
+         if !matches(params) || read::<[u8; 3]>(params, 136) != *b"FZF" {
+             return submit(&args);
+         }
+-
+-        let shading = read::<u8>(params, 119);
+-        // 81013748 overrides only the shared tint. Preserve the sampled RGBA otherwise.
+-        let white = u32::MAX;
+-        if shading & FIXED_TINT != 0 {
+-            args.color = (&raw const white) as u32;
+-        }
+         let mut matrix: [[f32; 4]; 4] = read(args.transform, 0);
+         args.transform = (&raw const matrix) as u32;
+         let draw_flags: u8 = read(params, 139);
+@@ -291,24 +280,9 @@
+         if read::<u32>(context, 360) & 0x2080000 != 0 {
+             return submit(&args);
+         }
+-        if matches!((shading >> 2) & 3, 1 | 3) {
+-            return light::draw(args, &matrix, params, shading, specular);
+-        }
+-        draw_main(args, params, specular)
+-    }
+-}
+-
+-unsafe fn draw_main(mut args: DrawArgs, params: u32, specular: u32) -> u32 {
+-    unsafe {
+-        let submit = |args: &DrawArgs| frontier_call_model(args, ORIGINAL_SUBMIT, specular);
+-        let DrawArgs {
+-            context, particle, ..
+-        } = args;
+-        let has_view = read::<u32>(context, 0xd7c) & !15 != 0;
+-        let draw_flags: u8 = read(params, 139);
+-        let color: u32 = read(args.color, 0);
+         let threshold: f32 = read(params, 140);
+         let soft = threshold > 0. && threshold.is_finite();
++        let color: u32 = read(args.color, 0);
+         let alpha = color >> 24;
+         let mut flags: [u32; 2] = read(particle, 0);
+         if draw_flags & NO_FOG != 0 {
+@@ -347,15 +321,10 @@
+             return submit(&args);
+         }
+ 
+-        let base = GAME_TEXT;
+-        let camera: unsafe extern "C" fn(u32) -> *const [[f32; 4]; 4] =
+-            core::mem::transmute(base + 0x885824);
+         let view: unsafe extern "C" fn(u32) -> *const [[f32; 4]; 4] =
+             core::mem::transmute(base + 0x885804);
+         let view = &*view(context);
+         let eye = (*camera(context))[3];
+-        let mut matrix: [[f32; 4]; 4] = read(args.transform, 0);
+-        args.transform = (&raw const matrix) as u32;
+         let depth = -(matrix[3][0] * view[0][2]
+             + matrix[3][1] * view[1][2]
+             + matrix[3][2] * view[2][2]
+@@ -369,7 +338,7 @@
+             return submit(&args);
+         }
+         let original = matrix;
+-        let blend = read::<u16>(particle, 0) >> 5;
++        let blend = read::<u16>(args.particle, 0) >> 5;
+         let [near_alpha, far_alpha] = super::fade::split(alpha as u8, blend);
+         let mut result = 0;
+         for (fraction, part) in [(0.25, near_alpha), (0.75, far_alpha)] {
+@@ -438,3 +407,8 @@
+         );
+     }
+ }
++
++/// Only queried synchronously on the serialized Forge registration thread.
++pub fn local_provider() -> bool {
++    unsafe { GAME_TEXT != 0 }
++}
+--- a/src/monster/target.rs
++++ b/src/monster/target.rs
+@@ -201,9 +201,7 @@
+             }
+             (refresh, lost)
+         });
+-        // A networked action still owns its last confirmed target point.
+-        // Clear or replace the GU slot on the next choose(), not mid-turn.
+-        if lost_primary && ctx.network_controller().is_none() {
++        if lost_primary {
+             ctx.clear_primary_target();
+         }
+         for slot in 0..4 {
+@@ -252,7 +250,6 @@
+         chosen.map(|(_, bearing, height)| (bearing, height))
+     }
+ 
+-    /// Live tracking for AI choices and macro continuations.
+     fn position(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
+         if !ctx.locally_owned() {
+             return ctx.primary_target_position();
+@@ -269,21 +266,4 @@
+     fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+         Self::geometry(ctx).map(|(bearing, _)| bearing)
+     }
+-
+-    /// GU 76154 refreshes the target before CB330 sends the action. Both
+-    /// consoles must use that point, even when the AI has lost its hunter.
+-    fn motion_target(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
+-        if ctx.network_controller().is_some() {
+-            ctx.primary_target_position()
+-        } else {
+-            Self::position(ctx)
+-        }
+-    }
+-
+-    fn motion_bearing(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+-        Some(bearing(
+-            ctx.simulation_position(),
+-            Self::motion_target(ctx)?,
+-        ))
+-    }
+-}
++}

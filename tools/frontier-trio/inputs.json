@@ -1,0 +1,30 @@
+{
+  "monsters": {
+    "107": {
+      "crate": "em107-disufiroa",
+      "nro": "c8746d33bf430c98a12e6f2f1a6c1af5df9a0aec7b87e5f8e0f2c63a90d20b35",
+      "arc": "bb5689b08becdcc1b47b7ccaca4aef3cc246c175705d2026501e74efc8f1d469"
+    },
+    "240": {
+      "crate": "em240-guanzorumu",
+      "nro": "95b24b102dde4e2838c84b2a820600ba29031d9e8827721c403637bca3f91ddd",
+      "arc": "8cea936be11edef0c1c0a5ec762715869a88efb3cd804f28257dd9766b36b6dd"
+    },
+    "242": {
+      "crate": "em242-harudomerugu",
+      "nro": "c88ed613e8cac973a51190776135d36bd25edcb324e007ef867123b3b8a49808",
+      "arc": "423bf3ffb4259e24d6a6a5aba6e6e5b32581ded323c60e8e50691004368c7ae5"
+    }
+  },
+  "inputs": {
+    "plugins/em107/target/assets/bindings.rs": "113ca8b66dfec310a389b8052cd62ab10cac3efe6035e91d1aea38402c782005",
+    "plugins/em107/target/assets/moon.rs": "2ce15bacb9bc9515ec75359c4cf77a47e1db5bd14933fb9bac5ddae1f3329aad",
+    "plugins/em107/target/assets/tables.rs": "21bef6dcc9983d53d9731f2ce9c1c40c7a27cb57712e42b45e0da23851c67a82",
+    "plugins/em240/target/assets/em240_00.bindings.rs": "b2382b9231a4ca68e555fa0febfdf609e81e64534b0563fda06750edb78b4b4d",
+    "plugins/em240/target/assets/em241_00.bindings.rs": "bc7df7b216cd852a14167ddc683156c6c89431ea21a5d446480ae85fe696102e",
+    "plugins/em240/target/assets/tables.rs": "21257cf89132692c65a251452aa44b050e2a28e0bbb92c5fb4177d869b26fe35",
+    "plugins/em240/src/awakened-zones.bin": "7c348de6f567258af33fe0d579925eff6adab60b621bae1c2575c7061f5c271e",
+    "plugins/em240/src/formation.bin": "55f94f679efb6408ab2801fcccbb43133a43d51fd15f66cc98c546c7bab04f95",
+    "plugins/field/em242_00.bindings.rs": "c254bd260f7a11fdd67969f7fc9f8d0322ea0231d886337c5c15eaa5d7d7cb6e"
+  }
+}

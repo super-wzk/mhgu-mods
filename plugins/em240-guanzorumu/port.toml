@@ -1,0 +1,12 @@
+source = "em154"
+target = 240
+[combat]
+rank = 7
+base_hp = 7200
+
+[entities.egyurasu]
+source = "em157"
+target = 241
+[entities.egyurasu.combat]
+rank = 7
+base_hp = 5000

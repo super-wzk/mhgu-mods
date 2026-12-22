@@ -1,0 +1,29 @@
+﻿模块,起始RVA,字节数,方式,处理函数,依据,备注
+em107_disufiroa.nro,0x008EDED4,8,函数,stage_color_fog,em107-disufiroa/src/fog.rs,仅 m72d 战区原色和距离匹配时应用事件，其他场景原样续行
+em107_disufiroa.nro,0x00697F88,8,函数,draw_heat,em107-disufiroa/src/heat.rs,仅 m72d 战区主 MhFilter 在 146 热浪期间临时混合落地色轨，原绘制一次并还原
+em107_disufiroa.nro,0x12db78,8,函数,kireaji_get_row,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x2864c4,8,函数,has_skill,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x62bb0c,8,函数,slash_gauge_update,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0xa4e7b4,8,函数,polygon_draw,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x176ad0,8,函数,hit_main,em107-disufiroa/src/gear/okiko.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x173a24,8,函数,hit_alt,em107-disufiroa/src/gear/okiko.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x173944,8,函数,hitzone_elem_pass,em107-disufiroa/src/gear/okiko.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x586574,8,函数,equip_elem_ui,em107-disufiroa/src/gear/okiko.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x58801c,8,函数,equip_elem_single_ui,em107-disufiroa/src/gear/okiko.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x29B8B8,8,中段,grade_init,em107-disufiroa/src/gear/bridge.rs,在 29B8D0 之前写回斩味，保留 4EC 虚表调用
+em107_disufiroa.nro,0x2ad414,8,中段,grade_update,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x178384,8,中段,hunter_contact,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x174b00,8,中段,alt_contact,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x544358,8,函数,hud_finish,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x546afc,8,函数,bar_width,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x176dd4,8,中段,forward_main,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x173c58,8,中段,forward_alt,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x174de0,8,中段,forward_alt2,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x178428,8,中段,wear_and_forward,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x2f0934,8,中段,forward_guard,em107-disufiroa/src/gear/bridge.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x56ea08,8,函数,panel_identity,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x183a9f0,4,补丁,elem,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x183a9f4,4,补丁,raw,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x183aa00,4,补丁,sweetspot,em107-disufiroa/src/gear.rs,炽冻扩展，前置和主线保留原入口
+em107_disufiroa.nro,0x29B7F4,8,中段,forward_init,em107-disufiroa/src/gear/bridge.rs,保留 s0 与 s1，显式转发 281998 一次回 29B7FC
+em107_disufiroa.nro,0x585910,8,函数,prepare_bar,em107-disufiroa/src/gear.rs,57FA00 六参原调一次，识别记录供 57FA0C 之后的宽度调用

@@ -1,0 +1,7 @@
+/target/
+/local-mhfz-sdk/
+/dist/
+/*.nro
+/assets/src/rows*.rs
+__pycache__/
+/src/*.bin

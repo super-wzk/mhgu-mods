@@ -1,0 +1,5 @@
+source = "em107_d"
+target = 107
+[combat]
+rank = 7
+base_hp = 7200

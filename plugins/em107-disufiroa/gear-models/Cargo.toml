@@ -1,0 +1,11 @@
+[package]
+name="disu-parts"
+version="0.1.0"
+edition="2024"
+publish=false
+[workspace]
+[dependencies]
+anyhow="1"
+glam="0.33"
+mhfz-resource={path="../../../tools/mhfz-resource"}
+mhgu-resource={path="../../../crates/mhgu-resource"}

@@ -2,6 +2,10 @@
 
 [项目首页](../README.md) · [移植流程](../docs/README.md) · [构建与安装](../docs/build.md) · [验收记录](../docs/validation.md)
 
+## 边境三龙 Fix53
+
+[炽冻龙、帝征龙与司银龙的源码、编号和隔离构建](../tools/frontier-trio/README.md)
+
 ## 实用工具
 
 [道具箱扩展](mhgu-sdk-runtime/README.md#道具箱扩展)内置于 SDK，随标准包默认开启。可独立关闭，不依赖实用插件。

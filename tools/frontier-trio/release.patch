@@ -1,0 +1,55 @@
+--- a/src/resource.rs
++++ b/src/resource.rs
+@@ -40,6 +40,15 @@
+             unsafe { release(failed) };
+         }
+         unsafe { self.request(ASYNC) };
++    }
++
++    // Release our load reference outside the shared lock. A queued sound
++    // request takes its own reference in 0x4EEAA4.
++    pub(crate) unsafe fn release_cached(&self) {
++        let ptr = self.pointer.with(core::mem::take);
++        if ptr != 0 {
++            unsafe { release(ptr) };
++        }
+     }
+ 
+     unsafe fn load_native(&self, mode: u32) -> Option<u32> {
+--- a/src/sound.rs
++++ b/src/sound.rs
+@@ -22,6 +22,12 @@
+         Self {
+             resource: CachedResource::new(0x2125bec, path),
+         }
++    }
++
++    /// # Safety
++    /// Game thread only, after the final actor using this bank exits.
++    pub unsafe fn release_cached(&self) {
++        unsafe { self.resource.release_cached() };
+     }
+ 
+     /// Queue the native sound bank without playing a cue.
+--- a/src/weapon/style/action/motion_bank.rs
++++ b/src/weapon/style/action/motion_bank.rs
+@@ -85,6 +85,19 @@
+         unsafe { self.resource(group, u32::from(slot)) };
+     }
+ 
++    /// # Safety
++    /// Called on the game thread after the last user of this bank retires.
++    pub unsafe fn release_cached(&self) {
++        for cell in &self.resources {
++            let ptr = cell.swap(0, Ordering::AcqRel);
++            if ptr != 0 {
++                let release: unsafe extern "C" fn(u32) =
++                    unsafe { core::mem::transmute(crate::memory::entry(0x887660)) };
++                unsafe { release(ptr) };
++            }
++        }
++    }
++
+     /// Resolve the caller's group from a packed GU motion ID.
+     ///
+     /// # Safety
