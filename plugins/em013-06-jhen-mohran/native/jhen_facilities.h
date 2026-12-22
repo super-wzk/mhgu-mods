@@ -634,14 +634,26 @@ static void hook_jhen_cannon_fire(Cpu *cpu) {
     guest_call(cpu,0x281998u,anim_args,2,anim_fp,2,&r);
     guest_invoke4(cpu,0x2FFE74u,p,5u,0,0,&r);
     guest_invoke4(cpu,0x283238u,p,0,0x200000u,0,&r);
+    uint32_t shot=0;
     if(guest_invoke4(cpu,0x466050u,0,0,0,0,&req) && req) {
         write32(req+8u,1u);write32(req+12u,p);
-        guest_invoke4(cpu,0x48C4F0u,read32(MAIN+0x1892550u),req,0,0,&r);
+        guest_invoke4(cpu,0x48C4F0u,read32(MAIN+0x1892550u),req,0,0,&shot);
     }
     if(guest_invoke4(cpu,0x27BCD0u,p,0,0,0,&r) && r==1u) {
         uint32_t fn=read32(read32(p)+864u);
         uint32_t args[]={p,2115u,(uint32_t)-99,0,0};
-        if(fn>=MAIN)guest_call(cpu,fn-MAIN,args,5,NULL,0,&r);
+        /* GU 2C4784 consumes the carried shot via hunter slot +360.
+         * Infinite items changes 3015F8 from MOV r7,r2 to MOV r7,#0.
+         * For that exact patch only, keep 301610's quest gate and use
+         * the same negative-delta path as 301638. The positive pickup
+         * and reward branches are inapplicable to this debit. */
+        if(fn==MAIN+0x3015E0u && read32(fn+0x18u)==0xE3A07000u) {
+            uint32_t q=read32(MAIN+0x188AD90u),blocked=1u;
+            if(shot && q && guest_invoke4(cpu,0x3A5ED0u,q,5u,1u,0,&blocked) && !blocked)
+                guest_call(cpu,0x28806Cu,args,4,NULL,0,&r);
+        } else if(fn>=MAIN) {
+            guest_call(cpu,fn-MAIN,args,5,NULL,0,&r);
+        }
     }
     /* Native nullsub_31 has no state or effect side effects. */
     cpu->r[0]=0;
