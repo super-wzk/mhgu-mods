@@ -15,14 +15,13 @@ fn word(b: &[u8], at: usize) -> Result<usize> {
 // the actual equipped model name to its native MOMO, including aliased files.
 pub(super) fn iron(dat: &Path) -> Result<Bank> {
     let mut bank = model_bank(dat, "we000snd.abn", b"we010.snd\0", 0..32)?;
-    let accent = bank
+    // The three additional charge accents are aliases of the full request.
+    let accent = *bank
         .voices
         .get(&14)
         .context("missing great sword charge accent")?;
-    let (wave, gain, cents) = (accent.wave, accent.gain, accent.cents);
     for cue in 128..=130 {
-        bank.voices
-            .insert(cue, mhfz_resource::sound::Voice { wave, gain, cents });
+        bank.voices.insert(cue, accent);
     }
     Ok(bank)
 }
@@ -49,6 +48,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
     if weapon == 11 {
         cues[0].extend([15, 16]); // 816F96BA touch and 816B278E detonation.
         cues[0].extend(19..=27);
+        // 81F9F864, family 16:6. Model request 30 is a release, not a wave.
+        cues[1].insert(99);
     } else if weapon == 4 {
         cues[0].insert(22);
     } else if weapon == 12 {

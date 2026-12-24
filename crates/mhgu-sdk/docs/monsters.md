@@ -6,7 +6,36 @@
 
 ## 统一注册
 
-从 `monster::when_ready` 调用 `monster::register(&DEFINITION)`。每个 `MonsterEntity` 填写一份 `SpeciesDefinition`，并按需选择行为、笔记、攻击方向、伤害回调、异常和联机编解码。`MonsterDefinition::entities` 可包含一个或多个物种，所有物种先登记，回调随后绑定。析构观察器 `on_destroy` 在整份定义上设置一次。参见[迁移示例与旧接口对照](migration.md#怪物服务迁移)和[声明类型](../src/monster/registration.rs)。
+用 [MonsterDefinition](../src/monster/registration.rs) 汇总插件的物种，每个 `MonsterEntity` 对应一个完整物种号。从 `monster::when_ready` 调用 `monster::register(&DEFINITION)`。
+
+```rust
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
+
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        hooks: Some(&HOOKS),
+        note: Some(&NOTE),
+        replication: Some(Replication::Native(&CODEC)),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
+};
+
+extern "C" fn bind() {
+    if let Err(error) = monster::register(&DEFINITION) {
+        forge::log::prelude::error!("monster registration failed: {error:?}");
+    }
+}
+
+#[forge::entry]
+fn start() {
+    monster::when_ready(bind);
+}
+```
+
+- `MonsterEntity::new` 默认只登记物种，行为选择器精确匹配变种，省略的能力不注册。边境插件将 `monster::register` 换为 [`mhfz_sdk::monster::register_port`](../../mhfz-sdk/src/monster.rs) 以启用边境粒子渲染，参见[极吼入口](../../../plugins/em057_11-howling-zinogre/src/lib.rs)。
+- `combat: Some(&COMBAT)` 与 `behavior_ext: Some(&BEHAVIOR)` 限 `CommonLarge` / `CommonLargeNoTerrain`，旧运行时缺少所需服务时在登记首个物种前返回 `RegisterError::Unavailable`。物种登记成功后再登记[猎人交互](scene.md#猎人交互)与 `QuestManager::register_intro`。
+- 多实体时将本体、尾部等依次放入 `entities`，运行时先核对编号、重复项与所需服务，再按顺序登记物种并绑定回调。`on_destroy` 在整份定义顶层登记一次，会收到所有怪物的析构通知，回调须按实例筛选后释放句柄。参见[双蛇入口](../../../plugins/em090-dalamadur/src/lib.rs)。同一插件中只调用一次 `monster::when_ready`，不要在 `monster::register` 后重复登记同一能力。分组服务端点见[运行时怪物服务](../../../plugins/mhgu-sdk-runtime/docs/monsters.md#怪物服务与兼容)。
 
 ## 实体骨骼挂接
 
@@ -38,6 +67,8 @@
 
 怪物的部位进度由 GU 保存。`MonsterContext::part_break_state(part)` 读取部位 0–7 的硬直次数，`part_break_stage(part)` 读取第二耐久对应的破坏或切断阶段，`break_reaction_part()` 读取本次反应选择的部位。
 
+`MonsterContext::set_static_hit_zone(slot, row)` 将当前个体的 `status + 1048 + 4 × slot` 指向常驻的十字节 GU 肉质行。槽位 0–7 有效，缺少 DTT 或槽位越界时不写入。共享 DTT 保持原样。插件按需调用 `reset_hit_zones()` 恢复默认行，或用 `set_hit_zone` 选择 DTT 备用组。
+
 常规破坏条件写入 `ResourceSlot::Parts` 绑定的 [DTP](../../../tools/monster-port/README.md#部位破坏)。GU 在硬直结算和联机补齐次数时执行 `99F98`，按条件登记报酬。`part_break_reward_mask()` 返回 `status + 23742` 的位 1–5，`part_break_reward_reported(slot)` 查询单个槽。槽 0 用于无素材的阶段。仅在 DTP 无法表示的特殊条件下，由主控调用 `report_part_break_reward(slot)`，通过 GU `9D458` 登记一次。
 
 `broken_parts_mask()` 读取另一个字段 `status + 948`。物种用 `mark_broken_parts(mask)` 经 `A3C94` 追加自己的标志，保留已有的断尾位。不能把报酬字段的位 0 当作断尾位。
@@ -49,6 +80,16 @@
 在 `MonsterEntity::note` 填入 `Some(&NOTE)`，即可将物种加入「猎人笔记 → 怪物列表」。也可通过 `SpeciesManager::register_note` 单独登记。说明至少提供一种语言，狩猎提示可省略。文本按 GU 的九种语言排列，缺译时优先使用英语。支持立即公开（`Always`）或该角色首次讨伐／捕获后公开（`AfterHunt`）。原版列表有 123 条，扩展最多登记 132 条；重复登记相同资料可成功，冲突会返回错误。[接口定义](../src/monster/species/notes.rs) · [极吼登记示例](../../../plugins/em057_11-howling-zinogre/src/lib.rs)
 
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em057_11-howling-zinogre/README.md)。
+
+### 私有粒子库
+
+按挂点需要选择 [`Anchor`](../src/particle.rs)。`Joint` 随关节位置，`JointPose` 还继承关节旋转，适合偏移已经刻在网格里的效果。`ScaledJoint` 用 GU 属性 30 乘粒子尺寸，局部偏移仍只受父骨变换一次。模型旋转后若网格飘离，先核对 PEL 的关节模式和生成器姿态。装备与怪物通过同一段代码写入原生粒子参数。
+
+将 PEL 登记到 `ResourceSlot::EffectUnique`，让 GU 随物种加载。用同一路径和路由表声明 `const EFFECTS: particle::BankSource`。直接调用 `emit`、`emit_tracked` 或 `emit_layers` 时，每批只查找一次 PEL。粒子管理器取得句柄后，SDK 归还临时引用。未就绪、加载失败和句柄不足时也会归还查找所得的引用。
+
+同一回调需要连续发射多条路由时，可以调用一次 `BankSource::open()`，在游戏线程借用返回的 `BankRef`。每次 `clone()` 增加一个 GU 引用，每个副本离开作用域时释放自己的引用。所有副本都应在资源管理器关闭前释放。每个已生成的粒子独立持有 PEL，可在怪物离场后继续播放至自身结束。
+
+需要进程常驻缓存的调用方继续使用 `particle::Bank::new`。只有该类型提供 `preload()` 和 `resource()`。参见[粒子接口](../src/particle.rs)和[引用计数回放](../../../plugins/mhgu-sdk-runtime/tests/verify_particle_bank.py)。
 
 ## 怪物行为扩展
 
@@ -100,6 +141,7 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 | --- | --- |
 | `open_attack` | 开启主通道 |
 | `open_attack_channel(AttackChannel, row, flags)` | 选择主或次通道，沿用 GU `7DC2C` 的 `a4 = 1` |
+| `open_sustained_attack_channel(channel, row)` | 按动作标记立即开启持续判定。GU `7DC2C` 的 `a4 = 0x802` 跳过 HDE 起始延迟，逐帧续期并保持命中序号。结束或中断时由调用方关闭通道 |
 | `open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` | 用 `a4 = 5` 按场景帧倒计时，扣除已过去的帧数，独立于动作倍速 |
 | `set_attack_channel_hit(channel, power, reaction)` | 修改本机活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
 | `extend_attack_channel(channel, frames)` | 为活动通道设置剩余时长下限，保留准备时间和命中编号。已关闭的通道保持关闭 |
@@ -127,7 +169,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 `CommonLarge` 与 `CommonLargeNoTerrain` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
 
-需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
+需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`Replication::Native`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
 
 只需给动作排序时，每个个体可保存一份 `network::ActionSequence`。发送时把 `issue()` 返回的 16 位序号写进自己的扩展字。接收时先验证内容，再用 `accept(ctx, serial)` 排除旧包和重复包。序号允许回绕，主控或出场代次变化时重新建立顺序。动作与状态快照共用序号、需要处理快照先到的物种继续在编解码器中联合校验。
 
@@ -141,6 +183,8 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ### 目标和感知
 
+- `primary_target_zone()` 调用 GU `979CC`，返回当前目标的地面区域号。`primary_hunter_actor()` 经 `C2EB4` 获取单一猎人目标的活体视图。目标不可解析时返回 `None`。
+- `shake_camera_at(preset, position)` 通过 GU `49EAC` 在指定世界坐标请求镜头震动。预设范围为 0 至 29，GU 按显示区域、距离和优先级处理。`shake_camera_in_area(preset, horizontal)` 用 `19148` 发送当前区域内无距离衰减的震动，支持 GU 允许无目标的预设，可附加水平分量。两个入口在没有场景或相机管理器时都跳过。
 - `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 只允许主控主动重定位。各端用 `set_motion_position` 应用已接受动作的位移或落点，用 `set_yaw` 写入根运动使用的朝向。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
 - `resume_emc()` 只在控制端标记动作完成并恢复解释器。中断后需要放弃宏续行的物种可调用 `resume_emc_at_state(state)`，显式指定要重新进入的主表槽。入口清除宏栈深度与等待时间，缺表或缺槽时沿用原生续行。
 - `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
@@ -149,7 +193,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ### 世界攻击与方向
 
-`MonsterWorldV1` 提供世界、挂接和扫掠接触体的创建、更新与取消。插件继续通过 `MonsterContext` 调用，旧服务兼容规则见[迁移指南](migration.md#运行时-abi-对照)。
+`MonsterWorldV1`（`MWD1`）提供世界、挂接和扫掠接触体的创建、更新与取消，半径调整单独发布 `MWR1`。插件统一通过 `MonsterContext` 调用，服务端点说明见[运行时怪物服务](../../../plugins/mhgu-sdk-runtime/docs/monsters.md#怪物服务与兼容)。怪物插件另可用 [`sound::Bank::play_monster`](../src/sound.rs) / `play_monster_at` 通过第 8 类怪物音源提交私有 SRQR 请求。
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。
 
@@ -157,9 +201,11 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。换片回调可用只读上下文调用 `cancel_world_attack(id)` 撤销本个体的旧判定。
 
+`set_world_sphere_radius(id, radius)` 用游戏单位设置已有单球 HDE 的绝对半径。保留中心、原生命中序号、计时与命中历史。独立服务 `mhgu::MonsterWorldAttack::Radius`（`MWR1`）缺失，或拥有者、句柄、形状、正有限半径不符合要求时返回 `false`。有未完成的扫掠时须先让该轮碰撞扫描完成。
+
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
 
-需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。运行时不提供句柄接口或创建失败时返回 `None`。旧运行时分别使用 `MAA1` 和 `MAA2` 提供布尔值和句柄。
+需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。运行时缺少 `MonsterWorldV1` 或创建失败时返回 `None`。
 
 需要保留粒子句柄的物种可用 [`particle::observe_release`](../src/particle.rs) 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 
@@ -167,9 +213,21 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 `MonsterWorldV1` 的扫掠扩展从 HDS 行与已加载的单形状 HTS 组创建 shell 接触体。调用 `spawn_world_shell_attack` 后，用现有世界攻击句柄逐次提交 `sweep_world_attack`，由上次与当前位置和半径形成世界空间胶囊。一次提交只参与下一轮 GU 扫描，原生命中序号随句柄保留。
 
-`world_attack_contact` 读取最近一轮的接触字节，`255` 表示提交后未命中，`None` 表示该轮未提交或未获得形状槽。按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[HDS 胶囊接口](../src/monster/world/sweep.rs)
+`world_attack_contact(id)` 同时支持 HDS 和 HDE 世界攻击。HDE 扫掠按轨迹顺序保留本轮第一个命中的接触字节，包括扫描后立即释放的中间段。返回 `255` 表示本轮已提交但没有命中。尚无扫描记录、未提交、已撤销或拥有者不匹配时返回 `None`。HDS 没有可用形状槽时也返回 `None`。
+
+按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[HDS 胶囊接口](../src/monster/world/sweep.rs)
+
+成组扫掠通过 `spawn_world_shell_group` 为一组 HTS 形状分配一个攻击句柄（形状数须与实际组相符，序号 `0xffff` 由 GU 分配或传入已有原生命中序号），再用 `sweep_world_group` 一次提交全组胶囊（各胶囊独立端点与半径，共用伤害、持续时间与状态；余量不足时整组跳过当轮扫描）。结果与取消复用 `world_attack_contact` 和 `cancel_world_attack`。`MWD1` 扫掠子表偏移 0/4/8 为单球创建/提交/查询，12/16 为成组创建/提交。
 
 物种可通过 `MonsterEntity::directions` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
+
+### 受击与承载
+
+- 独立 CommonLarge 物种在 [MonsterEntity](../src/monster/registration.rs) 中声明回调，由 `monster::register` 统一预检并绑定。`combat` 接收 [CombatHooks](../src/monster/hit.rs)，控制同击记录、第二部位、破坏硬直、死亡许可、染色、异常累计前处理和受击反应。阈值和伙伴关系由物种决定。
+- `behavior_ext` 接收 [BehaviorExt](../src/monster/behavior.rs)，控制收招、追踪前处理和地图骨。`Completion::Native` 保留 GU 收招，`Resume` 请求指定动作，拒绝时允许重试。两组都按完整物种号匹配，未填的回调保留原生处理。
+- 通过 [`hunter::interaction::register_ground`](scene.md#猎人交互) 登记 [地面提供者](../src/hunter/ground.rs)。在猎人主接触前采样，返回移动量与可选高度、向上法向及是否随面下降。第一个有效提供者接收 `resolved` 通知。没有匹配时走 GU 地形。不要再把同一支撑面作为通用动态碰撞重复提交。
+- `MonsterContext::finish_slain_motion_tracked` 保留原生剥取点所有权，返回的 `BodyCarve` 可随末帧更新圆柱。节点释放或复用后旧句柄失效。`gather::extra_carve` 读取 GU 的额外剥取次数。
+- `Character::select_material_animation` 按材质分组与名称选择轨道。`sound::WorldBank` 向当前区域或任务库提交定位声音。`stage::trace_with_object` 返回地形命中和地貌编号，`koware_is_disappearing` 可检查地貌是否正在消失。
 
 ### 动态碰撞面与动态采集点
 
@@ -181,13 +239,21 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ## 怪物异常与受制反应
 
-`MonsterEntity::ailments` 通过 `MonsterCombatV1` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
+`MonsterEntity::ailments` 通过 `MonsterCombatV2` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
 
 GU `C8DDC` 在各端通过 `72128` 递减 `status + 24076`。若完整持续时间从趴地开始，在对应片段切换时调用 `restart_ailment_timer()`。它按当前睡眠、麻痹或气绝标志读取 GU `A28BC`、`A2C04`、`A2F0C` 所用的 DT 行，只恢复计时。未置标志的束缚或缺失的时长行保留原计时。物种自行指定时长时可用 `set_ailment_frames()`。自定义麻痹、气绝动作在转入恢复片段时用 `finish_timed_ailment()` 清理本机仍有效的异常标志。该方法按标志调用原生清理函数，重复调用时不会再次提高已清理异常的耐性。请求下一动作和续行 EMC 交给 SDK 检查控制权。
 
 原生麻痹和扩展地面束缚都可使用动作 `10:31` 与 `ailment_frames()`。`MonsterContext::is_paralyzed()` 读取 GU `A2C04` 写入的麻痹标志。需要区分两者时，在动作更新中查询该标志。要保留受击方向，在 `on_reaction_enter` 中读取 `damage_reaction_yaw()`，后续的 `9D67C` 会重置它。
 
+## 世界坐标径向模糊
+
+[`particle::RadialBlur::world`](../src/particle/radial.rs) 在游戏线程向 GU 的第 17 层登记 `uRadialBlurFilter`。调用方指定中心、距离、透明度、采样次数和优先级，按自身的时间轴调用 `set_width`。宽度按 GU 的带符号 UV 方向填写。场景不可用时创建返回 `None`，已离场的单元不再更新。丢弃句柄时只请求移除仍由该句柄持有的单元。
+
 ## 任务与解锁
+
+调用 [QuestManager::register_intro](../src/quest/mod.rs) 为每项自定义任务登记静态 [Intro](../src/quest/intro.rs)，并检查返回值。旧版任务服务返回 `ServiceUnavailable`，无效任务号返回 `InvalidQuestId`，资源描述不合法或登记冲突返回 `IntroRejected`。填写地图、区域、无扩展名的 ARC、SDL、STQR、猎人动作槽和四个演员动作库。音频库提供按人数连续排列的四个类型 10 请求及类型 11 请求 1000。`multiplayer` 控制是否使用集体出发流程。单人每场首次进入指定区域时播放，资源失败时清理已取得的引用。未登记的任务沿用 GU。
+
+在 `player_slot = 15` 时，可用 `player_sounds` 为四个预览槽提供独立 MSS，`voices` 仅在猎人的 GU 声库路径匹配时给预览对象替换槽 1。无替换填 `&[]`。`player_effects` 可指定含第 2 组的 PEL，供 `uPlayerActor` 的 `EffectUniqueID` 和 `EffectCreateFlag` 触发。两种可选资源不需要时填 `None`。
 
 在游戏线程用 [QuestManager::current()](../src/quest/mod.rs) 获取句柄。`is_unlocked` 查询 GU 原生状态。`register_unlock` 登记 `UnlockCallback`，无注册或全部回调返回 `Native` 时由 GU 判定。
 

@@ -15,7 +15,7 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 
 
 def quest_game():
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.put(0x2126764, g.alloc(128))  # Model effect initialization reads the clock.
     # GU normally constructs the abstract uFestaEnemy DTI during startup.
     name = g.alloc(32)
@@ -224,9 +224,9 @@ def check(plugin, arc, sdk, bindings):
     g.inline_hooks |= {0x16B15C, 0x178B00}
     boot(g, ElfImage(sdk) if sdk.read_bytes().startswith(b"\x7fELF") else sdk, 0x9000000)
     label = g.alloc(40)
-    g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV1\0")
+    g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV3\0")
     service = g.run(0x7AEF68, g.run(0x7CBDB4, label, 0xFFFFFFFF) & 0x7FFFFFFF)
-    api = g.get(service + 36)
+    api = g.get(g.get(service + 36))
     register = g.get(api)
     registered = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: registered.append(c.reg_read(arm.UC_ARM_REG_R1)),
@@ -795,7 +795,9 @@ def check(plugin, arc, sdk, bindings):
     queued_cues, banks = observe_monster_audio(g, actor, pel)
 
     def shot_cues():
-        return [c for bank, c in queued_cues if bank == banks["plus"] and c in (12, 13, 14)]
+        shots = [c for bank, c in queued_cues if bank == banks["plus"] and c % 256 in (12, 13, 14)]
+        assert all(c >= 256 for c in shots), shots  # 818DDD36 writes tags before coalescing.
+        return [c - 256 for c in shots]
 
     scene_obj = g.alloc(96)
     try:
@@ -812,7 +814,7 @@ def check(plugin, arc, sdk, bindings):
         begin(182)
         burst_units = {u for u, k, _ in emitted[before:] if k in bugs}
         assert len(burst_units) == len(bugs)
-        assert any(c == 31 for _, c in queued_cues[before_q:]), queued_cues[before_q:]
+        assert (banks["plus"], 256 + 31) in queued_cues[before_q:], queued_cues[before_q:]
         volley(151, 72)
         sample(151, 72)
         assert shot_cues() == [12]

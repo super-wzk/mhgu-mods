@@ -41,7 +41,7 @@ def quest_data(config, species, icon, map_id, ids):
             raise ValueError(f"invalid or duplicate Frontier quest ID {target}")
         targets.add(target)
         if (entry["unlock"]["kind"] != "mirror" or entry["required_species"] != species
-                or entry["icons"] != [icon] or entry.get("required_map", 16) != map_id):
+                or entry["icons"] != [icon] or entry.get("required_map") != (map_id if map_id >= 28 else None)):
             raise ValueError(f"quest {target} does not match the packaged encounter")
         source = entry["unlock"]["quest_id"]
         if source not in DIFFICULTY:
@@ -64,7 +64,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
     parser.add_argument("romfs", type=Path)
     parser.add_argument("--dat", type=Path, default=os.environ.get("MHFZ_DAT"))
     parser.add_argument("--python", default=os.environ.get("MHFZ_PYTHON", "python3"))
-    parser.add_argument("--vita", type=Path, default=REPO / "mhfz/eboot.bin.elf")
+    parser.add_argument("--vita", type=Path, default=REPO / "research/mhfz/eboot.bin.elf")
     parser.add_argument("--output", type=Path, default=root / "dist" / root.name)
     args = parser.parse_args()
     if not args.dat:
