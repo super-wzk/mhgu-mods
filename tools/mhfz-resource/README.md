@@ -2,8 +2,6 @@
 
 [武器](../mhfz-weapon-port/README.md)、[怪物](../mhfz-monster-port/README.md)和[场地](../mhfz-stage-port/README.md)转换器共用的 Frontier 资源库。提供源数据读取和跨内容复用的转换，GU 文件格式由 [mhgu-resource](../../crates/mhgu-resource) 读写。各转换器选择资源、分配槽位并组装成品。
 
-旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
-
 | 输入或用途 | 模块 |
 | --- | --- |
 | PAC、MHA、压缩包与图像 | [pac](src/pac.rs)、[jkr](src/jkr.rs)、[image](src/image.rs) |
@@ -20,9 +18,17 @@ cargo test --release --manifest-path tools/mhfz-resource/Cargo.toml
 
 `effects` 模块供[武器转换器](../mhfz-weapon-port/README.md)和[怪物转换器](../mhfz-monster-port/docs/presentation.md#粒子与原生回调)使用，可将 Frontier 发射器、粒子网格及纹理写成 GU PEL、EFL 及其依赖。特效网格省略 FMOD 渲染参数块时，导出为线性过滤、重复寻址的 GU 材质。
 
-`sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM，同时生成 SBKR 和 SRQR。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/docs/presentation.md#怪物音效)。
+## 私有音库
+
+`sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/docs/presentation.md#怪物音效)。
+
+[请求解析](src/sound/source.rs)保留 `dbsT` 的匹配标志、优先级、两个标签和并发上限。[Bank::assets](src/sound/mod.rs)按调用方提供的 `Channel` 生成每条请求的 GU 原生匹配模式与三键。[GU 写入器](../../crates/mhgu-resource/src/sound.rs)分别写录音、音区和请求。释放命令没有音区。上限为零的播放、未知标志和带后继的边境请求会中止转换，详见[适用范围](../../docs/reference/sound-requests.md#表达范围)。
+
+[整合包验证](../tests/verify_packed_release.py)检查 SRQR、SBKR 和 ADPCM 的引用。[并发回放](../../docs/reference/sound-requests.md#验证)用合包后的请求核对跨库声部、抢占与释放。修改写入器后，重新转换音效所在的 ARC。定位提前停播见[声音和渲染](../../docs/troubleshooting.md#声音和渲染)。
 
 ## 粒子转换与换模验证
+
+[近战装备表](src/effects/equipment.rs)按 Vita `0x816D609C` 与 `0x816D5AF2` 的类别和等级定位模型与特效组。`0x819382F8` / `0x8193847C` 负责资源加载，`0x819428A8` 查材质控制器，`0x8193C0A4` 处理延迟，`0x819445D2` 判定触发条件。转换器将发射器的 30 Hz 位移、旋转、缩放、颜色、透明度与 UV 轨编入 GU 粒子。有限的起始段和持续循环段分别生成，按组输出 PEL，网格可共享。场景条件和目标强化等级由内容清单负责。
 
 [粒子转换器](src/effects/native.rs)按同一目录拆分发射器、向量、颜色、整数键、短定义和宽定义。短定义把位移轨首值加到出生位置，后续交给 GU 积分。纯竖向移动保留相机基底。标记为 `0x40` 的粒子用区域尘色替换 RGB，Alpha 沿用源轨。目前使用构建时的基础区域色。
 

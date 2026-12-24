@@ -6,11 +6,12 @@ pub(crate) mod icon;
 pub(crate) mod inventory;
 pub(crate) mod menu;
 pub(crate) mod model;
+pub(crate) mod party;
 pub(crate) mod profile;
 mod quest_equipment;
 pub(crate) mod records;
 pub(crate) mod resource;
-mod stats;
+pub(crate) mod stats;
 pub(super) mod style;
 pub(crate) mod trade;
 
@@ -87,6 +88,7 @@ pub(super) fn install(base: u32) -> bool {
     model::install(base);
     stats::install(base);
     records::install(base);
+    party::install();
     quest_equipment::install(base);
     profile::install(base);
     trade::install(base);

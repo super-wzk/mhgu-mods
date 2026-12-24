@@ -22,6 +22,7 @@ from verify_style import (
     select_character,
     setup_controller,
 )
+import hit_lifecycle as hits_api
 from verify_packed_release import assets, sound_refs
 
 sys.path.append(str(REPO / "plugins/magnet-spike/tests"))
@@ -349,7 +350,7 @@ def verify_smithy(g, api):
 
     trial = [
         (100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
-        (210, 1, 18, 9), (240, 2, 68, 9), (290, 2, 14, 10), (320, 3, 129, 10),
+        (210, 1, 18, 9), (245, 2, 68, 9), (280, 2, 14, 10), (320, 3, 129, 10),
     ]
     for i, (attack, slots, curve, rank) in enumerate(trial):
         row = g.run(level, 0x1101, i)
@@ -405,6 +406,9 @@ def verify_smithy(g, api):
     smith.press(B)
     smith.press(B)
     smith.open_upgrades()
+    # GU refreshes the equipped preview after each upgrade. No hunter is spawned yet.
+    g.put(0x1885B58, g.alloc(40032))
+    g.stub(0x3F8398, lambda *_: 0)
     # Upgrade the trial already present in the original save, using only potions.
     g.cpu.mem_write(records + 56 * 9 + 14, bytes([10]))
     g.put(pouch + 26, 9 | 7 << 16)
@@ -504,7 +508,7 @@ def replay():
     for i in (0, 2, 4):
         assert archive[rf"player\mot\frontier_tf\{i}", 0x76820D81][:4] == b"LMT\x00"
     saved = character_save({}, equipment=0x1101)
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     callbacks = {}
     for order in ((PLUGIN, PROVIDER), (PROVIDER, PLUGIN)):
         g = boot(elf, saved, order=())
@@ -543,15 +547,12 @@ def replay():
                     begin=register,
                     end=register,
                 )
+                hits_api.capture(g, lambda _, hooks: callbacks.update(hooks))
                 for name, magic in (
                     (b"GuardStanceV2", b"GST2"),
-                    (b"StrikePart", b"SPRT"),
                     (b"WeaponMeter", b"WMTR"),
                     (b"WeaponOffhand", b"WOFF"),
-                    (b"StyleResolvedHurtV1", b"SRH1"),
-                    (b"StyleAttackPassV1", b"SAP1"),
                     (b"StylePositionState", b"SPOS"),
-                    (b"AttackHitstopV1", b"AHS1"),
                 ):
                     bind = g.get(api_for(g, b"mhgu::" + name, magic))
                     g.cpu.hook_add(
@@ -575,6 +576,8 @@ def replay():
         if order[0] == PLUGIN:
             verify_guide(g)
             verify_smithy(g, api)
+            g.cpu.hook_del(g.traps.pop(0x3F8398))
+            g.put(0x1885B58, 0)
             verify_guard_assets(g, archive)
     manager, actor = g.alloc(40032), g.alloc(14000)
     g.put(0x1885B58, manager)
@@ -801,12 +804,12 @@ def replay():
     g.cpu.mem_write(contact + 10, bytes([45, 60, 35] * 2 + [0] * 18))
     g.cpu.mem_write(contact + 46, b"\1")
     assert charge() == 0
-    g.run(callbacks[b"StrikePart"], actor, contact)
+    g.run(callbacks["on_part"], actor, contact)
     assert charge() == 48, charge()
-    g.run(callbacks[b"StrikePart"], actor + 4, contact)
+    g.run(callbacks["on_part"], actor + 4, contact)
     assert charge() == 48
     for _ in range(10):
-        g.run(callbacks[b"StrikePart"], actor, contact)
+        g.run(callbacks["on_part"], actor, contact)
     assert charge() == 540, charge()
     g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
     pause_and_resume(g, actor)
@@ -824,12 +827,12 @@ def replay():
         return bool(g.run(g.get(callbacks[b"StylePositionState"]), actor) & 0x100)
 
     evasion = evade_scene(g, actor)
-    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus)
+    verify_evade(g, actor, callbacks["attack_pass"], evasion, charge, evade_bonus)
     # A sheathed roll can evade a hit whose immediate owner is a projectile.
     set_action(1, 6)
     drawn_flags = bytes(g.cpu.mem_read(actor + 10057, 1))
     g.cpu.mem_write(actor + 10057, b"\0")
-    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
+    verify_evade(g, actor, callbacks["attack_pass"], evasion, charge, evade_bonus,
                  serial=125, projectile=True)
     g.cpu.mem_write(actor + 10057, drawn_flags)
     set_action(1, 0)
@@ -838,7 +841,7 @@ def replay():
     pad.poll(r | 0x10)
     pad.dispatch()
     assert changes[-1] == (16, 0x8000 + 77), changes
-    verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
+    verify_evade(g, actor, callbacks["attack_pass"], evasion, charge, evade_bonus,
                  serial=126, boosts=True, retire_first=True)
     # A locally controlled Rathian in slot zero. Twenty SDT 100:36 hits
     # contribute 400 points to GU stagger part zero.
@@ -870,7 +873,7 @@ def replay():
 
     def hit(row):
         g.cpu.mem_write(contact + 8, struct.pack("<H", row))
-        g.run(callbacks[b"StrikePart"], actor, contact)
+        g.run(callbacks["on_part"], actor, contact)
 
     def local_hit(row):
         flags = bytes(g.cpu.mem_read(contact + 46, 2))
@@ -882,7 +885,7 @@ def replay():
 
     def elapsed(frames, selected=True):
         g.cpu.mem_write(clock + 104, struct.pack("<f", frames))
-        g.run(callbacks[b"StyleResolvedHurtV1"], scene, int(selected))
+        g.run(callbacks["finish_pass"], scene, int(selected))
 
     def damage():
         return struct.unpack("<8h", g.cpu.mem_read(status + 1160, 16))
@@ -964,12 +967,12 @@ def replay():
     assert sprite(11) is None
     verify_network(g, actor, monster, elapsed, damage)
     verify_guard_points(g, actor, pad, set_action, clock, callbacks[b"GuardStanceV2"])
-    verify_contact_stop(g, callbacks[b"AttackHitstopV1"])
+    verify_contact_stop(g, callbacks["hitstop"])
     tick = g.style_update(callbacks[b"descriptor"])
     verify_movement(g, actor, set_action, tick)
     verify_air_recovery(g, actor, pad, set_action, tick, motions)
     def evade():
-        verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
+        verify_evade(g, actor, callbacks["attack_pass"], evasion, charge, evade_bonus,
                      serial=124, boosts=True, retire_first=True)
 
     emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade, tick)
@@ -1245,9 +1248,9 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
     sphere = struct.pack("<B3x7f", 1, 5., 0., 0., 0., 0., 0., 0.)
     g.cpu.mem_write(collision + 28, sphere)
     g.cpu.mem_write(collision + 8240, sphere)
-    submit = g.get(api_for(g, b"mhgu::StrikePart", b"SPRT") + 4)
+    submit = hits_api.strike(g)
     g.cpu.hook_del(g.traps.pop(submit))
-    g.cpu.mem_write(strike, struct.pack("<2fH5B", 0., 6., 20, 0, 0, 0, 0, 0))
+    g.cpu.mem_write(strike, struct.pack("<2fHBx5B", 0., 6., 20, 0, 1, 0, 0, 0, 0))
     stub(0x887648, lambda *_: 0)
     stub(0x13EFDC4, lambda dest, size, *_: g.cpu.mem_write(dest, bytes(size)))
     stub(0x3288C4, lambda *_: 0)  # The preceding replay verifies the particle layers.
@@ -1255,7 +1258,7 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
     def hit(tag):
         g.run(0x1687A8, blade)
         set_action(16, 0x8013)
-        assert g.run(submit, actor, strike, shape, 0, tag) == 1
+        assert g.run(submit, actor, strike, shape, hits_api.policy(g, tag=tag)) == 1
         assert g.cpu.mem_read(blade + 109, 1) == b"\1"
         g.put(blade + 28, 0)
         g.run(0x16C0C0, collision, blade, monster)
@@ -1278,13 +1281,50 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
         resolved_damage_pass(g, monster, clock, 100.)
         assert g.half(status + 1160 + 2 * 6) == 20, hyper
         assert scale_calls == [zone_id] * (22 if hyper else 0), (hyper, scale_calls)
+    # StrikePart keeps GU's primary channel even if the equipment exposes
+    # another stat. A failed status roll must not substitute an element.
+    from unicorn import arm_const as arm
+    attr = {}
+    getter, old = g.alloc(4), g.get(hunter_table + 348)
+    g.put(hunter_table + 348, getter)
+    g.stub(getter, lambda obj, key, *_: attr.get(key, 0))
+    stub(0x173944, lambda mgr, obj, value, *_: value)
+    rolls = []
+    stub(0x302208, lambda seed, index, *_: rolls.append((seed, index)) or roll)
+    g.cpu.mem_write(monster + 46880, bytes(1))
+    g.cpu.mem_write(row + 6, bytes(1))
+    g.cpu.mem_write(zone + 3, bytes([25, 40, 50, 75, 100]))
+    sums = []
+    def sample(cpu, *_):
+        def scalar(reg):
+            return struct.unpack("<f", struct.pack("<I", cpu.reg_read(reg)))[0]
+        sums.append((scalar(arm.UC_ARM_REG_S20), scalar(arm.UC_ARM_REG_S30)))
+    token = g.cpu.hook_add(UC_HOOK_CODE, sample, begin=0x1770D4, end=0x1770D4)
+    for first, second, roll, mask, power, expected in (
+        (1, 0, 0, 16, 40, 10),
+        (1, 4, 0, 16, 40, 10), (3, 5, 0, 64, 40, 30),
+        (1, 7, 1, 16, 40, 10), (4, 9, 1, 128, 40, 40),
+        (6, 1, 1, 2, 40, 0), (6, 1, 0, 0, 0, 0),
+        (9, 4, 1, 0x20000, 40, 0), (9, 4, 0, 0, 0, 0),
+    ):
+        attr.update({17: first, 18: second, 2: 40, 3: 16 if second else 0})
+        sums.clear()
+        rolls.clear()
+        hit(36)
+        actual = g.get(blade + 72), g.half(blade + 80)
+        assert actual == (mask, power), (first, second, roll, actual)
+        assert len(rolls) == int(first > 5), (first, second, rolls)
+        assert len(sums) == 1 and sums[0][1] > 0, sums
+        assert math.isclose(sums[0][0], expected * sums[0][1], abs_tol=0.001), (first, second, sums)
+    g.cpu.hook_del(token)
+    g.put(hunter_table + 348, old)
     g.put(g.get(0x1851FE0) + 28, previous)
     print("Native GU collision: normal and Hyper monster hits charge and detonate the BDD stagger part")
 
 
 def verify_contact_stop(g, rule):
     from verify_assets import Machine, MEM, arm
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     table, system, hunter, hit, work = [MEM + n for n in (0x1000, 0x3000, 0x5000, 0x8000, 0xa000)]
     fz.put(0x82BB48C0, system)
     fz.put(system + 0x65c, table)
@@ -1431,10 +1471,13 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0x4F0BE8, lambda *_: 0)
     stub(0x887660, lambda *_: 0)
     stub(0x27C8F8, lambda *_: 0)
-    submit = g.get(api_for(g, b"mhgu::StrikePart", b"SPRT") + 4)
-    def capture(owner, strike, shape, reach):
-        row = g.get(g.cpu.reg_read(UC_ARM_REG_SP)) & 255
-        fields = struct.unpack("<2fH5B", g.cpu.mem_read(strike, 15))
+    submit = hits_api.strike(g)
+    def capture(owner, strike, shape, policy):
+        reach, tag, targeted = hits_api.group_tag(g, policy)
+        assert not targeted
+        row = tag & 255
+        fields = struct.unpack("<2fHBx3B", g.cpu.mem_read(strike, 15))
+        assert fields[4] == 1, (row, reach, fields)  # Both lengths submit Impact, even at zero KO.
         strikes.append((row, reach, shapes[shape], fields))
         return 1
     stub(submit, capture)
@@ -2054,7 +2097,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0xC1628, lambda *_: joint)
 
     from verify_assets import Machine, MEM
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     fz_states = []
     fz.trap(0x817C5C40, lambda *_: 0)
     fz.trap(0x8182B03C, lambda *_: 1)

@@ -8,7 +8,7 @@ use crate::weapon::records;
 #[forge::hook(offset = 0xddd48)]
 unsafe fn skill_points(record: u32) -> u32 {
     if let Some(w) = unsafe { records::for_record(record) } {
-        return unsafe { records::with_neutral_record(record, w, |ptr| original!(ptr)) };
+        return unsafe { records::with_display_record(record, w, |ptr| original!(ptr)) };
     }
     original!(record)
 }
@@ -21,7 +21,14 @@ unsafe fn upgrade_level(record: u32) -> u32 {
 
 #[forge::hook(offset = 0xdb7e0)]
 unsafe fn attack(r: u32) -> i32 {
-    unsafe { records::for_record(r) }.map_or_else(|| original!(r), |s| i32::from(s.level().attack))
+    let Some(w) = (unsafe { records::for_record(r) }) else {
+        return original!(r);
+    };
+    if w.definition.native.is_some_and(|n| matches!(n.kind, 4 | 6)) {
+        // GU applies the barrel bonus after reading the weapon's level.
+        return unsafe { records::with_display_record(r, w, |ptr| original!(ptr)) };
+    }
+    i32::from(w.level().attack)
 }
 #[forge::hook(offset = 0xdb88c)]
 unsafe fn affinity(r: u32) -> i32 {
@@ -65,17 +72,73 @@ unsafe fn magnitude(r: u32, hand: usize) -> i32 {
     )
 }
 
+// Several GU menus query the weapon directly, outside DEE34 and
+// 57F468. In particular DC0CC checks the class before looking up recoil.
+// Project the same record as the full page, including mutable smithy copies.
+unsafe fn native_query(record: u32, query: impl FnOnce(u32) -> u32) -> u32 {
+    if let Some(w) = unsafe { records::for_record(record) } {
+        if w.definition.native.is_none() {
+            return 0;
+        }
+        return unsafe { records::with_display_record(record, w, query) };
+    }
+    query(record)
+}
+
+#[forge::hook(offset = 0xdafd8)]
+unsafe fn gun_parts(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdaffc)]
+unsafe fn gun_part(record: u32, bit: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr, bit)) }
+}
+#[forge::hook(offset = 0xdc0cc)]
+unsafe fn recoil(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcb18)]
+unsafe fn phial(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcb8c)]
+unsafe fn insect(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcbbc)]
+unsafe fn insect_level(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+
+pub(crate) fn install_native_queries(base: u32) {
+    forge::install_hook!(base, gun_parts);
+    forge::install_hook!(base, gun_part);
+    forge::install_hook!(base, recoil);
+    forge::install_hook!(base, phial);
+    forge::install_hook!(base, insect);
+    forge::install_hook!(base, insect_level);
+}
+
 #[forge::hook(offset = 0xdd4c4)]
 unsafe fn has_effect(record: u32, effect: u32) -> u32 {
-    if unsafe { records::for_record(record) }.is_some() {
+    let Some(w) = (unsafe { records::for_record(record) }) else {
+        return original!(record, effect);
+    };
+    if !w.definition.native.is_some_and(|n| n.kind == 13) {
         return 0;
     }
-    original!(record, effect)
+    unsafe {
+        let tables = crate::gu::read::<u32>(forge::mem::text_addr(), 0x1856b18);
+        if tables == 0 || crate::gu::read::<u32>(tables, 268) == 0 {
+            return 0;
+        }
+        records::with_display_record(record, w, |ptr| original!(ptr, effect))
+    }
 }
 
 #[forge::hook(offset = 0xde16c)]
 unsafe fn special(record: u32) -> u32 {
-    if let Some(s) = unsafe { records::for_record(record) } {
+    if let Some(s) = unsafe { records::for_record(record) } && s.definition.native.is_none() {
         return s.definition.equipment.special_skill.into();
     }
     original!(record)
@@ -107,6 +170,18 @@ unsafe fn base_stats(stats: u32) -> u32 {
         return original!(stats);
     }
     unsafe {
+        if let Some(w) = records::display(stats - 4)
+            && let Some(projected) = w.native_header()
+        {
+            // Give DEE34 the correct native category without modifying the
+            // backing slot. The stat readers resolve this record by identity.
+            let payload = (stats + 24) as *mut [u32; 9];
+            let saved = payload.read_unaligned();
+            w.write_payload(stats + 20, projected);
+            let result = crate::equipment::wide::view::with_view(w, || original!(stats));
+            payload.write_unaligned(saved);
+            return result;
+        }
         let header = (stats + 24) as *mut u16;
         let stored = header.read_unaligned();
         if !extended_melee(stats - 4)
@@ -126,7 +201,7 @@ unsafe fn base_stats(stats: u32) -> u32 {
 #[forge::hook(offset = 0x4d0788)]
 unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32) -> u32 {
     let weapon = unsafe { records::display(equipment) };
-    let entry = weapon.map(|w| w.definition.entry).or_else(|| match records::copied(equipment) {
+    let entry = weapon.and_then(|w| w.definition.entry).or_else(|| match records::copied(equipment) {
         Some(records::Identity::Style(entry)) => Some(entry),
         _ => unsafe { profile::native_status_entry(equipment) },
     });
@@ -137,12 +212,12 @@ unsafe fn skill_applicable(manager: u32, member: u32, equipment: u32, skill: u32
         }
     }
     if let Some(weapon) = weapon {
-        if !weapon.definition.kind.ranged
-            && ranged_kind(unsafe { profile::equipment_weapon(equipment) })
-        {
+        let stored = unsafe { *((equipment + 1236) as *const u8) };
+        let kind = weapon.definition.native.map_or(if weapon.definition.kind.ranged { 10 } else { 0 }, |n| n.kind);
+        if stored != kind && (weapon.definition.native.is_some() || ranged_kind(u32::from(stored)) != weapon.definition.kind.ranged) {
             let mut view = unsafe { (equipment as *const [u32; 344]).read_unaligned() };
             let copy = view.as_mut_ptr() as u32;
-            unsafe { ((copy + 1236) as *mut u8).write(0) };
+            unsafe { ((copy + 1236) as *mut u8).write(kind) };
             return original!(manager, member, copy, skill);
         }
     }
@@ -177,7 +252,7 @@ unsafe fn ranged_weapon(actor: u32, mode: u32) -> u32 {
     }
     // The original starts with a PC-relative conditional branch, so keep
     // its three category tests here without entering a Forge trampoline.
-    let kind = unsafe { profile::equipment_weapon(equipment) };
+    let kind = unsafe { records::display(equipment) }.and_then(|w| w.definition.native).map_or_else(|| unsafe { profile::equipment_weapon(equipment) }, |n| u32::from(n.kind));
     let ranged = matches!((mode, kind), (0 | 1, 4..=6) | (1 | 2, 10));
     u32::from(
         ranged
@@ -190,7 +265,7 @@ unsafe fn ranged_weapon(actor: u32, mode: u32) -> u32 {
 unsafe fn sharpness_grade(actor: u32, remaining: u32) -> u32 {
     if actor != 0
         && let Some(shown) = unsafe { records::display(inventory::actor_equipment(actor)) }
-        && let Some(curve) = sharpness_curve(shown.level().sharpness_type)
+        && let Some(curve) = shown.sharpness()
     {
         return curve[..6].partition_point(|&limit| u32::from(limit) < remaining) as u32;
     }

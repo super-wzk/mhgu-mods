@@ -186,12 +186,6 @@ impl<'a> MonsterContext<'a> {
         MonsterKind(self.actor.get(MONSTER_ID))
     }
 
-    /// Runtime MT Framework class name from `vtable[5]` (`getDTI()->mName`), e.g. `"uEm001_00"`.
-    #[deprecated(note = "use ctx.character().class_name()")]
-    pub fn class_name(&self) -> Option<&'static str> {
-        self.character().class_name()
-    }
-
     pub fn is_small(&self) -> bool {
         self.character()
             .class_name()
@@ -208,17 +202,6 @@ impl<'a> MonsterContext<'a> {
 
     pub fn spawn(&self) -> MonsterSpawn {
         MonsterSpawn::from_live(self.actor, self.status)
-    }
-
-    #[deprecated(note = "use ctx.character().area()")]
-    pub fn area(&self) -> u8 {
-        self.character().area()
-    }
-
-    /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
-    pub fn active_area() -> Option<u8> {
-        Scene::active_area()
     }
 
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).
@@ -324,6 +307,14 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Replace only the requested BDD collision gates in the native status mask.
+    /// Leave unrelated part-break bits intact (A3CB0).
+    pub fn set_collision_gates(&mut self, mask: u16, enabled: u16) {
+        let field = Field::<u16>::at(948);
+        self.status
+            .set(field, (self.broken_parts_mask() & !mask) | (enabled & mask));
+    }
+
     /// Synchronize a part stagger/break count byte (`status + 956 + 12 * part`) on the simulation owner.
     pub fn set_part_break_state(&mut self, part: u8, count: u8) {
         if self.locally_owned() && part < 8 {
@@ -410,23 +401,6 @@ impl<'a> MonsterContext<'a> {
     /// Slot occupied by this exact actor in the current large monster roster.
     pub fn roster_slot(&self) -> Option<usize> {
         crate::entity::roster::slot_of(self.actor_address())
-    }
-    /// World translation of a joint on the active monster model (uEnemy virtual +208).
-    #[deprecated(note = "use ctx.character().joint_position(joint)")]
-    pub fn joint_position(&self, joint: u16) -> Option<[f32; 3]> {
-        self.character().joint_position(joint)
-    }
-
-    /// Column-major world transform of a mapped joint on the current pose.
-    #[deprecated(note = "use ctx.character().joint_transform(joint)")]
-    pub fn joint_transform(&self, joint: u16) -> Option<[f32; 16]> {
-        self.character().joint_transform(joint)
-    }
-
-    /// Probe the active area's floor at an arbitrary world position using the actor's native collision mask.
-    #[deprecated(note = "use ctx.character().floor_at(position)")]
-    pub fn floor_at(&self, position: [f32; 3]) -> Option<f32> {
-        self.character().floor_at(position)
     }
     /// Eligible airborne hunters in this actor's area. GU 16ABAC uses the same roster and activity predicates.
     pub fn airborne_hunters(&self) -> [Option<[f32; 3]>; 4] {
@@ -622,6 +596,32 @@ impl<'a> MonsterContext<'a> {
         let mode = self.status.get(TARGET_MODE);
         let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
         unsafe { Hunter::from_raw(at(self.actor_address(), mode.into(), slot.into())) }
+    }
+
+    /// The Palico branch of GU 8EBE0, before the extra floor comparison.
+    /// 1129214 tests both the airborne bit and its suppression bit.
+    pub fn primary_palico_airborne(&self) -> bool {
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        if self.status.get(TARGET_KIND) != 2
+            || slot == 255
+            || unsafe { crate::memory::singleton(0x1885468) }.is_none()
+        {
+            return false;
+        }
+        let find: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2f88)) };
+        let airborne: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x1129214)) };
+        let actor = unsafe {
+            find(
+                self.actor_address(),
+                self.status.get(TARGET_MODE).into(),
+                slot.into(),
+            )
+        };
+        unsafe { Object::at(actor) }.is_some_and(|cat| {
+            cat.get::<u32>(Field::at(13096)) != 0 && unsafe { airborne(actor) } == 1
+        })
     }
 
     /// Individual player index currently followed by GU's primary target.
@@ -858,22 +858,6 @@ impl<'a> MonsterContext<'a> {
         self.status.get(GROUND_Y)
     }
 
-    #[deprecated(note = "use ctx.character().position()")]
-    pub fn position(&self) -> [f32; 3] {
-        self.character().position()
-    }
-
-    /// Whether GU has bound an rModel to this actor (the resource set by 939DA4).
-    #[deprecated(note = "use ctx.character().has_model()")]
-    pub fn has_model(&self) -> bool {
-        self.character().has_model()
-    }
-
-    #[deprecated(note = "use ctx.character().scale()")]
-    pub fn scale(&self) -> [f32; 3] {
-        self.character().scale()
-    }
-
     pub fn current_action(&self) -> ActionId {
         ActionId::new(self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT))
     }
@@ -894,12 +878,6 @@ impl<'a> MonsterContext<'a> {
         x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
         x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
         x ^ (x >> 16)
-    }
-
-    /// Current sample on the active GU animation track.
-    #[deprecated(note = "use ctx.character().motion_sample()")]
-    pub fn motion_sample(&self) -> f32 {
-        self.character().motion_sample()
     }
 
     /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
@@ -1262,12 +1240,6 @@ impl<'a> MonsterContext<'a> {
         !entering && self.character().motion_ended()
     }
 
-    /// Whether GU has reported the terminal sample of the active motion.
-    #[deprecated(note = "use ctx.character().motion_ended()")]
-    pub fn motion_ended(&self) -> bool {
-        self.character().motion_ended()
-    }
-
     /// Restart the motion sequence owned by this action's behavior callback.
     pub fn restart_motion_sequence(&mut self) {
         self.status.set(Field::at(417), 0u8);
@@ -1294,6 +1266,20 @@ impl<'a> MonsterContext<'a> {
                 unsafe { core::mem::transmute(*methods.add(1056 / 4)) };
             unsafe { body_point(actor) };
         }
+    }
+
+    /// Finish the local pose through GU, retaining a generation-checked
+    /// reference only if the native body point was created by this call.
+    /// Point ownership, skill rolls and rewards remain with the engine.
+    pub fn finish_slain_motion_tracked(&mut self) -> Option<crate::gather::BodyCarve> {
+        let handle = Field::<i32>::at(23864);
+        let vacant = self.status.get(handle) == -1;
+        let track = vacant && crate::gather::track_allocations();
+        self.finish_slain_motion();
+        if !track {
+            return None;
+        }
+        crate::gather::BodyCarve::capture(self.status.get(handle), self.character().area())
     }
 
     /// Call once on entry to a custom damage reaction, as GU A134C does.
@@ -1404,18 +1390,99 @@ impl<'a> MonsterContext<'a> {
         self.resume_emc();
     }
 
+    /// Resolve the primary target through GU C2884 and retain the resulting
+    /// point until the next explicit update.
+    pub fn capture_look_target(&mut self) {
+        let capture: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2884)) };
+        unsafe {
+            capture(self.actor_address(), 0, 0);
+        }
+    }
+
+    /// Configure GU A79F8 for the current frame. The six positive and
+    /// negative shares correspond to indices in the DTP look list.
+    pub fn track_from(
+        &mut self,
+        origin: [f32; 3],
+        yaw: u16,
+        rate: f32,
+        positive: [u16; 6],
+        negative: [u16; 6],
+    ) {
+        if !origin.into_iter().all(f32::is_finite) || !rate.is_finite() || rate <= 0. {
+            return;
+        }
+        self.actor.set(Field::at(29996), positive);
+        self.actor.set(Field::at(30008), negative);
+        self.actor.set(Field::at(30020), rate);
+        self.actor.set(Field::at(30024), 3u8);
+        self.actor.set(Field::at(30025), 1u8);
+        self.actor
+            .set(Field::at(30032), [origin[0], origin[1], origin[2], 0.]);
+        self.actor.set(Field::at(30064), u32::from(yaw));
+    }
+
+    /// Run GU's normal paint handler without re-entering a species callback.
+    pub fn apply_paint(&mut self) {
+        let apply: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc0908)) };
+        unsafe {
+            apply(self.actor_address());
+        }
+    }
+
+    /// Airborne-hit buildup queued by GU 9DBF8, before the A3300 pass.
+    pub fn take_mount_buildup(&mut self) -> u16 {
+        let queued = Field::<i16>::at(1242);
+        let amount = self.status.get(queued).max(0);
+        self.status.set(queued, 0);
+        amount as u16
+    }
+
+    /// Add to this tick's queue, leaving the threshold and eligibility to GU.
+    pub fn queue_mount_buildup(&mut self, amount: u16) {
+        let queued = Field::<i16>::at(1242);
+        self.status.set(
+            queued,
+            self.status.get(queued).saturating_add_unsigned(amount),
+        );
+    }
+
+    /// Native airborne-hit meter, separate from the KO and exhaust meters.
+    pub fn mount_buildup(&self) -> u16 {
+        self.status.get::<i16>(Field::at(23950)).max(0) as u16
+    }
+    pub fn restore_mount_buildup(&mut self, amount: u16) {
+        let threshold = self.status.get::<i16>(Field::at(23952)).max(0);
+        self.status
+            .set(Field::at(23950), amount.min(threshold as u16) as i16);
+    }
+
+    /// Replace GU's queued rage and clear the pending enrage bit for a
+    /// controller that supplies its own native rage state.
+    pub fn set_pending_rage(&mut self, value: u16) {
+        self.status
+            .set(Field::at(1296), value.min(i16::MAX as u16) as i16);
+        let requests = Field::<u16>::at(866);
+        self.status.set(requests, self.status.get(requests) & !4);
+    }
+
     /// Complete a plugin-owned decision action without starting an animation.
     pub fn resume_emc(&mut self) {
         let phase = Field::<u8>::at(417);
         // A replica may finish its recovery just before it becomes the owner.
         // Only consume the phase when we can actually schedule GU's interpreter.
         if self.locally_owned() && self.status.get(phase) != 255 {
+            let previous = self.status.get(phase);
             self.status.set(phase, 255);
             let table = self.actor.get(Field::<*const usize>::at(0));
             let resume: unsafe extern "C" fn(u32) -> u32 =
                 unsafe { core::mem::transmute(*table.add(988 / 4)) };
-            unsafe {
-                resume(self.actor_address());
+            if unsafe { resume(self.actor_address()) } == super::behavior::RETRY
+                && self.status.get(phase) == 255
+            {
+                self.status.set(phase, previous);
             }
         }
     }
@@ -1457,6 +1524,16 @@ impl<'a> MonsterContext<'a> {
         let select: unsafe extern "C" fn(u32, u32, u32) =
             unsafe { core::mem::transmute(entry(0xbabb8)) };
         unsafe { select(self.actor.addr(), u32::from(slot), u32::from(alt_row)) };
+    }
+
+    /// Point a single live hitzone at a resident GU ten-byte row. Like BABB8,
+    /// this updates a per-actor pointer, leaving the shared DTT untouched.
+    /// Call reset_hit_zones to return to the native table.
+    pub fn set_static_hit_zone(&mut self, slot: u8, row: &'static [u8; 10]) {
+        if slot < 8 && self.actor.get::<u32>(Field::at(30188)) != 0 {
+            self.status
+                .set(Field::at(1048 + 4 * usize::from(slot)), row.as_ptr() as u32);
+        }
     }
 
     /// Check GU's native rage flag (`0x81744`: `actor+5129 & 0x40 == 0 && status+1304 == 1`,
@@ -1596,12 +1673,6 @@ impl<'a> MonsterContext<'a> {
             return 0;
         }
         self.status.get(Field::at(956 + 12 * usize::from(part)))
-    }
-
-    /// Quest difficulty with zero-based rank values.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
-    pub fn quest_rank_raw(&self) -> u8 {
-        Scene::quest_rank().map_or(0, |rank| rank as u8)
     }
 
     /// Active `EMC` table index (`actor+29436`).

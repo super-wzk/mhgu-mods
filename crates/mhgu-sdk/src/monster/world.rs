@@ -12,33 +12,10 @@ use alloc::vec::Vec;
 mod dynamic_collision;
 mod sweep;
 pub use dynamic_collision::{CollisionResource, DynamicCollisionHandle, DynamicCollisionKind};
-#[doc(hidden)]
-#[deprecated(note = "use mhgu_sdk::gather::GatherNodeService")]
-pub type GatherNodeService = crate::gather::GatherNodeService;
-
-/// # Safety
-/// Only the resident runtime may publish the gather service.
-#[doc(hidden)]
-#[deprecated(note = "use mhgu_sdk::gather::publish_gather")]
-pub unsafe fn publish_gather(api: &'static crate::gather::GatherNodeService) -> bool {
-    unsafe { crate::gather::publish_gather(api) }
-}
-
-#[deprecated(note = "use mhgu_sdk::gather::GatherDropRow")]
-pub type GatherDropRow = crate::gather::GatherDropRow;
-#[deprecated(note = "use mhgu_sdk::gather::GatherNodeHandle")]
-pub type GatherNodeHandle = crate::gather::GatherNodeHandle;
-#[deprecated(note = "use mhgu_sdk::gather::GatherNodeSpec")]
-pub type GatherNodeSpec = crate::gather::GatherNodeSpec;
-/// Deprecated. Import from mhgu_sdk::gather. Preserve old variant imports.
-#[deprecated(note = "use mhgu_sdk::gather::GatherKind")]
-pub use crate::gather::GatherKind;
 pub use sweep::{WorldCapsuleSweep, WorldShellAttack};
 #[doc(hidden)]
 pub use sweep::{finish_sweeps, prepare_sweeps, sweep_monster_reaction};
 
-const SERVICE: service::Endpoint<Service> =
-    service::Endpoint::new(c"mhgu::MonsterWorldAttack", *b"MWA1");
 #[repr(C)]
 pub struct WorldAttack {
     pub row: u16,
@@ -56,28 +33,23 @@ struct Service {
     keep: unsafe extern "C" fn(u32, u32, &[f32; 3]),
 }
 
-// Separate service so older consumers/providers retain their MWA1 ABI.
-const ATTACHED_SERVICE: service::Endpoint<AttachedService> =
-    service::Endpoint::new(c"mhgu::MonsterAttachedAttack", *b"MAA1");
 #[repr(transparent)]
 struct AttachedService(unsafe extern "C" fn(u32, u16, f32) -> bool);
 
-// MAA1 returns a bool. Keep its signature and publish a separate handle entry.
-const ATTACHED_HANDLE_SERVICE: service::Endpoint<AttachedHandleService> =
-    service::Endpoint::new(c"mhgu::MonsterAttachedAttack::Handle", *b"MAA2");
 #[repr(transparent)]
 struct AttachedHandleService(unsafe extern "C" fn(u32, u16, f32) -> u32);
 
-// Separate creation entry keeps the original world-contact ABI intact.
-const PITCHED_SERVICE: service::Endpoint<PitchedService> =
-    service::Endpoint::new(c"mhgu::MonsterPitchedWorldAttack", *b"MPW1");
 #[repr(transparent)]
 struct PitchedService(unsafe extern "C" fn(u32, &WorldAttack, u16) -> u32);
 
-const SWEEP_HDE_SERVICE: service::Endpoint<SweepHdeService> =
-    service::Endpoint::new(c"mhgu::MonsterWorldAttack::HdeSweep", *b"MWH2");
 #[repr(transparent)]
 struct SweepHdeService(unsafe extern "C" fn(u32, u32, &[f32; 3]) -> bool);
+
+// Published separately so MonsterWorldV1 keeps its frozen layout.
+const RADIUS_SERVICE: service::Endpoint<RadiusService> =
+    service::Endpoint::new(c"mhgu::MonsterWorldAttack::Radius", *b"MWR1");
+#[repr(transparent)]
+struct RadiusService(extern "C" fn(u32, u32, f32) -> bool);
 
 #[repr(C)]
 struct MonsterWorldV1 {
@@ -92,13 +64,8 @@ struct MonsterWorldV1 {
 const WORLD: service::Endpoint<MonsterWorldV1> =
     service::Endpoint::new(c"mhgu::MonsterWorldV1", *b"MWD1");
 
-fn lookup<T: 'static>(
-    field: fn(&MonsterWorldV1) -> &'static T,
-    legacy: &service::Endpoint<T>,
-) -> Option<&'static T> {
+fn world() -> Option<&'static MonsterWorldV1> {
     unsafe { WORLD.find_on_game_thread() }
-        .map(field)
-        .or_else(|| unsafe { legacy.find_on_game_thread() })
 }
 
 impl MonsterContext<'_> {
@@ -143,12 +110,11 @@ impl MonsterContext<'_> {
         {
             return None;
         }
+        let api = world()?;
         let id = if pitch == 0 {
-            let s = lookup(|api| api.world, &SERVICE)?;
-            unsafe { (s.create)(self.actor_address(), attack) }
+            unsafe { (api.world.create)(self.actor_address(), attack) }
         } else {
-            let s = lookup(|api| api.pitched, &PITCHED_SERVICE)?;
-            unsafe { (s.0)(self.actor_address(), attack, pitch) }
+            unsafe { (api.pitched.0)(self.actor_address(), attack, pitch) }
         };
         (id != 0).then_some(id)
     }
@@ -158,25 +124,23 @@ impl MonsterContext<'_> {
         if !elapsed.is_finite() || elapsed < 0. {
             return false;
         }
-        lookup(|api| api.attached, &ATTACHED_SERVICE)
-            .is_some_and(|s| unsafe { (s.0)(self.actor_address(), row, elapsed) })
+        world().is_some_and(|api| unsafe { (api.attached.0)(self.actor_address(), row, elapsed) })
     }
     /// Spawn a joint-bound contact whose lifetime the caller may shorten with
-    /// cancel_world_attack. Returns None without spawning if MAA2 is unavailable.
+    /// cancel_world_attack. Returns None without spawning if MonsterWorldV1 is unavailable.
     pub fn spawn_attached_attack_with_handle(&mut self, row: u16, elapsed: f32) -> Option<u32> {
         if !elapsed.is_finite() || elapsed < 0. {
             return None;
         }
-        let service = lookup(|api| api.handle, &ATTACHED_HANDLE_SERVICE)?;
-        let id = unsafe { (service.0)(self.actor_address(), row, elapsed) };
+        let id = unsafe { (world()?.handle.0)(self.actor_address(), row, elapsed) };
         (id != 0).then_some(id)
     }
     /// Move a retained contact and renew its lifetime without changing its hit serial or delay.
     pub fn sustain_world_attack(&self, id: u32, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite())
-            && let Some(s) = lookup(|api| api.world, &SERVICE)
+            && let Some(api) = world()
         {
-            unsafe { (s.keep)(self.actor_address(), id, &position) }
+            unsafe { (api.world.keep)(self.actor_address(), id, &position) }
         }
     }
     /// Move and renew a spherical HDE world attack. The next collision pass
@@ -188,12 +152,21 @@ impl MonsterContext<'_> {
     /// HDE contact owned by this monster, or the runtime lacks this extension.
     pub fn sustain_world_attack_swept(&self, id: u32, position: [f32; 3]) -> bool {
         position.iter().all(|v| v.is_finite())
-            && lookup(|api| api.swept, &SWEEP_HDE_SERVICE)
-                .is_some_and(|s| unsafe { (s.0)(self.actor_address(), id, &position) })
+            && world().is_some_and(|api| unsafe { (api.swept.0)(self.actor_address(), id, &position) })
+    }
+    /// Set the absolute radius of one live HDE world sphere in game units.
+    /// Keeps its center, timing, serial and hit history. A pending swept path
+    /// must be consumed before resizing, so each leg retains its own geometry.
+    /// Returns false for unsupported providers, handles or radii.
+    pub fn set_world_sphere_radius(&self, id: u32, radius: f32) -> bool {
+        radius.is_finite()
+            && radius > 0.
+            && unsafe { RADIUS_SERVICE.find_on_game_thread() }
+                .is_some_and(|s| (s.0)(self.actor_address(), id, radius))
     }
     pub fn cancel_world_attack(&self, id: u32) {
-        if let Some(s) = lookup(|api| api.world, &SERVICE) {
-            unsafe { (s.cancel)(self.actor_address(), id) }
+        if let Some(api) = world() {
+            unsafe { (api.world.cancel)(self.actor_address(), id) }
         }
     }
     /// Point all default hitzones at their corresponding alternate DTT rows or restore defaults.
@@ -259,13 +232,9 @@ pub unsafe fn publish() {
     static ATTACHED_HANDLE: AttachedHandleService = AttachedHandleService(create_attached_handle);
     static PITCHED: PitchedService = PitchedService(create_pitched);
     static SWEEP_HDE: SweepHdeService = SweepHdeService(keep_swept);
+    static RADIUS: RadiusService = RadiusService(set_radius);
     unsafe {
-        PITCHED_SERVICE.publish(&PITCHED);
-        SERVICE.publish(&SERVICE_API);
-        ATTACHED_SERVICE.publish(&ATTACHED);
-        ATTACHED_HANDLE_SERVICE.publish(&ATTACHED_HANDLE);
-        SWEEP_HDE_SERVICE.publish(&SWEEP_HDE);
-        sweep::publish();
+        RADIUS_SERVICE.publish(&RADIUS);
         static API: MonsterWorldV1 = MonsterWorldV1 {
             world: &SERVICE_API,
             pitched: &PITCHED,
@@ -284,6 +253,40 @@ unsafe extern "C" fn keep(actor: u32, id: u32, pos: &[f32; 3]) {
 
 unsafe extern "C" fn keep_swept(actor: u32, id: u32, pos: &[f32; 3]) -> bool {
     move_world(actor, id, pos, true)
+}
+
+extern "C" fn set_radius(actor: u32, id: u32, radius: f32) -> bool {
+    if !radius.is_finite() || radius <= 0. {
+        return false;
+    }
+    SLOTS.with(|slots| {
+        let Some(slot) = slots
+            .iter_mut()
+            .find(|s| s.id == id && matches!(s.geometry, Geometry::World { .. }))
+        else {
+            return false;
+        };
+        let hit = slot.storage.iter().next().unwrap();
+        if !hit.enabled()
+            || hit.owner_address() != actor
+            || !owner_is_live(actor, slot.spawn, slot.area)
+        {
+            return false;
+        }
+        let Geometry::World {
+            shapes,
+            sweep_from: None,
+            ..
+        } = &mut slot.geometry
+        else {
+            return false;
+        };
+        let [(1, _, _, current)] = shapes.as_mut_slice() else {
+            return false;
+        };
+        *current = radius;
+        true
+    })
 }
 
 fn move_world(actor: u32, id: u32, pos: &[f32; 3], swept: bool) -> bool {

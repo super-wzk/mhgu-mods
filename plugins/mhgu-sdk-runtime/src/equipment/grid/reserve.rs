@@ -240,7 +240,10 @@ pub(super) fn order(p: u32, g: &Grid) -> alloc::vec::Vec<usize> {
             &Cell::Archived(id) => native(inv.overflow[&id][0], NATIVE_SLOTS + i as u16),
             &Cell::Sdk(id) => {
                 let w = inv.weapon(id).unwrap();
-                (0, category(0), w.equipment, Reverse(w.upgrade), i as u16)
+                let native = crate::weapon::inventory::definition(w.equipment).and_then(|d| d.native);
+                let class = native.map_or(0, |n| n.kind + 7);
+                let sort = native.map_or(w.equipment, |n| n.sort_id);
+                (0, category(class), sort, Reverse(w.upgrade), i as u16)
             }
         });
     });
@@ -254,10 +257,15 @@ pub(super) fn draw_page(owner: u32, sorted: bool, draw: impl FnOnce() -> u32) ->
     if p == 0 {
         return draw();
     }
-    let offset = if super::smith_open(owner) { 8384 } else { 396 };
+    let (mode, other) = GRID.with(|g| g.as_ref().map_or((1, 0), |g| g.filter));
+    let offset = match super::view_of(owner) {
+        Some(super::View::Smith) if matches!(mode, 8 | 9) => 8420,
+        Some(super::View::Smith | super::View::Decorations) => 8384,
+        Some(super::View::Sale) => 260,
+        _ => 396,
+    };
     let page = unsafe { read::<u16>(owner, offset) };
     let start = u32::from(page) * PAGE;
-    let (mode, other) = GRID.with(|g| g.as_ref().map_or((1, 0), |g| g.filter));
     SCOPE.with(|s| s.as_mut().unwrap().sorted = sorted);
     let old = unsafe { read::<[u8; 100]>(p, MASK) };
     let mut flags = [0u8; 100];
@@ -273,6 +281,7 @@ pub(super) fn draw_page(owner: u32, sorted: bool, draw: impl FnOnce() -> u32) ->
             4 => unsafe { gu!(0x144dac, p, slot) != 0 },
             5 => unsafe { gu!(0x14426c, p, 0, slot) == 0 },
             6 => super::missing::at(slot).is_none() && unsafe { gu!(0x141944, p, 0, slot) != 6 },
+            8 | 9 => super::kinsect::eligible(p, slot, other, mode),
             _ => true,
         });
     }

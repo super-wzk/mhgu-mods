@@ -77,6 +77,8 @@ pub(crate) struct Instance {
     spawn: Option<MonsterSpawn>,
     actor: u32,
     pub(crate) rage: u16, thresholds:[u8;6],
+    pub(crate) last_position: Option<[f32; 3]>,
+    pub(crate) wall_reports: u8,
     pub(crate) tracking: Tracking,
     pub(crate) controller: Controller,
 }
@@ -136,6 +138,8 @@ mod combat;
 mod score;
 mod pac;
 mod light;
+mod root_speed;
+mod native;
 use mhgu_sdk::{stage::{MapId, StageManager},particle::Anchor};
 // FZ 81B04C50 runs 81B03986 after both movement and 81B04152.
 // The source counter (81730260) advances outside rage and across motion changes.
@@ -255,15 +259,17 @@ impl FlightReport {
     }
 }
 #[derive(Default)]
-struct Controller {
+pub(crate) struct Controller {
     death_motion:Option<u16>, settled:bool,
-    aura:SilverAura, trip:Passage,
+    aura:SilverAura, pub(crate) trip:Passage,
     dive_floor:f32, flight:FlightReport,
     previous_pose:Option<(u16,f32,[f32;3],u16)>, pose_notes:u8,
     parents:pac::Parents, action: Option<ActionId>,combat:combat::Combat,
-    decisions:u8, turn:Angle,delta:i16,milestone:usize,backstep:bool,spiral:Option<Spiral>,repeat:u16,
+    decisions:u8, turn:Angle,delta:i16,milestone:usize,backstep:bool,pub(crate) spiral:Option<Spiral>,repeat:u16,
     broken:u16,exposed:u16, morph:u8, morph_wait:f32,silver:[f32;6],
-    clip:u16, last:f32, rest:&'static [u16],
+    pub(crate) clip:u16, pub(crate) packed:u16, pub(crate) outgoing_clip:u16,
+    pub(crate) outgoing:Option<native::BlendRoot>, pub(crate) native_left:f32, pub(crate) motion_rate:f32,
+    last:f32, rest:&'static [u16],
 }
 // 82C56398[18] -> 82C562EC. 82 03 n selects a script, not vtable[150+n].
 fn chain(id:u8)->Option<&'static [u16]> {
@@ -298,7 +304,7 @@ fn radial(ctx:&MonsterContext<'_>)->Bearing{
     let p=ctx.simulation_position();
     Bearing::between_xz((HUB[0],HUB[2]),(p[0],p[2]))
 }
-struct Spiral {
+pub(crate) struct Spiral {
     r:f32, theta:f32, y:f32, vy:f32, clock:f32, pulse:u8, extra:u8,
     pose:[f32;3], yaw:Angle, landed:bool, first:bool
 }
@@ -450,11 +456,18 @@ impl Controller {
         self.combat.clip_end(ctx);
         ctx.close_attacks();
         let blend=if self.clip==0||self.clip==clip {0.} else {MOT[clip as usize].1 as f32};
+        self.outgoing=(blend>0. && self.clip!=0 && self.packed!=u16::MAX
+            && ctx.character().packed_motion()==self.packed)
+            .then(||native::BlendRoot::capture(ctx));
+        self.outgoing_clip=self.clip;
         // 81B08490 stores +1800 before playing 134. Its +176 stays
         // at that height even when the motion's body bone climbs.
         if clip==134 {self.dive_floor=ctx.ground_height();}
         ctx.play_clip_blended(clip,0,blend);
-        if clip==68 {self.death_motion=Some(ctx.character().packed_motion());}
+        self.packed=ctx.character().packed_motion();
+        self.native_left=ctx.character().motion_frame().blend.max(0.);
+        if blend==0. {native::BlendRoot::clear(ctx);}
+        if clip==68 {self.death_motion=Some(self.packed);}
         self.clip=clip; self.last=-1.; self.rest=&[];
     }
     fn cues(&mut self,ctx:&mut MonsterContext<'_>,c:u16,t:f32,rate:f32){
@@ -614,7 +627,8 @@ impl Controller {
         }
         // During a GU blend the sampled layer may still belong to the previous clip.
         // Retain time-based recovery but do not consume new clip keys from it.
-        let blending=layer.blend>0. && !layer.ended;
+        let bound=self.packed!=u16::MAX && ctx.character().packed_motion()==self.packed;
+        let blending=!bound || (layer.blend>0. && !layer.ended);
         if ctx.in_active_area(){self.parts(ctx,c,self.last,if blending{self.last}else{t},dt);}
         if let Some(s)=self.spiral.as_mut(){
             if s.update(ctx,&mut self.combat,dt,self.aura.ticks){
@@ -754,9 +768,22 @@ unsafe extern "C" fn tick(ctx:&mut MonsterContext<'_>,a:ActionId) {
     c.flight.update(ctx,c.clip,c.last,dt);
     c.combat.finish_sounds(ctx);
     if !c.trip.moving(){c.aura.update(ctx,a,c.clip,c.last,dt,span);}
-    ctx.set_motion_speed(if !c.trip.moving() && ctx.is_enraged() && !matches!(a.group,10|11) {RAGE.2}else{1.});
+    c.motion_rate=if !c.trip.moving() && ctx.is_enraged() && !matches!(a.group,10|11) {RAGE.2}else{1.};
+    ctx.set_motion_speed(c.motion_rate);
+    // 53A0F8 rescales the native clock without updating GU 72170's outgoing velocity (+5072).
+    if c.native_left>0. {
+        c.native_left=ctx.character().motion_frame().blend.max(0.);
+        if c.native_left>0. && c.packed!=u16::MAX
+            && ctx.character().packed_motion()==c.packed
+            && let Some(root)=&c.outgoing
+        {
+            root.apply(ctx,c.motion_rate);
+        }
+    }
+    let anchor=(ctx.locally_owned() && ctx.in_active_area() && !c.trip.moving()
+        && c.spiral.is_none() && a.group!=11).then(||ctx.simulation_position());
     let corpse=a.group==11 && c.settled;
-    state(ctx,|s|s.controller=c);
+    state(ctx,|s|{s.last_position=anchor;s.controller=c;});
     if corpse {
         // A5334 resets both gates. 17CEC8 reads hunter contact separately.
         let st=unsafe{*((ctx.actor_address()+5160) as *const u32)};
@@ -773,6 +800,7 @@ extern "C" fn destroyed(actor:u32){score::clear(actor);STATES.with(|m|m.retain(|
 }
 extern "C" fn created(ctx:&mut MonsterContext<'_>){
     destroyed(ctx.actor_address());
+    native::install_vtable(ctx);
     unsafe { BASE.preload(); }
 }
 unsafe extern "C" fn spawned(ctx:&mut MonsterContext<'_>){state(ctx,|_|());}
@@ -783,8 +811,6 @@ extern "C" fn map(){
         }
     }
 }
-extern "C" fn bind(){if let Err(e)=monster::register(&DEFINITION){forge::log::prelude::error!("register em242: {e:?}");}else{score::register();silver::install();}}
+extern "C" fn bind(){if let Err(e)=monster::register(&DEFINITION){forge::log::prelude::error!("register em242: {e:?}");}else{native::install_sweep_model();score::register();}}
 #[forge::entry]
 fn start(){stage::when_ready(map);monster::when_ready(bind);}
-
-mod silver;

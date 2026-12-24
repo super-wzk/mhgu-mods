@@ -1,4 +1,4 @@
-//! Shared hunter equipment grid for equipment management and smithy upgrades.
+//! Shared hunter equipment grid for equipment management, the smithy and weapon shop.
 use super::{
     fallback,
     inventory::{INVENTORY_LIMIT, NATIVE_SLOTS},
@@ -7,12 +7,12 @@ use super::{
 use crate::{
     gu::{gu, read, set},
     save::CHARACTER,
-    weapon::{inventory, menu::ranged, style::arts},
+    weapon::{inventory, records::DisplayEquipment, style::arts},
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
 
-// Use GU's weapon category and a missing catalogue row for temporary UI copies.
+// Temporary UI copies use GU's great sword category.
 const WEAPON_RECORD_TAG: u32 = 7;
 
 #[repr(C)]
@@ -38,6 +38,8 @@ struct Grid {
 enum View {
     Management,
     Smith,
+    Decorations,
+    Sale,
     NativeUpgrade,
 }
 
@@ -47,7 +49,7 @@ enum Phase {
     Comparison,
     Input,
     Draw,
-    Smith,
+    Facility,
 }
 
 #[derive(Clone, Copy)]
@@ -190,27 +192,50 @@ fn draw_slot(slot: u32) -> u32 {
     }
 }
 
-fn populate(owner: u32, panel: u32, view: View) {
-    let rows: Vec<Row> = inventory::inventory()
-        .into_iter()
-        .filter_map(|(instance, entry)| {
-            let (_, equipment) = inventory::definition(instance.equipment.get())?;
-            let mut record = [0; 11];
-            // DADF0 copies bytes 4..40 into the native comparison and socket panels.
-            record[1] = WEAPON_RECORD_TAG | (0xffff << 16);
-            record[9] = u32::from_le_bytes(*b"FZBX");
-            record[7] = u32::from(instance.equipment.get());
-            record[8] = u32::from(instance.upgrade);
-            let [a, b, c] = crate::weapon::decorations::installed(instance.id);
-            record[2] = u32::from(a) << 16;
-            record[3] = u32::from(b) | u32::from(c) << 16;
-            Some(Row {
-                record,
-                instance,
-                equipment,
-                ranged: ranged(entry.style.weapon),
-            })
+fn panel_slot(panel: u32) -> Option<u32> {
+    let cursor = unsafe { read::<u32>(panel, 88) };
+    (cursor != 0).then(|| {
+        draw_slot(unsafe {
+            u32::from(read::<u8>(cursor, 20)) + 10 * u32::from(read::<u8>(cursor, 21))
         })
+    })
+}
+
+impl Row {
+    fn new(instance: WeaponInstance, view: View) -> Option<Self> {
+        let shown = DisplayEquipment::owned(instance)?;
+        let equipment = shown.definition;
+        // GU's jewel picker checks for a real catalogue row. Give only the
+        // temporary carrier a starter sword. All 24 parameter bytes are GU data.
+        let header = if view == View::Decorations && equipment.native.is_none() {
+            WEAPON_RECORD_TAG | (1 << 16)
+        } else {
+            shown.carrier()
+        };
+        let mut record = [0u32; 11];
+        unsafe { shown.write_payload(record.as_mut_ptr() as u32, header) };
+        Some(Self {
+            record,
+            instance,
+            equipment,
+            ranged: equipment.kind.ranged,
+        })
+    }
+}
+
+impl Grid {
+    fn by_record(&self, record: u32) -> Option<&Row> {
+        let begin = self.rows.as_ptr() as u32;
+        let at = record.checked_sub(begin)? as usize / core::mem::size_of::<Row>();
+        let row = self.rows.get(at)?;
+        (row.record.as_ptr() as u32 == record).then_some(row)
+    }
+}
+
+fn populate(owner: u32, panel: u32, view: View) {
+    let rows = inventory::inventory()
+        .into_iter()
+        .filter_map(|(item, _)| Row::new(item, view))
         .collect();
     let save = reserve::save();
     let size = reserve::capacity();
@@ -219,7 +244,13 @@ fn populate(owner: u32, panel: u32, view: View) {
     let mut missing = BTreeMap::new();
     for &cell in &slots {
         if let Some(info) = missing::Info::inspect(save, cell) {
-            missing.insert(cell, missing::Placeholder::new(info));
+            let mut placeholder = missing::Placeholder::new(info);
+            if view == View::Sale {
+                // 6EAE68 gates the sale prompt on a nonzero ID. Leave
+                // category zero so no catalogue stats are shown.
+                placeholder.record[1] = 1 << 16;
+            }
+            missing.insert(cell, placeholder);
         }
     }
     let grid = Grid {
@@ -229,28 +260,100 @@ fn populate(owner: u32, panel: u32, view: View) {
         slots,
         missing,
         view,
-        filter: (if view == View::Management { 1 } else { 6 }, 0xffff),
+        filter: (
+            match view {
+                View::Management => 1,
+                View::Decorations => 4,
+                View::Sale => 5,
+                View::Smith | View::NativeUpgrade => 6,
+            },
+            0xffff,
+        ),
         preview: None,
     };
     save_grid(&grid);
     GRID.with(|g| *g = Some(grid));
 }
 
+fn equipped_sdk_slot() -> Option<usize> {
+    let equipped = inventory::selection()?;
+    GRID.with(|g| {
+        g.as_ref()?
+            .slots
+            .iter()
+            .position(|&cell| cell == Cell::Sdk(equipped))
+    })
+}
+
 // GU enters the equipment grid from the third stock smithy row (6F1AE8).
 #[forge::hook(offset = 0x6f2b30)]
 unsafe fn open_smith(owner: u32) -> u32 {
-    if !crate::save::character_loaded() || reserve::save() == 0 {
-        return original!(owner);
-    }
-    populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, View::Smith);
-    with_scope(owner, Phase::Smith, || original!(owner))
+    open_facility(owner, View::Smith, || original!(owner))
 }
 
-fn smith_open(owner: u32) -> bool {
-    GRID.with(|g| {
-        g.as_ref()
-            .is_some_and(|g| g.owner == owner && g.view == View::Smith)
+#[forge::hook(offset = 0x6f2fd8)]
+unsafe fn open_decorations(owner: u32) -> u32 {
+    open_facility(owner, View::Decorations, || original!(owner))
+}
+
+#[forge::hook(offset = 0x6e9388)]
+unsafe fn open_sale(owner: u32) -> u32 {
+    open_facility(owner, View::Sale, || original!(owner))
+}
+
+fn open_facility(owner: u32, view: View, open: impl FnOnce() -> u32) -> u32 {
+    if !crate::save::character_loaded() || reserve::save() == 0 {
+        return open();
+    }
+    populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, view);
+    with_scope(owner, Phase::Facility, || {
+        let result = open();
+        // 6FE108 starts at cell zero even if the equipped weapon is on
+        // another page. Refresh the same panels as a smithy cursor move.
+        if view != View::Sale
+            && let Some(slot) = equipped_sdk_slot().map(|i| i as u32)
+            && slot != smith_slot(owner)
+            && row(slot, |_| ()).is_some()
+        {
+            set_smith_slot(owner, slot);
+            unsafe {
+                gu!(0x6ff02c, owner, slot / 100, slot % 100, 1, 0, 0, 0, 0);
+                if view == View::Decorations {
+                    gu!(0x6fe2dc, owner);
+                    gu!(0x6fe43c, owner);
+                } else {
+                    gu!(0x7026b8, owner);
+                    gu!(0x702784, owner);
+                }
+            }
+        }
+        result
     })
+}
+
+fn view_of(owner: u32) -> Option<View> {
+    GRID.with(|g| g.as_ref().filter(|g| g.owner == owner).map(|g| g.view))
+}
+
+fn facility_input(owner: u32, view: View, input: impl FnOnce() -> u32) -> u32 {
+    if view_of(owner) != Some(view) {
+        return input();
+    }
+    let result = with_scope(owner, Phase::Facility, input);
+    if result == 2 {
+        close();
+    }
+    result
+}
+
+#[forge::hook(offset = 0x6f5940)]
+unsafe fn decoration_input(owner: u32) -> u32 {
+    facility_input(owner, View::Decorations, || original!(owner))
+}
+
+#[forge::hook(offset = 0x6eae68)]
+unsafe fn sale_input(owner: u32) -> u32 {
+    facility_input(owner, View::Sale, || original!(owner))
 }
 
 // 6FE108 initializes a 10x10 cursor at owner + 8360.
@@ -272,19 +375,21 @@ fn set_smith_slot(owner: u32, slot: u32) {
 
 #[forge::hook(offset = 0x6f7220)]
 unsafe fn smith_input(owner: u32) -> u32 {
-    let view = GRID.with(|g| g.as_ref().filter(|g| g.owner == owner).map(|g| g.view));
+    let view = view_of(owner);
     let Some(View::Smith | View::NativeUpgrade) = view else {
         return original!(owner);
     };
     let mut physical = view == Some(View::NativeUpgrade);
-    // 70301C writes the cursor index straight to 1431F8 and 147B80. Hand
-    // GU its real slot for the entire recipe/kinsect flow, including previews.
+    // Preserve physical GU upgrade flows. Glaives with SDK exchange
+    // partners need both logical cursors for the entire operation.
     if !physical
         && unsafe { read::<u8>(owner, 5) == 1 && read::<u32>(owner, 108) & 0x7000 == 0x2000 }
     {
         let slot = smith_slot(owner);
         if missing::at(slot).is_none()
             && let Some(index) = resident(reserve::save(), slot, source(slot))
+            && !(unsafe { read::<u8>(reserve::save(), 32 + index * 44) } & 31 == 20
+                && kinsect::mixed_list())
         {
             set_smith_slot(owner, index);
             GRID.with(|g| g.as_mut().unwrap().view = View::NativeUpgrade);
@@ -294,7 +399,7 @@ unsafe fn smith_input(owner: u32) -> u32 {
     let result = if physical {
         original!(owner)
     } else {
-        with_scope(owner, Phase::Smith, || original!(owner))
+        with_scope(owner, Phase::Facility, || original!(owner))
     };
     let state = unsafe { read::<u8>(owner, 5) };
     if result == 2 {
@@ -309,37 +414,36 @@ unsafe fn smith_input(owner: u32) -> u32 {
         set_smith_slot(owner, slot.unwrap_or(0) as u32);
     }
     if result == 2 || state == 1 {
-        crate::weapon::model::preview(0);
+        crate::weapon::model::clear_preview();
     }
     result
 }
 
 pub(crate) fn smith_instance(owner: u32, slot: Option<u32>) -> Option<WeaponInstance> {
-    scope().filter(|s| s.owner == owner && matches!(s.phase, Phase::Smith))?;
+    scope().filter(|s| s.owner == owner && matches!(s.phase, Phase::Facility))?;
+    if view_of(owner) != Some(View::Smith) {
+        return None;
+    }
     let slot = slot.unwrap_or_else(|| smith_slot(owner));
     let id = row(slot, |r| r.instance.id)?;
     inventory::owned_equipment(id).map(|(item, _)| item)
 }
 
 pub(crate) fn upgraded(item: WeaponInstance) {
+    let Some(view) = GRID.with(|g| g.as_ref().map(|g| g.view)) else {
+        return;
+    };
+    let Some(updated) = Row::new(item, view) else {
+        return;
+    };
     GRID.with(|grid| {
-        if let Some(row) = grid
-            .as_mut()
-            .and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id))
-        {
-            row.instance = item;
-            if let Some((_, equipment)) = inventory::definition(item.equipment.get()) {
-                row.equipment = equipment;
-            }
-            let [a, b, c] = crate::weapon::decorations::installed(item.id);
-            row.record[2] = u32::from(a) << 16;
-            row.record[3] = u32::from(b) | u32::from(c) << 16;
-            row.record[7] = u32::from(item.equipment.get());
-            row.record[8] = u32::from(item.upgrade);
+        if let Some(row) = grid.as_mut().and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id)) {
+            *row = updated;
         }
     });
 }
 
+pub(super) mod kinsect;
 mod management;
 mod missing;
 pub(super) use missing::native_missing;
@@ -382,43 +486,29 @@ unsafe fn update_child(owner: u32) -> u32 {
     if result == 0 || unsafe { read::<u32>(owner, 88) } == 1 {
         close();
     } else if opening
-        && kind == 0
-        && let Some(equipped) = inventory::selection()
-        && let Some(slot) = GRID.with(|g| {
-            g.as_ref()?
-                .slots
-                .iter()
-                .position(|&cell| cell == Cell::Sdk(equipped))
-        })
+        && matches!(kind, 0 | 2)
+        && let Some(slot) = equipped_sdk_slot()
     {
         unsafe {
             set(owner, 392, (slot % 10) as u8);
             set(owner, 393, (slot / 10 % 10) as u8);
             set(owner, 396, (slot / 100) as u16);
             set(owner, 824, slot as u32);
-            with_scope(owner, Phase::Input, || gu!(0x72ab38, owner, 0, 0));
+            with_scope(owner, Phase::Input, || gu!(0x72ab38, owner, kind, 0));
         }
     }
     result
 }
 
-pub(crate) unsafe fn projected(record: u32) -> Option<crate::weapon::records::DisplayEquipment> {
+pub(crate) unsafe fn projected(record: u32) -> Option<DisplayEquipment> {
     if record == 0 || scope().is_none() {
         return None;
     }
-    unsafe {
-        if read::<u16>(record, 4) & 31 != WEAPON_RECORD_TAG as u16
-            || read::<u32>(record, 36) != u32::from_le_bytes(*b"FZBX")
-        {
-            return None;
-        }
-        let mut w = crate::weapon::records::DisplayEquipment::registered(
-            read(record, 28),
-            read(record, 32),
-        )?;
-        w.jewels = read(record, 10);
-        Some(w)
+    // DADF0 and E175C propagate this identity when GU copies the row.
+    if let Some(item) = GRID.with(|grid| Some(grid.as_ref()?.by_record(record)?.instance)) {
+        return DisplayEquipment::owned(item);
     }
+    unsafe { crate::weapon::records::working(record) }
 }
 
 unsafe extern "C" fn box_size(save: u32, kind: u32) -> u32 {
@@ -460,7 +550,12 @@ unsafe fn cell(save: u32, kind: u32, page: u32, slot: u32) -> u32 {
         if matches!(scope.phase, Phase::Opening) {
             return 0;
         }
-        if matches!(scope.phase, Phase::Smith) {
+        if matches!(scope.phase, Phase::Facility) {
+            if view_of(scope.owner) == Some(View::Sale)
+                && let Some(ptr) = missing::record(slot)
+            {
+                return ptr;
+            }
             return row_or_empty(slot);
         }
         if missing::at(slot).is_some() {
@@ -480,34 +575,22 @@ unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
         if let Some(i) = native(save, slot) {
             return save + 28 + 44 * i;
         }
-        if smith_open(scope.owner) {
+        let view = view_of(scope.owner);
+        if matches!(view, Some(View::Smith | View::Sale)) {
             return row_or_empty(slot);
         }
         // The Change Equipment controller and its stat comparison can use
         // ordinary GU records. Other controllers still need the stored gems.
-        if unsafe { read::<u32>(scope.owner, 132) } == 0
+        if view == Some(View::Management)
+            && unsafe { read::<u32>(scope.owner, 132) } == 0
             && let Some((_, info)) = missing::at(slot)
         {
             return fallback::record(info.part());
         }
-        if matches!(scope.phase, Phase::Comparison) {
-            // Native comparison reads only the retail weapon category here.
-            let current = unsafe { inventory::current_equipment() };
-            return if current != 0 && row(slot, |_| ()).is_some() {
-                current + 24
-            } else {
-                0
-            };
-        }
-        if let Some(ptr) = GRID.with(|g| {
-            let grid = g.as_ref()?;
-            Some(
-                grid.missing
-                    .get(grid.slots.get(slot as usize)?)?
-                    .record
-                    .as_ptr() as u32,
-            )
-        }) {
+        // 72AB38 also uses the selected category for its skill pages.
+        // The logical row carries that category even before the private
+        // comparison aggregate has been built.
+        if let Some(ptr) = missing::record(slot) {
             return ptr;
         }
         return row_or_empty(slot);
@@ -615,7 +698,7 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
         if let Some((cell, _)) = missing::at(slot) {
             return u32::from(missing::worn(save, cell));
         }
-        let equipped = inventory::selected().map(|(item, _)| item.id);
+        let equipped = inventory::selection();
         return u32::from(row(slot, |r| Some(r.instance.id) == equipped) == Some(true));
     }
     // 144594 uses the same literal-load pattern to reach the hunter manager.
@@ -629,7 +712,7 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
         if weapon {
             let ui = matches!(
                 caller.wrapping_sub(forge::mem::text_addr()),
-                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x71f3b4 | 0x720d90 | 0x72abb8
+                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x6f6e94 | 0x71f3b4 | 0x720d90 | 0x72abb8
             );
             return u32::from(!ui || inventory::selection().is_none());
         }
@@ -677,10 +760,9 @@ unsafe extern "C" fn fusion_preview_compatible(_save: u32, record: u32) -> u32 {
         if gu!(0xdae68, category) == 0 {
             return 1;
         }
-        let kind = if let Some((_, entry)) = inventory::selected()
-            && let Some(weapon_kind) = entry.kind
+        let kind = if let Some((_, entry)) = inventory::selected_item()
         {
-            if weapon_kind.ranged { 10u8 } else { 0u8 }
+            if entry.kind.ranged { 10u8 } else { 0u8 }
         } else {
             read::<u8>(equipment, 1236)
         };
@@ -735,8 +817,8 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
             return row(slot, |r| u32::from(r.ranged)).unwrap_or(255);
         }
         SCOPE.with(|scope| scope.as_mut().unwrap().compared_current = true);
-        if let Some((_, entry)) = inventory::selected() {
-            return u32::from(ranged(entry.style.weapon));
+        if let Some((_, entry)) = inventory::selected_item() {
+            return u32::from(entry.kind.ranged);
         }
         if fallback::selected_missing()
             || (slot < u32::from(NATIVE_SLOTS)
@@ -745,12 +827,10 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
             return 0;
         }
     }
-    if let Some((_, entry)) = inventory::selected()
-        && let Some(kind) = entry.kind
-    {
+    if let Some((_, entry)) = inventory::selected_item() {
         let current = unsafe { inventory::current_equipment() };
         if current != 0 && unsafe { gu!(0xe100c, current + 4, 0) } == slot {
-            return u32::from(kind.ranged);
+            return u32::from(entry.kind.ranged);
         }
     }
     original!(save, slot)
@@ -867,11 +947,10 @@ unsafe fn compare_weapon(arg: u32, copy: u32, slot: u32) -> u32 {
     if scope().is_some_and(|s| matches!(s.phase, Phase::Comparison)) {
         if let Some((item, ranged)) = row(slot, |r| (r.instance, r.ranged)) {
             unsafe {
+                let Some(weapon) = DisplayEquipment::owned(item) else { return 0 };
                 inventory::check_armor(copy, ranged, false);
-                crate::weapon::records::remember(
-                    copy,
-                    crate::weapon::records::DisplayEquipment::owned(item),
-                );
+                weapon.project_native(copy);
+                crate::weapon::records::remember(copy, Some(weapon));
                 gu!(0x26e580, copy, 1);
                 gu!(0x26fc24, copy);
                 let session: u32 = read(forge::mem::text_addr(), 0x188ca48);
@@ -922,14 +1001,10 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         let current_panel = gu!(0x65cbe8, owner, 3);
         let panel = gu!(0x65cbe8, owner, 4);
         if current_panel != 0 && panel != 0 {
-            if let Some((item, _)) = inventory::selected()
-                && let Some((_, equipment)) = inventory::definition(item.equipment.get())
-            {
-                crate::weapon::menu::details_for_equipment(
+            if let Some((item, _)) = inventory::selected_item() {
+                crate::weapon::menu::details(
                     current_panel,
-                    Some(equipment),
-                    u32::from(item.upgrade) + 1,
-                    crate::weapon::decorations::installed(item.id),
+                    DisplayEquipment::owned(item),
                     inventory::local_equipment(),
                 );
             } else {
@@ -940,11 +1015,8 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         }
         crate::weapon::menu::details(
             if panel == 0 { current_panel } else { panel },
-            candidate.map(|(e, _)| e),
-            candidate.map_or(0, |(_, item)| u32::from(item.upgrade) + 1),
-            candidate.map_or([0; 3], |(_, item)| {
-                crate::weapon::decorations::installed(item.id)
-            }),
+            candidate.and_then(|(_, item)| DisplayEquipment::owned(item)),
+            0,
         );
     }
     0
@@ -956,10 +1028,8 @@ fn row_display(panel: u32, record: u32) -> Option<(inventory::RegisteredEquipmen
     }
     GRID.with(|grid| {
         let grid = grid.as_ref().filter(|grid| grid.panel == panel)?;
-        let begin = grid.rows.as_ptr() as u32;
-        let at = record.checked_sub(begin)? as usize / core::mem::size_of::<Row>();
-        let row = grid.rows.get(at)?;
-        (row.record.as_ptr() as u32 == record).then_some((row.equipment, row.instance.upgrade))
+        let row = grid.by_record(record)?;
+        Some((row.equipment, row.instance.upgrade))
     })
 }
 
@@ -1080,6 +1150,10 @@ unsafe fn equip_native(save: u32, index: u32, refresh: u32) -> u32 {
 
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, open_smith);
+    forge::install_hook!(base, open_decorations);
+    forge::install_hook!(base, decoration_input);
+    forge::install_hook!(base, open_sale);
+    forge::install_hook!(base, sale_input);
     forge::install_hook!(base, smith_input);
     forge::install_hook!(base, equip_native);
     reserve::install(base);

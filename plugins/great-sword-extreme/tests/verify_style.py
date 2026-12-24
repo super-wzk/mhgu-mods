@@ -393,7 +393,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             0x13C630, 0x19355C,  # Convention-directory equipment scan entry (sEquipData::init) and item registry.
             0x3E6434, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8, 0x5C7638, 0x5C82B4, 0xA42430,
-            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
+            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x6FCBCC, 0x7045DC,
         }
         if "registry" in order
         else set()
@@ -402,6 +402,10 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
         expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     if "registry" in order and "content" in order:
         expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+        if content.name == "tonfa.nro":
+            expected.update((0x179E5C, 0x17FC78))  # GuardStanceV2 impact effect and sound.
+        elif content.name == "magnet_spike.nro":
+            expected.add(0x16C2F4)  # HitHooks.target selects the restrained monster's hurt row.
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],
@@ -2978,7 +2982,7 @@ def verify_peer_callbacks(elf):
 
 
 def verify():
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     on = character_save({0: 10})
     verify_action_lifecycle(elf, on)
     verify_sdk_registration(elf)

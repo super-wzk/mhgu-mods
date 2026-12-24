@@ -10,6 +10,8 @@ mod gather;
 mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod gu;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod hunter_interaction;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod item;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -52,6 +54,7 @@ mod entry {
         save::install(base);
         world_contact::install(base);
         ground_hold::install(base);
+        crate::hunter_interaction::install();
         crate::quest::install();
         crate::stage::install();
         crate::bgm::install();
@@ -72,7 +75,7 @@ mod entry {
         item::scan_romfs();
         unsafe {
             mhgu_sdk::monster::finish_startup();
-            mhgu_sdk::equipment_effect::finish_startup();
+            mhgu_sdk::equipment::finish_startup();
         }
         crate::monster_rewards::scan_romfs();
         equipment::scan_romfs();

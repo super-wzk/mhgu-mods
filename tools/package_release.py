@@ -13,6 +13,11 @@ import sys
 import tempfile
 import zlib
 
+if __package__:
+    from .weapon_ids import check_weapons, weapon_sources
+else:
+    from weapon_ids import check_weapons, weapon_sources
+
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "plugins"
 RELEASE_DIR = REPO / "dist/mods"
@@ -21,6 +26,7 @@ SDK_FOLDER = "0-mhgu-sdk"
 WEAPONS_FOLDER = "1-frontier-weapons"
 MONSTERS_FOLDER = "2-frontier-monsters"
 MAPS_FOLDER = "3-frontier-maps"
+FRONTIER_EQUIPMENT = "frontier-equipment"
 MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
 ACCEL_AXE = "accel-axe"
@@ -29,10 +35,13 @@ UTILITIES = "mhgu-utilities"
 UTILITIES_FOLDER = "5-mhgu-utilities"
 HOWLING_ZINOGRE = "em057_11-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
+VARUSABUROSU = "em007_11-varusaburosu"
 VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
 MH4U_MONSTERS_FOLDER = "6-mh4u-monsters"
 MH4U_MAPS_FOLDER = "7-mh4u-maps"
+TARNISHED = "tarnished"
+ER_WEAPONS_FOLDER = "8-er-weapons"
 STYGIAN_ZINOGRE = "em057_01-stygian-zinogre"
 DALAMADUR = "em090-dalamadur"
 MH4U_MAPS = "mh4u-maps"
@@ -169,9 +178,10 @@ def write_arc(path, resources):
 
 
 def package(
-    *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
+    *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
+    include_tarnished=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_voljang=False, include_frontier_maps=False, include_utilities=False,
+    include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
@@ -179,10 +189,13 @@ def package(
     if include_utilities:
         standalone[UTILITIES_FOLDER] = UTILITIES
     equipment_files = []
+    manifests_by_path = {}
     for name, enabled, folder, namespace in (
+        (FRONTIER_EQUIPMENT, include_frontier_equipment, WEAPONS_FOLDER, "frontier"),
         (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
         (TONFA, include_tonfa, WEAPONS_FOLDER, "frontier"),
         (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
+        (TARNISHED, include_tarnished, ER_WEAPONS_FOLDER, "er"),
     ):
         if enabled:
             tag = name.replace("-", "_")
@@ -195,12 +208,26 @@ def package(
             ) if equip_dir.is_dir() else []
             if not manifests:
                 raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
-            for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
-                             f"GUI/{namespace}_{tag}/icon.tex", *manifests):
+            for relative in manifests:
+                if relative in manifests_by_path:
+                    other = manifests_by_path[relative][1]
+                    raise ValueError(f"Shadowed equipment manifest: {other} and {root / relative}")
+                manifests_by_path[relative] = (name, root / relative)
+            if name == FRONTIER_EQUIPMENT:
+                for kind in (0, 1, 11):
+                    path = f"table/equipment/weapon/w{kind:02}/frontier_relics.json"
+                    if path not in manifests:
+                        raise ValueError(f"Build {name} before assembling the release (missing {path})")
+                resources = (f"plugins/{tag}.nro", "arc/frontier/relics.arc")
+            else:
+                resources = (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
+                             f"GUI/{namespace}_{tag}/icon.tex")
+            for relative in (*resources, *manifests):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
                 equipment_files.append((src, Path(folder) / "romfs/nativeNX" / relative))
+    check_weapons(manifests_by_path.values(), sources=weapon_sources())
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():
@@ -238,6 +265,7 @@ def package(
         for enabled, plugin, manifest, target_nx in (
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre", monsters_nx),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu", monsters_nx),
+            (include_varusaburosu, VARUSABUROSU, "varusaburosu", monsters_nx),
             (include_voljang, VOLJANG, "voljang", monsters_nx),
             (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", mh4u_monsters_nx),
             (include_dalamadur, DALAMADUR, "dalamadur", mh4u_monsters_nx),
@@ -336,10 +364,13 @@ def archive_7z(release_dir, destination):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-frontier-equipment", action="store_true",
+                        help="include Frontier equipment for native GU weapon classes")
     parser.add_argument("--include-magnet-spike", action="store_true",
-                        help="include the Magnet Spike transaction test plugin")
+                        help="include Magnet Spike and its equipment")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-tarnished", action="store_true")
     parser.add_argument("--include-utilities", action="store_true",
                         help="include the optional MHGU utilities plugin with damage numbers")
     parser.add_argument("--include-howling-zinogre", action="store_true",
@@ -347,6 +378,8 @@ if __name__ == "__main__":
                              "(add --include-frontier-maps to bundle the map)")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
                         help="include Supremacy Doragyurosu and its three Hub quests")
+    parser.add_argument("--include-varusaburosu", action="store_true",
+                        help="include Varusaburosu and its three Hub quests")
     parser.add_argument("--include-voljang", action="store_true",
                         help="include Voljang and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
@@ -354,7 +387,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-stygian-zinogre", action="store_true",
                         help="include MH4U Stygian Zinogre (em057_01) and three GU Sanctuary quests")
     parser.add_argument("--include-dalamadur", action="store_true",
-                        help="include MH4U Dalamadur and Shah Dalamadur with their four Hub quests "
+                        help="include MH4U Dalamadur and Shah Dalamadur with their three regular Hub quests "
                              "(add --include-mh4u-maps to bundle Speartip Crag m60)")
     parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true",
                         help="include the independent MH4U map pack (Speartip Crag m60)")
@@ -364,13 +397,16 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     release = package(
+        include_frontier_equipment=args.include_frontier_equipment,
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
         include_accel_axe=args.include_accel_axe,
+        include_tarnished=args.include_tarnished,
         include_utilities=args.include_utilities,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_voljang=args.include_voljang,
+        include_varusaburosu=args.include_varusaburosu,
         include_frontier_maps=args.include_frontier_maps,
         include_stygian_zinogre=args.include_stygian_zinogre,
         include_dalamadur=args.include_dalamadur,

@@ -208,4 +208,4 @@ impl Parents {
     }
 }
 
-static FLOOR_SILVER:mhgu_sdk::particle::Bank=mhgu_sdk::particle::Bank::new(c"effect\\frontier_em242_00\\particles",&[233, 2, 3, 0]);
+static FLOOR_SILVER:mhgu_sdk::particle::Bank=mhgu_sdk::particle::Bank::new(c"effect\\frontier_em242_00\\particles",&[233, 2, 33, 0]);

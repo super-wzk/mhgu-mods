@@ -6,16 +6,21 @@
 
 ## 本地输入和构建
 
+每个游戏的可执行文件、IDA 数据库和反编译导出分别放在 `research/<游戏代号>/` 下，导出目录统一命名为 `out/`。例如探险使用 `research/mhxr/libMHS.so`、`research/mhxr/libMHS.so.i64` 和 `research/mhxr/out/`。新增游戏时直接创建子目录，Git 只跟踪 `research/.gitkeep`。原始资源仍按下表配置，可放在 `game_resources/<游戏代号>/`。
+
+从旧布局升级时，将仓库根目录下已有的 `mh4u`、`mhfz`、`mhgu`、`mhxr` 目录移入 `research/`，同时更新本地 `.env` 或终端里指向旧位置的 `MH4U_ELF`。
+
 | 准备项 | 检查方法 |
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
+| `ELDENRING_DAT` | [褪色者的本篇资源目录](../plugins/tarnished/docs/implementation.md#资源输入)，包含 `sd/sd.bdt`。玩家动作和武器部件从 `chr`、`parts` 或 `Data3`、`Data0` 的可读条目加载。宿主工具需要 OpenSSL 开发库，详见 [发行版归档索引](../tools/eldenring-resource/README.md#发行版归档索引) |
 | `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
-| `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
+| `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `research/mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
 | `MHGU_ROMFS` | 指向 GU 1.4 原版 RomFS 根，下一层为 `nativeNX/` |
-| 本地 ELF | `mhfz/eboot.bin.elf` 和 `mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `mhfz/out/` 和 `mhgu/out/` |
+| 本地 ELF | `research/mhfz/eboot.bin.elf` 和 `research/mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `research/mhfz/out/` 和 `research/mhgu/out/` |
 | `MHFZ_PYTHON` | 怪物原生动作跟踪使用的 Python 解释器。可通过怪物打包器的 `--python` 覆盖 |
 
 先在当前终端设置 `MHFZ_DAT` 和 `MHGU_ROMFS`。使用项目环境时先执行 `uv sync --frozen` 和 `source .venv/bin/activate`。换终端后重新激活，确认 `python3` 能导入 Unicorn。括号中的命令遇错即停。
@@ -28,8 +33,8 @@ export MHFZ_PYTHON="$(command -v python3)"
   python3 -c 'import sys, unicorn; assert sys.version_info >= (3, 11)'
   test -f "$MHFZ_DAT/mhfdat.bin"
   test -d "$MHGU_ROMFS/nativeNX"
-  test -f mhfz/eboot.bin.elf
-  test -f mhgu/main.elf
+  test -f research/mhfz/eboot.bin.elf
+  test -f research/mhgu/main.elf
   python3 plugins/mhgu-sdk-runtime/package.py
 )
 ```
@@ -40,11 +45,12 @@ export MHFZ_PYTHON="$(command -v python3)"
 
 [MHGU 实用插件](../plugins/mhgu-utilities/README.md#构建与安装)单独构建，运行 `python3 plugins/mhgu-utilities/package.py` 即可生成可选目录。伤害数字需要同时更新 SDK 运行时。
 
-选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧依次传 MHXR 数据、GU 资源，省略时先读已导出的 `MHXR_DAT` 与 `MHGU_ROMFS`，再读仓库根目录的 `.env`。怪物与地图先传 GU 资源，再传 `--dat`。
+选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧和褪色者依次传源数据目录、GU 资源目录。省略时先读环境变量，再读仓库根目录的 `.env`。源目录分别由 `MHXR_DAT` 和 `ELDENRING_DAT` 指定，GU 目录用 `MHGU_ROMFS`。怪物与地图先传 GU 资源，再传 `--dat`。
 
 ```sh
 python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/accel-axe/package.py
+python3 plugins/tarnished/package.py
 python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
@@ -84,9 +90,14 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 需要**当前全部内容**时，在六个风格构建成功后执行下列命令。合包与验证的内容开关保持一致。`--7z` 仅传给打包器。
 
+[边境装备](../plugins/frontier-equipment/README.md)生成 `frontier_equipment.nro`、`relics.arc` 和三份名剑清单。配合同版 SDK 加载。合包用 `--include-frontier-equipment` 选入。
+
+[磁斩锤](../plugins/magnet-spike/README.md)和[穿龙棍](../plugins/tonfa/README.md)分别用 `--include-magnet-spike` 和 `--include-tonfa` 选入。两包各含试作型和一把可独立生产的武器。
+
 ```sh
 (
   set -e
+  python3 plugins/frontier-equipment/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/accel-axe/package.py
@@ -95,17 +106,26 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em057_11-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em111-voljang/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+  python3 plugins/em007_11-varusaburosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em057_01-stygian-zinogre/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
-  set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
-         --include-howling-zinogre --include-supremacy-doragyurosu --include-voljang \
-         --include-mh4u-maps --include-stygian-zinogre --include-dalamadur --include-utilities
+  set -- --include-frontier-equipment --include-magnet-spike --include-tonfa --include-accel-axe \
+         --include-frontier-maps --include-howling-zinogre --include-supremacy-doragyurosu \
+         --include-voljang --include-varusaburosu --include-mh4u-maps --include-stygian-zinogre --include-dalamadur \
+         --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
+  python3 plugins/frontier-equipment/tests/verify_relics.py
+  python3 plugins/frontier-equipment/tests/verify_effects.py
+  python3 plugins/magnet-spike/tests/verify_magnet_spike.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 plugins/mhgu-sdk-runtime/tests/verify_item_box.py
   python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_box.py
+  python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_manager.py
+  python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_views.py
   python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
+  python3 plugins/em007_11-varusaburosu/tests/verify_port.py "$MHGU_ROMFS"
+  python3 plugins/em007_11-varusaburosu/tests/verify_tail.py
   python3 plugins/mh4u-maps/tests/verify_m60.py
   python3 plugins/em057_01-stygian-zinogre/tests/verify_stygian.py "$MHGU_ROMFS" --dat "$MH4U_DAT" --family
   python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
@@ -119,13 +139,14 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 | 模组目录 | 内容和选择条件 |
 | --- | --- |
 | `0-mhgu-sdk` | 共享运行时，内置[道具箱、猎人装备箱和装备组合扩容](../plugins/mhgu-sdk-runtime/README.md#道具箱扩展) |
-| `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
-| `2-frontier-monsters` | `--include-howling-zinogre`、`--include-supremacy-doragyurosu` 或 `--include-voljang` 选择相应怪物与任务 |
+| `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-frontier-equipment` 加入三条名剑路线，`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
+| `2-frontier-monsters` | `--include-howling-zinogre`、`--include-supremacy-doragyurosu`、`--include-voljang` 或 `--include-varusaburosu` 选择相应怪物与任务 |
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
 | `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |
-| `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)两对实体、BGM、素材、报酬与四项任务 |
+| `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)两对实体、登场演出、BGM、素材、报酬与三场常规任务 |
 | `7-mh4u-maps` | 用 `--include-mh4u-maps`（别名 `--include-speartip-crag`）加入[千剑山](../plugins/mh4u-maps/README.md)地图包。未启用时蛇王龙和蛇帝龙任务因 `required_map: 60` 自动保持锁定 |
+| `8-er-weapons` | 用 `--include-tarnished` 加入[褪色者](../plugins/tarnished/README.md)、碎星大剑、独立 ARC、图标和装备清单。默认关闭 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。
 

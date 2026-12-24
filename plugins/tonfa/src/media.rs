@@ -4,16 +4,17 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     combat::{
         collision::CachedHitShape,
         hitstop::{self, Mode, Response},
         melee::{DamageKind, MonsterReaction, Strike, StrikePower},
     },
-    equipment_effect::{
-        EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
-        ParamType, ParamView, TemplateId,
+    equipment::{
+        EquipmentManager, EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView, TemplateId,
     },
+    equipment::effects::EffectTemplate,
     hunter::{ContactSound, Hunter},
     motion::MotionFrame,
     sound::Bank,
@@ -85,7 +86,7 @@ static SOUND_TEMPLATE: EffectTemplate = {
 };
 
 pub(super) fn register_effect_template() -> Result<(), RegisterError> {
-    let fx = EquipmentEffectRegistry::current().ok_or(RegisterError::Invalid)?;
+    let fx = EquipmentManager::current().ok_or(RegisterError::Invalid)?.effects();
     let tid = fx
         .register_template(&SOUND_TEMPLATE)
         .map_err(|_| RegisterError::Invalid)?;
@@ -95,7 +96,7 @@ pub(super) fn register_effect_template() -> Result<(), RegisterError> {
 
 fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
     let tid = TemplateId::new(SOUND_TEMPLATE_ID.load(Ordering::Acquire))?;
-    let fx = EquipmentEffectRegistry::current()?;
+    let fx = EquipmentManager::current()?.effects();
     let handle = unsafe { fx.resolve_for_actor(actor, tid)? };
     OVERRIDES.with(|list| {
         list.get(handle.checked_sub(1)?)
@@ -207,7 +208,7 @@ pub unsafe fn strike(
         row[29]
     };
     if let Some(shape) = unsafe { SHAPES[usize::from(selector - 1)].load() } {
-        Strike {
+        let strike = Strike {
             delay: (delay - late).max(0.),
             duration,
             power: StrikePower {
@@ -227,8 +228,10 @@ pub unsafe fn strike(
             hitstop: hitstop::profiled_frames(mhfz_sdk::combat::attacker_hitstop_frames(ticks)),
             deflectable: true,
             reaction: MonsterReaction::Native,
-        }
-        .submit_group(actor, &shape, form, (u16::from(tier) << 8) | id);
+        };
+        HitPolicy::DEFAULT
+            .group(form, (u16::from(tier) << 8) | id)
+            .strike(actor, &strike, &shape);
     }
 }
 

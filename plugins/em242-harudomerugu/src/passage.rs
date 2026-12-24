@@ -58,7 +58,7 @@ impl Cruise {
     }
 }
 #[derive(Default)]
-struct Passage {
+pub(crate) struct Passage {
     air:Cruise, roll:i32, memory:f32, alert_left:f32,
     leg:Leg, residence:f32, battle:f32, phase:f32, pose:[f32;3],
     origin:[f32;3], heading:u16, start_y:f32, descent_speed:f32, committed:u8,
@@ -107,7 +107,7 @@ impl Passage {
             *((status+88) as *mut u32)=roll as u16 as u32;
         }
     }
-    fn moving(&self)->bool {self.leg!=Leg::Ground}
+    pub(crate) fn moving(&self)->bool {self.leg!=Leg::Ground}
     fn due(&self,alert:bool)->bool {
         // 816B53D2 counts down both banks, +2912 only in mode 1.
         // 82C56220 tests 2A before attacking. 8262090C also tests 29 while idle.

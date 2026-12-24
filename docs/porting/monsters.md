@@ -36,7 +36,7 @@ export PLUGIN=plugins/em057_11-howling-zinogre
 out="$(mktemp -d)"
 cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
   --profile "$PLUGIN/port.toml" --dat "$MHFZ_DAT" --romfs "$MHGU_ROMFS" \
-  --vita mhfz/eboot.bin.elf --output "$out/standalone.arc"
+  --vita research/mhfz/eboot.bin.elf --output "$out/standalone.arc"
 ```
 
 检查 `standalone.arc` 和同目录的 `standalone.bindings.rs`。逐项解包检查 MOD、MRL、TEX、LMT 的数量、路径与附着关系。记下缺块、跳过的动作、未绑定关节和依赖原生条件的事件。**待机补齐只补姿势**，缺通道不能凭空播放它的声音。空动作目录可用于模型调查，不能据此验收可玩物种。
@@ -56,7 +56,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | --- | --- |
 | `port.toml` | `source`、`target`、可选 `target_variant` 和具名附属实体。主实体战斗参数写在 `[combat]`，附属实体写在 `[entities.<角色名>.combat]`。`base_hp` 覆盖 GU 任务倍率前的体力，边境另用 `rank` 选择 EMD 等级 |
 | `assets/src/main.rs` | 调用 `mhfz_monster_port::run`，通过 [Extensions](../../tools/mhfz-monster-port/src/lib.rs)登记所需构建回调。仅资源调查可使用默认扩展 |
-| `src/lib.rs` 和模块 | 每个物种用 `MonsterEntity` 声明行为、联机、伤害和笔记。将关联实体合入同一份 [MonsterDefinition](../../crates/mhgu-sdk/src/monster/registration.rs)，在 `monster::when_ready` 中调用 `monster::register`。边境使用 [register_port](../../crates/mhfz-sdk/src/monster.rs) 启用模型粒子。详见[迁移指南](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)。 |
+| `src/lib.rs` 和模块 | 每个物种用 `MonsterEntity` 声明行为、联机、伤害和笔记。将关联实体合入同一份 [MonsterDefinition](../../crates/mhgu-sdk/src/monster/registration.rs)，在 `monster::when_ready` 中调用 `monster::register`。边境使用 [register_port](../../crates/mhfz-sdk/src/monster.rs) 启用模型粒子。详见[统一注册](../../crates/mhgu-sdk/docs/monsters.md#统一注册)。 |
 | `src/network.rs` | 需要额外同步时，在物种内集中定义 `Synced`、`Stream`、动作编解码和可选的快照收发。见[联机状态分工](#联机状态分工) |
 | `quest.json`、`rewards.json`、`gathering.json` | 任务与主报酬、捕获和部位报酬、本体和尾部剥取。引用最终物品 ID |
 | `package.py` | 传入本物种的语言文本、地图和出生点，调用[共用打包脚本](../../tools/frontier_monster.py)。需要完整的行为构建入口生成命令成员 |
@@ -72,9 +72,11 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 上例单独构建地图，供极吼的古迹任务联调。仅构建怪物或使用 GU 原生场地时可跳过地图命令。
 
-核对 `target/assets/bindings.rs` 和 `dist/<插件>/romfs/nativeNX/` 中的 NRO、敌人 ARC、`enemy/<标识>/main.emc` 和任务资源。独立 EMC 应与 ARC 内的命令成员一致。先在原生对象和测试个体同时存在时验证隔离，再增加攻击。
+核对 `$PLUGIN/target/assets/bindings.rs` 和 `$PLUGIN/dist/<插件>/romfs/nativeNX/` 中的 NRO、敌人 ARC、`enemy/<标识>/main.emc` 和任务资源。独立 EMC 应与 ARC 内的命令成员一致。先在原生对象和测试个体同时存在时验证隔离，再增加攻击。
 
 ## 4. 让选招与动作稳定循环
+
+4U 怪物的 [转换器](../../tools/mh4u-monster-port/README.md#资源发现)自动导出追踪骨与材质动画。验收时分开检查资源与行为。先逐项核对 DTP 槽位、MRL 组号、具名轨道和贴图，再按原版的动作与状态条件调用追踪或材质切换接口。
 
 4U 怪物沿用源 EMC。用 [4U 原生动作提取器](../../tools/mh4u-monster-port/README.md#选招与动作派生)按源物种号查看派生，按播放器能力启用处理函数。对照报告绑定蓄力、任务等级与动作随机值、目标搜索等条件。检查未决分支和显式规则，区分入场计时、片段结束后计时与动画采样帧。使用 GU 现成动作函数时保留其入场阶段，确认原函数只读取当前对象具有的字段和资源。
 
@@ -113,9 +115,12 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | [极吼雷狼龙](../../plugins/em057_11-howling-zinogre/src/network.rs) | 蓄雷门槛、转身、换位落点、开场倒计时与起扑目标 |
 | [霸种冥雷龙](../../plugins/em110-supremacy-doragyurosu/src/network.rs) | 觉醒与蓄积、积怒、转身宏和受击方向 |
 | [红莲狮子](../../plugins/em111-voljang/src/network.rs) | 积怒、冷却和倒地侧，快照补充显隐、发光与当前阶段 |
-| [蛇王龙与蛇帝龙](../../plugins/em090-dalamadur/src/common/network.rs) | 本体与尾部共享体力、姿态、断尾状态与联动目标，尾部确认动作并按控制权代次累计伤害 |
+| [炎角龙](../../plugins/em007_11-varusaburosu/src/network.rs) | 体温、宏位置、冷却和播种占位随动作传递。主果实和三株小仙人掌各用一个快照序列，先到的快照按所属动作合并。另验[搬运与交接](../../plugins/em007_11-varusaburosu/docs/research.md#搬运与交接)、竞抢裁定和滚动途中换主控 |
+| [蛇王龙与蛇帝龙](../../plugins/em090-dalamadur/src/common/network.rs) | 本体与尾部同步体力、姿态、断尾、怒气计时、骑乘累积和硬直。尾部按控制权代次提交累计增量，丢包重发后只结算差值 |
 
 ## 5. 接入战斗与表现
+
+多段实体可按需[登记受击与承载回调](../../crates/mhgu-sdk/docs/monsters.md#受击与承载)。同击过滤要在命中后置位，分别验证前后两种命中次序和首段落空。移动承载要区分猎人地面、镜头与弹体查询，检查实际脚底位移、跨段选面、失去承载和退出释放。
 
 **先贯通一招**。从原动作回调定位攻击行，核对源帧、形状、挂点、方向、有效时长与接触编号。对应到导出的 HDE、HTS 和成品回调，验证猎人命中与擦边未命中。记录声光的实际提交时刻，再按下表扩展覆盖。
 
@@ -157,4 +162,4 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
 ```
 
-[资源目录回归](../../tools/mhfz-monster-port/README.md#验证转换结果)使用已构建的两只参考怪物。新物种另补自己的样本和期望值。交付前按[整合包与归档](../build.md#整合包与归档)同时启用物种和所需地图，核对安装文件，再从柜台完成一次完整狩猎。更新插件首页并附上[验收记录](../validation.md#验收记录)，列出未实测的招式、场地或联机路径。
+[资源目录回归](../../tools/mhfz-monster-port/README.md#验证转换结果)使用已构建的极吼、霸种、红莲狮子和[炎角龙](../../plugins/em007_11-varusaburosu/README.md#验证)。新物种另补自己的样本和期望值。交付前按[整合包与归档](../build.md#整合包与归档)同时启用物种和所需地图，核对安装文件，再从柜台完成一次完整狩猎。更新插件首页并附上[验收记录](../validation.md#验收记录)，列出未实测的招式、场地或联机路径。

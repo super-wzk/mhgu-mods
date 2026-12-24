@@ -140,7 +140,7 @@ def verify_notes(g):
 
 
 def verify(sdk_last, preview_only=False):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
         exports = g.load(path, 0x9200000 if path == PLUGIN else 0x9000000)
@@ -154,7 +154,7 @@ def verify(sdk_last, preview_only=False):
     assert g.get(g.run(base, 0x1001) + 12) == 100
     assert g.get(g.run(base, 0x1002) + 12) == 20000
     progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
-                   (210, 1, 18, 9), (240, 2, 68, 9), (270, 2, 14, 10), (300, 3, FINAL_CURVE, 10)]
+                   (210, 1, 18, 9), (245, 2, 68, 9), (280, 2, 14, 10), (320, 3, FINAL_CURVE, 10)]
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
         record = g.run(level, 0x1001, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(record, 12)) == (
@@ -277,6 +277,8 @@ def verify(sdk_last, preview_only=False):
     assert g.cpu.mem_read(smith.owner + 4, 1) == bytes([1])
     assert len(smith.render_category()) == 4 and smith.highlights[2] == 4
     smith.open_upgrades()
+    # GU focuses the equipped second copy. Explicitly choose the first for this test.
+    smith.press(LEFT)
     g.put(pouch + 26, (1 << 16) | POTION)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
@@ -426,7 +428,7 @@ def verify_icon(g):
 
 
 def verify_room_icons():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     overhead_hooks = {0x5C7638, 0x5C82B4, 0xA42430}
     g.inline_hooks = g.inline_hooks | overhead_hooks | {0x56E6A8}
     g.grid_hooks = g.grid_hooks | overhead_hooks
@@ -629,7 +631,7 @@ def verify_overhead_icon(g, panel, packet, texture):
 
 
 def verify_status_panels():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     plugin = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(plugin[callback], MANAGER)
@@ -757,7 +759,7 @@ def verify_status_panels():
     g.put(preview_skills + 996, 1 << (83 % 32))
     g.run(0x57F468, detail, weapon, 0, preview, 0, 0x8000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
     assert visible[2, 9] and bonuses[-1] == 2 and widths[2, 18] == 180
     assert struct.unpack("<f", g.cpu.mem_read(sprites[9] + 128, 4))[0] == 198
 
@@ -770,7 +772,7 @@ def verify_status_panels():
     g.put(candidate + 832, 30)
     g.run(0x57F468, detail, candidate + 24, weapon, candidate, preview, 0xc000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
     assert not visible[2, 5] and not visible[2, 6]
     assert not visible[2, 9] and not visible[2, 10] and widths[2, 18] == 160
 
@@ -854,7 +856,7 @@ def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
         struct.pack_into("<HH", header, 272, 15, 1)
         header[576] = 8
         sidecar = character_save({}, equipment=0x1001, upgrade=3)
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
     def register():
         plugin = g.load(PLUGIN, 0x9200000)
         for callback in ("forge_onLoad", "forge_onInit"):
@@ -966,7 +968,7 @@ def verify_equipment(g, api):
 
     equip(0x1001, 7)  # Load a saved Lv.8 trial instance through the equipment hook.
     g.run(0xDEE34, eq + 4)
-    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (300, 0, 10, 0, 0, 0, 0, 0)
+    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (320, 0, 10, 0, 0, 0, 0, 0)
     # Run GU's DDD48 skill tally on the transient weapon row with two installed
     # jewels. The native fallback has a different jewel and must keep it.
     equip(0x1001,7,[2638,2639,0])
@@ -1020,7 +1022,7 @@ def verify_equipment(g, api):
             g.put(words + 4 * (skill // 32), 1 << (skill % 32))
         g.run(0xE1EEC, eq + 4)
         assert g.run(0xE173C, eq + 4, 14) == expected
-    assert g.run(0xDB7E0, eq + 24) == 300
+    assert g.run(0xDB7E0, eq + 24) == 320
     assert g.run(0xDB028, eq + 24) == 8
     saved_slot = json.loads(g.files[SAVE])
     saved_slot["slot"] = 1
@@ -1039,7 +1041,7 @@ def verify_equipment(g, api):
     candidate_points = g.alloc(44)
     g.put(manager + 12508 + 64, candidate_points)
     # A real title slot read, its aggregate copy, and the native weapon getters.
-    for slot, level, power in ((1, 4, 170), (0, 8, 300), (2, 1, 0)):
+    for slot, level, power in ((1, 4, 170), (0, 8, 320), (2, 1, 0)):
         assert g.run(0x3E1208, select_manager, slot, preview_eq)
         g.run(0x274488, manager, preview_eq)
         target = manager + 12508
@@ -1449,7 +1451,9 @@ def verify_action_tables():
 
 def verify_turn_table():
     data = (ROOT / "target/assets/magnet_spike.fmsa").read_bytes()
-    assert data[:8] == struct.pack("<4sHH", b"FMSA", 7, 165)
+    assert data[:8] == struct.pack("<4sHH", b"FMSA", 8, 165)
+    bank, = struct.unpack_from("<I", data, 12)
+    assert data[bank - 4:bank] == b"HZ\x64\x64"
     assert b"MSBR" not in data
     end = data.index(b"MSTR")
     caps = struct.unpack_from("<165h", data, end + 4)

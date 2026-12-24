@@ -39,16 +39,16 @@ def motion_lengths(weapon):
     return clips
 
 
-def command_rows(arc, tables):
+def command_rows(arc, tables, suffix=b"_guild"):
     resources = {name: zlib.decompress(raw) for name, kind, raw in quest_entries(arc)
                  if kind in (0x4B4C2BD3, 0x5139901D)}
-    guild = next(raw for name, raw in resources.items() if name.endswith(b"_guild"))
-    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", guild))
+    directory = next(raw for name, raw in resources.items() if name.endswith(suffix))
+    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", directory))
     rows = {}
     for table_id, first in tables:
-        count, = struct.unpack_from("<I", guild, refs[first].start() - 22)
+        count, = struct.unpack_from("<I", directory, refs[first].start() - 22)
         rows[table_id] = [
-            (resources[ref[1]], struct.unpack_from("<IfIfIf", guild, ref.end())[1::2])
+            (resources[ref[1]], struct.unpack_from("<IfIfIf", directory, ref.end())[1::2])
             for ref in refs[first:first + count]
         ]
     return rows
@@ -72,7 +72,7 @@ def install_commands(g, actor, field, first, rows):
             args = [struct.unpack_from("<I", row, i)[0] for i in (528, 536, 544, 552)]
             g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *args))
 
-def create_expanded_hunter(g, manager, slot, actor, source):
+def create_expanded_hunter(g, manager, slot, actor, source, *, native_kind=None):
     # Run the native factory, equipment binding and base-record constructor.
     # Supply the scene allocator, model builder and computed-stat buffers.
     g.put(manager + 28 + slot * 4, 0)
@@ -89,6 +89,12 @@ def create_expanded_hunter(g, manager, slot, actor, source):
     assert g.run(0x275A68, manager, slot, 0, source) == actor
     equipment = g.get(actor + 5060)
     assert equipment != source and g.get(equipment + 1292) == actor
+    if native_kind is not None:
+        assert applied == [(native_kind, actor, equipment)], (native_kind, applied)
+        assert g.half(equipment + 28) == 7 + native_kind and g.half(equipment + 30) == 1
+        assert g.cpu.mem_read(equipment + 1236, 1) == bytes([native_kind])
+        assert g.cpu.mem_read(equipment + 1241, 1) == g.cpu.mem_read(source + 1241, 1)
+        return equipment
     assert applied == [(0, actor, equipment)]
     assert g.half(equipment + 28) == 7 and g.half(equipment + 30) == 0
     assert g.cpu.mem_read(equipment + 1236, 1) == bytes(1)
@@ -465,7 +471,7 @@ def replay(elf, rows, plugin, weapon, vtable):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     rows = command_rows(
         "com_m0.arc", ((1000, 0), (1001, 30), (1015, 106), (1018, 131),
                        (1030, 194), (1031, 199), (1050, 255)),
