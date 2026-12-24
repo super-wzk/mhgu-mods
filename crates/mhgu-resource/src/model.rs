@@ -1,9 +1,12 @@
-//! Switch rModel (MOD 0xD4), skinned 0x14D40022 vertex layout.
+//! Switch rModel (MOD 0xD4), including skinned, vertex-coloured and dual-UV draws.
 use crate::binary::Fields;
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Vec2, Vec3};
 use half::f16;
 use std::collections::BTreeMap;
+
+#[cfg(feature = "motion-read")]
+pub mod skeleton;
 
 pub struct Bone {
     pub parent: Option<u8>,
@@ -70,6 +73,17 @@ fn row(v: &Vertex, b: Bounds, side: f32, out: &mut Vec<u8>) {
         ((w0 * 32767.).round() as u16)
             .min(((1. - wh[0].to_f32() - wh[1].to_f32()) * 32767.).floor() as u16),
     );
+    for f in v.normal.extend(1.).to_array() {
+        out.push((f.clamp(-1., 1.) * 127.).round() as i8 as u8);
+    }
+    out.extend(packed_tangent(v));
+    out.extend(v.bones);
+    for h in [f16::from_f32(v.uv.x), f16::from_f32(v.uv.y), wh[0], wh[1]] {
+        out.u16(h.to_bits());
+    }
+}
+
+fn packed_tangent(v: &Vertex) -> [u8; 4] {
     let mut t = (v.tangent - v.normal * v.normal.dot(v.tangent)).normalize_or_zero();
     if t == Vec3::ZERO {
         t = if v.normal == Vec3::ZERO {
@@ -83,19 +97,9 @@ fn row(v: &Vertex, b: Bounds, side: f32, out: &mut Vec<u8>) {
     } else {
         1.
     };
-    for f in v
-        .normal
-        .extend(1.)
+    t.extend(sign)
         .to_array()
-        .into_iter()
-        .chain(t.extend(sign).to_array())
-    {
-        out.push((f.clamp(-1., 1.) * 127.).round() as i8 as u8);
-    }
-    out.extend(v.bones);
-    for h in [f16::from_f32(v.uv.x), f16::from_f32(v.uv.y), wh[0], wh[1]] {
-        out.u16(h.to_bits());
-    }
+        .map(|f| (f.clamp(-1., 1.) * 127.).round() as i8 as u8)
 }
 
 fn envelope(out: &mut Vec<u8>, bone: u8, b: Bounds) {
@@ -140,11 +144,49 @@ pub fn encode_draw_groups(
     encode_layered_skin(joints, objects, material_names, logical, overrides, &SkinLayers::default())
 }
 
-/// Optional vertex colors and translucent draw ordering for skinned character layers.
+/// Optional per-draw colours, second UVs and translucent draw order for skinned meshes.
 #[derive(Default)]
 pub struct SkinLayers {
     pub colors: BTreeMap<usize, Vec<[u8; 4]>>,
+    pub secondary_uv: BTreeMap<usize, Vec<Vec2>>,
     pub sort_keys: BTreeMap<u32, u8>,
+}
+
+impl SkinLayers {
+    fn write_vertices(
+        &self,
+        draw: usize,
+        vertices: &[Vertex],
+        bounds: Bounds,
+        side: f32,
+        out: &mut Vec<u8>,
+    ) -> Result<(u32, u32)> {
+        let colors = self.colors.get(&draw);
+        let second = self.secondary_uv.get(&draw);
+        let format = match (colors, second) {
+            (Some(c), None) if c.len() == vertices.len() => (32, 0x77d8_7024),
+            (None, Some(uv)) if uv.len() == vertices.len() => (40, 0x6459_3025),
+            (None, None) => (28, 0x14d4_0022),
+            _ => anyhow::bail!("incompatible skin layers or vertex count for draw {draw}"),
+        };
+        for (i, vertex) in vertices.iter().enumerate() {
+            row(vertex, bounds, side, out);
+            if let Some(colors) = colors {
+                out.extend(colors[i]);
+            }
+            if let Some(second) = second {
+                // em003_00: the first 28 bytes match IASkinTB4wt.
+                // The second pair of half-floats starts at +36.
+                out.extend([0; 8]);
+                for value in second[i].to_array() {
+                    let value = f16::from_f32(value);
+                    ensure!(value.is_finite(), "invalid secondary UV");
+                    out.u16(value.to_bits());
+                }
+            }
+        }
+        Ok(format)
+    }
 }
 
 pub fn encode_layered_skin(
@@ -234,20 +276,8 @@ pub fn encode_layered_skin(
     let mut furthest = vec![0f32; joints.len()];
     for (group, o) in objects.iter().enumerate() {
         let stream = u32::try_from(vb.len())?;
-        let colors = layers.colors.get(&group);
-        ensure!(colors.is_none_or(|c| c.len() == o.vertices.len()), "skinned color count mismatch");
-        let (stride, layout) = if colors.is_some() {
-            (32, 0x77d87024) // IASkinTBC4wt, color follows the 28-byte TB stream.
-        } else {
-            (28, 0x14d40022)
-        };
+        let (stride, layout) = layers.write_vertices(group, &o.vertices, bounds, side, &mut vb)?;
         vertex_count += o.vertices.len();
-        for (i, v) in o.vertices.iter().enumerate() {
-            row(v, bounds, side, &mut vb);
-            if let Some(colors) = colors {
-                vb.extend(colors[i]);
-            }
-        }
         for (&mat, indices) in &o.strips {
             ensure!(
                 (mat as usize) < materials,
@@ -446,23 +476,8 @@ pub fn encode_skinned_grouped(
     for (obj_idx, gm) in objects.iter().enumerate() {
         let o = &gm.mesh;
         let stream = u32::try_from(vb.len())?;
-        let colors = layers.colors.get(&obj_idx);
-        ensure!(
-            colors.is_none_or(|c| c.len() == o.vertices.len()),
-            "skinned color count mismatch"
-        );
-        let (stride, layout) = if colors.is_some() {
-            (32, 0x77d87024)
-        } else {
-            (28, 0x14d40022)
-        };
+        let (stride, layout) = layers.write_vertices(obj_idx, &o.vertices, bounds, side, &mut vb)?;
         vertex_count += o.vertices.len();
-        for (i, v) in o.vertices.iter().enumerate() {
-            row(v, bounds, side, &mut vb);
-            if let Some(colors) = colors {
-                vb.extend(colors[i]);
-            }
-        }
         for (&mat, indices) in &o.strips {
             ensure!(
                 (mat as usize) < materials,
@@ -602,21 +617,36 @@ pub fn static_prop_parts(
         for x in v.normal.extend(0.).to_array() {
             vb.push((x.clamp(-1., 1.) * 127.).round() as i8 as u8);
         }
-        vb.extend([255; 4]);
+        // 0x5e7f2030 uses the signed tangent at +16 for normal-mapped props.
+        vb.extend(if v.tangent == Vec3::ZERO {
+            [255; 4]
+        } else {
+            packed_tangent(v)
+        });
         for x in [v.uv.x, v.uv.y, v.uv.x, v.uv.y] {
             vb.u16(f16::from_f32(x).to_bits());
         }
     }
-    static_model_inner(vertices, parts, names, vb, StaticDraw::PROP, true)
+    static_model_inner(vertices, parts, names, vb, StaticDraw::PROP)
 }
 
-/// GU's model particles with vertex colour use IANonSkinBC, as in cm153_000.
-pub fn static_colored(
+/// A single group of model-particle draws. Missing colors select neutral white.
+pub fn particle_mesh(
     o: &MeshGroup,
     names: &[String],
-    colors: Option<&[[f32; 4]]>,
+    colors: Option<&[[u8; 4]]>,
 ) -> Result<Vec<u8>> {
-    static_colored_parts(&o.vertices, &single_group(o), names, colors)
+    particle_parts(&o.vertices, &single_group(o), names, colors)
+}
+
+/// The particle shader decodes UNORM8 x as x / (1.001 - x) for RGB.
+/// Invert that operation for linear colors and pass alpha through unchanged.
+pub fn particle_rgba([r, g, b, a]: [f32; 4]) -> [u8; 4] {
+    let [r, g, b] = [r, g, b].map(|c| {
+        let c = c.clamp(0., 1.);
+        (255. * 1.001 * c / (1. + c)).round() as u8
+    });
+    [r, g, b, (255. * a.clamp(0., 1.)).round() as u8]
 }
 
 /// Each static draw has an independent group ID and material slot. GU model
@@ -638,37 +668,19 @@ fn single_group(o: &MeshGroup) -> Vec<StaticPart<'_>> {
         .collect()
 }
 
-/// Encode individually addressable model particle draws sharing a vertex buffer.
-pub fn static_colored_parts(
+/// Write pre-encoded colors and preserve each draw's material and group ID.
+/// Groups may be sparse. Use `particle_rgba` for linear color inputs.
+pub fn particle_parts(
     vertices: &[Vertex],
     parts: &[StaticPart<'_>],
     names: &[String],
-    colors: Option<&[[f32; 4]]>,
-) -> Result<Vec<u8>> {
-    static_colored_parts_inner(vertices, parts, names, colors, false)
-}
-
-/// Encode model particle draws preserving sparse draw group IDs.
-pub fn static_colored_parts_grouped(
-    vertices: &[Vertex],
-    parts: &[StaticPart<'_>],
-    names: &[String],
-    colors: Option<&[[f32; 4]]>,
-) -> Result<Vec<u8>> {
-    static_colored_parts_inner(vertices, parts, names, colors, true)
-}
-
-fn static_colored_parts_inner(
-    vertices: &[Vertex],
-    parts: &[StaticPart<'_>],
-    names: &[String],
-    colors: Option<&[[f32; 4]]>,
-    allow_sparse_groups: bool,
+    colors: Option<&[[u8; 4]]>,
 ) -> Result<Vec<u8>> {
     ensure!(
         colors.is_none_or(|c| c.len() == vertices.len()),
         "effect vertex color count mismatch"
     );
+    let white = particle_rgba([1.; 4]);
     let mut vb = Vec::with_capacity(24 * vertices.len());
     for (i, v) in vertices.iter().enumerate() {
         vb.floats(v.position.to_array());
@@ -679,13 +691,9 @@ fn static_colored_parts_inner(
         vb.u32(x | y << 10 | z << 20 | 3 << 30);
         vb.u16(f16::from_f32(v.uv.x).to_bits());
         vb.u16(f16::from_f32(v.uv.y).to_bits());
-        let [r, g, b, a] = colors.map_or([1.; 4], |c| c[i]);
-        // Retail neutral white is 7f 7f 7f ff. VertexAlpha has its own
-        // UNORM8 input at byte 23, independent of the RGB gain.
-        vb.extend([r, g, b].map(|c| (127. * c.clamp(0., 1.)).round() as u8));
-        vb.push((255. * a.clamp(0., 1.)).round() as u8);
+        vb.extend(colors.map_or(white, |c| c[i]));
     }
-    static_model_inner(vertices, parts, names, vb, StaticDraw::EFFECT, allow_sparse_groups)
+    static_model_inner(vertices, parts, names, vb, StaticDraw::EFFECT)
 }
 
 /// Model-space static stage vertex (`IANonSkinBC`, 24 bytes).
@@ -805,7 +813,7 @@ fn encode_static_stage_grouped(
         );
         let mapped = o.strips.keys().any(|m| normals.contains_key(m));
         ensure!(
-            !mapped || (!o.transparent && o.strips.keys().all(|m| normals.contains_key(m))),
+            !mapped || o.strips.keys().all(|m| normals.contains_key(m)),
             "mixed stage vertex declarations in one batch"
         );
         let stream = u32::try_from(vb.len())?;
@@ -960,15 +968,15 @@ impl StaticDraw {
         mesh_flags: 0xefff,
         model_flags: 0x80000001,
     };
-    // cm153_000 uses these fields together with its EFL material. GU also
-    // reads the draw word's second byte when composing the mesh sort key.
+    // Model particles share this vertex layout with the MaterialStd EFL
+    // permutation. GU includes the draw word's second byte in the sort key.
     const EFFECT: Self = Self {
         vertex_layout: 0x207d603b,
         draw: 0x04189a01,
         mesh_flags: 0xe4c1,
         model_flags: 1,
     };
-    // Retail stage terrain (e.g. m16a00d): unskinned IANonSkinBC with bones=0.
+    // IANonSkinTBNC is used for both opaque terrain and blended draws (m06a07d).
     const STAGE_NORMAL: Self = Self {
         vertex_layout: 0x926f_d032,
         draw: 0x0420_0001,
@@ -988,7 +996,6 @@ fn static_model_inner(
     names: &[String],
     vb: Vec<u8>,
     format: StaticDraw,
-    allow_sparse_groups: bool,
 ) -> Result<Vec<u8>> {
     let mut b = Bounds::default();
     for v in vertices {
@@ -1052,11 +1059,7 @@ fn static_model_inner(
     }
     let group_count = bounds.len();
     let mut groups = Vec::with_capacity(32 * group_count);
-    for (index, (id, group)) in bounds.into_iter().enumerate() {
-        ensure!(
-            allow_sparse_groups || usize::from(id) == index,
-            "missing static draw group {index}"
-        );
+    for (id, group) in bounds {
         groups.u32(u32::from(id));
         groups.extend([0; 12]);
         groups.floats(if group_count == 1 {
@@ -1101,6 +1104,21 @@ fn static_model_inner(
 mod tests {
     use super::*;
 
+    #[test]
+    fn particle_rgb_inverts_shader_decode_without_changing_alpha() {
+        assert_eq!(
+            particle_rgba([1., 109. / 255., 25. / 255., 0.5]),
+            [128, 76, 23, 128]
+        );
+        for byte in 0..=255u8 {
+            let source = f32::from(byte) / 255.;
+            let [r, g, b, alpha] = particle_rgba([source; 4]);
+            assert_eq!((g, b, alpha), (r, r, byte));
+            let x = f32::from(r) / 255.;
+            assert!((x / (1.001 - x) - source).abs() < 0.008);
+        }
+    }
+
     fn tri(x0: f32) -> StageMeshGroup {
         StageMeshGroup {
             vertices: vec![
@@ -1126,6 +1144,24 @@ mod tests {
             strips: BTreeMap::from([(0u32, vec![0, 1, 2])]),
             transparent: false,
         }
+    }
+
+    #[test]
+    fn transparent_stage_normals_keep_their_vertex_layout_and_sort_order() {
+        let names = vec!["mapped".into(), "plain".into()];
+        let normals = BTreeMap::from([(0, 0)]);
+        let mut mesh = tri(0.);
+        mesh.transparent = true;
+        let encode = |mesh: &StageMeshGroup| {
+            encode_static_stage_grouped(&[(0, mesh)], &names, &normals)
+        };
+        let data = encode(&mesh).unwrap();
+        let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let row = word(48) as usize;
+        assert_eq!(word(row + 20), 0x926f_d032);
+        assert_eq!(word(row + 8), 0x0420_1001);
+        mesh.strips.insert(1, vec![0, 1, 2]);
+        assert!(encode(&mesh).is_err());
     }
 
     #[test]

@@ -2,14 +2,14 @@
 
 本页覆盖 Vita 怪物行为解释器的全部 256 个操作码字节及 `FF` 的全部 256 个选择子。逐条记录 Vita 入口、当前能确认的语义、GU 对照和移植进度。GU 操作码均指 Switch 1.4 的原生 `rEnemyCmd`，扩展 `0xA8/0xA9` 单独说明。见 [MHGU EMC 指令目录](emc-opcode-catalog.md)。
 
-[表的读法](#证据和进度标记) · [主指令](#主指令对照) · [FF 控制](#ff-控制选择子) · [极吼样本与原生回放](../../plugins/em108-howling-zinogre/docs/behavior.md#原版脚本样本) · [转换器实际支持的结构](../../tools/mhfz-monster-port/docs/behavior.md)
+[表的读法](#证据和进度标记) · [主指令](#主指令对照) · [FF 控制](#ff-控制选择子) · [极吼样本与原生回放](../../plugins/em057_11-howling-zinogre/docs/behavior.md#原版脚本样本) · [转换器实际支持的结构](../../tools/mhfz-monster-port/docs/behavior.md)
 
 ## 样本与覆盖
 
 | 项目 | 结果 |
 | --- | --- |
-| MHF-Z Vita ELF | `mhfz/eboot.bin.elf`，SHA-256 `a9983efc46ef75bdc0d66e57913da7374d32224f5112ef64580849e4e0cd3be9` |
-| MHGU 1.4 ELF | `mhgu/main.elf`，SHA-256 `6a2a1122148e120be44e8233ff9c91e7cce7476a37ceb17d0b4e82061ba39efd` |
+| MHF-Z Vita ELF | `research/mhfz/eboot.bin.elf`，SHA-256 `a9983efc46ef75bdc0d66e57913da7374d32224f5112ef64580849e4e0cd3be9` |
+| MHGU 1.4 ELF | `research/mhgu/main.elf`，SHA-256 `6a2a1122148e120be44e8233ff9c91e7cce7476a37ceb17d0b4e82061ba39efd` |
 | 极吼雷狼龙 EMD 数据 | `MHFZ_DAT/mhfemd.bin`，原始文件 SHA-256 `fc1cc983f1b3411fb62f256eb40f31984da3a160747d37cd8cf80a26d57d8c81` |
 | 主操作码 | 256/256 字节的实际派发去向经 Vita 原生取指离线检查。137 个独立入口，119 个字节走共同缺省 |
 | 有效操作码语义 | 15 项含局部执行回放，122 项核过 Vita 主要静态操作。字段命名和少数次级路径仍有待核 |
@@ -26,7 +26,7 @@
 - **静态**表示核过 Vita 分派后的主要读写、比较或控制流。可能仍有操作数角色、边界或物种特例待核。
 - **直接**表示更换操作码、重编参数或分支标记即可表达对应效果。**组合**包括用多条 GU 指令、脚本变量、映射表或编译期控制流改写表达该行所述用法。**近似**允许改用 GU 的目标、计时、路线或概率规则，各行说明可观察的差异。三类均可作为移植方案。
 - **扩展候选**表示该项主要效果尚缺一个具体的原生输入或操作。**待查**表示仍需辨认源字段、GU 入口或实际调用条件。单纯跳过一个有副作用的操作，不计作原生可用。
-- 进度按主操作码各计一次，条件成立的用法即可列为候选。其他参数、外部写入或多人场景沿用各行限制。Vita 证据列描述源行为，GU 已实际执行的范围见[原生 EMC 回放](../../plugins/em108-howling-zinogre/docs/behavior.md#极吼选招的-gu-权重与回放)。
+- 进度按主操作码各计一次，条件成立的用法即可列为候选。其他参数、外部写入或多人场景沿用各行限制。Vita 证据列描述源行为，GU 已实际执行的范围见[原生 EMC 回放](../../plugins/em057_11-howling-zinogre/docs/behavior.md#极吼选招的-gu-权重与回放)。
 - 组合中使用 0x5A、0x5B 时，需在目标怪物已有脚本和原生消费者之外分配可用实例变量，并映射所有可达的写入、读取和初始化入口。GU 的 0x6F 需要目标类已有相应查询。
 - 样本列 `ELF/EMD` 是各指令在静态扫描中的出现次数，含同一块的分支标记。0 表示本样本未扫到。它不是实机执行频次。
 
@@ -237,6 +237,6 @@ FZ 怪物记录保存脚本根指针 `+2544`、主游标 `+2548`、当前游标 
 
 ## 参考位置
 
-- Vita 主派发、跳过指令和控制前缀处理从 `mhfz/out/decompiled.c` 定位。文档地址使用上文指纹对应的 ELF 虚拟地址。
+- Vita 主派发、跳过指令和控制前缀处理从 `research/mhfz/out/decompiled.c` 定位。文档地址使用上文指纹对应的 ELF 虚拟地址。
 - Windows 对照来自本地 shrimpman 提交 `a3eaaea83c0a9dd5ac8d33476cab9ecf6083cbb8` 的 `mhf/crates/mods/monster/docs/opcode-matrix.md`、`opcode-index.md`、`runtime-fields.md` 和 `mhf/crates/shared/resource/docs/emd.md`。在该实现中被分派的 137 个 opcode 字节集合与本 Vita 样本相同，操作数、状态和具体调度仍以 Vita 核验为准。
 - GU 侧指令、原生入口及脚本导出见 [GU 指令目录](emc-opcode-catalog.md) 与 [原版怪物行为表的导出和装回](../../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)。

@@ -1,35 +1,75 @@
 # MHGU SDK 运行时
 
-任务清单可通过 `player_start_area` 指定 STG2 注册地图的首次出生区。运行时按当前任务读取字段，并检查区域编号小于地图的登记区数。省略字段或区域超出范围时沿用地图默认规则。
-
-[控制器组](docs/styles.md#控制器组)通过 `mhgu::ControllerManagerV1` 统一管理装备风格、扩展武器和独立模式。每名猎人只运行当前组的一个成员。新旧 ABI 不混用，升级时一并替换运行时和武器 NRO。参见[接入流程](../../docs/porting/weapons.md#控制器组接入)和[离线回放](tests/verify_controllers.py)。
-
-Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、扩展装备箱、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
+Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、控制器组、统一猎人攻击结算、猎人装备箱和装备组合扩容、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。升级涉及 ABI 变更的服务时一并替换运行时与内容 NRO。
 
 | 文档 | 适用场景 |
 | --- | --- |
 | [场景与怪物查询](../../crates/mhgu-sdk/docs/scene.md) | `mhgu::SceneV1` 为独立 Mod 提供游戏线程只读快照，见[示例](examples/plugins/scene.rs)和[回放](tests/verify_scene.py) |
+| [任务猎人与多实例](docs/hunter-party.md) | `mhgu::HunterPartyV1` 提供四槽名册、出生前装备与风格绑定、模拟输入和逐人状态管理 |
+| [猎人交互](../../crates/mhgu-sdk/docs/scene.md#猎人交互) | `mhgu::HunterInteractionV1` 提供动态地面和远端搬运识别的注册入口，两种能力独立启用 |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
-| [战斗与格挡](docs/combat.md) | 碰撞、受制、伤害与接触时序 |
+| [战斗与格挡](docs/combat.md) | [猎人攻击结算链](docs/combat.md#猎人攻击结算链)、斩打权重、部位优先级、受制和命中反馈 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
 | [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |
-| [物种、任务与地图](docs/monsters.md) | [怪物服务迁移](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)、独立物种、EMC、世界攻击、任务清单与地图 |
+| [物种、任务与地图](docs/monsters.md) | [怪物统一注册](../../crates/mhgu-sdk/docs/monsters.md#统一注册)、独立物种、地形校正、EMC、世界攻击、[可选的受击、承载与演出](docs/monsters.md#可选的受击承载与演出)、任务清单与地图 |
+
+## 道具箱扩展
+
+从原来的道具箱存取道具。每页 100 格，每格最多 9999 件，超过后另开一格。保留已解锁页数，随着末尾格子被使用自动增加页面，最多 100 页。手动留空的位置会保留，确认整理才会合堆。选中格显示实际数量，右侧同种道具总数超过 9999 时显示红色 9999。随身袋和商店单次购买上限不变。
+
+首次使用会保留现有库存。卸载 SDK 后，GU 只能读到原版容量内的道具。重新加载时，原格被其他道具占用的余量会先找同种道具，再找空格。满箱放不下的余量会保留到下一次读档。[存档和分页](docs/equipment.md#道具箱存档和分页)
+
+## 猎人装备箱和装备组合
+
+原生类型新增的高编号武器与独立武器共用装备箱。高编号原生武器跨类别换装时，主副手模型按当前武器类别使用 GU 的[挂点与背负姿势](docs/equipment-troubleshooting.md)。在武器商店购买或工房生产时，选中类别按 **A**，原版武器、原生追加行和同类高编号武器会列在一起。高编号武器接在原有商品之后，独立武器各有自己的类别。高编号原生武器可按关键素材的取得记录解锁生产，材料用完仍保留配方。详见[商店与工房](docs/equipment.md#商店与工房)。已发布的武器不改号，旧存档无需手动转换。联机双方使用支持 `WID2` 的 SDK 和匹配的装备定义时可以显示实际装备，旧端显示同类 GU 武器。详见[同步条件](docs/network.md#联机同步)。
+
+高编号原生武器保留同类 GU 的专有面板。轻重弩改装和操虫棍养虫仍在工房的「装备强化」中操作。每件武器的参数独立保存。首次从 V2 保存这些专用参数时会先备份 `.v2.bak` 再写 V3，旧 SDK 无法读取 V3。见[存档兼容](docs/equipment.md#旧档迁移)。
+
+- 从道具箱的「装备管理」进入换装、装饰品、移动或出售页面。原版装备和扩展武器共用一个装备箱，每页 100 格，按需增加到 100 页，合计最多 10,000 件。已有扩展武器保留实例、强化等级和装饰品。
+- 工房的「装备强化」、装饰品镶嵌和武器商店的出售页面都沿用猎人装备箱的格位和整理顺序。已装备扩展武器时，换装、强化和两处装饰品页面会直接选中它。移动和出售仍从第一页开始。同款武器有多把时，只强化或派生选中的那一把。独立武器支持七条派生和[自选素材凑点](docs/equipment.md#商店与工房)。护石和缺少定义的装备仍然可见，不能强化。
+- 整理时先按原版顺序排列 14 类武器，接着是独立扩展武器、头、胸、腕、腰、脚和护石。同款装备强化等级高的在前。[缺少定义的装备](#库存中出现-missing)排在正常装备之后、空格之前。
+- 猎人装备组合沿用原版入口，每页 8 套，最多 15 页、120 套。第 41 套起可以和前 40 套互换位置。随从装备箱和随从组合保持原有容量。
+- 切换武器类型或狩猎风格后，SDK 会记住各自携带的狩技和 SP 标记。切回时恢复可用的狩技。应用装备组合时以组合自己的设置为准，固定配装任务沿用任务指定的狩技。
+- 备份和恢复时，请将 GU 原档与同一角色的 `mhgu-sdk-<槽>.json` 一起处理。原档保存当前穿戴所需的原版装备和前 40 套组合。超出原版容量的装备、额外组合、扩展武器和显示顺序依赖角色 JSON。
+
+V1 角色存档会在首次成功保存时自动备份并升级。旧存档中的扩展风格选择会清除，需要在「切换风格」中重新选择一次。已登记的装备组合保留各自的风格和狩技。
+
+停用 SDK 期间移动过装备，重新启用后会按装备特征重新关联。遇到多件同款时优先沿用原格，其次选格号最小的可用匹配项。已拆下或卖掉的装饰品不会补回。找不到装备时，额外组合会保留，暂时无法穿戴。
+
+[装备与存档细节](docs/equipment.md#换装与装备实例) · [角色存档迁移](docs/equipment.md#旧档迁移) · [风格与狩技](docs/equipment.md#风格与狩技) · [装备箱与装备组合回放](tests/verify_equipment_box.py)
+
+## 库存中出现 Missing
+
+看到 `Missing Item #5000` 或 `Missing Weapon #4097`，表示游戏没有加载这个编号的定义。请先检查对应模组。确认整理后，占位排在正常物品之后、空格之前。装回模组并重新读档，就能恢复尚未清理的物品。
+
+- **道具**的数量包括随身袋里同编号的未加载道具。工房配方明确指定这个 ID 时可以扣料。占位道具不能取到随身袋使用、调合或按类别选料。可在道具箱选择出售数量，售价为 0。
+- **猎人装备**可以继续穿戴，也可以在「装备管理」里主动换上或通过装备组合穿戴。缺少定义的独立武器和原生格扩展武器都临时使用原版 Lv.1 大剑，基础攻击力为 60。按大剑的近战规则检查防具，不兼容的枪手防具会被换下。
+- **防具和护石**保留穿戴标记，按空部位计算，不提供防御、耐性或技能。防具按 `Head`、`Chest`、`Arms`、`Waist`、`Legs` 区分，护石标为 `Charm`。所有占位装备都保留原编号、强化和装饰品，原装备和镶嵌的珠子暂时不生效。
+
+要清理占位装备，请先换下，再到「装备管理」中出售。想保留珠子请先全部卸下。**出售并保存后，装回模组也不会补回已售物品。** 占位装备本体为 0 金，仍镶在上面的珠子按原版售价一并卖出。关联装备组合按出售规则解除。
 
 ## 构建与使用
 
-从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。
+从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。发布新服务前按[服务粒度](../../docs/development.md#服务粒度)核对已有入口和 ABI 影响。
 
 在 Forge 中只加载一份 `mhgu-sdk.nro`。内容可以先于运行时加载，通过 `when_ready` 在服务就绪后注册。模型、任务和装备清单示例见 [examples](examples/README.md)。
 
 ## 离线验证
 
+- [四槽猎人回放](tests/verify_hunter_party.py)用独立 Rust 插件检查创建、输入、换人、命令表、[场内搬运](../../crates/mhgu-sdk/docs/scene.md#场内搬运)和发包隔离，覆盖 14 类原生武器和 9 个武器插件。未登记远端搬运识别时，SDK 不安装 `2FFD60` 挂钩。
+- [猎人交互回放](tests/verify_hunter_interaction.py)读取含蛇王龙和炎角龙的整合目录。核对六种启动顺序、线程限制、两个入口分别启用、重复登记、多提供者顺序和原生回退。可用 `--mods` 指定安装目录。
+
 按[改动范围选择回放](../../docs/validation.md#选择检查)。先验证 SDK 单独加载，再启用匹配的内容与依赖，分别验证两种加载顺序。回放通常使用内存文件、渲染和传输替身。
 
-- [装备与存档](../great-sword-extreme/tests/verify_menu.py)覆盖风格选择、角色隔离、保存失败、装备组合、个人与队友资料。异常见[装备箱排查](docs/equipment-troubleshooting.md)。
+- [装备与存档](../great-sword-extreme/tests/verify_menu.py)覆盖风格选择、狩技和 SP 记忆、角色隔离、保存失败、装备组合、个人与队友资料。异常见[装备箱排查](docs/equipment-troubleshooting.md)。
 - [集会所原生装备回放](../switch-axe-extreme/tests/verify_lobby.py)检查使用注册风格返回集会所时，斩斧和身体模型超时后补载、途中换装和队友离开时的处理。未启用注册风格时保留 GU 的原生流程。见[装备与模型就绪](docs/network.md#装备与模型就绪)。
-- [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败和强化等级重载。
-- [怪物服务兼容回放](tests/verify_monster_services.py)检查新旧函数表、注册顺序、重复实体与缺失能力。可用 `--sdk` 指定要验证的运行时 NRO。
+- [装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)按七个槽位查询武器、防具和护石，管理新增武器及防具的模板绑定。[插件回放](tests/verify_equipment_manager.py)覆盖两种加载顺序、延迟模型、旧接口与回调重入。[原生详情页](tests/verify_weapon_views.py)覆盖 14 类武器的专有控件、工房与装备箱比较。
+- [武器装备 ID 回放](tests/verify_weapon_ids.py)检查原生和独立装备的全局编号、14 类高编号原生武器的图标、原版装备绘制回退、确认期间母级变化、旧版读档与房间同步。
+- [双端资料](tests/verify_weapon_profiles.py)覆盖有名猎人、换装、出发和不兼容回退。[原生模型](tests/verify_weapon_projection.py)检查 GU 动作库及斩斧变形选片。[实例参数](tests/verify_weapon_parameters.py)检查弩改装、养虫、换虫和 V2 到 V3 的存档备份。
+- [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败、强化等级重载、跨页镶拆和商店出售。[装备箱回放](tests/verify_equipment_box.py)检查同款武器跨页强化、原生武器与溢出防具写回、占位显示和整理顺序。
+- [怪物服务兼容回放](tests/verify_monster_services.py)检查分组服务、已移除的旧端点、注册顺序、重复实体与缺失能力。可用 `--sdk` 指定要验证的运行时 NRO。
+- [粒子库引用回放](tests/verify_particle_bank.py)构建独立 ARM32 调用方，检查临时加载、克隆、发射失败、最后一个粒子退场和常驻预载。
 - [采集点和物种回放](tests/verify_bgm_and_query.py)用独立 ARM32 调用方检查采集槽位复用、动作包过滤、战斗 BGM、查询和析构。
 - [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。怪物回放用 `StrictGame` 检查 ARM 低地址读写，见[边界测试](tests/verify_low_memory.py)和[成品验收](../../docs/porting/monsters.md#按功能验收)。

@@ -1,6 +1,6 @@
-//! MH4U `SNDB v11` -> GU `SBKR v4`, `SREQ v8` -> GU `SRQR v5`, and `MSS 0x20120123` -> GU `MSS 0x20131015`.
+//! MH4U STRQ battle tracks, `SNDB v11` -> GU `SBKR v4`, `SREQ v8` -> GU `SRQR v5`, and `MSS 0x20120123` -> GU `MSS 0x20131015`.
 use crate::{u16_le, u32_le};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 pub const MH4U_SNDB_KIND: u32 = 0x14b5_c8e6;
 pub const MH4U_SREQ_KIND: u32 = 0x2618_de3f;
@@ -177,6 +177,17 @@ pub fn sreq_to_gu_srqr(data: &[u8], sbkr_path: &str, cue_offset: u16) -> Result<
 /// command request IDs by `cue_offset` while keeping all frames, bones, flags, and control
 /// commands byte-for-byte intact.
 pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
+    transcode_mss(data, Some(cue_offset), false)
+}
+
+/// Preserve the event-only 0x68 (equipment) and 0x83 (actor request)
+/// instructions. Player requests use GU's existing voice bank; only
+/// requests to a converted actor bank move into the custom cue range.
+pub fn event_mss(data: &[u8], actor_offset: Option<u16>) -> Result<Vec<u8>> {
+    transcode_mss(data, actor_offset, true)
+}
+
+fn transcode_mss(data: &[u8], offset: Option<u16>, event: bool) -> Result<Vec<u8>> {
     ensure!(
         data.len() >= 1040 && &data[..4] == b"MSS\0" && u32_le(data, 4)? == 0x2012_0123,
         "expected MH4U MSS 0x20120123 header"
@@ -189,12 +200,26 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
     let mut out = data.to_vec();
     out[4..8].copy_from_slice(&0x2013_1015u32.to_le_bytes());
 
-    let mut rewritten_cmds = 0usize;
+    if event {
+        // GU 4D5E90 treats type 1 as a live large monster (6FF44
+        // reads +29664). A uFestActorModel is only 5520 bytes.
+        out[11] = if offset.is_some() { 0 } else { 2 };
+    }
+    let mut matched = 0usize;
     for t in 0..timeline_count {
         let dir = 1040 + t * 8;
         let t_off = u32_le(data, dir + 4)? as usize;
         ensure!(t_off + 16 <= data.len(), "truncated MSS timeline {t}");
         let frame_count = usize::from(u16_le(data, t_off + 4)?);
+        if event {
+            let motion = u32_le(data, t_off)?;
+            // A zero-length slot 0 may precede the bank 15 sequences.
+            ensure!(
+                motion == u32_le(data, dir)?
+                    && ((motion == 0 && frame_count == 0) || (15000..=15255).contains(&motion)),
+                "invalid event motion {motion}"
+            );
+        }
         let special_rel = u32_le(data, t_off + 12)? as usize;
 
         let mut frame_offs: Vec<usize> = Vec::with_capacity(frame_count + 1);
@@ -205,7 +230,10 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
         frame_offs.push(t_off + special_rel);
 
         for f_abs in frame_offs {
-            ensure!(f_abs + 4 <= data.len(), "truncated MSS frame at 0x{f_abs:x}");
+            ensure!(
+                f_abs + 4 <= data.len(),
+                "truncated MSS frame at 0x{f_abs:x}"
+            );
             let cmd_count = usize::from(u16_le(data, f_abs + 2)?);
             ensure!(
                 f_abs + 4 + cmd_count * 4 <= data.len(),
@@ -214,20 +242,91 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
             for c in 0..cmd_count {
                 let c_rel = u32_le(data, f_abs + 4 + c * 4)? as usize;
                 let c_abs = f_abs + c_rel;
-                ensure!(c_abs + 4 <= data.len(), "truncated MSS command at 0x{c_abs:x}");
-                // Standard monster sound command: opcode 0x63, class 1, 22 bytes total.
-                if out[c_abs] == 0x63 && out[c_abs + 1] == 1 {
-                    ensure!(c_abs + 22 <= out.len(), "truncated MSS 0x63 command");
-                    let req = u16_le(&out, c_abs + 16)?;
-                    let shifted = req
-                        .checked_add(cue_offset)
-                        .ok_or_else(|| anyhow::anyhow!("MSS request {req} + {cue_offset} overflow"))?;
-                    out[c_abs + 16..c_abs + 18].copy_from_slice(&shifted.to_le_bytes());
-                    rewritten_cmds += 1;
-                }
+                ensure!(
+                    c_abs + 4 <= data.len(),
+                    "truncated MSS command at 0x{c_abs:x}"
+                );
+                let cmd = u16_le(data, c_abs)?;
+                let cue = match (event, cmd) {
+                    (false, 0x163) => {
+                        ensure!(c_abs + 22 <= out.len(), "truncated MSS 0x63 command");
+                        c_abs + 16
+                    }
+                    (false, _) => continue,
+                    (true, 0x168) if offset.is_none() => {
+                        ensure!(
+                            c_abs + 16 <= out.len() && u16_le(data, c_abs + 2)? == 2,
+                            "invalid actor equipment sound"
+                        );
+                        matched += 1;
+                        continue;
+                    }
+                    (true, 0x183) => {
+                        ensure!(
+                            c_abs + 28 <= out.len() && u16_le(data, c_abs + 2)? == 4,
+                            "invalid actor request"
+                        );
+                        ensure!(
+                            u16_le(data, c_abs + 20)? == u16::from(offset.is_none()),
+                            "unexpected event sound bank"
+                        );
+                        c_abs + 22
+                    }
+                    _ => anyhow::bail!("unhandled event MSS instruction {cmd:#x}"),
+                };
+                let req = u16_le(data, cue)?;
+                let shifted = req
+                    .checked_add(offset.unwrap_or(0))
+                    .with_context(|| format!("MSS request {req} overflow"))?;
+                out[cue..cue + 2].copy_from_slice(&shifted.to_le_bytes());
+                matched += 1;
             }
         }
     }
-    ensure!(rewritten_cmds > 0, "no 0x63 sound commands found in MSS");
+    ensure!(matched > 0, "no sound commands found in MSS");
     Ok(out)
+}
+
+/// Resolve one named battle wave in MH4U's STRQ v34 bank. Track IDs
+/// are not wave indices, and a subspecies can share its parent's track.
+pub fn battle_wave(data: &[u8], track: u16) -> Result<&str> {
+    stream_wave(data, track, "sound\\bgm\\battle\\wav\\")
+}
+
+pub fn stream_wave<'a>(data: &'a [u8], track: u16, directory: &str) -> Result<&'a str> {
+    ensure!(
+        data.len() >= 24 && &data[..4] == b"STRQ" && u32_le(data, 4)? == 34,
+        "expected MH4U STRQ v34"
+    );
+    let waves = u32_le(data, 8)? as usize;
+    let tracks = u32_le(data, 12)? as usize;
+    let wave_table = u32_le(data, 16)? as usize;
+    let track_table = u32_le(data, 20)? as usize;
+    ensure!(
+        wave_table == 24
+            && track_table == wave_table + waves * 36
+            && track_table + tracks * 100 <= data.len(),
+        "invalid STRQ directory"
+    );
+    let descriptions = &data[track_table..track_table + tracks * 100];
+    let row = descriptions
+        .chunks_exact(100)
+        .find(|row| row[..4] == u32::from(track).to_le_bytes())
+        .context("missing battle track")?;
+    let wave = u32_le(row, 92)? as usize;
+    ensure!(wave < waves, "invalid STRQ wave index {wave}");
+    let offset = u32_le(data, wave_table + wave * 36)? as usize;
+    ensure!(
+        offset >= track_table + tracks * 100 && offset < data.len(),
+        "invalid STRQ name offset"
+    );
+    let name = std::ffi::CStr::from_bytes_until_nul(&data[offset..])?.to_str()?;
+    let base = name
+        .strip_prefix(directory)
+        .context("unexpected battle wave folder")?;
+    ensure!(
+        !base.is_empty() && base.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+        "invalid wave name"
+    );
+    Ok(base)
 }

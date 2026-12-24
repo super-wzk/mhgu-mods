@@ -15,6 +15,9 @@ pub type OnCreate = extern "C" fn(&mut MonsterContext<'_>);
 pub enum MonsterBase {
     /// GU's common large-monster actor (`uFestaEnemy`), for standalone or ported monsters.
     CommonLarge,
+    /// Common large actor whose motion supplies its entire trajectory, including below terrain.
+    /// Suppress GU's wall and ground corrections before it builds the model transform.
+    CommonLargeNoTerrain,
     /// Reuse a retail GU species' actor implementation (constructor & vtable).
     Native(MonsterKind),
 }
@@ -36,7 +39,7 @@ pub enum ResourceSource {
 pub struct SpeciesDefinition {
     /// Stable packed large-monster ID (`base_id` in `1..=255`, `sub_id` in `0..=15`).
     pub id: MonsterKind,
-    /// Actor implementation base (`CommonLarge` or `Native(template)`).
+    /// Actor implementation and terrain handling.
     pub base: MonsterBase,
     /// Resource row source (`Custom` or `Native { base, overrides }`).
     pub resources: ResourceSource,
@@ -107,6 +110,8 @@ pub struct HuntingRecord {
 pub const BASE_KIND_COMMON_LARGE: u8 = 0;
 #[doc(hidden)]
 pub const BASE_KIND_NATIVE: u8 = 1;
+#[doc(hidden)]
+pub const BASE_KIND_COMMON_LARGE_NO_TERRAIN: u8 = 2;
 
 #[doc(hidden)]
 pub const RESOURCE_KIND_CUSTOM: u8 = 0;
@@ -132,7 +137,7 @@ pub const ALERTS_FALSE: u8 = 1;
 #[doc(hidden)]
 pub const ALERTS_TRUE: u8 = 2;
 
-/// FFI payload passed across the `mhgu::Species` (`SPC7`) ABI boundary.
+/// FFI payload passed across the `mhgu::MonsterRegistryV1` (`MGR1`) ABI boundary.
 #[repr(C)]
 #[doc(hidden)]
 pub struct SpeciesRegistration {
@@ -163,20 +168,11 @@ pub struct Service {
     pub hunting_record: unsafe extern "C" fn(MonsterKind, *mut HuntingRecord) -> bool,
 }
 
-pub(in crate::monster) const SERVICE: crate::service::Endpoint<Service> =
-    crate::service::Endpoint::new(c"mhgu::Species", *b"SPC7");
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     ServiceUnavailable,
     InvalidDefinition,
     Occupied,
-}
-
-/// Defer initialization until the runtime has installed its monster and species services.
-#[deprecated(note = "use monster::when_ready")]
-pub fn when_ready(init: extern "C" fn()) {
-    super::when_ready(init);
 }
 
 /// Game-thread handle to `mhgu-sdk-runtime`'s species service.
@@ -216,6 +212,9 @@ impl SpeciesManager {
     pub fn register(&self, def: &SpeciesDefinition) -> Result<(), Error> {
         let (base_kind, base_template) = match def.base {
             MonsterBase::CommonLarge => (BASE_KIND_COMMON_LARGE, MonsterKind(0)),
+            MonsterBase::CommonLargeNoTerrain => {
+                (BASE_KIND_COMMON_LARGE_NO_TERRAIN, MonsterKind(0))
+            }
             MonsterBase::Native(template) => (BASE_KIND_NATIVE, template),
         };
         let (resource_kind, resource_template, keys) = match def.resources {
@@ -289,12 +288,4 @@ fn status(value: i32) -> Result<(), Error> {
         1 => Err(Error::Occupied),
         _ => Err(Error::InvalidDefinition),
     }
-}
-
-/// # Safety
-/// Call once during provider initialization with a process-lifetime service.
-#[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterRegistryV1 instead")]
-pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { SERVICE.publish(api) }
 }

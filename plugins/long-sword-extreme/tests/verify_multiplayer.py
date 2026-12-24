@@ -5,12 +5,14 @@ import struct
 import zlib
 
 from verify_port import NX, REPO, boot, load_registered_style
-from verify_style import COLLISION_PASS, character_save, quest_arc, setup_controller
+from verify_style import (
+    COLLISION_PASS, DISPATCH, SETTLE_GUARD, character_save, quest_arc, setup_controller,
+)
 
 
 def replay(*, counter_only=False):
     config = character_save({7: 12}) if counter_only else None
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), config, ("registry",))
     descriptor = load_registered_style(g, NX / "plugins/long_sword_extreme.nro")
     w07 = 0x174CF64
 
@@ -142,7 +144,7 @@ def replay(*, counter_only=False):
         assert g.half(packet + 56) == 0x8000 + state
         g.run(0x1FF308, packet, actor)
 
-    from damage_target import damage_target
+    from damage_target import check_hitzone_weights, damage_target
     monster, status, monster_vt, part, collision, credit = damage_target(g, w07)
     g.put(status + 880, 2000)
     g.put(status + 884, 2000)
@@ -153,6 +155,9 @@ def replay(*, counter_only=False):
         g.put(session + 48, 0)
         local = roster[0]
         set_action = setup_controller(g, local)
+        # Keep the per-hunter motion stub above. The single-player helper
+        # would also write the guest's clip into the local hunter.
+        g.cpu.hook_del(g.traps.pop(0x53A06C))
         controls, inputs = g.style_update(descriptor), g.alloc(40)
         clock = g.alloc(128)
         g.put(0x2126764, clock)
@@ -228,6 +233,45 @@ def replay(*, counter_only=False):
             assert g.half(hit + 52) == serial
             g.put(collision + 8224, 0)
         print("GU counter thrust: all seven hits through skipped frames, without duplicate or interrupted hits")
+
+        # A peer enters parry success between local settlement and dispatch,
+        # then takes the opposite counter while our one-tick tap is buffered.
+        guest = roster[1]
+        g.put(local + 5068, 1)
+        damage, absorbed = g.alloc(4), g.alloc(4)
+        clips = {77: 1451, 80: 1453, 81: 1452}
+
+        def check_action(hunter, state):
+            assert (g.half(hunter + 9482), g.half(hunter + 1204)) == (0x8000 + state, clips[state])
+
+        for command, counter, other in ((1, 77, 81), (4, 81, 77)):
+            g.exit_controller(controls, 0)
+            set_action(16, 0x8000 + 78)
+            number(local + 1280, 0)
+            g.run(controls, local, inputs)
+            number(local + 1280, 8)
+            g.put(local + 9488, 16)
+            half(local + 12826, 123)
+            g.put(damage, 35)
+            assert g.run(SETTLE_GUARD, local, 0, damage, absorbed) == 1 and not g.get(damage)
+            receive(guest, 80)
+            number(guest + 1280, 0)
+            g.run(DISPATCH, guest)
+            check_action(guest, 80)
+            g.put(inputs + 16, command)
+            g.run(controls, local, inputs)
+            g.put(inputs + 16, 0)
+            check_action(local, 80)
+            receive(guest, other)
+            g.run(DISPATCH, guest)
+            check_action(local, 80)
+            number(local + 1280, 20)
+            g.run(controls, local, inputs)
+            check_action(local, counter)
+            check_action(guest, other)
+            g.run(0x1FED90, packet, local, 0)
+            assert g.half(packet + 56) == 0x8000 + counter, (command, g.half(packet + 56))
+        print("GU simultaneous parries: opposite local and peer counters passed")
         return
 
     # Expand the shipped blade against a moving wrist. A different joint
@@ -432,6 +476,7 @@ def replay(*, counter_only=False):
         contacts = collect()
     assert {g.get(hit + 12) for hit in contacts} == set(peers) and len(contacts) == 2
     for hit in contacts:
+        check_hitzone_weights(g, hit, (100, 0))
         assert g.cpu.mem_read(hit + 87, 1) == b"\0"
         # Family 108 row 4 carries its own value instead of a blanket override.
         verify_hitstop(hit, 3)  # Three FZ ticks are six GU full-stop frames.
@@ -467,6 +512,7 @@ def replay(*, counter_only=False):
     waves = collect()
     assert sorted(g.get(hit + 12) for hit in waves) == sorted(peers * 2)
     for hit in waves:
+        check_hitzone_weights(g, hit, (100, 0))
         assert g.get(hit + 132) == assets[r"player\hit\frontier_ls\discharge"]
         assert g.cpu.mem_read(hit + 87, 1) == b"\0"
         assert g.cpu.mem_read(hit + 108, 1) == b"\0"
@@ -529,6 +575,7 @@ def replay(*, counter_only=False):
     assert len(followups) == 2
     assert g.cpu.mem_read(hts_row, 48) == original_row
     for h in followups:
+        check_hitzone_weights(g, h, (100, 0))
         assert g.cpu.mem_read(h + 87, 1) == b"\0"
         assert g.cpu.mem_read(h + 108, 1) == b"\0"
         i = peers.index(g.get(h + 12))

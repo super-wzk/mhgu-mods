@@ -36,9 +36,9 @@ pub const REAR_UP: &[MotionSegment<'static>] = &[MotionSegment {
     markers: &[0, 40, 56, 112, 194],
     ..clip(54)
 }];
+pub const SMALL_FLINCH: &[MotionSegment<'static>] = clips![60];
 pub const FLINCH: &[MotionSegment<'static>] = clips![61];
-pub const LEFT_DOWN: &[MotionSegment<'static>] = clips![69, 70, 71];
-pub const RIGHT_DOWN: &[MotionSegment<'static>] = clips![74, 75, 72];
+pub const SEVER: &[MotionSegment<'static>] = clips![65, 83];
 
 const BASE: u8 = 131;
 const SINGLE: u8 = 211;
@@ -114,7 +114,6 @@ pub fn sequence(slot: u8) -> &'static [MotionSegment<'static>] {
                 ]
             }
         }
-        17 | 40 => clips![119, 120],
         19 => clips![124, 51],
         21 => const { &[until(117, port::EMD[117].shorts[2] as u32), clip(117)] },
         20 | 22 => const { &[until(118, port::EMD[117].shorts[2] as u32), clip(118)] },
@@ -128,7 +127,6 @@ pub fn sequence(slot: u8) -> &'static [MotionSegment<'static>] {
         33 => clips![138],
         34 => const { &[clip(16), until(155, 48), clip(156), clip(157), clip(22)] },
         35 => clips![158],
-        36 => clips![16, 142, 143, 144, 22],
         37 => clips![16, 140, 140, 140, 22],
         39 => clips![163, 163, 163, 51],
         60 | 64 => clips![165],
@@ -149,7 +147,8 @@ pub fn pivots(index: u16) -> [MotionSegment<'static>; 6] {
 
 #[derive(Default)]
 pub struct Motion {
-    pub hold: f32,
+    pub ended_for: Option<f32>,
+    finished: bool,
     pub elapsed: f32,
     pub charge_elapsed: f32,
     pub previous_sample: f32,
@@ -162,6 +161,37 @@ pub struct Motion {
     pub second_pivot: bool,
 }
 
+// Keep the last segment's terminal pulse through a change of ownership.
+// GU's cursor distinguishes repeated clips (117/118).
+pub(super) fn play(
+    ctx: &mut MonsterContext<'_>,
+    segments: &[MotionSegment<'_>],
+    begin: impl FnMut(&MonsterContext<'_>, u16) -> f32,
+    marker: impl FnMut(&mut MonsterContext<'_>, u16, u32, f32),
+    complete: impl FnOnce(&mut MonsterContext<'_>),
+) {
+    let ended = ctx.tick_motion_sequence_local(0, segments, begin, marker);
+    let completed = with_state(ctx, |s| {
+        s.motion.finished |= ended;
+        ctx.locally_owned() && core::mem::take(&mut s.motion.finished)
+    });
+    if completed {
+        complete(ctx);
+    }
+}
+
+// A terminal sample can be reported only once. Count the hold from that
+// edge and reset it on each begin, including repeated clips.
+pub fn after_end(ctx: &MonsterContext<'_>, clip: u16, ticks: i16) -> u32 {
+    let ready = with_state(ctx, |s| {
+        s.audio.clip == clip
+            && s.motion
+                .ended_for
+                .is_some_and(|t| t >= 2. * f32::from(ticks))
+    });
+    if ready { 0 } else { u32::MAX - 1 }
+}
+
 pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
     let (entry, _) = port::MOTION_BLEND[usize::from(clip)];
     let (_, exit) = port::MOTION_BLEND[usize::from(previous)];
@@ -170,7 +200,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
     let approach = if clip == 17 && with_state(ctx, |s| s.motion.approach_position.is_none()) {
         let [fallback, stop, ..] = port::EMD[121].floats;
         let origin = ctx.simulation_position();
-        let goal = Target::position(ctx);
+        let goal = Target::motion_target(ctx);
         let distance = goal.map_or(fallback, |p| {
             (target::bearing(origin, p).distance - stop).max(0.)
         });
@@ -191,11 +221,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
             motion.elapsed = 0.;
             motion.approach_ready = false;
         }
-        motion.hold = match clip {
-            119 => f32::from(port::EMD[119].shorts[0]) * if slot == Some(40) { 4. } else { 2. },
-            143 => 6.,
-            _ => 0.,
-        };
+        motion.ended_for = None;
     });
     // 81695980 falls back to the previous exit blend. 817315F8 consumes
     // half that many ticks, with one extra tick when blending is enabled.
@@ -251,14 +277,9 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
             m.approach_ready = previous < gate && sample >= gate && m.stop_requested;
             to
         });
-        if ctx.locally_owned()
-            && let Some(to) = to
-        {
+        if let Some(to) = to {
             ctx.set_yaw(heading.step_toward(to.yaw, (f32::from(rate) * ticks) as u16));
         }
-        return;
-    }
-    if !ctx.locally_owned() {
         return;
     }
     if matches!(clip, 117 | 118) {
@@ -275,7 +296,7 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
         ctx.set_yaw(heading.offset(if clip == 117 { -step } else { step }));
         return;
     }
-    let to = Target::current(ctx);
+    let to = Target::motion_bearing(ctx);
     let turn = match clip {
         123 if to.is_some_and(|b| b.distance >= 100.) => {
             let [start, end, rate, _] = port::EMD[123].shorts;
@@ -301,7 +322,7 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
         next[0] += 30. * ticks * sin;
         next[2] += 30. * ticks * cos;
         if ctx.terrain_blocks_path(start, next) != Some(true) {
-            ctx.set_simulation_position(next);
+            ctx.set_motion_position(next);
         }
     }
 }

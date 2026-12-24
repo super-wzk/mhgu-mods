@@ -32,7 +32,7 @@ STYLE_IDS = {
 ENCODE, DECODE = 0x27C6A0, 0x27C6D4
 MENU_OPEN, MENU_UPDATE = 0x548B7C, 0x5490FC
 STATUS_STYLE, STATUS_STYLE_SMALL = 0x62FB78, 0x633450
-SET_STYLE_HOOKS = {0xDB568, 0xDB594, 0xDB66C, 0xDB7B8, 0x1446B8, 0x550570, 0x5859F4, 0x56E810, 0xDB028, 0x72C6CC, 0x3E1208, 0xE175C, 0xDADF0, 0xE15F4, 0xE14C8, 0xDDD48, 0xDE16C, 0xDE1C0, 0x29CDFC, 0x307F18, 0xDB7E0, 0xDB88C, 0xDB900, 0xDBE74, 0xDB984, 0xDBA5C, 0x54EE98, 0x5B91E0, 0x5C1FA4, 0x14394C, 0x143894, 0x713DB8, 0x144768, 0x630268, 0x72D3D8, 0x58A3DC, 0x58A44C, 0x5D96F8, 0x146CB8, 0x146560, 0x147250, 0x1480B4}
+SET_STYLE_HOOKS = {0xDB568, 0xDB594, 0xDB66C, 0xDB7B8, 0x1446B8, 0x550570, 0x5859F4, 0x56E810, 0xDB028, 0x72C6CC, 0x3E1208, 0xE175C, 0xDADF0, 0xE15F4, 0xE14C8, 0xDDD48, 0xDE16C, 0xDE1C0, 0x29CDFC, 0x307F18, 0xDB7E0, 0xDB88C, 0xDB900, 0xDBE74, 0xDB984, 0xDBA5C, 0x5B91E0, 0x14394C, 0x143894, 0x144768, 0x630268, 0x72D3D8, 0x58A3DC, 0x58A44C, 0x5D96F8, 0x146CB8, 0x146560, 0x147250, 0x1480B4}
 SET_STYLE_HOOKS |= {0x277848, 0x718084, 0x1418E0, 0x144C04, 0x1440C8,
                     0x144190, 0x141944, 0x144590, 0x144880, 0x1449B4, 0x144AD8, 0x144B68, 0x145B58, 0x26EE54,
                     0x58A188, 0x58EF9C, 0x70361C,
@@ -140,6 +140,17 @@ def load_registered_style(g, nro, *, base=0x9200000):
     return descriptor
 
 
+def bind_motion_headers(g, header, data):
+    """Relocate the length, loop and initial transform consumed by GU 954640."""
+    slots, = struct.unpack_from("<H", data, 6)
+    for index in range(slots):
+        if offset := struct.unpack_from("<I", data, 8 + 4 * index)[0]:
+            clip = g.alloc(64)
+            # The full timeline pointers are exercised separately by verify_assets.
+            g.cpu.mem_write(clip + 8, data[offset + 8:offset + 48])
+            g.put(header + 8 + 4 * index, clip)
+
+
 def guild_evade_table(g, weapon):
     # Replay the B rows of the first (2000) table, in retail priority order.
     resources = {n: zlib.decompress(raw) for n, k, raw in quest_entries(f"w{weapon:02}_m0.arc")
@@ -205,14 +216,23 @@ def style_descriptor(g, ident, weapon, encode=0, art_slots=0):
     return descriptor
 
 
-def character_save(weapons, *, slot=0, sets=None):
-    return json.dumps({
-        "version": 1, "slot": slot,
-        "data": {
-            "weapons": [weapons.get(weapon) for weapon in range(15)],
-            "equipment_sets": {} if sets is None else sets,
-        },
-    }).encode()
+def character_save(styles, *, slot=0, sets=None, equipment=None, upgrade=0, jewels=None, equipped=True):
+    data = {}
+    if styles:
+        data["weapon_styles"] = {kind: {"selected": ident} for kind, ident in styles.items()}
+    if sets:
+        data["equipment_sets"] = sets
+    if equipment is not None:
+        item = {"equipment": equipment}
+        if upgrade:
+            item["upgrade"] = upgrade
+        if jewels:
+            item["decorations"] = jewels
+        box = {"next_id": 2, "instances": {"1": item}}
+        if equipped:
+            box["equipped"] = 1
+        data["equipment_box"] = box
+    return json.dumps({"version": 2, "slot": slot, "data": data}).encode()
 
 
 def select_character(g, slot):
@@ -320,6 +340,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             STATUS_STYLE_SMALL,
             *PROFILE_HOOKS,
             *SET_STYLE_HOOKS,
+            *g.item_box_hooks, *g.equipment_hooks,
             GAME_STYLE,
             ART_READY,
             ART_CAPACITY,
@@ -372,15 +393,19 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             0x13C630, 0x19355C,  # Convention-directory equipment scan entry (sEquipData::init) and item registry.
             0x3E6434, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8, 0x5C7638, 0x5C82B4, 0xA42430,
-            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
+            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x6FCBCC, 0x7045DC,
         }
         if "registry" in order
         else set()
     )
     if "registry" in order and "sword" in order:
-        expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+        expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     if "registry" in order and "content" in order:
         expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+        if content.name == "tonfa.nro":
+            expected.update((0x179E5C, 0x17FC78))  # GuardStanceV2 impact effect and sound.
+        elif content.name == "magnet_spike.nro":
+            expected.add(0x16C2F4)  # HitHooks.target selects the restrained monster's hurt row.
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],
@@ -597,13 +622,7 @@ def verify_great_sword(g):
         g.put(obj + 80, 1)
         g.put(obj + 100, hdr)
         g.put(obj + 84, 1)
-        for i in range(slots):
-            if off := struct.unpack_from("<I", data, 8 + 4 * i)[0]:
-                clip = g.alloc(64)
-                # The motion setter reads lengths, looping and initial transform.
-                # Timeline pointers are exercised separately by verify_assets.
-                g.cpu.mem_write(clip + 8, data[off + 8 : off + 48])
-                g.put(hdr + 8 + 4 * i, clip)
+        bind_motion_headers(g, hdr, data)
         resources[rel] = obj
         return obj
 
@@ -770,156 +789,6 @@ def verify_weapon_arts(g, p):
         assert g.half(p + 9482) == follow_up
         g.run(GS_CHANGE_ACTION, p, 16, 19, 0)
         assert g.half(p + 9482) == follow_up
-
-
-def guard_body_scene(g, area=0):
-    monster, state, vt = g.alloc(48000), g.alloc(24000), g.alloc(1000)
-    row, bank, body_vt = g.alloc(88), g.alloc(4), g.alloc(68)
-    dti, matrix = g.alloc(32), g.alloc(64)
-    noop, get_row, get_type, get_joint = (g.alloc(4) for _ in range(4))
-    g.stub(noop, lambda *_: 0)
-    g.stub(get_row, lambda *_: row)
-    g.put(dti + 4, g.get(0x1898674))
-    g.stub(get_type, lambda *_: dti)
-    g.stub(get_joint, lambda *_: matrix)
-    g.cpu.mem_write(matrix, struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
-    g.put(monster, vt)
-    g.put(monster + 5160, state)
-    g.put(monster + 30156, bank)
-    g.put(bank, body_vt)
-    g.put(body_vt + 64, get_row)
-    g.put(vt + 20, get_type)
-    g.put(vt + 208, get_joint)
-    g.put(vt + 880, noop)
-    g.put(vt + 980, noop)
-    g.cpu.mem_write(row + 44, b"\xff\xff")
-    g.cpu.mem_write(monster + 29916, b"\1")
-    g.stub(0x6F2BC, lambda *_: 0)  # unrelated monster update services
-
-    def position(address, xyz):
-        g.cpu.mem_write(address, struct.pack("<3f", *xyz))
-
-    def xyz(address):
-        return struct.unpack("<3f", g.cpu.mem_read(address, 12))
-
-    def f(address, value):
-        g.cpu.mem_write(address, struct.pack("<f", value))
-
-    g.cpu.mem_write(monster + 4180, bytes([area]))
-    start = (600, 0, 1000)  # root well outside the part that hits the hunter
-    position(monster + 64, start)
-    f(state + 428, 1)
-    f(state + 432, 1)
-    f(row + 16, 85)
-
-    def step(dx, dz, shape=(0, 50, 150)):
-        position(row + 20, shape)
-        position(state, start)
-        position(state + 64, (start[0] + dx, 2, start[2] + dz))
-        assert g.run(g.hooks[0xA6084], monster, 0) == state
-        x, y, z = xyz(state + 800)
-        assert y == 2 and xyz(state + 64) == (start[0] + x, y, start[2] + z)
-        return x, z
-    return monster, state, row, step
-
-
-def verify_guard_body(g, hunter, units, impact_route):
-    previous_hunter = bytes(g.cpu.mem_read(hunter + 64, 12))
-    area = g.cpu.mem_read(hunter + 4180, 1)[0]
-    monster, state, row, step = guard_body_scene(g, area)
-    g.cpu.mem_write(hunter + 64, bytes(12))
-    g.put(hunter + 4076, 0)
-
-    def position(address, xyz):
-        g.cpu.mem_write(address, struct.pack("<3f", *xyz))
-
-    def xyz(address):
-        return struct.unpack("<3f", g.cpu.mem_read(address, 12))
-
-    def impact_layers():
-        return [unit for unit in units if g.get(unit + 68) in impact_route]
-
-    initial_impacts = impact_layers()
-    x, z = step(0, -60, (125, 50, 100))
-    assert x > 0 and -60 < z < 0, (x, z)
-    assert impact_layers() == initial_impacts
-    x, z = step(0, -75)
-    assert x == 0 and -15.1 < z < -14.5, (x, z)
-    impacts = impact_layers()
-    assert [g.get(unit + 68) for unit in impacts[len(initial_impacts):]] == list(impact_route)
-    assert all(xyz(unit + 304) == (0., 55., 95.) for unit in impacts[len(initial_impacts):])
-    # A body part animated out of contact. Keep the inward component blocked
-    # and reduce the remaining side slip while the monster is still pressing in.
-    away = (0, 50, 400)
-    assert step(0, -40, away) == (0, 0)
-    assert step(15, -40, away) == (12, 0)
-    assert step(55, -60, away) == (55, -60)  # clear the side of the barrier
-    assert step(0, -40, away) == (0, -40)
-    x, z = step(0, -75, (60, 50, 150))
-    assert x == 0 and -19 < z < -18, (x, z)
-    assert impact_layers() == impacts
-    assert step(0, 30, away) == (0, 30)  # retreat releases the hold
-    assert step(0, -40, away) == (0, -40)
-    # The closest part may lie between the native capsule's joints.
-    g.cpu.mem_write(row + 4, b"\1\0")
-    position(row + 32, (220, 50, 150))
-    x, z = step(0, -75, (-220, 50, 150))
-    assert x == 0 and -15.1 < z < -14.5, (x, z)
-    assert step(20, 0, away) == (20, 0)  # sideways movement releases the hold
-    g.cpu.mem_write(row + 4, b"\0\0")
-    x, z = step(0, -60, (160, 50, 75))
-    assert x > 0 and -60 < z < 0, (x, z)
-    assert step(0, 60, (0, 50, 120)) == (0, 60)  # already touching and moving away
-    assert step(0, 75, (0, 50, -150)) == (0, 75)  # rear body contact
-    for owner, offset, value in (
-        (state, 442, b"\1"), (state, 1320, b"\1"), (monster, 46583, b"\1"),
-        (monster, 4180, bytes([area ^ 1])),
-    ):
-        before = bytes(g.cpu.mem_read(owner + offset, 1))
-        g.cpu.mem_write(owner + offset, value)
-        assert step(0, -75) == (0, -75)
-        g.cpu.mem_write(owner + offset, before)
-
-    hunter_push, monster_push = g.alloc(16), g.alloc(16)
-    position(hunter_push, (0, 0, -10))
-    position(monster_push, (0, 0, 10))
-    g.stub(0xAA278, lambda *_: 5)  # large monster would normally push only the hunter
-    g.run(g.hooks[0x17F188], 0, hunter, hunter_push, monster, monster_push)
-    assert xyz(hunter + 4160) == (0, 0, 0)
-    assert step(0, -75)[1] > -75  # lock again before the timer expires
-    # An animated part can push sideways even while this monster is held.
-    position(hunter_push, (10, 0, 0))
-    position(monster_push, (-10, 0, 0))
-    g.run(g.hooks[0x17F188], 0, hunter, hunter_push, monster, monster_push)
-    assert xyz(hunter + 4160) == (0, 0, 0)
-    other_monster = g.alloc(46600)
-    g.put(other_monster + 5160, state)
-    g.cpu.mem_write(other_monster + 4180, bytes([area]))
-    g.run(g.hooks[0x17F188], 0, hunter, hunter_push, other_monster, monster_push)
-    assert xyz(hunter + 4160) == (10, 0, 0)
-    position(hunter + 4160, (0, 0, 0))
-    position(hunter_push, (0, 0, -10))
-    position(monster_push, (0, 0, 10))
-    g.put(hunter + 11072, 0)
-    assert step(0, -75, away) == (0, -75)
-    g.run(g.hooks[0x17F188], 0, hunter, hunter_push, monster, monster_push)
-    assert xyz(hunter + 4160) == (0, 0, -10)
-    position(hunter + 4160, (0, 0, 0))
-    g.cpu.mem_write(hunter + 4176, b"\0")
-
-    g.cpu.mem_write(hunter + 11072, struct.pack("<f", 14.))
-    assert step(20, 0, away) == (20, 0)
-    contact_state = g.half(hunter + 9482)
-    g.cpu.mem_write(hunter + 9482, struct.pack("<H", 0x8044))  # horizontal follow-up
-    assert step(0, -75) == (0, -75)
-    g.cpu.mem_write(hunter + 9482, struct.pack("<H", contact_state))
-    equipment = g.get(hunter + 5060)
-    g.cpu.mem_write(equipment + 1236, b"\x07")
-    assert step(0, -75) == (0, -75)
-    g.cpu.mem_write(equipment + 1236, b"\0")
-    assert -15.1 < step(0, -75)[1] < -14.5
-    g.cpu.mem_write(hunter + 64, previous_hunter)
-    print("GU precise guard body: front stop, contact hold, side slide, bypass and release passed")
 
 
 def verify_radiance_hit_parts(g, player, collision, origin):
@@ -2004,26 +1873,60 @@ def verify_battle(g, p, remote, resources):
             and struct.unpack("<f", g.cpu.mem_read(p + 5088, 4))[0] == 300
         )
         assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 104
+        # Both recovery clips allow branch 65 at frame 64. The remaining
+        # 40 frames would otherwise mask even the longest guard window.
+        for frame in range(2, 65, 2):
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+            g.run(0x53AA84, p, p + 11072)
+            tick(frame, pressed=0x40 if frame == 64 else 0)
+        assert (g.half(p + 9478), g.half(p + 9482)) == (32, 0)
+        assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 40
+        tick()
+        assert g.run(0x2A680C, p) == 0
     f(5088, 900)
 
-    # Pressing R is not credit. The guard collision test must accept, then GU
-    # must actually enter recoil, and a monster must own the incoming hit.
+    # Only the opening of the ported 5005 clears an existing timer. Keep
+    # native holds, a missing motion bank and a running stance untouched.
+    f(11072, 6)
+    action(32, 1)
+    tick()
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+    banks = p + 3844 + 8 * 4
+    saved_banks = bytes(g.cpu.mem_read(banks, 32))
+    g.cpu.mem_write(banks, struct.pack("<8I", *([0x1234] * 8)))
+    action(32, 0)
+    tick()
+    assert g.run(ENCODE, p, 5005) == 0x505
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+    g.cpu.mem_write(banks, saved_banks)
+    h(1204, g.run(ENCODE, p, 5005))
+    phase(1)
+    tick(2)
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+
+    # Only a settled monster contact counts toward Radiance.
     heavy_recoil = []
     g.stub(0x2F4CC8, lambda *_: heavy_recoil.append(True) or 1)
     g.stub(0x2831E0, lambda *_: 0)
     damage = g.alloc(4)
 
     def guard(when, accepted, monster=True, cost=None, *,
-              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None):
+              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None,
+              tap=0, held=0, pressed=0):
         action(32, 0)
-        f(11072, 0)
         saved_delta = g.get(p + 28)
         if delta is not None:
             f(28, delta)
         tick()
+        assert g.run(0x2A680C, p) == 0
         packed = g.run(g.hooks[ENCODE], p, 5005)
         h(1204, 0x501 if native_clip else packed)
         phase(1)
+        if tap:
+            # GU waits one update for a possible X+A before resolving the tap.
+            g.put(p + 5188, 0)
+            tick(when - 2, held=tap, pressed=tap, native_pad=True)
+            assert not g.get(p + 5156) & ((1 << 12) | (1 << 2))
         f(1280, when)
         g.put(p + 9488, 16 if accepted else 0)
         h(12824, angle)
@@ -2061,7 +1964,9 @@ def verify_battle(g, p, remote, resources):
             assert g.get(p + 10100) == 100 - loss, (power, flags, skills, g.get(p + 10100))
         h(12820, 0)
         g.cpu.mem_write(p + 12822, b"\0")
-        tick()
+        h(5110, tap)
+        tick(held=held, pressed=pressed, native_pad=bool(tap))
+        h(5110, 0)
         if result:
             assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8
         if result and delta is not None:
@@ -2126,6 +2031,35 @@ def verify_battle(g, p, remote, resources):
             g.run(0x53AA84, p, p + 11072)
             assert g.run(0x2A680C, p) == int(elapsed < 14)
     f(28, 2)
+    # A single resolved edge on the tick that starts 1474 belongs to the new
+    # action. Release before frame 20 and choose the direction only at execution.
+    for button, slot, motion in ((0x20, 68, 76), (0x100, 69, 75)):
+        g.put(p + 4076, 0)
+        h(5136, 0)
+        assert guard(8, 1, False, tap=button) == 1
+        tick(14)
+        tick(8)  # Correct the same 1474 layer before the counter gate.
+        tick(19)
+        assert g.half(p + 9482) == 0x8048 and clip() == 74
+        h(5136, 120)
+        h(5132, 0)
+        tick(20)
+        assert (g.half(p + 9482), clip()) == (0x8000 + slot, motion)
+        assert g.get(p + 4076) == 0xC000
+    h(5136, 0)
+    # No fresh single-button command from a held X, X+A or special attack.
+    for held, pressed in ((0x20, 0), (0x120, 0x120), (0x20, 0x1020)):
+        assert guard(8, 1, False, held=held, pressed=pressed) == 1
+        tick(20)
+        assert clip() == 74
+    assert guard(8, 1, False, tap=0x20) == 1
+    tick(80)
+    assert clip() == 74  # The original execution window has expired.
+    assert guard(8, 1, False, tap=0x100) == 1
+    assert guard(8, 1, False) == 1  # A new guard discards the old buffered tap.
+    tick(20)
+    assert clip() == 74
+
     # Guard follow-up points at the requested world direction, not the
     # direction frozen at guard entry, and stays fixed after the branch.
     for stick, expected in ((0, 0xC000), (0x8000, 0x4000), (0xC000, 0x8000)):
@@ -2201,6 +2135,10 @@ def verify_battle(g, p, remote, resources):
         for axis, value_ in zip((64, 68, 72), (100., 20., 300.)):
             f(axis, value_)
         motion_layers(2, ((ground_route, (100., max(12., water), 300.)), (33, flash)))
+        units.clear()
+        for frame in (8, 1, 2, 8):
+            tick(frame)
+            assert clip() == 74 and not units
     water = -100001.
     g.put(p + 4076, 0)
     g.put(0x188A0D4, 0)
@@ -2229,6 +2167,9 @@ def verify_battle(g, p, remote, resources):
         assert [g.get(u + 68) for u in units[count:]] == list(routes[23])
         tick(frame)
         assert len(units) == count + len(routes[23])
+        tick(frame - 2)
+        tick(frame)
+        assert clip() == 76 and len(units) == count + len(routes[23])
     tick(85)
     # The blade emits at frames 18/42/68, independently of contact or shockwaves.
     assert whiff() and [g.get(u + 68) for u in units] == list(routes[23]) * 3
@@ -2298,8 +2239,6 @@ def verify_battle(g, p, remote, resources):
         aura = [u for u in units if g.get(u + 68) in ready]
         assert len(aura) == (len(ready) if block == 3 else 0)
         assert all(g.get(u + 132) == 0x28 and g.half(u + 194) == 12 for u in aura)
-        if block == 1:
-            verify_guard_body(g, p, units, routes[33])
         if block == 2:
             # Two stored blocks survive suspension. The third still emits the aura.
             pause_and_resume(g, p)
@@ -3043,7 +2982,7 @@ def verify_peer_callbacks(elf):
 
 
 def verify():
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     on = character_save({0: 10})
     verify_action_lifecycle(elf, on)
     verify_sdk_registration(elf)

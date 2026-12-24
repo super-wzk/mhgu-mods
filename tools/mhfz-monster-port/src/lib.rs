@@ -56,6 +56,8 @@ pub struct Extensions {
     pub behavior: Option<PrepareBehavior>,
     /// Bind native attack calls, hitzone selection and GU area priority.
     pub combat: Option<PrepareCombat>,
+    /// Optional additional BDD gate controlled by the actor, e.g. underground.
+    pub body_gate: u16,
     pub prepare_particles: Option<PrepareParticles>,
     pub particles: Option<ExtraParticles>,
     /// Primary MOT clips whose type-2 particle events the plugin consumes.
@@ -64,6 +66,8 @@ pub struct Extensions {
     pub sound_bank_suffix: &'static str,
     /// Descriptor index in the alternate mhfdat motion-sound directory (81D93642).
     pub motion_sound_table: Option<u16>,
+    /// Known unreachable (clip, frame, cue) rows beyond the final sample.
+    pub unreachable_sounds: &'static [(usize, u16, u16)],
 }
 
 #[derive(Parser)]
@@ -420,11 +424,33 @@ fn build(
             cutout: false,
         });
     }
+    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, entity.combat.is_some())?;
+    // A PAC-only export may have no sound installation. A playable plugin
+    // requires its source banks and must not silently lose them.
+    let audio = motion.is_some()
+        && (extensions.needs_sound() || args.dat.join("sound/em999.snd").try_exists()?);
+    let mut attack_bindings = String::new();
+    let native = extensions
+        .combat
+        .map(|load| {
+            load(
+                vita.context("native combat requires --vita")?,
+                &mut attack_bindings,
+            )
+        })
+        .transpose()?;
+    let tables = MonsterTables::load(
+        entity.combat.map(|_| species),
+        &args.dat,
+        native.as_ref(),
+        audio,
+    )?;
     let plan = extensions
         .appearance
         .map(|build| {
             build(&appearance::Source::new(
                 vita.context("native appearance requires --vita")?,
+                &tables,
                 species,
                 &f,
             )?)
@@ -484,13 +510,16 @@ fn build(
     let unlit = (!layout.inverse_images.is_empty())
         .then(|| template("stage/m02d/a00.arc", r"stage\m02d\m02a00d\m02a00d"))
         .transpose()?;
-    let mut material = mrl::encode_skin(
+    let mut maps = mrl::SkinMaps::new(&diffuse);
+    maps.diffuse = layout.diffuse;
+    let mut material = mrl::encode_skin_with_maps(
         &diffuse,
         &paths,
         &materials,
         specular,
         &layout.blends,
         unlit.as_deref(),
+        (!maps.diffuse.is_empty()).then_some(&maps),
     )?;
     for (&index, &keys) in &layout.opacity {
         mrl::animate_opacity(&mut material, index, keys)?;
@@ -517,11 +546,6 @@ fn build(
         source: &entity.source,
         species,
     };
-    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, entity.combat.is_some())?;
-    // A PAC-only export may have no sound installation. A playable plugin
-    // requires its source banks and must not silently lose them.
-    let audio = motion.is_some()
-        && (extensions.needs_sound() || args.dat.join("sound/em999.snd").try_exists()?);
     // Both gathering and motion audio use the same file and pointer space.
     let mhfdat = if gathering.is_some() || audio {
         pac::decode(fs::read(args.dat.join("mhfdat.bin")).context("read mhfdat.bin")?)?
@@ -529,8 +553,16 @@ fn build(
         Vec::new()
     };
     let tail_offset = if let Some(gathering) = &gathering {
-        carve::assets(&monster, gathering, &mhfdat, &mut assets)?
+        carve::assets(&monster, gathering, &layout.breaks, &mhfdat, &mut assets)?
     } else {
+        if !layout.breaks.is_empty() {
+            monster_port::carve::CarveGeometry::default().assets(
+                &em_var,
+                &Default::default(),
+                &layout.breaks,
+                &mut assets,
+            )?;
+        }
         None
     };
     let mut tail_bindings = String::new();
@@ -543,6 +575,8 @@ fn build(
                 .first_chunk()
                 .context("short sever joint")?,
         );
+        // 81F9189E uses the standard sever joint when the descriptor is zero.
+        let joint = if joint == 0 { 43 } else { joint };
         let joint = *rig.by_id.get(&joint).context("missing tail joint")?;
         ensure!(joint < 255, "unrepresentable tail joint");
         tail_bindings.push_str(&format!(
@@ -569,28 +603,13 @@ fn build(
         assets.push(tail::motion(&em_var)?);
     }
     let motion_end = assets.len();
-    let mut attack_bindings = String::new();
-    let native = extensions
-        .combat
-        .map(|load| {
-            load(
-                vita.context("native combat requires --vita")?,
-                &mut attack_bindings,
-            )
-        })
-        .transpose()?;
-    let tables = MonsterTables::load(
-        entity.combat.map(|_| species),
-        &args.dat,
-        native.as_ref(),
-        audio,
-    )?;
     if let Some(params) = &entity.combat {
         attack_bindings.push_str(&combat::convert(
             &monster,
             params,
             native,
             has_tail,
+            extensions.body_gate,
             vita.context("combat conversion requires --vita")?,
             &tables,
             &mut assets,

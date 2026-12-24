@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from frontier_package import REPO, build_forge, stage_overlay
-from frontier_quest import build_slay_quests, emit, members, reward_table
+from frontier_quest import ArenaQuest, build_arena_quests, emit, members, reward_table
 from monster_port import actors, reward_manifest
 
 # GU Sanctuary templates and their difficulty adjustments (increase, HP index).
@@ -41,13 +41,13 @@ def quest_data(config, species, icon, map_id, ids):
             raise ValueError(f"invalid or duplicate Frontier quest ID {target}")
         targets.add(target)
         if (entry["unlock"]["kind"] != "mirror" or entry["required_species"] != species
-                or entry["icons"] != [icon] or entry.get("required_map", 16) != map_id):
+                or entry["icons"] != [icon] or entry.get("required_map") != (map_id if map_id >= 28 else None)):
             raise ValueError(f"quest {target} does not match the packaged encounter")
         source = entry["unlock"]["quest_id"]
         if source not in DIFFICULTY:
             raise ValueError(f"unsupported quest template {source} for {target}")
         main = reward_table(entry.pop("main_rewards"), ids) if "main_rewards" in entry else shared
-        quests.append((source, target, *DIFFICULTY[source], main))
+        quests.append(ArenaQuest(source, target, *DIFFICULTY[source], main))
         manifest.append(entry)
     return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
@@ -64,7 +64,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
     parser.add_argument("romfs", type=Path)
     parser.add_argument("--dat", type=Path, default=os.environ.get("MHFZ_DAT"))
     parser.add_argument("--python", default=os.environ.get("MHFZ_PYTHON", "python3"))
-    parser.add_argument("--vita", type=Path, default=REPO / "mhfz/eboot.bin.elf")
+    parser.add_argument("--vita", type=Path, default=REPO / "research/mhfz/eboot.bin.elf")
     parser.add_argument("--output", type=Path, default=root / "dist" / root.name)
     args = parser.parse_args()
     if not args.dat:
@@ -78,7 +78,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
     required_species = targets if len(targets) > 1 else species
     source = source_species(primary.profile["source"])
     plugin = root.name.replace("-", "_")
-    name = plugin.split("_", 1)[1]
+    name = root.name.split("-", 1)[1].replace("-", "_")
     romfs, dat, vita = (path.resolve() for path in (args.romfs, args.dat, args.vita))
     env = dict(os.environ, MHFZ_PYTHON=args.python)
     env.pop("RUSTUP_TOOLCHAIN", None)
@@ -99,7 +99,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
         quests, manifest = quest_data(
             json.loads((root / "quest.json").read_bytes()), required_species, 10000 + source, map_id, ids
         )
-        build_slay_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles, additional=roster[1:])
+        build_arena_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles, additional=roster[1:])
         emit(native, f"table/quest/{name}.json", manifest)
 
         for actor in roster:

@@ -997,11 +997,7 @@ extern "C" fn bind() {
     if let Err(e) = register_port(&DEFINITION) {
         forge::log::prelude::error!("em107 {e:?}")
     } else {
-        if mhfz_sdk::effects::model::local_provider() {
-            forge::log::prelude::info!("em107 Frontier renderer: original RGB");
-        } else {
-            forge::log::prelude::info!("em107 Frontier renderer: existing provider");
-        }
+        forge::log::prelude::info!("em107 Frontier renderer ready");
         music::register();
     }
 }

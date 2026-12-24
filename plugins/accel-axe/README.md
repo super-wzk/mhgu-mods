@@ -6,7 +6,7 @@
 
 ## 取得装备
 
-在商店或工房选择「爆速斧」，在扩展装备箱换装。六把斧均可购买或生产。购买价 300z，生产消耗 150z 和回复药 ×1，每级强化再消耗回复药 ×1 和对应费用。强化从工房首页「扩展装备强化」进入。
+在商店或工房选择「爆速斧」，在「装备管理」中换装。六把斧均可购买或生产。购买价 300z，生产消耗 150z 和回复药 ×1，每级强化再消耗回复药 ×1 和对应费用。强化从工房首页「装备强化」进入。
 
 | 名称 | 装备 ID | 源模型 | 等级 | 最终攻击 |
 | --- | ---: | --- | ---: | ---: |
@@ -90,14 +90,20 @@
 
 连续回旋斩中段和下落回旋落地对可防御攻击减伤 50%。大爆破解放斩与霸玉大回旋在攻击期间对可防御攻击减伤 80%。强霸体不消耗耐力或锋利度，无法格挡的攻击仍可打断动作。详见[保护窗口](docs/moves.md#四保护窗口)。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定爆速斧。燃料槽、爆速槽、Full Accel、翻滚方向、动作音轨与持续喷射效果按猎人保存，HUD 只显示玩家的双槽。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
-按[本地环境](../../docs/build.md)准备 Forge、Unicorn、GU 1.4 RomFS 和本地 MHXR 资源。转换器内置 Android FWSE 解码。更新判定或特效时请同时替换 `plugins/accel_axe.nro` 和 `arc/xr/accel_axe.arc`。打包优先使用位置参数，然后读取已导出的环境变量，最后读取仓库根目录的 `.env`。文件内的相对路径以仓库为基准。
+按[本地环境](../../docs/build.md)准备 Forge、Unicorn、GU 1.4 RomFS 和本地 MHXR 资源。转换器内置 Android FWSE 解码。更新音效、判定或特效时请同时替换 `plugins/accel_axe.nro` 和 `arc/xr/accel_axe.arc`。打包优先使用位置参数，然后读取已导出的环境变量，最后读取仓库根目录的 `.env`。文件内的相对路径以仓库为基准。
 
 ```dotenv
 MHXR_DAT="game_resources/mhxr"
 MHGU_ROMFS="game_resources/mhgu"
 ```
+
+[插件资源入口](assets/src/main.rs)维护特效路由和招式调整。[三档冲刺气流](assets/src/wake.rs)单独生成模型和贴图，保留各档的层数、尺寸、颜色和透明度。空中下砸沿用探险源材质。
 
 构建默认使用仓库内的 [Plan D 双槽图集](../../tools/mhxr-weapon-port/hud_plan_d_atlas.rgba)。常态燃料为青色，爆速为橙色。Full Accel 期间主槽变为橙红边框，左侧六角晶变红。自定义图集的格式和覆盖路径见[资源转换](../../tools/mhxr-weapon-port/README.md)。
 
@@ -107,6 +113,8 @@ python3 plugins/accel-axe/package.py
 python3 plugins/accel-axe/tests/verify_port.py
 ```
 
-显式路径写法为 `python3 plugins/accel-axe/package.py "$MHXR_DAT" "$MHGU_ROMFS"`。已构建其余八把武器时，执行 `python3 plugins/accel-axe/tests/verify_port.py --all-weapons` 追加混合加载顺序检查。每次修改资源或路由后要重新打包，首次构建需要生成 `target/assets/routes.bin` 和 `routes.rs`。
+显式路径写法为 `python3 plugins/accel-axe/package.py "$MHXR_DAT" "$MHGU_ROMFS"`。已构建其余八把武器时，执行 `python3 plugins/accel-axe/tests/verify_port.py --all-weapons` 追加混合加载顺序检查。每次修改资源或路由后要重新打包，首次构建需要生成 `target/assets/` 下的 `routes.bin`、`routes.rs` 和 `sounds.rs`。
+
+只查音效时可运行 `python3 plugins/accel-axe/tests/verify_port.py --sound-only`。回放按[原请求](docs/implementation.md#音频)检查两种蓄力、开合、爆破、大回旋、动作中断和远端猎人的停声。用分开的双手、身体与武器关节位置核对入队坐标，转身后还要检查收尾音的前方偏移。
 
 散装使用当前 SDK 与 `plugins/accel-axe/dist/accel-axe/`。合包时给[打包和验证命令](../../docs/build.md#整合包与归档)都加 `--include-accel-axe`，对应 `4-xr-weapons/`。升级前备份存档，停用旧版 `9-accel-axe`、重复的 SDK 和同名插件。联机各端使用相同版本。

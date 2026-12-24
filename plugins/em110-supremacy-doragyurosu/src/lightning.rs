@@ -1,6 +1,6 @@
 //! Class 62. 81E5CF94 binds the shell to the current motion. 81E67718
 //! advances its length track independently of playback speed.
-use crate::{BASE, PLUS, combat::at_floor, particle::Effect, port::*, with_state};
+use crate::{AUDIO, combat::at_floor, particle::Effect, port::*, with_state};
 use alloc::vec::Vec;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
@@ -24,7 +24,7 @@ pub struct Beam {
 
 impl Beam {
     pub fn start(ctx: &mut MonsterContext<'_>, clip: u16, elapsed: f32) {
-        let awake = with_state(ctx, |s| s.awake);
+        let awake = with_state(ctx, |s| s.synced.awake);
         let (row, joint, pitch, reach, life, route) = match clip {
             156 => (
                 ATTACK_SLIDE_BEAM,
@@ -78,7 +78,7 @@ impl Beam {
             }),
         };
         beam.submit(ctx, origin, true, false, route);
-        with_state(ctx, |s| s.beam = Some(beam));
+        with_state(ctx, |s| s.attacks.beam = Some(beam));
     }
 
     fn submit(
@@ -143,7 +143,7 @@ impl Beam {
             self.sparks = tail;
         }
         if sound {
-            BASE.play_monster_at(ctx, 60, end);
+            AUDIO.base_at(ctx, 60, end);
         }
     }
 
@@ -155,7 +155,7 @@ impl Beam {
 }
 
 pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
-    let Some(mut beam) = with_state(ctx, |s| s.beam.take()) else {
+    let Some(mut beam) = with_state(ctx, |s| s.attacks.beam.take()) else {
         return;
     };
     beam.age += frames;
@@ -175,7 +175,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
     let clock = with_state(ctx, |s| s.body_clock);
     let crosses = |period| clip == 156 && clock % period + frames >= period;
     beam.submit(ctx, origin, crosses(20.), crosses(12.), FX_142_15);
-    with_state(ctx, |s| s.beam = Some(beam));
+    with_state(ctx, |s| s.attacks.beam = Some(beam));
 }
 
 // 81D5DB92: one expanding cone, with every third native tick skipped.
@@ -186,7 +186,7 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     }
     let progress = (stamp - 290) as f32 / 110.;
     let spread = 30. + progress * 80.;
-    let roll = (crate::network::roll(ctx, stamp) & 255) as f32 / 255.;
+    let roll = (ctx.action_roll(stamp) & 255) as f32 / 255.;
     let yaw = Angle::from_units(ctx.yaw()).offset(((roll - 0.5) * spread * 65536. / 360.) as i32);
     let (sin, cos) = yaw.sin_cos();
     let [x, y, z] = ctx.simulation_position();
@@ -196,6 +196,6 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     let route = [FX_164_3, FX_164_4, FX_164_5][unsafe { random_u32() } as usize % 3];
     unsafe { EFFECTS.emit(route, Anchor::World(position, 0)) };
     if stamp == 290 || stamp == 350 {
-        PLUS.play_monster_at(ctx, 13, position);
+        AUDIO.inherited_extra_at(ctx, 13, position);
     }
 }

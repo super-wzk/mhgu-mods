@@ -7,9 +7,9 @@ use mhgu_sdk::{
         MonsterKind,
         species::{
             self, ALERTS_FALSE, ALERTS_INHERIT, ALERTS_TRUE, BASE_KIND_COMMON_LARGE,
-            BASE_KIND_NATIVE, ICON_KIND_ATLAS, ICON_KIND_INHERIT, ICON_KIND_TEXTURE,
-            LANGUAGE_SLOTS, NAME_KIND_INHERIT, NAME_KIND_LOCALIZED, RESOURCE_KIND_CUSTOM,
-            RESOURCE_KIND_NATIVE, SpeciesRegistration,
+            BASE_KIND_COMMON_LARGE_NO_TERRAIN, BASE_KIND_NATIVE, ICON_KIND_ATLAS,
+            ICON_KIND_INHERIT, ICON_KIND_TEXTURE, LANGUAGE_SLOTS, NAME_KIND_INHERIT,
+            NAME_KIND_LOCALIZED, RESOURCE_KIND_CUSTOM, RESOURCE_KIND_NATIVE, SpeciesRegistration,
         },
     },
     sync::Shared,
@@ -18,6 +18,7 @@ mod custom;
 mod hunt;
 pub(crate) mod icon;
 mod notes;
+pub(crate) mod response;
 mod spawn;
 mod templates;
 
@@ -25,6 +26,7 @@ struct Definition {
     layout: u32,
     actor: spawn::SpeciesActor,
     data: custom::Data,
+    callbacks: response::Callbacks,
     // GU's per-quest row at +272: largest, smallest, slain, captured.
     encounter: [u16; 4],
     credited: bool,
@@ -72,7 +74,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
     }
 
     let base_template = match reg.base_kind {
-        BASE_KIND_COMMON_LARGE => None,
+        BASE_KIND_COMMON_LARGE | BASE_KIND_COMMON_LARGE_NO_TERRAIN => None,
         BASE_KIND_NATIVE => {
             if !reg.base_template.is_valid_large() {
                 return 2;
@@ -181,6 +183,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
 
     let data = custom::Data {
         base_template,
+        ignore_terrain: reg.base_kind == BASE_KIND_COMMON_LARGE_NO_TERRAIN,
         resource_template,
         keys: keys.clone(),
         names,
@@ -243,7 +246,12 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
         };
 
         let actor_row = data.base_template.map(|(_, row)| row);
-        let actor = match spawn::SpeciesActor::register(reg.id, actor_row, reg.on_create) {
+        let actor = match spawn::SpeciesActor::register(
+            reg.id,
+            actor_row,
+            data.ignore_terrain,
+            reg.on_create,
+        ) {
             Ok(actor) => actor,
             Err(code) => {
                 first_texture = false;
@@ -268,6 +276,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
                 layout,
                 actor,
                 data,
+                callbacks: response::Callbacks::default(),
                 encounter: [0; 4],
                 credited: false,
             },

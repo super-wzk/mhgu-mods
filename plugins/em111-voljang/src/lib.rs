@@ -11,10 +11,10 @@ use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
     monster::{
-        ActionId, BehaviorEvent, TransitionMode,
+        ActionId, TransitionMode,
         ailments::AilmentRules,
         behavior::BehaviorHooks,
-        context::MonsterContext,
+        context::{MonsterContext, MotionSegment},
         species::{
             SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
@@ -104,14 +104,13 @@ static NOTE: MonsterNote = MonsterNote {
 static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
-    on_event: Some(event),
     ..BehaviorHooks::EMPTY
 };
 
-// Voljang mhfemd common row: +38=-1 (no capture), +42=-1 (no flash), +46/-48=-1 (no traps/ground hold).
+// Capture, flash and traps are disabled. 811428B2 allows ground restraint
+// independently (common +1, rank-7 ailment +60 and +76 bit 31).
 static AILMENTS: AilmentRules = AilmentRules {
     allow_capture: false,
-    allow_ground_hold: false,
     on_reaction_enter: Some(control::enter),
     ..mhfz_sdk::monster::EMD_AILMENTS
 };
@@ -122,13 +121,13 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
         hooks: Some(&HOOKS),
         directions: Some(&port::ATTACK_DIRECTIONS),
         note: Some(&NOTE),
-        replication: Some(Replication::Native(&network::CODEC)),
+        replication: Some(Replication::Checked(&network::CODEC)),
         on_damage_queued: Some(damaged),
         on_damage_credit: Some(credit_damage),
         attack_rate_bonus: Some(attack_rate_bonus),
         ..MonsterEntity::new(&SPECIES)
     }],
-    ..MonsterDefinition::DEFAULT
+    on_destroy: Some(destroyed),
 };
 
 pub(crate) static BASE: Bank = Bank::new(port::SOUND_BASE);
@@ -146,7 +145,8 @@ pub(crate) enum ReactionKind {
 pub(crate) struct State {
     actor: u32,
     spawn: Option<MonsterSpawn>,
-    replica: network::Replica,
+    synced: network::Synced,
+    stream: network::Stream,
     pub(crate) targeting: Tracking,
     pub(crate) ai: ai::AiState,
     pub(crate) motion: actions::Motion,
@@ -157,19 +157,11 @@ pub(crate) struct State {
     audio: MonsterAudio,
     pub(crate) clip: u16,
     pub(crate) speed: f32,
-    pub(crate) rage_damage: u16,
-    pub(crate) rage_pending: bool,
-    pub(crate) rage_expired: bool,
-    pub(crate) rage_visual_unlocked: bool,
-    rage_zones: bool,
-    pub(crate) cd_rush: f32,
-    pub(crate) cd_meteor: f32,
+    enraged: bool,
     pub(crate) airborne: bool,
-    pub(crate) vanished: bool,
-    pub(crate) part_hits: [u8; 8],
     reaction: ReactionKind,
     reaction_hold: f32,
-    death_started: bool,
+    death_frames: Option<f32>,
     air_death: bool,
     pub(crate) turn_target: Option<mhgu_sdk::geometry::Angle>,
     pub(crate) turn_clip: u16,
@@ -182,7 +174,8 @@ impl Default for State {
         Self {
             actor: 0,
             spawn: None,
-            replica: network::Replica::default(),
+            synced: network::Synced::default(),
+            stream: network::Stream::default(),
             targeting: Tracking::default(),
             ai: ai::AiState::default(),
             motion: actions::Motion::default(),
@@ -193,19 +186,11 @@ impl Default for State {
             audio: MonsterAudio::default(),
             clip: 0,
             speed: 0.8,
-            rage_damage: 0,
-            rage_pending: false,
-            rage_expired: false,
-            rage_visual_unlocked: false,
-            rage_zones: false,
-            cd_rush: 0.0,
-            cd_meteor: 0.0,
+            enraged: false,
             airborne: false,
-            vanished: false,
-            part_hits: [0; 8],
             reaction: ReactionKind::Small,
             reaction_hold: 0.0,
-            death_started: false,
+            death_frames: None,
             air_death: false,
             turn_target: None,
             turn_clip: 8,
@@ -226,18 +211,14 @@ impl State {
         };
         // Only carry over live combat state on an in-quest rebuild (damaged monster);
         // a fresh quest starts at full HP (`hp >= max`) and must not inherit prior quest state.
-        if !self.death_started
+        if self.death_frames.is_none()
             && max > 0
             && hp < max
             && self
                 .spawn
                 .is_some_and(|old| old.kind == spawn.kind && old.set_id == spawn.set_id)
         {
-            next.part_hits = self.part_hits;
-            next.rage_damage = self.rage_damage;
-            next.rage_pending = self.rage_pending;
-            next.cd_rush = self.cd_rush;
-            next.cd_meteor = self.cd_meteor;
+            next.synced = self.synced.for_rebind();
             next.targeting.resume_from(&self.targeting);
         }
         *self = next;
@@ -250,39 +231,32 @@ impl State {
         clip: u16,
         sample: f32,
     ) -> bool {
-        if !ctx.is_enraged() {
+        if !self.enraged {
             return false;
         }
         if ctx.current_action() == RAGE_IGNITE {
-            self.rage_visual_unlocked || (clip == 150 && sample >= 102.0)
+            self.synced.rage_visual_unlocked || (clip == 150 && sample >= 102.0)
         } else {
             true
         }
     }
 
-    /// Vita `X = 8109205C`: G-Rank Origin Voljang enraged extra flame follow-ups (`!var15 && 816B2CCC && R`).
-    pub(crate) fn enraged_origin(&self, ctx: &MonsterContext<'_>) -> bool {
-        ctx.is_enraged()
-    }
-
-    /// True during reactions where continuous flame loop `C` is blocked (`4:2, 4:3, 4:4, 4:6, 4:7`; `4:5` passes).
-    pub(crate) fn flame_loop_suppressed(&self, action: ActionId) -> bool {
-        if action.group == 10 {
-            if matches!(action.slot, 31 | 32) {
-                return true; // 4:4 paralysis, 4:6/4:7 stun
-            }
-            if action.slot == 7
-                && matches!(self.reaction, ReactionKind::DownLeft | ReactionKind::DownRight)
-            {
-                return true; // 4:2 / 4:3 hindleg topple
-            }
+    /// 81095CAA blocks 4:2/3/4/6/7, but keeps emitting for 4:5 and 4:10/11/12.
+    pub(crate) fn flame_loop_suppressed(&self, ctx: &MonsterContext<'_>, action: ActionId) -> bool {
+        match (action.group, action.slot) {
+            (10, 31) => self.clip == 65 && ctx.is_paralyzed(),
+            (10, 32) => self.clip != 62,
+            (10, 7 | 14 | 20) => matches!(
+                self.reaction,
+                ReactionKind::DownLeft | ReactionKind::DownRight
+            ),
+            _ => false,
         }
-        false
     }
 
-    /// Vita `818FE0BE(1) % 2` PRNG: `seed = (176 * (seed | 1)) % 0xFF53`, returns true on odd.
+    /// Vita `818FE0BE(1) % 2` substitutes 1 only when the previous seed was zero.
     pub(crate) fn next_sound_parity(&mut self) -> bool {
-        let s = if self.sound_seed == 0 { 1 } else { self.sound_seed };
+        let s = self.sound_seed.max(1);
         self.sound_seed = ((176u32 * u32::from(s)) % 0xFF53) as u16;
         (self.sound_seed & 1) != 0
     }
@@ -324,27 +298,27 @@ fn action_for(ctx: &MonsterContext<'_>, group: u8, slot: u8) -> ActionId {
 
 /// Check pending rage ignition (`0:19`) or deferred rage expiry (`0:20`) before group-3 dispatch.
 fn check_rage_transition(ctx: &mut MonsterContext<'_>) -> bool {
-    if !ctx.locally_owned() || ctx.health().0 == 0 || with_state(ctx, |s| s.airborne) {
+    if ctx.health().0 == 0 || with_state(ctx, |s| s.airborne) {
         return false;
     }
-    let (pending, expired) = with_state(ctx, |s| (s.rage_pending, s.rage_expired));
+    let pending = with_state(ctx, |s| s.synced.rage_pending);
     if pending && !ctx.is_enraged() && ctx.start_enrage(port::RAGE_FRAMES) {
         with_state(ctx, |s| {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-            s.rage_expired = false;
-            s.rage_visual_unlocked = false;
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
+            s.synced.rage_visual_unlocked = false;
             s.ai.clear();
         });
         return request(ctx, RAGE_IGNITE);
     }
-    if expired && ctx.is_enraged() {
+    // 810914E4 also exits at exactly ten Vita ticks. The timer itself
+    // survives a change of controller, unlike a local "expired" latch.
+    if ctx.is_enraged() && ctx.enrage_frames() <= 20.0 {
         ctx.end_enrage();
         with_state(ctx, |s| {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-            s.rage_expired = false;
-            s.rage_visual_unlocked = false;
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
+            s.synced.rage_visual_unlocked = false;
             s.ai.clear();
         });
         return request(ctx, RAGE_END);
@@ -354,6 +328,8 @@ fn check_rage_transition(ctx: &mut MonsterContext<'_>) -> bool {
 
 fn advance(ctx: &mut MonsterContext<'_>) {
     if !ctx.locally_owned() {
+        // A handoff may occur after GU's single terminal pulse.
+        with_state(ctx, |s| s.motion.finished = true);
         return;
     }
     if let Some((group, slot)) = ai::next_continuation(ctx) {
@@ -384,7 +360,7 @@ pub(crate) fn begin_clip(ctx: &MonsterContext<'_>, clip: u16, start_frame: f32) 
         prev
     });
     actions::on_clip_change(ctx, previous, clip);
-    combat::begin_clip(ctx, clip, start_frame);
+    combat::begin_clip(ctx, previous, clip, start_frame);
     play_clip_audio(ctx, start_frame);
     actions::blend_frames(ctx.current_action(), previous, clip)
 }
@@ -392,23 +368,9 @@ pub(crate) fn begin_clip(ctx: &MonsterContext<'_>, clip: u16, start_frame: f32) 
 /// Start a clip in a custom action state machine, advancing GU's action phase (`status+417`)
 /// out of `0` on action entry so `ctx.entering_action()` becomes false on subsequent ticks.
 pub(crate) fn start_clip(ctx: &mut MonsterContext<'_>, clip: u16, first_frame: u32) {
-    if ctx.entering_action() {
-        let seg = [mhgu_sdk::monster::context::MotionSegment {
-            clip,
-            markers: &[],
-            transition: mhgu_sdk::monster::context::MotionSegment::ON_END,
-        }];
-        ctx.tick_motion_sequence_with(
-            first_frame,
-            &seg,
-            |ctx, c| begin_clip(ctx, c, first_frame as f32),
-            |_, _, _, _| {},
-            |_| {},
-        );
-    } else {
-        let blend = begin_clip(ctx, clip, first_frame as f32);
-        ctx.play_clip_blended(clip, first_frame, blend);
-    }
+    ctx.take_action_entry();
+    let blend = begin_clip(ctx, clip, first_frame as f32);
+    ctx.play_clip_blended(clip, first_frame, blend);
 }
 
 pub(crate) fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
@@ -429,55 +391,76 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         Target::update(ctx, frames);
     }
     with_state(ctx, |s| {
-        s.cd_rush = (s.cd_rush - frames).max(0.0);
-        s.cd_meteor = (s.cd_meteor - frames).max(0.0);
+        s.synced.cd_rush = (s.synced.cd_rush - frames).max(0.0);
+        s.synced.cd_meteor = (s.synced.cd_meteor - frames).max(0.0);
     });
 
     // Enforce Vita 810919C8 rage clamp: keep >= 10 ticks (20 GU frames) until an eligible action boundary.
-    if ctx.locally_owned() && ctx.health().0 > 0 && ctx.is_enraged() && action != RAGE_END {
-        if ctx.enrage_frames() < 20.0 {
-            ctx.extend_enrage(20.0);
-            with_state(ctx, |s| s.rage_expired = true);
-        }
-    }
-
-    // Sync alternate hitzone bank (0 calm, 1 enraged) matching 810919C8 (+3211).
-    let enraged = ctx.is_enraged();
-    let zones_changed = with_state(ctx, |s| {
-        let changed = s.rage_zones != enraged;
-        s.rage_zones = enraged;
-        if enraged {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-        }
-        changed
-    });
-    if zones_changed {
-        ctx.select_alternate_zones(7, enraged);
+    if ctx.health().0 > 0 && ctx.is_enraged() && action != RAGE_END {
+        ctx.extend_enrage(20.0);
     }
 
     if ctx.entering_action() {
-        combat::on_action_enter(ctx, action);
+        combat::on_action_enter(ctx);
+        let slot = actions::decode_group3(action);
+        // An earlier-arriving snapshot already carries the remaining time
+        // for this entry. Restarting it would extend the cooldown on takeover.
+        let start_cooldown =
+            matches!(slot, Some(11 | 25)) && network::remote_stage(ctx, action).is_none();
         with_state(ctx, |s| {
             network::begin(s, action);
+            if ctx.network_controller().is_some() {
+                s.sound_seed = ctx.action_seed().max(1);
+            }
             s.motion = actions::Motion::default();
-            if action != TURN && !s.ai.has_continuation() {
-                s.ai.clear();
+            if start_cooldown {
+                if slot == Some(11) {
+                    s.synced.cd_rush = 3000.;
+                } else {
+                    s.synced.cd_meteor = 2100.;
+                }
             }
-            if !matches!(action, RAGE_IGNITE) {
-                s.rage_visual_unlocked = false;
+            if action != RAGE_IGNITE {
+                s.synced.rage_visual_unlocked = false;
             }
-            if actions::decode_group3(action) != Some(25) {
-                s.vanished = false;
+            if slot != Some(25) {
+                if action.group == 3 {
+                    s.airborne = false;
+                }
+                s.synced.vanished = false;
             }
         });
     }
 
     tick_action(ctx, action, frames);
+    network::follow(ctx, action);
+    ctx.set_flying(with_state(ctx, |s| s.airborne));
 
-    let clip = with_state(ctx, |s| s.clip);
-    let speed = actions::motion_speed(ctx, action, clip);
-    with_state(ctx, |s| s.speed = speed);
+    // Only the owner can clear native rage. The corresponding action can
+    // reach a replica before GU updates its status, including on death.
+    let current = ctx.current_action();
+    let enraged = ctx.is_enraged()
+        && ctx.health().0 > 0
+        && current != RAGE_END
+        && current.group != 11
+        && !(current.group == 10 && matches!(current.slot, 29 | 30 | 69));
+    let (zones_changed, clip, speed) = with_state(ctx, |s| {
+        let changed = s.enraged != enraged;
+        s.enraged = enraged;
+        if enraged {
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
+        }
+        s.speed = actions::motion_speed(s, action);
+        if let Some(elapsed) = &mut s.death_frames {
+            *elapsed += frames;
+        }
+        (changed, s.clip, s.speed)
+    });
+    if zones_changed {
+        ctx.select_alternate_zones(7, enraged);
+    }
+
     ctx.set_motion_speed(speed);
 
     // Run 81095CAA frame spawns, continuous rage flame loop C, motion effects, and shell physics.
@@ -489,18 +472,40 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
 
     appearance::update(ctx, action, frames);
-    network::publish(ctx, frames);
+    // 76154 may already have accepted the next action. Its stage, pose
+    // and cooldowns are initialized on its own first tick.
+    if ctx.current_action() == action {
+        network::publish(ctx, frames);
+    }
+}
+
+fn play(ctx: &mut MonsterContext<'_>, segments: &[MotionSegment<'_>]) {
+    if ctx.tick_motion_sequence_local(
+        0,
+        segments,
+        |ctx, clip| begin_clip(ctx, clip, 0.0),
+        |_, _, _, _| {},
+    ) {
+        advance(ctx);
+    }
 }
 
 fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
+    if with_state(ctx, |s| s.motion.finished) {
+        if ctx.locally_owned() {
+            with_state(ctx, |s| s.motion.finished = false);
+            advance(ctx);
+        }
+        return;
+    }
     // Group 11: Death (5:0 ground 68->71, 5:3 air 66->67).
     if action.group == 11 {
         let (first, air_death) = with_state(ctx, |s| {
-            let first = !s.death_started;
-            s.death_started = true;
+            let first = s.death_frames.is_none();
             if first {
-                s.air_death = s.airborne;
-                s.vanished = false;
+                s.death_frames = Some(0.);
+                s.air_death = s.airborne || action.slot == 1;
+                s.synced.vanished = false;
                 s.ai.clear();
             }
             (first, s.air_death)
@@ -521,13 +526,16 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 actions::DEATH_GROUND,
                 |ctx, clip| begin_clip(ctx, clip, 0.0),
                 |_, _, _, _| {},
-                |ctx| ctx.finish_slain_motion(),
+                |_| {},
             );
+            // The sequence completion callback runs only on the AI owner.
+            // Each peer needs its own GU body gather point.
+            ctx.finish_slain_motion();
         }
         return;
     }
 
-    // Group 10 Ailments (Sleep, Paralysis, Stun).
+    // Group 10 sleep, paralysis, stun and ground restraint.
     if control::tick(ctx, action) {
         return;
     }
@@ -536,18 +544,21 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
         play_clip_audio(ctx, ctx.character().motion_sample());
     }
 
-    // Group 10 slot 7: Part Stagger / Hindleg Topple / Air Fall (`810919C8` reaction 12).
-    if action == ActionId::new(10, 7) {
+    // 9B5AC, 9E5E4, 9E724, 9E83C dispatch separate ground/air pairs.
+    // GU also queues a timed ailment until the flying actor lands (10:37).
+    if action.group == 10 && matches!(action.slot, 0 | 1 | 7 | 8 | 14 | 15 | 20 | 21 | 37) {
         let kind = with_state(ctx, |s| {
             if ctx.entering_action() {
                 s.ai.clear();
-                s.vanished = false;
-                if s.airborne {
+                s.synced.vanished = false;
+                if s.airborne || matches!(action.slot, 1 | 8 | 15 | 21 | 37) {
+                    s.airborne = true;
                     s.reaction = ReactionKind::AirFall;
-                    s.reaction_hold = 120.0; // 60 Vita ticks
+                } else if action.slot == 0 {
+                    s.reaction = ReactionKind::Small;
                 } else {
                     let part = ctx.break_reaction_part();
-                    let count = s.part_hits.get(usize::from(part)).copied().unwrap_or(0);
+                    let count = ctx.part_break_state(part);
                     s.reaction = match part {
                         0 if count < 2 => ReactionKind::Small,
                         0 => ReactionKind::Normal,
@@ -575,16 +586,16 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 (69, 63, 64)
             };
             if ctx.entering_action() {
-                with_state(ctx, |s| s.motion.stage = 0);
+                with_state(ctx, |s| s.synced.stage = 0);
                 start_clip(ctx, fall_clip, 0);
                 return;
             }
-            let stage = with_state(ctx, |s| s.motion.stage);
+            let stage = with_state(ctx, |s| s.synced.stage);
             match stage {
                 0 => {
                     if ctx.character().motion_ended() {
                         with_state(ctx, |s| {
-                            s.motion.stage = 1;
+                            s.synced.stage = 1;
                             s.reaction_hold = 360.0; // 180 Vita ticks
                         });
                         start_clip(ctx, loop_clip, 0);
@@ -596,7 +607,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                         s.reaction_hold <= 0.0
                     });
                     if expired {
-                        with_state(ctx, |s| s.motion.stage = 2);
+                        with_state(ctx, |s| s.synced.stage = 2);
                         start_clip(ctx, rise_clip, 0);
                     } else if ctx.character().motion_ended() {
                         start_clip(ctx, loop_clip, 0);
@@ -617,13 +628,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 unreachable!()
             }
         };
-        ctx.tick_motion_sequence_with(
-            0,
-            track,
-            |ctx, clip| begin_clip(ctx, clip, 0.0),
-            |_, _, _, _| {},
-            advance,
-        );
+        play(ctx, track);
         return;
     }
 
@@ -633,13 +638,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
         return;
     }
     if action == RAGE_END {
-        ctx.tick_motion_sequence_with(
-            0,
-            actions::RAGE_END_SEQ,
-            |ctx, clip| begin_clip(ctx, clip, 0.0),
-            |_, _, _, _| {},
-            advance,
-        );
+        play(ctx, actions::RAGE_END_SEQ);
         return;
     }
 
@@ -682,16 +681,12 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 actions::tick_rush_prep(ctx, frames);
                 return;
             }
-            11 => {
-                actions::tick_rush(ctx, frames, advance);
+            11 | 20 => {
+                actions::tick_charge(ctx, slot, frames, advance);
                 return;
             }
             19 => {
                 actions::tick_approach_19(ctx, frames, advance);
-                return;
-            }
-            20 => {
-                actions::tick_approach_20(ctx, frames, advance);
                 return;
             }
             23 => {
@@ -716,44 +711,16 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
     };
 
     if !ctx.entering_action() {
-        let (clip, speed) = with_state(ctx, |s| (s.clip, s.speed));
+        let clip = with_state(ctx, |s| s.clip);
         actions::update_airborne_window(ctx, action, clip);
-        actions::steer_standard(ctx, action, clip, frames, speed);
+        actions::steer_standard(ctx, action, clip, frames);
     }
 
-    ctx.tick_motion_sequence_with(
-        0,
-        segments,
-        |ctx, clip| begin_clip(ctx, clip, 0.0),
-        |_, _, _, _| {},
-        advance,
-    );
+    play(ctx, segments);
 }
 
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     with_state(ctx, |_| ());
-}
-
-unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
-    if let BehaviorEvent::PartThresholdCrossed { part } = ev
-        && part < 8
-    {
-        let award = with_state(ctx, |s| {
-            let slot = &mut s.part_hits[usize::from(part)];
-            *slot = (*slot + 1).min(99);
-            let count = *slot;
-            let mut mask = 0u16;
-            for &(credit_part, threshold, bit) in port::BREAK_CREDIT {
-                if credit_part == part && count >= threshold {
-                    mask |= bit;
-                }
-            }
-            mask
-        });
-        if award != 0 {
-            ctx.mark_broken_parts(award);
-        }
-    }
 }
 
 extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
@@ -765,9 +732,13 @@ extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
         // 81699694 -> 81699828: integer HP percentage band, truncate each hit independently.
         let band = 10 - (10 * u64::from(hp.min(max)) / u64::from(max)) as usize;
         let gain = (amount as f32 * port::RAGE_GAINS[band]) as u16;
-        s.rage_damage = s.rage_damage.saturating_add(gain).min(port::RAGE_THRESHOLD);
-        if s.rage_damage >= port::RAGE_THRESHOLD {
-            s.rage_pending = true;
+        s.synced.rage_damage = s
+            .synced
+            .rage_damage
+            .saturating_add(gain)
+            .min(port::RAGE_THRESHOLD);
+        if s.synced.rage_damage >= port::RAGE_THRESHOLD {
+            s.synced.rage_pending = true;
         }
     });
 }
@@ -786,22 +757,25 @@ extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
     }
 }
 
-extern "C" fn created(ctx: &mut MonsterContext<'_>) {
-    let spawn = ctx.spawn();
-    let (hp, max) = ctx.health();
-    STATES.with(|states| {
-        for state in states
-            .values_mut()
-            .filter(|s| s.actor == ctx.actor_address())
-        {
-            state.actor = 0;
-        }
-        if max == 0 || hp >= max {
-            states.remove(&spawn.set_id);
-        }
+extern "C" fn destroyed(actor: u32) {
+    // C9D98 retires GU contacts. Drop the plugin-owned particle handles
+    // outside STATES, retaining counters for a damaged in-quest rebuild.
+    let shells = STATES.with(|states| {
+        let state = states.values_mut().find(|s| s.actor == actor)?;
+        state.actor = 0;
+        state.combat = combat::CombatState::default();
+        Some(core::mem::take(&mut state.shells))
     });
+    drop(shells);
+}
+
+extern "C" fn created(ctx: &mut MonsterContext<'_>) {
+    destroyed(ctx.actor_address());
+    let (hp, max) = ctx.health();
+    if max == 0 || hp >= max {
+        STATES.with(|states| states.remove(&ctx.spawn().set_id));
+    }
     appearance::apply(ctx, 0);
-    unsafe { port::EFFECTS.preload() };
 }
 
 extern "C" fn bind() {
@@ -810,8 +784,11 @@ extern "C" fn bind() {
     }
 }
 
+// Forge 1.5 emits forge_onLoad alongside the annotated function.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
-#[forge::entry]
-fn start() {
-    monster::when_ready(bind);
+mod entry {
+    #[forge::entry]
+    fn start() {
+        super::monster::when_ready(super::bind);
+    }
 }

@@ -137,6 +137,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "mh4u-monster-port",
+ "mh4u-resource",
+ "mhgu-resource",
 ]
 
 [[package]]
@@ -225,7 +227,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "crc32fast",
  "glam",
  "mh4u-resource",
  "mhgu-resource",

@@ -1,5 +1,5 @@
 //! Rage discharges in 81D5C5C4, independent of the awakened root aura.
-use crate::{PLUS, port::*, with_state};
+use crate::{AUDIO, port::*, with_state};
 use mhgu_sdk::{monster::context::MonsterContext, particle::Anchor, scene::random_u32};
 
 // 826EEF5C. The two emissions draw independent rows and use different columns.
@@ -20,7 +20,11 @@ pub(super) fn tick(ctx: &MonsterContext<'_>, frames: f32, enraged: bool) {
     let (before, period) = with_state(ctx, |s| {
         let before = s.body_clock;
         s.body_clock = (before + frames) % 131072.;
-        let period = if s.awake { 10 - s.charge / 15 } else { 10 };
+        let period = if s.synced.awake {
+            10 - s.synced.charge / 15
+        } else {
+            10
+        };
         (before, 2. * f32::from(period))
     });
     if !enraged || !ctx.in_active_area() {
@@ -28,7 +32,7 @@ pub(super) fn tick(ctx: &MonsterContext<'_>, frames: f32, enraged: bool) {
     }
     let crosses = |period| before % period + frames >= period;
     if crosses(150.) {
-        PLUS.play_monster(ctx, 11);
+        AUDIO.inherited_extra(ctx, 11);
     }
     if !crosses(period) {
         return;

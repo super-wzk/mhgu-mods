@@ -1,18 +1,28 @@
-//! Voljang ailment control reactions (Sleep 0:4/0:3, Paralysis 4:4->0:8, Stun 4:6/4:7->0:17).
+//! Sleep, paralysis, stun and Magnet Spike restraint (4:10/11/12).
 //! Traps, flash bombs, capture, and sonic bombs are disabled via DTT + AilmentRules.
 use crate::{start_clip, with_state};
 use mhgu_sdk::monster::{ActionId, TransitionMode, context::MonsterContext};
 
+pub(super) const TOPPLE: ActionId = ActionId::new(10, 167);
+pub(super) const STUN: ActionId = ActionId::new(10, 32);
+
 #[derive(Default)]
 pub struct Control {
     slot: u8,
-    duration: f32,
-    stun_right: bool,
-    recovered: bool,
+    finished: bool,
 }
 
-pub fn handles(action: ActionId) -> bool {
-    action.group == 10 && matches!(action.slot, 29..=32 | 69)
+// Read status+1158 before GU 9D67C resets it to the monster's own yaw.
+// 81142CFC ends a live restraint via 811425BC before checking the
+// binding hunter. The now-null pointer selects 4:12 from either side.
+pub(super) fn fall_side(ctx: &MonsterContext<'_>, action: ActionId) -> Option<bool> {
+    let delta = ctx.damage_reaction_yaw().units().wrapping_sub(ctx.yaw());
+    match action {
+        TOPPLE if ctx.previous_action() == ActionId::new(10, 31) => Some(false),
+        TOPPLE => Some(delta >= 0x8000),
+        STUN => Some(delta <= 0x8000),
+        _ => None,
+    }
 }
 
 pub extern "C" fn enter(ctx: &mut MonsterContext<'_>, action: ActionId) {
@@ -20,53 +30,38 @@ pub extern "C" fn enter(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if action == ActionId::new(10, 29) {
         ctx.end_enrage();
     }
-    let stun_right = action == ActionId::new(10, 32)
-        && ctx.damage_reaction_yaw().units().wrapping_sub(ctx.yaw()) <= 0x8000;
     with_state(ctx, |s| {
-        s.control = Control {
-            slot: 0,
-            duration: 0.0,
-            stun_right,
-            recovered: false,
-        };
+        s.synced.topple_right = fall_side(ctx, action).unwrap_or(false);
         s.ai.clear();
-        if action == ActionId::new(10, 29) {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-            s.rage_visual_unlocked = false;
-        }
+        s.control = Control::default();
     });
+    // Both actions can arrive before the first local motion tick.
+    if action.slot == 30 && ctx.previous_action() == ActionId::new(10, 29) {
+        ctx.restart_ailment_timer();
+    }
 }
 
 pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     let slot = action.slot;
-    if !handles(action) {
+    if action.group != 10 || !matches!(slot, 29..=32 | 69 | 167) {
         with_state(ctx, |s| s.control.slot = 0);
         return false;
     }
 
-    let (entry, clip, duration, stun_right) = with_state(ctx, |s| {
+    let (entry, clip, right) = with_state(ctx, |s| {
         let entry = s.control.slot != slot;
         if entry {
-            let stun_right = if slot == 32 {
-                ctx.damage_reaction_yaw().units().wrapping_sub(ctx.yaw()) <= 0x8000
-            } else {
-                s.control.stun_right
-            };
-            s.control = Control {
-                slot,
-                duration: ctx.ailment_frames(),
-                stun_right,
-                recovered: false,
-            };
+            s.control.slot = slot;
+            s.control.finished = false;
+            s.airborne = false;
             s.ai.clear();
             if slot == 29 {
-                s.rage_damage = 0;
-                s.rage_pending = false;
-                s.rage_visual_unlocked = false;
+                s.synced.rage_damage = 0;
+                s.synced.rage_pending = false;
+                s.synced.rage_visual_unlocked = false;
             }
         }
-        (entry, s.clip, s.control.duration, s.control.stun_right)
+        (entry, s.clip, s.synced.topple_right)
     });
 
     if entry && slot == 29 {
@@ -84,7 +79,8 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         30 => 31,
         69 => 32,
         31 => 65,
-        32 => if stun_right { 70 } else { 69 },
+        32 | 167 if right => 70,
+        32 | 167 => 69,
         _ => return false,
     };
 
@@ -98,69 +94,38 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         first
     } else {
         match (slot, clip) {
-            // Sleep fall-asleep finished -> sleep loop
-            (29, 33) if ended => {
-                if ctx.locally_owned() {
-                    ctx.set_ailment_frames(duration);
-                    ctx.request_action(ActionId::new(10, 30), TransitionMode::Interrupt);
-                }
-                return true;
-            }
             // Sleep loop expired -> wake clip
             (30, 31) if expired => {
                 ctx.request_action(ActionId::new(10, 69), TransitionMode::Interrupt);
                 return true;
             }
-            // Wake clip finished -> return to EMC
-            (69, 32) if ended => {
-                if ctx.locally_owned() {
-                    ctx.resume_emc_at_state(0);
-                }
-                return true;
+            // C8DDC consumes the fall time on every peer. The full stun
+            // duration starts at the first sample of the prone loop.
+            (32, 69 | 70) if ended => {
+                ctx.restart_ailment_timer();
+                if right { 77 } else { 63 }
             }
-            // Paralysis expired -> 0:8 recovery (clip 62)
-            (31, 65) if expired => {
-                if ctx.locally_owned() {
-                    ctx.finish_timed_ailment();
-                }
-                62
-            }
-            // Stun collapse -> ground loop
-            (32, 69) if ended => {
-                if ctx.locally_owned() {
-                    ctx.set_ailment_frames(duration);
-                }
-                63
-            }
-            (32, 70) if ended => {
-                if ctx.locally_owned() {
-                    ctx.set_ailment_frames(duration);
-                }
-                77
-            }
-            // Stun ground loop expired -> stand up (64 / 78)
-            (32, 63) if expired => {
-                if ctx.locally_owned() {
-                    ctx.finish_timed_ailment();
-                }
-                64
-            }
-            (32, 77) if expired => {
-                if ctx.locally_owned() {
-                    ctx.finish_timed_ailment();
-                }
-                78
+            (31, 65) | (32, 63 | 77) if expired => {
+                ctx.finish_timed_ailment();
+                if slot == 31 { 62 } else { clip + 1 }
             }
             // Stun stand-up finished -> 0:17 recovery (clip 62)
             (32, 64 | 78) if ended => 62,
-            // Recovery clip 62 finished -> resume EMC
-            (31 | 32, 62) => {
-                let recovered = with_state(ctx, |s| {
-                    s.control.recovered |= ended;
-                    s.control.recovered
+            // 81095284 skips the prone loop and goes straight to the rise.
+            (167, 69) if ended => 64,
+            (167, 70) if ended => 78,
+            // A replica may observe the only end signal before taking control.
+            (29, 33) | (31 | 32, 62) | (69, 32) | (167, 64 | 78) => {
+                let finished = with_state(ctx, |s| {
+                    s.control.finished |= ended;
+                    s.control.finished
                 });
-                if recovered && ctx.locally_owned() {
-                    ctx.finish_timed_ailment();
+                if !finished {
+                    return true;
+                }
+                if slot == 29 {
+                    ctx.request_action(ActionId::new(10, 30), TransitionMode::Interrupt);
+                } else {
                     ctx.resume_emc_at_state(0);
                 }
                 return true;

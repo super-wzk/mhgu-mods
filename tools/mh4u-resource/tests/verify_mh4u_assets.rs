@@ -12,6 +12,54 @@ fn mh4u_root() -> PathBuf {
 }
 
 #[test]
+fn lmt_end_needs_a_complete_clip_outside_the_directory() {
+    let mut lmt = [0u8; 16 + 56];
+    lmt[..8].copy_from_slice(b"LMT\0C\x00\x02\x00");
+    lmt[8..12].copy_from_slice(&16u32.to_le_bytes());
+    lmt[24..28].copy_from_slice(&177u32.to_le_bytes());
+    assert_eq!(effect::lmt_clip_end(&lmt, 0).unwrap(), 177);
+    assert!(effect::lmt_clip_end(&lmt, 1).is_err());
+    assert!(effect::lmt_clip_end(&lmt, 2).is_err());
+    assert!(effect::lmt_clip_end(&lmt[..71], 0).is_err());
+    assert!(effect::lmt_clip_end(&lmt[..15], 0).is_err());
+    lmt[4] = 66;
+    assert!(effect::lmt_clip_end(&lmt, 0).is_err());
+    lmt[4] = 67;
+    for offset in [8u32, 12, u32::MAX] {
+        lmt[8..12].copy_from_slice(&offset.to_le_bytes());
+        assert!(effect::lmt_clip_end(&lmt, 0).is_err());
+    }
+}
+
+#[test]
+fn separates_mef_layers_from_surface_selection() {
+    for (surface, expected) in [3, 5, 9, 17, 33, 65].into_iter().enumerate() {
+        assert_eq!(effect::surface_mask(0, surface as u8).unwrap(), expected);
+        assert_eq!(
+            effect::surface_mask(0x1000 << surface, 0).unwrap(),
+            expected
+        );
+    }
+    assert_eq!(effect::surface_mask(0x3000, 4).unwrap(), 3);
+    assert_eq!(effect::surface_mask(0xe000, 0).unwrap(), 17);
+    assert!(effect::surface_mask(0, 6).is_err());
+
+    let entry = effect::PelEntry {
+        efl_path: "ground".into(),
+        index: 0,
+        offset: [0.; 3],
+        rotation: [0.; 3],
+        scale: [1.; 3],
+        generator_mask: 1,
+        stage_color: false,
+        surface_mask: effect::surface_mask(0x226, 0).unwrap(),
+    };
+    let pel = effect::encode_gu_pel(&[entry], &[0xff; 160]).unwrap();
+    let start = 16 + 1 + "ground".len() + 1;
+    assert_eq!(&pel[start + 72..start + 80], &[1, 0, 0, 0, 3, 0, 0, 0]);
+}
+
+#[test]
 fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     let mut raw = vec![0; 0xc0];
     raw[..4].copy_from_slice(b"emd\0");
@@ -26,7 +74,7 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     raw.extend((14..=26).flat_map(|n| (n as f32).to_le_bytes()));
     raw.extend([8, 7, 0, 0]);
     let emd = etd::EmdFile::parse(&raw).unwrap();
-    let dtb = emd.encode_gu_dtb();
+    let dtb = emd.encode_gu_dtb(0);
     assert_eq!(&dtb[25..27], &[8, 3]);
     assert_eq!(&dtb[54..106], &raw[0xf4..0x128]);
     assert_eq!(&dtb[106..158], &raw[0xf4..0x128]);
@@ -34,9 +82,13 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     assert_eq!(&dtb[158..210], &raw[0xc0..0xf4]);
     assert_eq!(&dtb[210..212], &1800i16.to_le_bytes());
 
+    let with_shiny = emd.encode_gu_dtb(3);
+    assert_eq!(with_shiny[20], 1);
+    assert_eq!(with_shiny[54], 3);
+    assert_eq!(&with_shiny[55..], &dtb[54..]);
     raw[0x10] = 9;
     let special = etd::EmdFile::parse(&raw).unwrap();
-    assert_eq!(special.encode_gu_dtb()[25], 11);
+    assert_eq!(special.encode_gu_dtb(0)[25], 11);
     raw[0xc0..0xc4].copy_from_slice(&f32::NAN.to_le_bytes());
     assert!(etd::EmdFile::parse(&raw).is_err());
     raw[0xc0..0xc4].fill(0);
@@ -47,6 +99,21 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     assert!(etd::EmdFile::parse(&raw).is_err());
     raw[0x54..0x58].fill(0);
     assert!(etd::EmdFile::parse(&raw).is_err());
+}
+
+#[test]
+fn resolves_a_subspecies_battle_track_by_its_shared_wave() {
+    let path = mh4u_root().join("sound/bgm/battle/bgm_bat.stq");
+    if !path.is_file() {
+        return;
+    }
+    let mut raw = fs::read(path).unwrap();
+    assert_eq!(sound::battle_wave(&raw, 21).unwrap(), "bgm_em048");
+    assert!(sound::battle_wave(&raw, 500).is_err());
+    assert!(sound::battle_wave(&raw[..960], 21).is_err());
+    let index = 960 + 21 * 100 + 92;
+    raw[index..index + 4].copy_from_slice(&26u32.to_le_bytes());
+    assert!(sound::battle_wave(&raw, 21).is_err());
 }
 
 #[test]
@@ -240,6 +307,17 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
 
     // Verify em024 & em083 ETD/EMD parsing and GU BDD/HDE/HTS/DTT encoding.
     let em_data = arc::read_arc(&root.join("data/em_data.arc")).unwrap();
+    let break_rows = |emd: &etd::EmdFile| {
+        emd.breaks
+            .iter()
+            .map(|row| (row.part, row.count, row.condition))
+            .collect::<Vec<_>>()
+    };
+    let wolf = arc::find_asset(&em_data, r"enemy\em049\data\em049", etd::EMD_KIND).unwrap();
+    assert_eq!(
+        break_rows(&etd::EmdFile::parse(&wolf.data).unwrap()),
+        [(0, 1, 8), (0, 2, 2), (3, 1, 3), (4, 1, 3), (2, 1, 4)]
+    );
     let e24_etd = etd::EtdFile::parse(
         &arc::find_asset(&em_data, r"enemy\em024\data\em024", etd::ETD_KIND)
             .unwrap()
@@ -265,6 +343,19 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     )
     .unwrap();
     assert_eq!(e24_emd.body.len(), 61);
+    assert_eq!(
+        break_rows(&e24_emd),
+        [
+            (0, 1, 8),
+            (0, 4, 0),
+            (1, 3, 0x83),
+            (2, 3, 0x83),
+            (3, 1, 8),
+            (3, 2, 1),
+            (4, 1, 8),
+            (4, 2, 2)
+        ]
+    );
     assert_eq!(e24_emd.camera_body.len(), 34);
     assert_eq!(e24_emd.surface_sets.len(), 3);
     assert_eq!(e24_emd.surface_sets[0].len(), 0);
@@ -296,6 +387,7 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     )
     .unwrap();
     assert_eq!(e83_emd.surface_sets.len(), 2);
+    assert_eq!(break_rows(&e83_emd), [(5, 1, 0), (6, 1, 1), (7, 1, 8)]);
     assert_eq!(e83_emd.surface_sets[1].len(), 7);
     for emd in [&e24_emd, &e83_emd] {
         assert_eq!(emd.push_priority, 9);
@@ -421,4 +513,167 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
         assert_eq!(u32::from_le_bytes(stqr[8..12].try_into().unwrap()), 2);
         assert_eq!(u32::from_le_bytes(stqr[12..16].try_into().unwrap()), 2);
     }
+}
+
+#[test]
+fn stage_masks_and_blended_normals_follow_source_draws() {
+    use mhgu_resource::mrl::{StageBlendMode, StageDepth};
+    for (area, model_name, slot) in [("m03a08", "m03a08d", 4), ("m04a04", "m04a04d-a03", 0)] {
+        let path = mh4u_root().join(format!("loc/data/{area}.arc"));
+        if !path.is_file() {
+            continue;
+        }
+        let assets = arc::read_arc(&path).unwrap();
+        let data = |kind| {
+            assets
+                .iter()
+                .find(|a| a.kind == kind && a.name.ends_with(model_name))
+                .unwrap()
+                .data
+                .as_slice()
+        };
+        let model = model::ModFile::parse(data(arc::MODEL)).unwrap();
+        let mrl = mrl::MrlFile::parse(data(arc::MATERIAL)).unwrap();
+        let mat = mrl.find_by_name(&model.material_names[slot]).unwrap();
+        let draws = model
+            .meshes
+            .iter()
+            .filter(|m| usize::from(m.material_index) == slot);
+        let surface = mat.stage_surface("renamed", 0, draws).unwrap();
+        assert!(!surface.material.unlit);
+        if area == "m03a08" {
+            let source = mat.standard.unwrap();
+            assert_eq!(source.specular_mask_ex, 5);
+            assert_eq!(source.specular, [1.; 3]);
+            assert!((surface.specular[0] - 0.1255934).abs() < 0.000001);
+        } else {
+            assert!(mat.normal_tex.is_some());
+            assert_eq!(surface.material.blend, StageBlendMode::AlphaBlend);
+            assert!(matches!(surface.pass.depth, StageDepth::Test));
+            assert!(!surface.material.two_sided);
+        }
+    }
+}
+
+#[test]
+fn converts_area_schedules_and_materials_across_maps() {
+    let dir = mh4u_root().join("loc/data");
+    if !dir.is_dir() {
+        return;
+    }
+    let (mut schedules, mut rigs, mut draws) = (0, 0, 0);
+    for file in fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".arc") else {
+            continue;
+        };
+        let [b'm', a, b, b'a', c, d] = stem.as_bytes() else {
+            continue;
+        };
+        if ![a, b, c, d].iter().all(|x| x.is_ascii_digit()) {
+            continue;
+        }
+        let raw = fs::read(&path).unwrap();
+        for entry in arc::entries(&raw).unwrap() {
+            if entry.kind == arc::MATERIAL {
+                let file = mrl::MrlFile::parse(&entry.unpack().unwrap())
+                    .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+                for m in file.materials {
+                    let surface = m
+                        .stage_surface(
+                            "anonymous",
+                            m.albedo_tex.unwrap_or_default(),
+                            std::iter::empty(),
+                        )
+                        .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+                    assert_eq!(surface.material.two_sided, (m.raster_state & 0xfff) >= 0xec);
+                    assert_eq!(surface.pass.alpha_ref, m.flags.to_le_bytes()[1]);
+                    assert_eq!(
+                        surface.pass.bias,
+                        u8::try_from((m.flags >> 16) & 15).unwrap()
+                    );
+                    draws += 1;
+                }
+                continue;
+            }
+            if entry.kind != arc::SCHEDULER {
+                continue;
+            }
+            let src = entry.unpack().unwrap();
+            let gu = sdl::convert_v21_to_v22(&src, |s| format!("renamed/{s}"))
+                .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+            assert_eq!(&gu[..6], b"SDL\0\x16\0");
+            assert_eq!(&src[8..20], &gu[8..20]);
+            let word = |b: &[u8], at: usize| {
+                u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
+            };
+            // Type 11 in v21 is type 13 in v22. Offset zero clears the
+            // active resource. It is not a path at the start of the pool.
+            let source_end = word(&src, 20);
+            let mut keys = Vec::new();
+            for i in 0..u16::from_le_bytes(src[6..8].try_into().unwrap()) as usize {
+                let at = 24 + i * 24;
+                if src[at] == 11 {
+                    let count = u16::from_le_bytes(src[at + 2..at + 4].try_into().unwrap());
+                    let data = word(&src, at + 20);
+                    keys.extend((0..usize::from(count)).map(|j| word(&src, data + 4 * j)));
+                }
+            }
+            let mut keys = keys.into_iter();
+            let rows = u16::from_le_bytes(gu[6..8].try_into().unwrap()) as usize;
+            let end = word(&gu, 20);
+            let label = |i: usize| {
+                gu[end + word(&gu, 24 + i * 32 + 8)..]
+                    .split(|&v| v == 0)
+                    .next()
+                    .unwrap()
+            };
+            for i in 0..rows {
+                let at = 24 + i * 32;
+                let n = u16::from_le_bytes(gu[at + 2..at + 4].try_into().unwrap()) as usize;
+                if n == 0 {
+                    continue;
+                }
+                let time = word(&gu, at + 24);
+                let data = word(&gu, at + 28);
+                assert!(time >= 24 + 32 * rows && time + 4 * n <= data && data < end);
+                assert_eq!(data % 16, 0);
+                match gu[at] {
+                    12 => {
+                        for j in 0..n {
+                            let object = word(&gu, data + 4 * j);
+                            assert!(object < rows, "{}", entry.name);
+                            if label(i) == b"mpTargetLight" {
+                                assert_eq!(label(object), b"PL01-InfiniteLight");
+                            }
+                        }
+                    }
+                    13 => {
+                        for j in 0..n {
+                            let from = keys.next().expect("extra resource key");
+                            let to = word(&gu, data + 4 * j);
+                            assert_eq!(to == 0, from == 0, "{}", entry.name);
+                            if from != 0 {
+                                let input = source_end + from;
+                                let output = end + to;
+                                assert_eq!(word(&src, input), word(&gu, output));
+                                let original = src[input + 4..].split(|&v| v == 0).next().unwrap();
+                                let renamed = gu[output + 4..].split(|&v| v == 0).next().unwrap();
+                                assert_eq!(renamed.strip_prefix(b"renamed/"), Some(original));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(keys.next(), None, "{}", entry.name);
+            schedules += 1;
+            rigs += usize::from(entry.name.ends_with("-f"));
+        }
+    }
+    assert!(schedules >= rigs && rigs > 0 && draws > 0);
+    eprintln!("{schedules} area schedules, {rigs} light rigs, {draws} material rows");
 }

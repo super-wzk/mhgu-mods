@@ -3,10 +3,9 @@
 use crate::{
     combat,
     fx::{self, ChargeEffect},
-    guard_body::Hold,
     motion, program, sound,
 };
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use mhfz_sdk::combat::blocks;
 use mhfz_sdk::{
     action::{Cursor, Step},
     combat::{GuardSuccessProtection, PRECISE_GUARD_IMPACT},
@@ -14,6 +13,8 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::combat::hit::take_deflection;
+use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee,
@@ -42,39 +43,7 @@ const GUARD_GROUP: u16 = 32;
 const GUARD_MOTION: u32 = 5005;
 const MONSTER_GUARD_SUCCESS: u8 = 66;
 const OTHER_GUARD_SUCCESS: u8 = 72;
-static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
-static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
 
-unsafe extern "C" fn record_guard(actor: u32) {
-    let contact = if unsafe { guard::is_monster_contact(actor) } {
-        2
-    } else {
-        1
-    };
-    if GUARD_BLOCK_ACTOR.swap(actor, Ordering::AcqRel) == actor {
-        GUARD_BLOCK_CONTACT.fetch_max(contact, Ordering::AcqRel);
-    } else {
-        GUARD_BLOCK_CONTACT.store(contact, Ordering::Release);
-    }
-}
-
-fn take_guard_block(actor: u32) -> Option<guard::Contact> {
-    let contact = GUARD_BLOCK_CONTACT.swap(0, Ordering::AcqRel);
-    let owner = GUARD_BLOCK_ACTOR.swap(0, Ordering::AcqRel);
-    if owner != actor {
-        return None;
-    }
-    match contact {
-        1 => Some(guard::Contact::Other),
-        2 => Some(guard::Contact::Monster),
-        _ => None,
-    }
-}
-
-fn clear_guard_block() {
-    GUARD_BLOCK_CONTACT.store(0, Ordering::Release);
-    GUARD_BLOCK_ACTOR.store(0, Ordering::Release);
-}
 const GUARD_CANCEL_FRAME: i16 = 56;
 const SHEATHED_JUMP_SLASH: u16 = 38;
 const DRAWN_JUMP_SLASH: u16 = 67;
@@ -175,10 +144,10 @@ fn charge_animation_rate(cap: u8) -> f32 {
     if cap == 3 { 0.5 } else { 1. }
 }
 
-pub(super) unsafe fn read<T: Copy>(p: u32, n: u32) -> T {
+unsafe fn read<T: Copy>(p: u32, n: u32) -> T {
     unsafe { ((p + n) as *const T).read_unaligned() }
 }
-pub(super) unsafe fn write<T>(p: u32, n: u32, x: T) {
+unsafe fn write<T>(p: u32, n: u32, x: T) {
     unsafe { ((p + n) as *mut T).write_unaligned(x) }
 }
 macro_rules! native {
@@ -206,28 +175,21 @@ pub(super) unsafe extern "C" fn commands(p: u32, table_id: u32) -> *const Comman
     }
 }
 
-pub(super) unsafe fn local(p: u32) -> bool {
+pub(super) unsafe fn controlled(p: u32) -> bool {
     unsafe {
         if p == 0 || read::<u32>(p, 0) != forge::mem::text_addr() + 0x1749a88 {
             return false;
         }
-        mhgu_sdk::hunter::local() == Some(p)
-            && mhgu_sdk::hunter::equipped_weapon(p) == Some(0)
-            && mhgu_sdk::weapon::style::selected(0) == Some(crate::STYLE_ID)
+        party::controls_style(p, crate::STYLE_ID)
     }
 }
 mod peer;
-pub(super) use peer::PLAYBACK;
-pub(super) use peer::{
-    edit_guard_hold as edit_peer_guard_hold, guarding_slot as guarding_peer_slot, model_charge,
-    peer_action,
-};
+pub(super) use peer::{PLAYBACK, model_charge, peer_action};
 
 struct Battle {
-    peer_slot: usize,
-    peer_guard: peer::GuardBody,
-    guard_hold: Option<Hold>,
+    controlled: bool,
     guard_protection: Option<GuardSuccessProtection>,
+    guard_media_frame: f32,
     audio: Clock,
     motion_fx: MotionClock,
     owner: u32,
@@ -294,10 +256,9 @@ impl Battle {
 
     fn fresh(p: u32, equip: u32) -> Self {
         Self {
-            peer_slot: 0,
-            peer_guard: peer::GuardBody::Off,
-            guard_hold: None,
+            controlled: true,
             guard_protection: None,
+            guard_media_frame: 0.,
             audio: Default::default(),
             motion_fx: Default::default(),
             owner: p,
@@ -333,12 +294,10 @@ impl Battle {
         // latch. Do not clear it here after a guard/damage state has taken over.
         self.charge_effect = None;
         self.radiance_contact = None;
-        self.peer_guard = peer::GuardBody::Off;
-        self.guard_hold = None;
         self.guard_protection = None;
         // Peer playback can end between local settlement and the next local tick.
-        if self.peer_slot == 0 {
-            clear_guard_block();
+        if self.controlled {
+            blocks::clear(self.owner);
         }
         self.cursor = program::cursor(IDLE);
         self.motion_fx.seek(0, 0.);
@@ -355,7 +314,7 @@ impl Battle {
     unsafe fn finish(&mut self, p: u32) {
         unsafe {
             self.cancel_attack(p);
-            if self.peer_slot == 0 {
+            if self.controlled {
                 native!(0x2b6e5c, p);
             }
         }
@@ -381,7 +340,7 @@ impl Battle {
                     self.finish(p);
                     true
                 }
-                2 if self.peer_slot == 0 => self.begin(p, s.clip as u8),
+                2 if self.controlled => self.begin(p, s.clip as u8),
                 2 => {
                     self.cancel();
                     true
@@ -395,6 +354,7 @@ impl Battle {
                     };
                     self.packed = id;
                     let start = f32::from(start);
+                    self.guard_media_frame = start;
                     sound::update(&mut self.audio, p, Some(s.clip), start, Some(start));
                     self.motion_fx.seek(s.clip, start);
                     self.cursor.time.cycles = 0;
@@ -439,11 +399,7 @@ impl Battle {
             self.charge_effect = None;
             self.radiance_contact = None;
             self.cursor = cursor;
-            self.guard_hold = None;
             self.guard_protection = None;
-            if !is_guard_success(state) {
-                self.peer_guard = peer::GuardBody::Off;
-            }
             self.jump_finisher = None;
             self.hit = false;
             self.deflected = false;
@@ -480,7 +436,7 @@ impl Battle {
             if matches!(state, 13 | 20 | 38 | 47) {
                 native!(0x2a264c, p, 1); // GU draw-attack bookkeeping/skills
             }
-            if state == DASH && self.peer_slot == 0 {
+            if state == DASH && self.controlled {
                 // GU's ground collision (2A9098) uses the roll bit for ledge drops.
                 native!(0x283238, p, 0, 0x1180, 0);
                 native!(0x2e9b7c, p, 2000, 0);
@@ -506,24 +462,15 @@ impl Battle {
                     // 2F5780 reads it in the incoming damage decision.
                     7 | 8 if param != 0 => {
                         let remaining = (f32::from(param) * 2. - late).max(0.);
-                        if self.peer_slot == 0 && is_guard_success(self.cursor.state) {
+                        if self.controlled && is_guard_success(self.cursor.state) {
                             self.guard_protection =
                                 Some(GuardSuccessProtection::set(read::<f32>(p, 28), remaining));
                         } else {
                             movement::grant_evade_invulnerability(p, remaining);
                         }
-                        if let peer::GuardBody::Pending(area) = self.peer_guard {
-                            self.peer_guard = peer::GuardBody::Active { area, remaining };
-                        }
-                        if self.peer_slot == 0
-                            && is_guard_success(self.cursor.state)
-                            && remaining > 0.
-                        {
-                            crate::guard_body::arm_impact(p);
-                        }
                     }
-                    12 if self.peer_slot == 0 => movement::stamina(p, -150., false),
-                    4 if self.peer_slot == 0 => {
+                    12 if self.controlled => movement::stamina(p, -150., false),
+                    4 if self.controlled => {
                         let dir = read::<u32>(p, 4076).wrapping_add(u32::from(param)) & 0xffff;
                         write(p, 4076, dir);
                         write(p, 5280, dir);
@@ -544,10 +491,10 @@ impl Battle {
                     19 => {
                         combat::emit(p, 110 + u16::from(self.level.min(5)), late, false, false);
                     }
-                    20 | 21 if self.peer_slot == 0 && (kind == 20 || !self.hit) => {
+                    20 | 21 if self.controlled && (kind == 20 || !self.hit) => {
                         mhfz_sdk::feedback::camera(p, param);
                     }
-                    22 | 23 if self.peer_slot == 0 && (kind == 22 || !self.hit) => {
+                    22 | 23 if self.controlled && (kind == 22 || !self.hit) => {
                         crate::sound::PAD.play(p, param);
                     }
                     24..=26 if !self.hit => fx::ground_strike(p, kind, self.level),
@@ -683,6 +630,61 @@ impl Battle {
             self.begin(p, next)
         }
     }
+    unsafe fn single_x(&self, p: u32, input: &Input) -> bool {
+        // GU can report held X before it resolves an X+A chord.
+        !self.chord_x_held && !input.weapon_command(22) && !unsafe { attack_combo_pending(p) }
+    }
+
+    unsafe fn guard_displaced_by_idle(p: u32, packed: u16) -> bool {
+        unsafe {
+            read::<u8>(p, 5) == 1
+                && motion::source_clip(p, packed) == Some(1001)
+                && action::weapon_drawn(p)
+                && !action::forced(p)
+                && mhgu_sdk::hunter::is_alive(p)
+                && !mhgu_sdk::hunter::is_restrained(p)
+        }
+    }
+
+    // The caller has already matched the live action and its owner. Restore
+    // only the layer, leaving the event cursor and counter input intact.
+    unsafe fn keep_motion(&mut self, p: u32, packed: u16) -> bool {
+        if packed == self.packed {
+            return true;
+        }
+        unsafe {
+            if !is_guard_sequence(self.cursor.state) || !Self::guard_displaced_by_idle(p, packed) {
+                return false;
+            }
+            let Some(step) = instruction(&self.cursor) else {
+                return false;
+            };
+            let Some(id) = motion::play(p, step.clip, self.cursor.time.frame as u16, 0) else {
+                return false;
+            };
+            self.packed = id;
+            true
+        }
+    }
+
+    fn observe_motion(&mut self, mut sample: MotionFrame) -> (bool, f32, MotionFrame) {
+        let time = &mut self.cursor.time;
+        let blend = sample.blend * 0.5;
+        if !is_guard_sequence(self.cursor.state) {
+            let previous = time.frame;
+            return (time.observe(sample.frame, blend), previous, sample);
+        }
+        // 1474 (guard success) and 1475/1476 (counters) all have LMT loop
+        // frame -1. A correction cannot complete a cycle or expire a branch.
+        time.frame = sample.frame;
+        time.blend = blend;
+        // Commands follow the corrected pose. Only play new sounds and FX.
+        let previous = self.guard_media_frame;
+        sample.frame = previous.max(sample.frame);
+        self.guard_media_frame = sample.frame;
+        (false, previous, sample)
+    }
+
     unsafe fn advance(
         &mut self,
         p: u32,
@@ -692,7 +694,7 @@ impl Battle {
     ) -> bool {
         unsafe {
             let state = self.cursor.state;
-            self.deflected |= melee::take_deflection(p);
+            self.deflected |= take_deflection(p);
             if self.deflected && action::transition_to(p, action::GROUP, action::slot(DEFLECTION)) {
                 self.level = 0;
                 melee::clear_hitstop(p);
@@ -722,7 +724,7 @@ impl Battle {
                     return self.begin_at(p, 13, Some(frame.min(36.) as u16));
                 }
             }
-            let wrapped = self.cursor.time.observe(frame, sample.blend * 0.5);
+            let (wrapped, media_previous, media) = self.observe_motion(sample);
             let elapsed = read::<f32>(p, 28).max(0.);
             GuardSuccessProtection::update(&mut self.guard_protection, p, elapsed);
             let delta = if wrapped {
@@ -731,7 +733,7 @@ impl Battle {
                 (frame - previous).max(0.)
             };
             write(p, 9472, read::<u32>(p, 9472) & !1);
-            fx::motion_events(&mut self.motion_fx, p, s.clip, previous, sample);
+            fx::motion_events(&mut self.motion_fx, p, s.clip, media_previous, media);
             // 169D44 records the actual target and its type in this sword's
             // volume. Type 1 is a monster, type 0 is a hunter. The allocator
             // clears the record on each swing. No shared DPS hook is needed.
@@ -832,9 +834,7 @@ impl Battle {
                 let x_held = input.weapon_command(5);
                 let a_held = input.weapon_command(22);
                 let x_pressed = input.weapon_command(12);
-                // The GS mapper reports held X before GU resolves the chord.
-                let single_x =
-                    !uppercut_input && !self.chord_x_held && !a_held && !attack_combo_pending(p);
+                let single_x = !uppercut_input && self.single_x(p, input);
                 let vertical_input = if matches!(state, 54..=58) {
                     // Only an X resolved by GU can start a held vertical
                     // follow-up. The X held by an early chord cannot queue it.
@@ -954,7 +954,9 @@ impl Battle {
                 // with X already released; it must not flash a new charge effect.
                 if held_charge {
                     self.charge_effect
-                        .get_or_insert_with(|| ChargeEffect::start(p, self.peer_slot))
+                        .get_or_insert_with(|| {
+                            ChargeEffect::start(p, mhfz_sdk::weapon::effect_bank(p))
+                        })
                         .update(p, self.charge, self.level);
                 } else {
                     self.charge_effect = None;
@@ -987,9 +989,8 @@ impl Battle {
             self.radiance_delay = Some(RADIANCE_INTERVAL - late);
             self.radiance_pulses_left -= 1;
             let origin = fx::shockwave_origin(p, yaw);
-            self.radiance_contact =
-                combat::emit(p, program::RADIANCE, late, false, false)
-                    .map(|shapes| (origin, shapes));
+            self.radiance_contact = combat::emit(p, program::RADIANCE, late, false, false)
+                .map(|shapes| (origin, shapes));
             fx::radiance(p, origin, self.radiance_yaw);
         }
     }
@@ -1006,7 +1007,12 @@ impl Battle {
             }
             let phase: u8 = read(p, 5);
             let physical: u16 = read(p, 1204);
-            let clip = motion::source_clip(p, physical);
+            let playing = self.cursor.state != IDLE
+                && current == (action::GROUP, action::slot(self.cursor.state))
+                && phase != 0
+                && !action::forced(p)
+                && self.keep_motion(p, physical);
+            let clip = motion::source_clip(p, if playing { self.packed } else { physical });
             let uppercut_input = input.weapon_command(1)
                 || attack_chord_with_shoulder(p)
                 // GU can report standalone X if A is still held from the sweep.
@@ -1025,17 +1031,17 @@ impl Battle {
                 }
                 self.aura_time += read::<f32>(p, 28).max(0.);
             }
-            sound::update(&mut self.audio, p, clip, read(p, 1280), None);
+            let mut frame = read::<f32>(p, 1280);
+            if playing && is_guard_sequence(self.cursor.state) {
+                frame = frame.max(self.guard_media_frame);
+            }
+            sound::update(&mut self.audio, p, clip, frame, None);
             let dash_input = self.sprint.update(input, read::<f32>(p, 28).max(0.));
             let was_sprinting = self.cursor.state == DASH;
+            if playing {
+                return self.advance(p, input, dash_input, uppercut_input);
+            }
             if self.cursor.state != IDLE {
-                if current == (action::GROUP, action::slot(self.cursor.state))
-                    && physical == self.packed
-                    && phase != 0
-                    && read::<u8>(p, 9493) & 4 == 0
-                {
-                    return self.advance(p, input, dash_input, uppercut_input);
-                }
                 self.cancel(); // damage, sheathing, warp or another GU action took ownership
             }
             // Preserve a pending run through the native jump slash and its landing window.
@@ -1083,7 +1089,16 @@ impl Battle {
             if group == GUARD_GROUP && matches!(act, 0 | 1 | 9 | 12 | 14) {
                 if phase == 0 {
                     self.guard_dash = false;
-                    clear_guard_block();
+                    blocks::clear(p);
+                    // GU 32:0 plays w00 state 65 without running its events.
+                    // Replay 7(0) once, before 2C5054 opens guard. Otherwise
+                    // 2A680C skips hits during the previous move's protection.
+                    if act == 0
+                        && movement::evade_invulnerability_remaining(p) > 0.
+                        && motion::encode(p, GUARD_MOTION) != PASS
+                    {
+                        movement::set_evade_invulnerability(p, 0.);
+                    }
                     // Both the native command table and the style can select
                     // 32:0. Align once before GU 2C5054 opens the guard.
                     if act == 0
@@ -1093,16 +1108,38 @@ impl Battle {
                         movement::set_facing(p, mhfz_sdk::weapon::ground_facing(p));
                     }
                 }
-                if phase != 0 && motion::decode(p, u32::from(physical)) == GUARD_MOTION {
-                    if let Some(block) = take_guard_block(p) {
+                if phase != 0 {
+                    let raised = motion::decode(p, u32::from(physical)) == GUARD_MOTION;
+                    // 2F0670 already checked the guard pose and accepted this
+                    // hit. A later idle pose must not discard the settlement.
+                    if let Some((block, _)) = blocks::take(p)
+                        && (raised || Self::guard_displaced_by_idle(p, physical))
+                    {
                         crate::sound::PAD.play(p, 0);
-                        return self.begin(
-                            p,
-                            match block {
-                                guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
-                                guard::Contact::Other => OTHER_GUARD_SUCCESS,
-                            },
-                        );
+                        let success = match block {
+                            guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
+                            guard::Contact::Other => OTHER_GUARD_SUCCESS,
+                        };
+                        // GU can resolve a tap on the tick that starts 1474.
+                        // Sample before entering, then let the new cursor buffer
+                        // it until the counter window opens at frame 20.
+                        let counter = if uppercut_input || input.command(8) {
+                            0
+                        } else if input.weapon_command(12) && self.single_x(p, input) {
+                            1 << 3
+                        } else if input.weapon_command(2) {
+                            1 << 13
+                        } else {
+                            0
+                        };
+                        if !self.begin(p, success) {
+                            return false;
+                        }
+                        self.cursor.branch(counter, |condition| condition == 0);
+                        return true;
+                    }
+                    if !raised {
+                        return false;
                     }
                     let frame = read::<f32>(p, 1280);
                     self.guard_dash |= frame >= 20. && dash_input;
@@ -1177,24 +1214,13 @@ impl Battle {
     }
 }
 
-// The game can re-enter its action dispatcher while changing state. Only the
-// outer call borrows the controller; contact callbacks publish through atomics.
-static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
-
-pub(super) fn edit_local_guard_hold(actor: u32, edit: impl FnOnce(&mut Option<Hold>)) {
-    BATTLE.try_with(|slot| {
-        if let Some(battle) = slot.as_mut().filter(|b| b.owner == actor) {
-            edit(&mut battle.guard_hold);
-        }
-    });
-}
+// A GU action transition can re-enter this controller on the same hunter.
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 
 pub(super) fn radiance_origin(owner: u32, shapes: u32) -> Option<[f32; 3]> {
-    if let Some(origin) = unsafe { peer::radiance_origin(owner, shapes) } {
-        return Some(origin);
-    }
-    BATTLE
-        .try_with(|slot| {
+    BATTLES.owner(owner)?;
+    BATTLES
+        .try_with(owner, |slot| {
             slot.as_ref()
                 .filter(|battle| battle.owner == owner)
                 .and_then(|battle| battle.radiance_contact)
@@ -1261,8 +1287,8 @@ pub(super) unsafe extern "C" fn request(p: u32, raw: *const ActionRequest) -> u3
     }
 }
 pub(super) unsafe extern "C" fn update(p: u32, input: &Input) -> u32 {
-    let handled = BATTLE
-        .try_with(|slot| unsafe {
+    let handled = BATTLES
+        .try_with(p, |slot| unsafe {
             let eq = read::<u32>(p, 5060);
             if slot.as_ref().is_some_and(|b| b.owner != p || b.equip != eq) {
                 *slot = None;
@@ -1277,7 +1303,7 @@ pub(super) unsafe extern "C" fn update(p: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    BATTLE.try_with(|slot| {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot.as_mut().filter(|b| b.owner == actor) {
             b.cancel();
             *b = Battle {
@@ -1291,14 +1317,11 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
     peer::publish(actor, 0);
 }
 
-pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
-    BATTLE.try_with(|slot| {
-        if let Some(mut battle) = slot.take() {
-            battle.cancel();
-            motion::clear_roll(battle.owner);
-        }
-    });
-    peer::publish(0, 0);
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    BATTLES.remove(actor);
+    motion::clear_roll(actor);
+    blocks::clear(actor);
+    peer::clear(actor);
 }
 
 pub(super) unsafe extern "C" fn guard_policy(
@@ -1322,7 +1345,7 @@ pub(super) unsafe extern "C" fn guard_policy(
         // sharpness costs while keeping Guard Up and angle checks intact.
         result.write(guard::GuardResult {
             invulnerability: PRECISE_GUARD_IMPACT,
-            on_block: Some(record_guard),
+            on_block: Some(blocks::record),
             ..guard::GuardResult::default()
         });
         guard::Decision::InPlace
@@ -1333,12 +1356,6 @@ fn is_guard_success(state: u8) -> bool {
     matches!(state, MONSTER_GUARD_SUCCESS | OTHER_GUARD_SUCCESS)
 }
 
-unsafe fn guard_success_action(p: u32) -> bool {
-    let (group, slot) = unsafe { action::current(p) };
-    action::custom_id(group, slot).is_some_and(is_guard_success)
-}
-
-pub(super) unsafe fn guard_body_active(p: u32) -> bool {
-    // These states are entered only after consuming a confirmed precise block.
-    unsafe { guard_success_action(p) && read::<f32>(p, 11072) > 0. }
+fn is_guard_sequence(state: u8) -> bool {
+    is_guard_success(state) || matches!(state, 68 | 69)
 }

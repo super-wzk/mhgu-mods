@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import argparse
+import json
 import struct
 import sys
 import zlib
@@ -10,29 +11,65 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
-    ACCEL_AXE, DALAMADUR, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
+    ACCEL_AXE, DALAMADUR, ER_WEAPONS_FOLDER, FRONTIER_EQUIPMENT, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
-    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
-    VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
+    TARNISHED, VARUSABUROSU, VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 sys.path.insert(0, str(PLUGINS / "mhgu-sdk-runtime/tests"))
 from gu_replay import SDK_NRO
 from verify_item_registry import verify_item_manifests
-from verify_style import MANAGER, boot
+from verify_style import MANAGER, PROVIDER_BASE, boot, select_character
 
-def verify_particle_alpha(name, data):
-    count, = struct.unpack_from("<I", data, 8)
+
+def verify_particle_material(name, data):
+    assert data[:8] == b"MRL\0\x22\0\0\0", name
+    count, textures, package = struct.unpack_from("<3I", data, 8)
+    assert count == textures > 0 and package == 0xb2d34c60, name
     table, = struct.unpack_from("<I", data, 24)
+    frontier = name.startswith(r"effect\frontier_")
     for index in range(count):
         row = table + 60 * index
         commands, = struct.unpack_from("<I", data, row + 24)
         block, = struct.unpack_from("<I", data, row + 52)
         params = struct.iter_unpack("<3I", data[block:block + 12 * (commands & 0xfff)])
-        features = {key: value for kind, value, key in params if kind & 15 == 0}
-        assert features.get(0x1c76e57d) == 0xa826a57e, (name, index, "FAlbedoMap")
-        assert features.get(0x171dd572) == 0x8e54a573, (name, index, "FTransparencyAlpha")
+        entries = {key: (kind & 15, value) for kind, value, key in params}
+        assert entries[0x1c76e57d] == (0, 0xa826a57e), (name, index, "FAlbedoMap")
+        assert entries[0x171dd572] == (0, 0x8e54a573), (name, index, "FTransparencyAlpha")
+        assert entries[0xfdb6f5a7] == (0, 0xd41875c0), (name, index, "FDiffuseVertexColorMD")
+        assert entries[0x870175e8] == (0, 0x5bbc25ea), (name, index, "FEmissionConstantEflEmu")
+        assert entries[0xcd06f371] == (3, index + 1), (name, index, "tAlbedoMap")
+        material = block + entries[0x6c801214][1]
+        globals_at = block + entries[0x7b2c216d][1]
+        assert struct.unpack_from("<3f", data, material) == (1., 1., 1.), (name, index)
+        emission = struct.unpack_from("<3f", data, globals_at + 192)
+        raster, = struct.unpack_from("<I", data, row + 20)
+        if frontier:
+            assert emission == (0.,) * 3 and raster == 0x923331d0, (name, index)
+        elif name.startswith(r"effect\mh4u_"):
+            # Original MRL +20 per row. Only the third material of
+            # ef_em110 uses RSMesh (108cf0de), the first two are two-sided.
+            cull_back = name.endswith(("_qe000_001", "_cm000_002")) or (
+                name.endswith("_ef_em110") and index == 2
+            )
+            assert emission == (0. if name.endswith("_qe000_001") else 1.,) * 3, (name, index)
+            assert raster == (0x108cf1c2 if cull_back else 0x923331d0), (name, index)
+        else:
+            assert emission in ((0.,) * 3, (1.,) * 3), (name, index)
+            assert raster in (0x108cf1c2, 0x2ab011cf, 0x923331d0), (name, index)
+            if count == 9:  # XR qe010_000 mixes wrap/clamp and emission within a single mesh.
+                assert emission == (0. if index in (4, 5, 6) else 1.,) * 3
+                sampler = 0x7100317e if index in (6, 8) else 0x11dae184
+                assert entries[0xcaa79222] == (2, sampler), (name, index)
+                assert raster == (0x108cf1c2 if index == 8 else 0x923331d0)
+        name_crc, = struct.unpack_from("<I", data, row + 4)
+        if frontier and name_crc == (zlib.crc32(b"blade") ^ 0xffffffff):
+            # The three bank-4 strips use linear wrap, including the foot seam at V=1.
+            assert entries[0xcaa79222] == (2, 0x7100317e), name
+        if name == r"effect\frontier_ls\m501":
+            assert data[globals_at + 4:globals_at + 16] == struct.pack("<3f", 0.982, 0.963, 1.)
 
 
 def assets(path):
@@ -44,8 +81,12 @@ def assets(path):
         key = name.rstrip(b"\0").decode(), k
         v = zlib.decompress(b[p : p + cs])
         assert len(v) == ds & 0x1FFFFFFF and key not in result
-        if k == KINDS[".mrl"] and key[0].startswith(r"effect\frontier_"):
-            verify_particle_alpha(key[0], v)
+        if k == KINDS[".mrl"] and key[0].startswith(
+            (r"effect\frontier_", "effect\\xr_ax\\", r"effect\mh4u_")
+        ):
+            verify_particle_material(key[0], v)
+        if k == KINDS[".efl"] and key[0].startswith(r"effect\frontier_"):
+            verify_frontier_shading(key[0], v, result)
         result[key] = v
     return result
 
@@ -60,19 +101,152 @@ def material_refs(data):
             for at in range(table, table + count * 76, 76)]
 
 
+def verify_frontier_shading(name, efl, resources):
+    model = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+    flags = efl[model + 119]
+    count = (flags >> 2) & 3
+    assert count in (0, 1, 3) and flags & 0xc0 == 0, name
+    light_group, = struct.unpack_from("<I", efl, model + 8)
+    assert light_group == (4 if count else 0), (name, "stage light group", light_group, count)
+    if flags & 0x3c == 0:
+        return
+    assert efl[model + 136:model + 139] == b"FZF", name
+    assert struct.unpack_from("<I", efl, 8)[0] == len(efl) - 48
+    if flags & 0x10:
+        # GU can skip fully transparent nodes before submitting their model.
+        # Only the optional lead-in can be transparent on a fixed-tint layer.
+        curve = model + struct.unpack_from("<H", efl, model + 66)[0]
+        keys = [efl[at:at + 8] for at in range(curve + 8, curve + 8 + 12 * efl[curve], 12)]
+        hidden = keys.count(bytes(8))
+        assert hidden <= 2 and hidden < len(keys), name
+        assert keys == [bytes(8)] * hidden + [b"\xff" * 8] * (len(keys) - hidden), name
+    mesh = efl[model + 80:efl.index(0, model + 80)].decode()
+    mod = resources[mesh, KINDS[".mod"]]
+    rows, = struct.unpack_from("<H", mod, 8)
+    table, vertices, indices = struct.unpack_from("<3I", mod, 48)
+    if count:
+        assert indices > vertices, name
+        for i in range(rows):
+            draw = table + 48 * i
+            assert mod[draw + 10] == 24 and struct.unpack_from("<I", mod, draw + 20)[0] == 0x207d603b
+            assert struct.unpack_from("<H", mod, draw + 2)[0] * 24 == indices - vertices
+            assert struct.unpack_from("<I", mod, draw + 4)[0] & 0xffffff == i << 12
+    if flags & 0x20:
+        offset = model + struct.unpack_from("<H", efl, model + 112)[0]
+        assert count and offset == 48 + struct.unpack_from("<I", efl, 64)[0] + 112
+        assert struct.unpack_from("<I", efl, offset)[0] == rows
+        assert offset + 4 + 24 * rows == len(efl)
+        for weights in struct.iter_unpack("<6f", efl[offset + 4:]):
+            assert all(0 <= x <= 1 for x in weights), (name, weights)
+
+
 def sound_refs(data):
-    groups, count = struct.unpack_from("<2I", data, 8)
-    assert groups == 1
-    at = 32
+    assert data[:8] == b"SBKR\x04\0\0\0"
+    programs, count, mixes = struct.unpack_from("<3I", data, 8)
+    at = 20 + programs * 12
     for _ in range(count):
         end = data.index(0, at)
         yield data[at:end].decode(), data[end + 1:end + 81]
         at = end + 81
-    assert at == len(data)
+    assert at + mixes * 8 == len(data)
 
 
-def verify_model_effects(resources, ordered, namespace, expected):
-    key = (rf"effect\{namespace}\particles", KINDS[".pel"])
+def sound_requests(data):
+    assert data[:8] == b"SRQR\x05\0\0\0"
+    count, = struct.unpack_from("<I", data, 8)
+    table, = struct.unpack_from("<I", data, 32)
+    assert table == 52 + count * 132
+    rows = {}
+    for at in range(52, table, 132):
+        row = data[at:at + 132]
+        cue = struct.unpack_from("<H", row)[0] - 4096
+        assert 0 <= cue < 65535 - 4096 and cue not in rows and len(row) == 132
+        rows[cue] = row
+    return rows
+
+
+def verify_private_sounds(resources):
+    """Check native lookup and channel scope independently of sample sharing."""
+    banks = {name for name, kind in resources if kind == KINDS[".sbkr"]}
+    assert banks and banks == {name for name, kind in resources if kind == KINDS[".srqr"]}
+    for name in banks:
+        bank = resources[name, KINDS[".sbkr"]]
+        requests = resources[name, KINDS[".srqr"]]
+        voices = list(sound_refs(bank))
+        rows = sound_requests(requests)
+        table, = struct.unpack_from("<I", requests, 32)
+        path, = struct.unpack_from("<I", requests, table)
+        assert requests[path:requests.index(0, path)].decode() == name
+        programs = {}
+        for i in range(struct.unpack_from("<I", bank, 8)[0]):
+            flags, first, _ = struct.unpack_from("<3I", bank, 20 + 12 * i)
+            program, count = flags & 65535, (flags >> 17) & 1023
+            assert program <= 0x7fff and program not in programs and first + count <= len(voices), name
+            programs[program] = range(first, first + count)
+        used = set()
+        role = name.rsplit("\\", 1)[1]
+        xr = name.startswith("sound\\se\\pl\\xr_ax\\")
+        for cue, row in rows.items():
+            command, mode, k1, k2, k3, priority, equal, cap = struct.unpack_from("<IBx3h2B2xB", row, 8)
+            nxt, program = struct.unpack_from("<2H", row, 28)
+            assert nxt == 65535 or nxt - 4096 in rows
+            assert mode <= 3 and equal <= 1 and row[84:96] == bytes(12)
+            if command == 1:
+                note = row[2]
+                matches = [i for i in programs[program] if voices[i][1][76] <= note <= voices[i][1][77]]
+                assert len(matches) == 1, (name, cue, program, note)
+                used.update(matches)
+            else:
+                assert command in (0, 2, 3) and row[2] == 255, (name, cue, command)
+            if xr:
+                assert role in ("common", "weapon")
+                assert command == (1 if cue else 2 if role == "common" else 0), (name, cue, command)
+                if role == "weapon":
+                    assert (mode, k1, k2, k3, priority, equal, cap) == (
+                        0, 0, 50 if cue in (4, 5) else 10, 0, 50, 1, 1 if cue in (4, 5) else 6
+                    )
+                elif cue >= 50:
+                    assert (mode, k1, k2, k3, priority, equal, cap) == (1, 123, 123, 0, 100, 1, 3)
+                else:
+                    assert (mode, k1, k3, equal) == (0, 0, 0, 1)
+                    if cue in (0, 11, 13):
+                        assert (k2, priority, cap) == (101, 110 if cue == 0 else 90, 1)
+                    elif cue in (14, 15, 16, 17, 18, 20, 21, 22, 23):
+                        assert k2 == 102 and cap == {15: 0, 22: 8}.get(cue, 1)
+                        assert priority == (120 if cue >= 21 else 110 if cue == 16 else 100)
+                continue
+            assert command in (1, 2) and cap > 0 and equal == 1
+            if name.startswith("sound\\se\\pl\\tarnished\\"):
+                assert command == 1 and (mode, k2, k3, cap) == (0, -1, -1, 2)
+                assert 0 <= k1 <= program and row[44:48] == bytes(4)
+            elif role in ("base", "plus"):
+                local = cue % 256
+                assert cue < (512 if role == "plus" else 256)
+                if local < 100:
+                    assert (priority, cap) == (50 if local < 67 else 55, 22 if local < 70 else 1)
+                if role == "plus" and cue < 256:
+                    assert (mode, k1, k2, k3) == (1, 0x4606, 0, 0)
+                    alias = rows[cue + 256]
+                    assert row[2:12] == alias[2:12] and row[20:] == alias[20:]
+                else:
+                    shared = name.rsplit("\\", 1)[0] + r"\plus" in banks
+                    assert (mode, k1) == ((2, 0x4606) if shared else (0, 6))
+                    assert k2 > 0 and k3 == (30 if 70 <= local <= 99 else 0)
+                    if role == "plus":
+                        assert local in rows and row[2] == rows[local][2]
+            else:
+                expected = {"common": (1, 0x4601), "blade": (3, 0x460B)}.get(role, (2, 0x4602))
+                assert (mode, k1) == expected and k2 >= 0, (name, cue, mode, k1, k2, k3)
+                # Only the switch axe selects common01's two-tag request 2.
+                if name == r"sound\se\pl\frontier_sa\common" and cue == 2:
+                    assert (k2, k3) == (5, 6)
+                else:
+                    assert k3 == -1, (name, cue)
+        assert used == set(range(len(voices))), (name, "unreachable sound zones")
+
+
+def verify_model_effects(resources, ordered, namespace, expected, *, bank="particles", first=0):
+    key = (rf"effect\{namespace}\{bank}", KINDS[".pel"])
     pel = resources[key]
     assert pel[:8] == b"PEL\0\x0f\0\0\0"
     group, count = struct.unpack_from("<2I", pel, 8)
@@ -81,7 +255,7 @@ def verify_model_effects(resources, ordered, namespace, expected):
     at = 16
     for i in range(count):
         name = pel[at + 1:at + 1 + pel[at]].decode()
-        assert name == rf"effect\{namespace}\e{i}"
+        assert name == rf"effect\{namespace}\e{first + i}"
         at += 1 + pel[at]
         assert pel[at] == 0
         assert struct.unpack_from("<H", pel, at + 1 + 48)[0] == i
@@ -104,26 +278,92 @@ def verify_monster_effects(native, plugin, species, banks):
     totals = Counter(int(name.split("_")[0]) for name in routes if not name.startswith("COMMON_"))
     assert totals == banks, (species, totals)
     resources = assets(native / f"arc/enemy/{species}.arc")
+    verify_private_sounds(resources)
     verify_model_effects(resources, list(resources), f"frontier_{species}", sum(map(len, routes.values())))
 
 
+def verify_relics(nx):
+    source = PLUGINS / FRONTIER_EQUIPMENT / "dist" / FRONTIER_EQUIPMENT / "romfs/nativeNX"
+    plugin = "plugins/frontier_equipment.nro"
+    assert (nx / plugin).read_bytes() == (source / plugin).read_bytes()
+    arc = "arc/frontier/relics.arc"
+    assert (nx / arc).read_bytes() == (source / arc).read_bytes()
+    bank = assets(nx / arc)
+    groups = {302: 4, 904: 5, 906: 6, 907: 10, 908: 11, 1117: 1, 1203: 5, 1311: 11, 1312: 2}
+    first_layer = 0
+    for group, count in groups.items():
+        verify_model_effects(bank, list(bank), "frontier_relics", count, bank=f"g{group}", first=first_layer)
+        first_layer += count
+    seen = set()
+    selectors = set()
+    for kind, first, count, final, attack, element, value, affinity, white in (
+        (0, 10106, 10, "wk321", 340, 8, 45, 25, 380),
+        (1, 10116, 3, "wk478", 330, 7, 32, 20, 370),
+        (11, 10119, 3, "wk477", 320, 4, 38, 15, 360),
+    ):
+        path = f"table/equipment/weapon/w{kind:02}/frontier_relics.json"
+        assert (nx / path).read_bytes() == (source / path).read_bytes()
+        assert (nx / path).read_bytes() == (PLUGINS / FRONTIER_EQUIPMENT / f"weapon/w{kind:02}.json").read_bytes()
+        table = json.loads((nx / path).read_bytes())
+        assert table["weapon"] == kind
+        rows = table["equipments"]
+        assert [r["id"] for r in rows] == list(range(first, first + count))
+        assert rows[1]["forge_recipe"]["keys"] == [2, 0, 0, 0]
+        assert rows[0]["shop"] and rows[0]["price"] * 3 == 90000
+        for parent, child in zip(rows[1:], rows[2:] + rows[:1]):
+            edge = child["derived_from"]
+            assert (edge["from"], edge["level"]) == (parent["id"], len(parent["levels"]))
+            assert edge["recipe"]["materials"]
+        assert len(rows) == count and rows[0]["model"].endswith("\\" + final)
+        end = rows[0]["levels"][-1]
+        assert (end["attack"], end["affinity"], end["slots"]) == (attack, affinity, 3)
+        assert (rows[0]["element"], end["element_value"]) == (element, value)
+        assert end["sharpness"][-2:] == [white, 450]
+        if kind == 11:
+            assert (rows[0]["element2"], end["element_value2"]) == (6, 25)
+        for row in rows:
+            assert row.get("archive", table["archive"]) == r"arc\frontier\relics"
+            for effect in row.get("effects", []):
+                params = effect["params"]
+                assert all(1 <= n <= len(row["levels"]) for n in params.get("weapon_levels", ()))
+                if effect["template"] == "mhgu:particle":
+                    assert params["part_slot"] == params.get("joint", 0) == 0 and params["joint_pose"]
+                    selectors.update((params["pel"], i) for i in params["selectors"])
+                else:
+                    assert effect["template"] in {"mhgu:material_anim", "mhgu:draw_group"}
+            for field in (("model", "offhand_model") if kind in (1, 11) else ("model",)):
+                model = row[field]
+                seen.add(model)
+                mesh = bank[model, KINDS[".mod"]]
+                assert mesh.startswith(b"MOD\0") and struct.unpack_from("<I", mesh, 12)[0]
+                refs = material_refs(bank[model, KINDS[".mrl"]])
+                assert refs and all(bank[ref, KINDS[".tex"]].startswith(b"TEX\0") for ref in refs)
+    particles = {rf"effect\frontier_relics\m{i}" for i in (30, 101, 102, 139, 181, 223, 249, 269, 271, 272)}
+    assert len(seen) == 16 and seen | particles == {name for name, kind in bank if kind == KINDS[".mod"]}
+    assert selectors == {(rf"effect\frontier_relics\g{k}", i) for k, n in groups.items() for i in range(n)}
+    print("Frontier equipment: three native trees, recipes, stats, 16 meshes and 55 particle layers passed")
+
+
 def verify_payloads(
-    release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
+    release, *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False,
+    include_accel_axe=False, include_tarnished=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_voljang=False, include_frontier_maps=False, include_utilities=False,
-    include_dalamadur=False, include_mh4u_maps=False,
+    include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
+    include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
-    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang:
+    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang or include_varusaburosu:
         folders.append(MONSTERS_FOLDER)
     if include_frontier_maps:
         folders.append(MAPS_FOLDER)
     if include_accel_axe:
         folders.append(XR_WEAPONS_FOLDER)
+    if include_tarnished:
+        folders.append(ER_WEAPONS_FOLDER)
     if include_utilities:
         folders.append(UTILITIES_FOLDER)
-    if include_dalamadur:
+    if include_dalamadur or include_stygian_zinogre:
         folders.append(MH4U_MONSTERS_FOLDER)
     if include_mh4u_maps:
         folders.append(MH4U_MAPS_FOLDER)
@@ -133,7 +373,7 @@ def verify_payloads(
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
+    expected_files = 14 + 5 * include_frontier_equipment + 4 * sum((include_magnet_spike, include_tonfa))
     native = Path("romfs/nativeNX")
     if include_utilities:
         nro = native / "plugins/mhgu-utilities.nro"
@@ -144,7 +384,7 @@ def verify_payloads(
     monster_files = set()
     if include_howling_zinogre:
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
-        files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
+        files = {"plugins/em057_11_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
                  "table/quest/howling_zinogre.json",
@@ -177,16 +417,23 @@ def verify_payloads(
         for relative in files:
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
         monster_files.update(files)
-    if include_voljang:
-        source = PLUGINS / VOLJANG / "dist" / VOLJANG / native
+    for enabled, plugin, tag, name, banks, first in (
+        (include_voljang, VOLJANG, "em111_00", "voljang", {1310: 84}, 11000010),
+        (include_varusaburosu, VARUSABUROSU, "em007_11", "varusaburosu",
+         {1140: 21, 1141: 19, 1142: 41}, 11000013),
+    ):
+        if not enabled:
+            continue
+        source = PLUGINS / plugin / "dist" / plugin / native
         files = {
-            "plugins/em111_voljang.nro", "arc/enemy/em111_00.arc",
-            "GUI/frontier/species/em111_00.tex", "enemy/em111_00/main.emc",
-            "table/quest/voljang.json",
-            "table/item/voljang.json",
+            f"plugins/{plugin.replace('-', '_')}.nro", f"arc/enemy/{tag}.arc",
+            f"GUI/frontier/species/{tag}.tex", f"enemy/{tag}/main.emc",
+            f"table/quest/{name}.json", f"table/item/{name}.json",
         }
-        verify_monster_effects(destination, VOLJANG, "em111_00", {1310: 84})
-        for quest in (11000010, 11000011, 11000012):
+        if (PLUGINS / plugin / "rewards.json").exists():
+            files.add(f"table/monster_reward/{name}.json")
+        verify_monster_effects(destination, plugin, tag, banks)
+        for quest in range(first, first + 3):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
@@ -196,7 +443,7 @@ def verify_payloads(
         monster_files.update(files)
     assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == monster_files
     if (destination / "table/item").is_dir():
-        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), destination / "table/item")
+        verify_item_manifests((REPO / "research/mhgu/main.elf").read_bytes(), destination / "table/item")
     expected_files += len(monster_files)
     if include_frontier_maps:
         source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
@@ -212,34 +459,47 @@ def verify_payloads(
         for relative in files:
             assert (maps / relative).read_bytes() == (source / relative).read_bytes(), relative
         expected_files += len(files)
-    if include_dalamadur:
-        source = PLUGINS / DALAMADUR / "dist" / DALAMADUR / native
-        mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
-        files = {
-            "plugins/em090_dalamadur.nro",
-            "arc/enemy/em090_00.arc",
-            "arc/enemy/em091_00.arc",
-            "GUI/mh4u/species/em090_00.tex",
-            "GUI/mh4u/species/em091_00.tex",
-            "enemy/em090_00/main.emc",
-            "enemy/em091_00/main.emc",
-            "sound/bgm/em/bgm_em090_00.stqr",
-            "sound/bgm/em/wav/bgm_em090_00_p1.opus",
-            "sound/bgm/em/wav/bgm_em090_00_p2.opus",
-            "table/quest/dalamadur.json",
-            "table/item/dalamadur.json",
-            "table/monster_reward/dalamadur.json",
-        }
-        for quest in (14000001, 14000002, 14000003):
+    mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
+    mh4u_files = set()
+    for enabled, plugin, manifest, actors, quests in (
+        (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), (14000004, 14000005, 14000006)),
+        (include_dalamadur, DALAMADUR, "dalamadur", ("em096_00", "em097_00", "em096_01", "em097_01"),
+         (14000001, 14000002, 14000007)),
+    ):
+        if not enabled:
+            continue
+        source = PLUGINS / plugin / "dist" / plugin / native
+        files = {f"plugins/{plugin.replace('-', '_')}.nro"}
+        files.update(f"table/{kind}/{manifest}.json" for kind in ("quest", "item", "monster_reward"))
+        for species in actors:
+            files.update((f"arc/enemy/{species}.arc", f"GUI/mh4u/species/{species}.tex",
+                          f"enemy/{species}/main.emc"))
+            resources = assets(mh4u_mon / f"arc/enemy/{species}.arc")
+            assert any(kind == KINDS[".mrl"] and name.startswith(rf"effect\mh4u_{species}")
+                       for name, kind in resources), species
+        rows = json.loads((mh4u_mon / f"table/quest/{manifest}.json").read_bytes())
+        assert tuple(row["quest_id"] for row in rows) == quests, manifest
+        primary = actors[0]
+        files.update((f"sound/bgm/em/bgm_{primary}.stqr", f"sound/bgm/em/wav/bgm_{primary}_p1.opus"))
+        if plugin == DALAMADUR:
+            files.add("sound/bgm/em/wav/bgm_em096_00_p2.opus")
+            for scene in ("d0801", "d0802"):
+                files.update((f"arc/ev/{scene}.arc", f"sound/bgm/event/quest/{scene}.stqr",
+                              f"sound/bgm/event/quest/wav/{scene}.opus"))
+                files.update(f"sound/bgm/event/quest/wav/{scene}_{n}.opus" for n in (2, 3, 4))
+        for quest in quests:
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
                          for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
-        assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == files
+        assert mh4u_files.isdisjoint(files)
         for relative in files:
             assert (mh4u_mon / relative).read_bytes() == (source / relative).read_bytes(), relative
-        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
-        expected_files += len(files)
+        mh4u_files.update(files)
+    if mh4u_files:
+        assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == mh4u_files
+        verify_item_manifests((REPO / "research/mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
+        expected_files += len(mh4u_files)
     if include_mh4u_maps:
         source = PLUGINS / MH4U_MAPS / "dist" / MH4U_MAPS / native
         mh4u_maps = release / MH4U_MAPS_FOLDER / native
@@ -269,6 +529,28 @@ def verify_payloads(
                  "table/equipment/weapon/w18/accel_axe.json"}
         for relative in files:
             assert (xr / relative).read_bytes() == (source / relative).read_bytes(), relative
+        resources = assets(xr / "arc/xr/accel_axe.arc")
+        verify_private_sounds(resources)
+        assert any(kind == KINDS[".mrl"] and name.startswith("effect\\xr_ax\\")
+                   for name, kind in resources)
+        expected_files += len(files)
+    if include_tarnished:
+        source = PLUGINS / TARNISHED / "dist" / TARNISHED / native
+        er = release / ER_WEAPONS_FOLDER / native
+        files = {"plugins/tarnished.nro", "arc/er/tarnished.arc", "GUI/er_tarnished/icon.tex",
+                 "table/equipment/weapon/w100/tarnished.json"}
+        for relative in files:
+            assert (er / relative).read_bytes() == (source / relative).read_bytes(), relative
+        resources = assets(er / "arc/er/tarnished.arc")
+        assert all("tarnished" in path.split("\\") for path, _ in resources)
+        verify_private_sounds(resources)
+        table = json.loads((er / "table/equipment/weapon/w100/tarnished.json").read_bytes())
+        assert table["weapon"] == 100
+        for row in table["equipments"]:
+            for key in ("model", "offhand_model"):
+                if key in row:
+                    assert (row[key], KINDS[".mod"]) in resources
+                    assert (row[key], KINDS[".mrl"]) in resources
         expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
@@ -278,10 +560,18 @@ def verify_payloads(
                          "table/equipment/weapon/w17/tonfa.json"):
             assert (destination / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(destination / "arc/frontier/tonfa.arc")
+        verify_private_sounds(resources)
+        table = json.loads((destination / "table/equipment/weapon/w17/tonfa.json").read_bytes())
+        assert [r["id"] for r in table["equipments"]] == [4353, 4354]
+        assert {name for name, kind in resources if kind == KINDS[".mod"] and name.startswith("weapon")} == {
+            row[key] for row in table["equipments"] for key in ("model", "offhand_model")
+        }
         routes = (PLUGINS / TONFA / "target/assets/routes.bin").read_bytes()
         # Each route is one contiguous range in the package's PEL.
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
         verify_model_effects(resources, list(resources), "frontier_tf", last_start + last_count)
+    if include_frontier_equipment:
+        verify_relics(release / WEAPONS_FOLDER / native)
     if include_magnet_spike:
         magnet = release / WEAPONS_FOLDER
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
@@ -291,11 +581,19 @@ def verify_payloads(
                          "romfs/nativeNX/table/equipment/weapon/w16/magnet_spike.json"):
             assert (magnet / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(magnet / arc)
+        verify_private_sounds(resources)
         ordered = list(resources)
+        table = json.loads((magnet / native / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
+        assert [r["id"] for r in table["equipments"]] == [4097, 4098]
+        assert {name for name, kind in resources if kind == KINDS[".mod"] and name.startswith("weapon")} == {
+            r"weapon\frontier\magnet_spike\wk400", r"weapon\frontier\magnet_spike\wk451",
+        }
+        assert not any(name.startswith("weapon\\frontier\\relics\\") for name, _ in resources)
         for name in ("wk400", "wk451"):
             model = rf"weapon\frontier\magnet_spike\{name}"
             mesh = resources[model, KINDS[".mod"]]
             assert mesh[:5] == b"MOD\0\xd4" and all(struct.unpack_from("<3H", mesh, 6))
+            assert struct.unpack_from("<H", mesh, 6)[0] == 11
             refs = material_refs(resources[model, KINDS[".mrl"]])
             assert len(refs) >= 2 and all((ref, KINDS[".tex"]) in resources for ref in refs)
             assert ordered.index((model, KINDS[".mrl"])) < ordered.index((model, KINDS[".mod"]))
@@ -354,6 +652,7 @@ def verify_payloads(
         plugin = f"plugins/{package.replace('-', '_')}.nro"
         assert (release / WEAPONS_FOLDER / "romfs/nativeNX" / plugin).read_bytes() == (nx / plugin).read_bytes()
         private = assets(release / WEAPONS_FOLDER / path / f"{tag}.arc")
+        verify_private_sounds(private)
         if name == "gunlance":
             hit = private[r"player\hit\frontier_gl\shell", KINDS[".hts"]]
             assert struct.unpack_from("<4s5I4H", hit) == (
@@ -406,7 +705,7 @@ def load_weapon(g, release, name, base, folder=WEAPONS_FOLDER):
 
 
 def verify_hooks(release):
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
     manager = g.alloc(32)
     archive_class = 0x2124DF0
@@ -479,15 +778,27 @@ def verify_hooks(release):
     print("GU registry NRO mounts common before the requested weapon, once per archive")
 
 
-def verify_native_directory(release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False):
+def verify_native_directory(
+    release, *, include_frontier_equipment=False, include_magnet_spike=False,
+    include_tonfa=False, include_accel_axe=False, include_tarnished=False,
+):
     # Run GU's actual rArchive parser for both the common bundle and the
     # largest private bundle. The child-loading callback substitutes resource
     # creation and GPU/audio services, retaining the native directory order.
-    elf = (REPO / "mhgu/main.elf").read_bytes()
-    g = boot(elf, None, ("registry",))
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
+    # RomFS is already visible when the SDK starts, even with no custom weapon types.
+    g = boot(elf, None, order=())
+    g.mount_equipment(release / WEAPONS_FOLDER / "romfs/nativeNX")
+    sdk = g.load(release / SDK_FOLDER / "romfs/nativeNX/plugins/mhgu-sdk.nro", PROVIDER_BASE)
+    for callback in ("forge_onLoad", "forge_onInit"):
+        g.run(sdk[callback], MANAGER)
+    select_character(g, 0)
     bundles = ["common", "sa", "gl"]
     load_weapon(g, release, "switch-axe-extreme", 0x9200000)
     load_weapon(g, release, "gunlance-extreme", 0x9500000)
+    if include_frontier_equipment:
+        bundles.append("relics")
+        load_weapon(g, release, FRONTIER_EQUIPMENT, 0x9700000)
     if include_magnet_spike:
         bundles.append("magnet_spike")
         # Register the actual equipment archive so the runtime selects sequential loading.
@@ -498,6 +809,9 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
     if include_accel_axe:
         bundles.append("accel_axe")
         load_weapon(g, release, ACCEL_AXE, 0x9600000, XR_WEAPONS_FOLDER)
+    if include_tarnished:
+        bundles.append(TARNISHED)
+        load_weapon(g, release, TARNISHED, 0x9800000, ER_WEAPONS_FOLDER)
     heap, heap_vt = g.alloc(4), g.alloc(56)
     g.put(heap, heap_vt)
     g.put(0x18A6308, heap)
@@ -541,7 +855,9 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
 
     for tag in bundles:
         cursor = heap_start
-        folder, namespace = (XR_WEAPONS_FOLDER, "xr") if tag == "accel_axe" else (WEAPONS_FOLDER, "frontier")
+        folder, namespace = {
+            "accel_axe": (XR_WEAPONS_FOLDER, "xr"), TARNISHED: (ER_WEAPONS_FOLDER, "er"),
+        }.get(tag, (WEAPONS_FOLDER, "frontier"))
         path = release / folder / "romfs/nativeNX/arc" / namespace / f"{tag}.arc"
         blob = path.read_bytes()
         expected = list(assets(path))
@@ -570,18 +886,24 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-frontier-equipment", action="store_true")
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-tarnished", action="store_true")
     parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
+    parser.add_argument("--include-varusaburosu", action="store_true")
     parser.add_argument("--include-voljang", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
+    parser.add_argument("--include-stygian-zinogre", action="store_true")
     parser.add_argument("--include-dalamadur", action="store_true")
     parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true")
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)
-    verify_native_directory(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike,
-                            include_tonfa=args.include_tonfa, include_accel_axe=args.include_accel_axe)
+    verify_native_directory(RELEASE_DIR, include_frontier_equipment=args.include_frontier_equipment,
+                            include_magnet_spike=args.include_magnet_spike,
+                            include_tonfa=args.include_tonfa, include_accel_axe=args.include_accel_axe,
+                            include_tarnished=args.include_tarnished)

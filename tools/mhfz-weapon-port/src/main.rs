@@ -1,3 +1,4 @@
+mod equipment;
 mod hunter;
 mod hunter_fx;
 mod hunter_hud;
@@ -42,7 +43,7 @@ enum Command {
     /// Extract the original great sword emitters, their GU meshes and effect atlases.
     GreatSwordEffects {
         dat: PathBuf,
-        /// GU quest/w00.arc, which supplies the native particle material
+        /// GU quest/w00.arc for the PEL proof and EFL generator layout.
         #[arg(long)]
         gu_weapon: PathBuf,
         #[arg(short, long)]
@@ -103,13 +104,15 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Convert native melee models, material animations and equipment effect groups.
+    Equipment(equipment::Equipment),
     /// Convert the local Frontier Magnet Spike motions, sound, effects and battle tables.
     MagnetSpikeBattle {
         dat: PathBuf,
-        /// Also include the trial weapon model in magnet_spike.arc.
+        /// Include the weapon models in magnet_spike.arc.
         #[arg(long)]
         material_template: Option<PathBuf>,
-        /// Include effects using the particle proof and material from the GU great sword archive.
+        /// Include effects using the PEL proof and EFL layout from the GU great sword archive.
         #[arg(long)]
         gu_weapon: Option<PathBuf>,
         #[arg(short, long)]
@@ -347,6 +350,7 @@ fn main() -> Result<()> {
             gu_weapon,
             output,
         } => tonfa::build(&dat, &material_template, &gu_weapon, &output),
+        Command::Equipment(args) => equipment::build(args),
         Command::MagnetSpikeBattle {
             dat,
             material_template,

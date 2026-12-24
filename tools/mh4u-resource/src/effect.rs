@@ -114,6 +114,49 @@ pub fn efl_4u_to_gu(
     Ok((out, deps))
 }
 
+/// GU applies PEC to a whole unit. If dry dust shares an EFL with an
+/// elemental layer, give its dry bit a separate GU selector. 4U C08060
+/// uses only bits 0..6. Retain every generator, its layer and other surfaces.
+pub const DRY_DUST: u32 = 1 << 7;
+
+#[derive(Default)]
+pub struct DustLayers {
+    pub dust: u32,
+    pub other: u32,
+}
+
+pub fn separate_dry_dust(efl: &mut [u8]) -> Result<DustLayers> {
+    let mut layers = DustLayers::default();
+    let mut surfaces = BTreeSet::new();
+    for i in 0..usize::from(u16_le(efl, 16)?) {
+        let generator = (u32_le(efl, 48 + i * 16)? >> 8) as usize;
+        if generator == 0 {
+            continue;
+        }
+        let mask = u32_le(efl, 48 + generator)?;
+        let at = 48 + generator + 4;
+        let terrain = u32_le(efl, at)?;
+        if terrain == 0x22 {
+            layers.dust |= mask;
+        } else if terrain & 3 != 0 {
+            layers.other |= mask;
+        }
+        surfaces.insert(at);
+    }
+    if layers.dust != 0 && layers.other != 0 {
+        for at in surfaces {
+            let terrain = u32_le(efl, at)?;
+            let separated = if terrain == 0x22 {
+                (terrain & !2) | DRY_DUST
+            } else {
+                terrain & !DRY_DUST
+            };
+            efl[at..at + 4].copy_from_slice(&separated.to_le_bytes());
+        }
+    }
+    Ok(layers)
+}
+
 /// Convert MH4U `EAN 0x20100924` to GU `EAN 0x20120224` (preserving table body when layout matches).
 pub fn ean_4u_to_gu(data: &[u8]) -> Result<Vec<u8>> {
     ensure!(
@@ -149,6 +192,18 @@ impl MefDef {
     pub fn generator_mask(&self) -> u32 {
         1u32.checked_shl(self.layer as u32).unwrap_or(u32::MAX)
     }
+}
+
+/// MH4U 391B50 resolves MEF overrides before C08060 selects the common
+/// generators (bit 0) and just one surface (bits 1..6). C07440 uses the
+/// same mask for shells. GU 9BE8C4 tests this separately from the layer.
+pub fn surface_mask(flags: u32, surface: u8) -> Result<u32> {
+    ensure!(surface <= 5, "invalid effect surface {surface}");
+    let selected = [0, 3, 1, 2, 4, 5]
+        .into_iter()
+        .find(|&i| flags & (0x1000 << i) != 0)
+        .unwrap_or(surface);
+    Ok(1 | (2 << selected))
 }
 
 pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
@@ -205,7 +260,7 @@ pub struct LmtEffectSpan {
     pub bit: u8,
 }
 
-pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+fn lmt_clip_count(lmt: &[u8]) -> Result<usize> {
     ensure!(
         lmt.len() >= 8 && &lmt[..4] == b"LMT\0",
         "expected LMT\\0 header"
@@ -215,6 +270,25 @@ pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpa
         8 + clip_count * 4 <= lmt.len(),
         "truncated LMT clip directory"
     );
+    Ok(clip_count)
+}
+
+/// End sample in the LMT v67 clip header. An empty directory slot has no motion.
+pub fn lmt_clip_end(lmt: &[u8], slot: u8) -> Result<u32> {
+    let slot = usize::from(slot);
+    let count = lmt_clip_count(lmt)?;
+    ensure!(u16_le(lmt, 4)? == 67, "expected LMT v67");
+    ensure!(slot < count, "missing LMT slot {slot}");
+    let off = u32_le(lmt, 8 + 4 * slot)? as usize;
+    ensure!(
+        off >= 8 + count * 4 && off <= lmt.len().saturating_sub(56),
+        "missing or invalid LMT clip {slot}"
+    );
+    u32_le(lmt, off + 8)
+}
+
+pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+    let clip_count = lmt_clip_count(lmt)?;
     let mut out = Vec::new();
     for slot in 0..clip_count {
         let clip_off = u32_le(lmt, 8 + slot * 4)? as usize;
@@ -283,6 +357,8 @@ pub struct PelEntry {
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
     pub generator_mask: u32,
+    pub surface_mask: u32,
+    pub stage_color: bool,
 }
 
 /// Keep GU's opacity, lifetime, visibility masks and animation defaults.
@@ -325,12 +401,29 @@ pub fn proof_template(pel: &[u8], path: &[u8]) -> Result<[u8; 160]> {
 
 /// Encode GU `PEL\0` v15 (`0x5a525c16`) consumable directly by `mhgu_sdk::particle::Bank`.
 pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u8>> {
+    encode_proofs(entries.iter().map(|e| (e, -1)), template, false)
+}
+
+/// Group 2 is addressed by uPlayerActor.EffectUniqueID (279F84).
+/// The preview supplies the parent; the PEL supplies the joint and pose.
+pub fn encode_actor_pel(entries: &[(PelEntry, i16)], template: &[u8; 160]) -> Result<Vec<u8>> {
+    encode_proofs(entries.iter().map(|(e, j)| (e, *j)), template, true)
+}
+
+fn encode_proofs<'a>(
+    entries: impl ExactSizeIterator<Item = (&'a PelEntry, i16)>,
+    template: &[u8; 160],
+    actor: bool,
+) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(b"PEL\0");
     out.extend_from_slice(&15u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes()); // group 0 count = 0
-    out.extend_from_slice(&(entries.len() as u32).to_le_bytes()); // group 1 count
-    for entry in entries {
+    if actor {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out.extend_from_slice(&u32::try_from(entries.len())?.to_le_bytes());
+    for (entry, joint) in entries {
         let bytes = entry.efl_path.as_bytes();
         ensure!(
             bytes.len() <= 255,
@@ -351,10 +444,22 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
             params[32 + k * 4..36 + k * 4].copy_from_slice(&v.to_le_bytes());
         }
         params[48..50].copy_from_slice(&entry.index.to_le_bytes());
-        params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
+        params[50..52].copy_from_slice(&joint.to_le_bytes());
         params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
+        params[76..80].copy_from_slice(&entry.surface_mask.to_le_bytes());
+        if entry.stage_color {
+            // GU 414EC loads the map PEC into slot 7. 3214F0 reads its
+            // ground row, then mode 2 multiplies the original RGBA (C48274).
+            params[86] = 0;
+            params[100..104].copy_from_slice(&[7, 0, 0, 0]);
+            params[112] = 1;
+            params[113] = 2;
+            params[115] = 1;
+        }
         out.extend_from_slice(&params);
     }
-    out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0
+    if !actor {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
     Ok(out)
 }

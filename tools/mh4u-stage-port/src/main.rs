@@ -2,20 +2,13 @@
 //! 3 destructibles `k00/k01/k02` + minimap + genuine ambient BGM) into an
 //! independent MHGU 1.4 custom stage (`m60` by default under the MH4U `60..=69` convention).
 
+mod area_sound;
+
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use mh4u_resource::{
-    arc as arc4,
-    model::{ModFile, ModMesh},
-    mrl::{BS_ADD_ALPHA, BS_BLEND_ALPHA, MrlFile},
-    opus,
-    sbc::SbcFile,
-    sdl as sdl4, tex as tex4,
-};
+use mh4u_resource::{arc as arc4, opus, sbc::SbcFile, sdl as sdl4, tex as tex4};
 use mhgu_resource::{
-    arc::{self, Asset, MATERIAL, MODEL, TEXTURE},
-    model::{GroupedStageMesh, StageMeshGroup, StageVertex, static_stage_grouped_with_normals},
-    mrl::{StageBlendMode, StageMaterial, StageUvAnim, encode_stage_with_normals},
+    arc::{self, Asset, MATERIAL, TEXTURE},
     stage::{
         AREA_INFO, AreaInfo, AreaRecord, GUI_RESOURCE, ITEM_POP_LIST, ITEM_POP_SET, POINT_POS,
         SCENE_DRAW_LIST, SET_ITEM_DATA, STAGE_INFO_SET, SetItemData, WAY_POINT,
@@ -25,7 +18,7 @@ use mhgu_resource::{
     tex,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -37,7 +30,7 @@ const EMPTY_PEL: [u8; 20] = [
     b'P', b'E', b'L', 0, 0x0f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
-/// MH4U `m08` area table from `mh4u/main.elf` (`0xDEDCE4`, loaded by `sub_656FB4`):
+/// MH4U `m08` area table from `research/mh4u/main.elf` (`0xDEDCE4`, loaded by `sub_656FB4`):
 /// Area 0 (camp): offset `(6800, 5300)`, scale `10000`.
 /// Area 1 (arena): offset `(0, -2800)`, scale `10000`.
 const M08_AREA_TABLE: [(i32, i32, i16); 2] = [(6800, 5300, 10000), (0, -2800, 10000)];
@@ -101,228 +94,16 @@ fn rewrite_k_slot_path(s: &str, map_id: u8, src_k: &str, dst_k: &str) -> String 
     rewrite_m08_stage_path(s, map_id).replace(src_k, dst_k)
 }
 
-#[derive(Default)]
-struct StageTexPool {
-    index_by_path: BTreeMap<String, usize>,
-    paths: Vec<String>,
-    assets: Vec<Asset>,
-}
-
-impl StageTexPool {
-    fn register(
-        &mut self,
-        src_arc: &[arc4::Asset],
-        src_path: &str,
-        map_id: u8,
-        k_rewrite: Option<(&str, &str)>,
-    ) -> Result<usize> {
-        let dst_path = match k_rewrite {
-            Some((sk, dk)) => rewrite_k_slot_path(src_path, map_id, sk, dk),
-            None => rewrite_m08_stage_path(src_path, map_id),
-        };
-        if let Some(&idx) = self.index_by_path.get(&dst_path) {
-            return Ok(idx);
-        }
-        let asset = arc4::find_asset(src_arc, src_path, arc4::TEXTURE)
-            .with_context(|| format!("missing stage texture {src_path}"))?;
-        let decoded = tex4::decode(&asset.data)
-            .with_context(|| format!("decode MH4U TEX {src_path}"))?;
-        ensure!(decoded.faces == 1, "expected a 2D stage texture at {src_path}");
-        let gu_tex = if decoded.rgba().chunks_exact(4).any(|px| px[3] < 255) {
-            tex::rgba8_mip_limit(decoded.width, decoded.height, decoded.rgba(), 4)?
-        } else {
-            tex::rgba8(decoded.width, decoded.height, decoded.rgba())?
-        };
-        let idx = self.paths.len();
-        self.index_by_path.insert(dst_path.clone(), idx);
-        self.paths.push(dst_path.clone());
-        self.assets.push(Asset {
-            name: dst_path,
-            kind: TEXTURE,
-            data: gu_tex,
-        });
-        Ok(idx)
-    }
-}
-
-/// Keep each scene model separate so its scheduler owns visibility and motion.
 fn convert_stage_model(
     src_arc: &[arc4::Asset],
     src_base: &str,
-    force_unlit: bool,
     map_id: u8,
-    mrl_templates: &[&[u8]],
     k_rewrite: Option<(&str, &str)>,
 ) -> Result<Vec<Asset>> {
-    let out_model_path = match k_rewrite {
-        Some((src, dst)) => rewrite_k_slot_path(src_base, map_id, src, dst),
-        None => rewrite_m08_stage_path(src_base, map_id),
-    };
-    let mut tex_pool = StageTexPool::default();
-    let mut stage_materials: Vec<StageMaterial> = Vec::new();
-    let mut material_names: Vec<String> = Vec::new();
-    let mut grouped_meshes: Vec<GroupedStageMesh> = Vec::new();
-    let mut transparent_meshes: Vec<GroupedStageMesh> = Vec::new();
-
-    let mod_asset = arc4::find_asset(src_arc, src_base, arc4::MODEL)?;
-    let mrl_asset = arc4::find_asset(src_arc, src_base, arc4::MATERIAL)?;
-    let mod_file = ModFile::parse(&mod_asset.data)
-        .with_context(|| format!("parse MOD {src_base}"))?;
-    let mrl_file = MrlFile::parse(&mrl_asset.data)
-        .with_context(|| format!("parse MRL {src_base}"))?;
-
-    let mut normals = BTreeMap::new();
-    let mut mat_is_transparent = vec![false; mod_file.material_names.len()];
-
-    for (mi, orig_name) in mod_file.material_names.iter().enumerate() {
-        let m = mrl_file.find_by_name(orig_name)
-            .with_context(|| format!("missing MRL material {src_base}/{orig_name}"))?;
-        let ti = m.albedo_tex
-            .with_context(|| format!("missing albedo binding {src_base}/{orig_name}"))?;
-        let albedo_idx = tex_pool.register(src_arc, &mrl_file.textures[ti].path, map_id, k_rewrite)?;
-        if let Some(index) = m.normal_tex {
-            let path = &mrl_file.textures[index].path;
-            let texture = tex_pool.register(src_arc, path, map_id, k_rewrite)?;
-            normals.insert(mi as u32, texture);
-        }
-        let tex_path_lower = tex_pool.paths[albedo_idx].to_ascii_lowercase();
-        let is_sky_or_cloud = force_unlit
-            || tex_path_lower.contains("sky")
-            || tex_path_lower.contains("kumo")
-            || tex_path_lower.contains("fog")
-            || tex_path_lower.contains("kiri")
-            || tex_path_lower.contains("hosi")
-            || tex_path_lower.contains("para");
-        // A texture can be shared between solid and cutout draws. The
-        // alpha-test bit belongs to the material, not the texture.
-        let blend = match m.blend_state {
-            BS_ADD_ALPHA => StageBlendMode::Additive,
-            BS_BLEND_ALPHA => StageBlendMode::AlphaBlend,
-            _ if m.flags & 0x0100_0000 != 0 => StageBlendMode::Cutout,
-            _ => StageBlendMode::Opaque,
-        };
-        // The opaque storm dome receives light group 4 and distance fog.
-        // Additive wisps above it have no lighting or depth writes.
-        let lit_cloud = m.normal_tex.is_some() && tex_path_lower.contains("kumo");
-        let unlit = (is_sky_or_cloud && !lit_cloud) || blend == StageBlendMode::Additive;
-        let two_sided = is_sky_or_cloud || blend != StageBlendMode::Opaque;
-        let uv_anim = m.uv_scroll
-            .and_then(|scroll| {
-                let du = (scroll.end_uv[0] - scroll.start_uv[0]).round() as i32;
-                let dv = (scroll.start_uv[1] - scroll.end_uv[1]).round() as i32;
-                (scroll.duration > 0 && (du != 0 || dv != 0)).then_some(StageUvAnim::Scroll {
-                    duration: scroll.duration,
-                    delta_u: du,
-                    delta_v: dv,
-                })
-            })
-            .unwrap_or(StageUvAnim::None);
-
-        mat_is_transparent[mi] =
-            matches!(blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
-        material_names.push(orig_name.clone());
-        stage_materials.push(StageMaterial {
-            name: orig_name.clone(),
-            albedo: albedo_idx,
-            blend,
-            unlit,
-            two_sided,
-            wrap_uv: true,
-            uv_anim,
-        });
-    }
-
-    // A vertex stream cannot mix plain and normal-mapped draws.
-    let mut by_key: BTreeMap<(u16, bool, bool), Vec<&ModMesh>> = BTreeMap::new();
-    for mesh in &mod_file.meshes {
-        let mi = usize::from(mesh.material_index);
-        let trans = mat_is_transparent.get(mi).copied().unwrap_or(false);
-        let gid = mesh.group_id;
-        let mapped = normals.contains_key(&(mi as u32));
-        by_key.entry((gid, trans, mapped)).or_default().push(mesh);
-    }
-
-    for ((group_id, transparent, _), list) in by_key {
-        let mut vertices: Vec<StageVertex> = Vec::new();
-        let mut strips: BTreeMap<u32, Vec<u16>> = BTreeMap::new();
-        for mesh in list {
-            let base_v = vertices.len();
-            if base_v + mesh.vertices.len() > u16::MAX as usize {
-                // Flush current batch before overflowing 16-bit vertex indices.
-                let g = GroupedStageMesh {
-                    group_id,
-                    mesh: StageMeshGroup {
-                        vertices: std::mem::take(&mut vertices),
-                        strips: std::mem::take(&mut strips),
-                        transparent,
-                    },
-                };
-                if transparent {
-                    transparent_meshes.push(g);
-                } else {
-                    grouped_meshes.push(g);
-                }
-            }
-            let base_v = vertices.len() as u16;
-            for v in &mesh.vertices {
-                vertices.push(StageVertex {
-                    position: v.position,
-                    normal: v.normal,
-                    uv: v.uv,
-                    color: v.color,
-                });
-            }
-            let mat_id = u32::from(mesh.material_index);
-            let dst_strip = strips.entry(mat_id).or_default();
-            if !dst_strip.is_empty() && *dst_strip.last().unwrap() != u16::MAX {
-                dst_strip.push(u16::MAX);
-            }
-            for &idx in &mesh.strip_indices {
-                if idx == u16::MAX {
-                    dst_strip.push(u16::MAX);
-                } else {
-                    dst_strip.push(base_v + idx);
-                }
-            }
-        }
-        if !vertices.is_empty() && !strips.is_empty() {
-            let g = GroupedStageMesh {
-                group_id,
-                mesh: StageMeshGroup {
-                    vertices,
-                    strips,
-                    transparent,
-                },
-            };
-            if transparent {
-                transparent_meshes.push(g);
-            } else {
-                grouped_meshes.push(g);
-            }
-        }
-    }
-
-    // Opaque meshes first, transparent passes after.
-    grouped_meshes.extend(transparent_meshes);
-
-    let gu_mrl = encode_stage_with_normals(mrl_templates, &tex_pool.paths, &stage_materials, None, &normals)
-        .with_context(|| format!("encode GU stage MRL {out_model_path}"))?;
-    let gu_mod = static_stage_grouped_with_normals(&grouped_meshes, &material_names, &normals)
-        .with_context(|| format!("encode GU stage MOD {out_model_path}"))?;
-
-    // Dependency order inside GU ARC: TEX -> MRL -> MOD.
-    let mut out = tex_pool.assets;
-    out.push(Asset {
-        name: out_model_path.clone(),
-        kind: MATERIAL,
-        data: gu_mrl,
-    });
-    out.push(Asset {
-        name: out_model_path.clone(),
-        kind: MODEL,
-        data: gu_mod,
-    });
-    Ok(out)
+    mh4u_resource::scene::convert_static_model(src_arc, src_base, |path| match k_rewrite {
+        Some((sk, dk)) => rewrite_k_slot_path(path, map_id, sk, dk),
+        None => rewrite_m08_stage_path(path, map_id),
+    })
 }
 
 /// Encode GU `rKowareObjData` (`0x02dd067f`) rows matching `sub_511100` / `mhfz-stage-port`.
@@ -376,7 +157,7 @@ fn hide_sanctuary_gui_highlight(gui: &mut [u8], expected_size: [f32; 2]) -> Resu
     Ok(())
 }
 
-/// Native HUD minimap projection parameters from `mhgu/main.elf` `dword_18977A8[2 * 16]`,
+/// Native HUD minimap projection parameters from `research/mhgu/main.elf` `dword_18977A8[2 * 16]`,
 /// `off_1774CF0[16]`, and `off_1774DEC[16]` (shared by custom stages via `m16` template):
 /// - Overview (`map60dn`): `half_span = 15000`, `center = (128, 128)`, `px/unit = 128/15000`.
 ///   MH4U `m08d_ID` top-left `64x64` quadrant uses `half_span = 10000`, `center = (32, 32)`,
@@ -551,23 +332,6 @@ fn main() -> Result<()> {
     let native = args.romfs.join("nativeNX");
     ensure!(native.is_dir(), "missing nativeNX under {}", args.romfs.display());
 
-    // Load GU stage MRL templates (`MaterialStd` + `MaterialConstant`) from retail m16d & m02d.
-    let m16_a00_arc = read_gu_arc(&native.join("arc/stage/m16d/a00.arc"))?;
-    let m02_a00_arc = read_gu_arc(&native.join("arc/stage/m02d/a00.arc"))?;
-    let m16_mrl = m16_a00_arc
-        .iter()
-        .find(|a| a.kind == MATERIAL && a.name.ends_with("m16a00d"))
-        .context("missing m16a00d MRL")?
-        .data
-        .clone();
-    let m02_mrl = m02_a00_arc
-        .iter()
-        .find(|a| a.kind == MATERIAL && a.name.ends_with("m02a00d"))
-        .context("missing m02a00d MRL")?
-        .data
-        .clone();
-    let mrl_templates: [&[u8]; 2] = [&m16_mrl, &m02_mrl];
-
     // Read MH4U Speartip Crag (`m08`) source ARCs.
     let m08_com = arc4::read_arc(&args.dat.join("loc/data/m08.arc"))?;
     let m08_a00 = arc4::read_arc(&args.dat.join("loc/data/m08a00.arc"))?;
@@ -591,15 +355,8 @@ fn main() -> Result<()> {
             &["", "-a00", "-a01", "-sky"]
         };
         for &suffix in props {
-            let unlit = match area_idx {
-                0 => matches!(suffix, "-a03" | "-a04" | "-a05" | "-a06"),
-                _ => !suffix.is_empty(),
-            };
             let model = format!(r"{base}\{tag}{suffix}");
-            // m16 supplies MaterialConstantFog for the lower sky. Including
-            // m02 here would select its fog-free additive material instead.
-            let templates = if suffix == "-sky" { &mrl_templates[..1] } else { &mrl_templates[..] };
-            for a in convert_stage_model(src, &model, unlit, map_id, templates, None)? {
+            for a in convert_stage_model(src, &model, map_id, None)? {
                 if seen.insert((a.name.clone(), a.kind)) {
                     out_assets.push(a);
                 }
@@ -616,41 +373,15 @@ fn main() -> Result<()> {
                 data,
             });
         }
-        // GU m25 has the exponential fog fields and the same gradient filter
-        // as the arena. Keep its Switch shadow bindings and independent lights.
-        let light_map = if area_idx == 1 { "m25" } else { "m02" };
-        let light_arc = native.join(format!("arc/stage/{light_map}d/a{area_idx:02}.arc"));
-        let mut light = read_gu_arc(&light_arc)?.into_iter()
-            .find(|a| a.kind == SCENE_DRAW_LIST && a.name.ends_with("-f"))
-            .context("missing GU light scheduler")?;
-        light.name = light.name.replace(light_map, &m_tag);
-        light.data = retarget_fixed_ascii(light.data, &[(light_map, &m_tag)])?;
-        if area_idx == 1 {
-            let path = format!(r"{base}\sdl\{tag}-f");
-            let source = arc4::find_asset(src, &path, arc4::SCHEDULER)?;
-            let lighting = sdl4::convert_v21_to_v22(&source.data, |s| rewrite_m08_stage_path(s, map_id))?;
-            sdl4::copy_static_properties(&mut light.data, &lighting, &[
-                ("ColorFog", "ColorFog", &["mDistanceType", "mDensity", "mExponentDensity", "mStart", "mEnd", "mColor"]),
-                ("MhFilter", "MhFilter", &["mSunPos", "mBreandState", "Top Front", "Top Back", "Top Near", "Top Far",
-                    "Btm Front", "Btm Back", "Btm Near", "Btm Far"]),
-                ("base01-InfiniteLight", "EM01-InfiniteLight", &["mDir", "mColor"]),
-                ("base01-HemiSphereLight", "EM03-HemiSphereLight", &["mDir", "mColor", "mRevColor"]),
-                ("StageDataSet", "StageDataSet", &["light2-inf1-Color", "light2-hemi-Color", "light2-hemi-RevColor"]),
-                ("BloomFilter", "BloomFilter", &["mBloomColor"]),
-            ])?;
-        }
-        out_assets.push(light);
-        // Retarget GU area footstep & ambience sound banks so footsteps on stone/soil/water/rock/ivy play cleanly.
-        let sound_arc = native.join(format!("arc/stage/m16d/a{area_idx:02}.arc"));
-        for mut a in read_gu_arc(&sound_arc)? {
-            if a.name.starts_with("sound\\") {
-                a.name = rename_m16_path(&a.name, map_id);
-                if matches!(a.kind, 0x15d7_82fb | 0x1bcc_4966 | 0x2543_b93e) {
-                    a.data = retarget_fixed_ascii(a.data, &[("m16", &m_tag)])?;
-                }
-                out_assets.push(a);
-            }
-        }
+        let path = format!(r"{base}\sdl\{tag}-f");
+        let source = arc4::find_asset(src, &path, arc4::SCHEDULER)?;
+        out_assets.push(Asset {
+            name: rewrite_m08_stage_path(&path, map_id),
+            kind: SCENE_DRAW_LIST,
+            data: sdl4::convert_v21_to_v22(&source.data, |s| rewrite_m08_stage_path(s, map_id))
+                .with_context(|| format!("convert {path}"))?,
+        });
+        out_assets.extend(area_sound::convert(src, map_id, area_idx)?);
         write_gu_arc(
             &args.output.join(format!("arc/stage/{m_tag}d/a{area_idx:02}.arc")),
             &out_assets,
@@ -699,9 +430,7 @@ fn main() -> Result<()> {
             let k_assets = convert_stage_model(
                 &m08_a01,
                 &src_mod_path,
-                false,
                 map_id,
-                &mrl_templates,
                 Some((src_k, dst_k)),
             )?;
             for ka in k_assets {

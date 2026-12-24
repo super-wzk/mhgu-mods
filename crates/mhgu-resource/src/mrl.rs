@@ -1,9 +1,24 @@
-//! Build GU 0x22 materials from static diffuse templates in a native MRL.
+//! Switch MRL v0x22 materials for model particles, skinned meshes and stages.
+pub mod animation;
+mod particle;
+mod stage;
+pub use stage::{StageSurface, encode_lit_stage};
+
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Context, Result, ensure};
+pub use particle::{EffectCull, EffectMaterial, encode_effects};
 use std::collections::BTreeMap;
 
+const APP_SHADER_PACKAGE: u32 = 0xb2d3_4c60;
+const GLOBALS: u32 = 0x7b2c_216d;
+// AppShaderPackage.mfx uses a 20-bit name hash and a 12-bit descriptor
+// index. B458EC resolves these keys and relocates the two buffer offsets.
+fn shader(index: u32, name: &str) -> u32 {
+    (!crc32fast::hash(name.as_bytes()) << 12) | index
+}
+
 const ALBEDO: u32 = 0xcd06f371;
+const ALBEDO2: u32 = 0xff5b_e372;
 const NORMAL: u32 = 0x2266_0374;
 const SPHERE: u32 = 0x343f_4382;
 const SPECULAR: u32 = 0x0ed1b385;
@@ -23,131 +38,27 @@ pub fn show_backfaces(mrl: &mut [u8]) -> Result<()> {
     let start = word(mrl, 24)? as usize;
     let count = word(mrl, 8)? as usize;
     for row in mrl.get_mut(start..start + 60 * count).context("short MRL material table")?.chunks_exact_mut(60) {
-        row[20..24].copy_from_slice(&0x923331d0u32.to_le_bytes());
+        row[20..24].copy_from_slice(&RS_MESH_CN.to_le_bytes());
     }
     Ok(())
-}
-/// Retarget a stock GU model-particle material to a Frontier atlas.
-pub fn effect(template: &[u8], name: &str, atlas: &str, wrap: bool) -> Result<Vec<u8>> {
-    ensure!(
-        template.starts_with(b"MRL\0\x22\0\0\0")
-            && word(template, 8)? == 1
-            && word(template, 12)? == 1,
-        "expected single-atlas effect material"
-    );
-    let texture = word(template, 20)? as usize;
-    let material = word(template, 24)? as usize;
-    ensure!(
-        word(template, texture)? == TEXTURE && atlas.len() < 64,
-        "invalid effect texture"
-    );
-    let mut out = template.to_vec();
-    let path = out
-        .get_mut(texture + 12..texture + 76)
-        .context("short effect material path")?;
-    path.fill(0);
-    path[..atlas.len()].copy_from_slice(atlas.as_bytes());
-    out.get_mut(material + 4..material + 8)
-        .context("short material hash")?
-        .copy_from_slice(&(!crc32fast::hash(name.as_bytes())).to_le_bytes());
-    let block = word(template, material + 52)? as usize;
-    for i in 0..(word(template, material + 24)? & 0xfff) as usize {
-        let p = block + 12 * i;
-        // Preserve the precompiled cm153_000 shader permutation. It reads
-        // CBPrimEflEmu when paired with the stock IANonSkinBC vertex format.
-        if word(template, p)? & 15 == 2 && word(template, p + 8)? == 0xcaa79222 {
-            // AppShaderPackage's SSWrapLinear and SSClampLinear descriptors.
-            out.patch(p + 4, if wrap { 0x7100317eu32 } else { 0x11dae184 });
-        }
-    }
-    Ok(out)
-}
-/// Set CBMaterial.fDiffuseColor for each draw in an effect MRL. Keep
-/// fTransparency, UV transforms and all shader permutations intact.
-pub fn set_effect_diffuse(mrl: &mut [u8], colors: &[[f32; 4]]) -> Result<()> {
-    ensure!(word(mrl, 8)? as usize == colors.len(), "effect material count mismatch");
-    let start = word(mrl, 24)? as usize;
-    for (i, color) in colors.iter().enumerate() {
-        ensure!(color.iter().all(|v| v.is_finite()), "nonfinite effect diffuse");
-        let row = start + 60 * i;
-        let block = word(mrl, row + 52)? as usize;
-        let mut found = false;
-        for j in 0..(word(mrl, row + 24)? & 0xfff) as usize {
-            let command = block + 12 * j;
-            if word(mrl, command)? & 15 == 1 && word(mrl, command + 8)? == CB_MATERIAL_HASH {
-                let offset = block + word(mrl, command + 4)? as usize;
-                let dest = mrl.get_mut(offset..offset + 16).context("short effect CBMaterial")?;
-                for (channel, value) in dest.as_chunks_mut::<4>().0.iter_mut().zip(color) {
-                    channel.copy_from_slice(&value.to_le_bytes());
-                }
-                found = true;
-                break;
-            }
-        }
-        ensure!(found, "effect material {i} has no CBMaterial");
-    }
-    Ok(())
-}
-
-/// Assemble the stock model-particle shader for every draw strip of one FX mesh.
-pub fn effect_set(
-    template: &[u8],
-    names: &[String],
-    paths: &[String],
-    wrap: bool,
-) -> Result<Vec<u8>> {
-    ensure!(
-        !names.is_empty() && names.len() == paths.len(),
-        "missing FX material binding"
-    );
-    if names.len() == 1 {
-        return effect(template, &names[0], &paths[0], wrap);
-    }
-    let count = names.len();
-    let rows = 28 + 76 * count;
-    let mut out = template.get(..28).context("short effect MRL")?.to_vec();
-    out.resize(rows + 60 * count, 0);
-    out.patch(8, u32::try_from(count)?);
-    out.patch(12, u32::try_from(count)?);
-    out.patch(20, 28u32);
-    out.patch(24, u32::try_from(rows)?);
-    for (i, (name, path)) in names.iter().zip(paths).enumerate() {
-        let single = effect(template, name, path, wrap)?;
-        let texture = word(&single, 20)? as usize;
-        let source_row = word(&single, 24)? as usize;
-        let source_block = word(&single, source_row + 52)? as usize;
-        let size = word(&single, source_row + 8)? as usize;
-        let row = rows + 60 * i;
-        out[28 + 76 * i..28 + 76 * (i + 1)].copy_from_slice(&single[texture..texture + 76]);
-        out[row..row + 60].copy_from_slice(&single[source_row..source_row + 60]);
-        out.resize(out.len().next_multiple_of(16), 0);
-        let block = out.len();
-        out.extend_from_slice(
-            single
-                .get(source_block..source_block + size)
-                .context("short FX material block")?,
-        );
-        out.patch(row + 52, u32::try_from(block)?);
-        // The original MRL has one bound texture. Keep unbound samplers at zero.
-        for param in 0..(word(&out, row + 24)? & 0xfff) as usize {
-            let field = block + param * 12;
-            if word(&out, field)? & 15 == 3 && word(&out, field + 4)? == 1 {
-                out.patch(field + 4, u32::try_from(i + 1)?);
-            }
-        }
-    }
-    Ok(out)
 }
 
 struct Template<'a> {
     row: &'a [u8],
     block: &'a [u8],
     slots: Vec<(usize, u32)>,
-    has_cb_material: bool,
+    cb_material: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SkinTemplate { Standard, Unlit, Sphere, ConstantFog }
+enum SkinTemplate {
+    Standard,
+    Unlit,
+    DualAlbedo,
+    Sphere,
+    Normal,
+    ConstantFog,
+}
 
 fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]> {
     ensure!(src.starts_with(b"MRL\0\x22\0\0\0"), "expected GU MRL v0x22");
@@ -161,7 +72,15 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
         .0
         .iter()
     {
-        if word(row, 48)? != 0 && mode != SkinTemplate::ConstantFog {
+        if word(row, 48)? != 0
+            && !matches!(
+                mode,
+                SkinTemplate::ConstantFog | SkinTemplate::Normal | SkinTemplate::DualAlbedo
+            )
+        {
+            continue;
+        }
+        if mode == SkinTemplate::Normal && word(row, 12)? != BS_SOLID {
             continue;
         }
         let start = word(row, 52)? as usize;
@@ -170,35 +89,46 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
             .context("invalid MRL parameter block")?;
         let n = (word(row, 24)? & 0xfff) as usize;
         let mut slots = vec![];
+        let mut cb_material = None;
         let mut vertex_color = false;
         let mut vertex_alpha = false;
         for i in 0..n {
-            if word(block, 12 * i)? & 15 == 3 {
+            let kind = word(block, 12 * i)? & 15;
+            if kind == 3 {
                 slots.push((12 * i + 4, word(block, 12 * i + 8)?));
-            } else if mode == SkinTemplate::Unlit && word(block, 12 * i)? & 15 == 0 {
+            } else if kind == 1 && word(block, 12 * i + 8)? == CB_MATERIAL_HASH {
+                cb_material = Some(word(block, 12 * i + 4)? as usize);
+            } else if mode == SkinTemplate::Unlit && kind == 0 {
                 let feature = word(block, 12 * i + 4)?;
                 vertex_color |= feature == FEAT_CONSTANT_COLOR;
                 vertex_alpha |= feature == FEAT_TRANSPARENCY_ALPHA_CONST;
             }
         }
-        if mode == SkinTemplate::Unlit && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha) {
+        if mode == SkinTemplate::Unlit
+            && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha)
+        {
             continue;
         }
         if mode == SkinTemplate::ConstantFog && word(row, 0)? != MAT_STAGE_CONSTANT_FOG {
             continue;
         }
-        if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere) {
+        if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere)
+            || slots.iter().any(|&(_, h)| h == ALBEDO2) != (mode == SkinTemplate::DualAlbedo)
+            || slots.iter().any(|&(_, h)| h == NORMAL) != (mode == SkinTemplate::Normal)
+        {
             continue;
         }
         if slots.iter().any(|&(_, h)| h == ALBEDO)
-            && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | SPHERE))
+            && slots
+                .iter()
+                .all(|&(_, h)| matches!(h, ALBEDO | ALBEDO2 | SPECULAR | SPHERE | NORMAL))
         {
             let cut = ((word(row, 28)? >> 24) & 1) as usize;
             variants[cut].get_or_insert(Template {
                 row,
                 block,
                 slots,
-                has_cb_material: false,
+                cb_material,
             });
         }
     }
@@ -245,11 +175,64 @@ pub fn encode_skin(
     encode_skin_with_maps(template, paths, materials, specular, blends, unlit_template, None)
 }
 
+/// GU FBumpNormalMap with a separate scalar specular map.
+pub struct NormalMappedSkin {
+    pub normal: usize,
+    pub specular: usize,
+    pub diffuse: [f32; 4],
+    pub double_sided: bool,
+}
+
+/// Textured MaterialConstant with vertex colour and continuous opacity.
+pub struct UnlitSkin {
+    pub uv_anim: StageUvAnim,
+    pub color: [f32; 4],
+    pub double_sided: bool,
+    pub depth_bias: u8,
+}
+
+// GU MFX: RSMesh, RSMeshBias1..12 are consecutive at 1c2..1ce.
+// Double-sided materials store their bias in the pass word.
+fn mesh_raster(double_sided: bool, bias: u32) -> Result<u32> {
+    ensure!(bias <= 12, "unsupported mesh depth bias {bias}");
+    Ok(if double_sided {
+        RS_MESH_CN
+    } else if bias == 0 {
+        RS_MESH
+    } else {
+        shader((RS_MESH & 0xfff) + bias, &format!("RSMeshBias{bias}"))
+    })
+}
+
+impl UnlitSkin {
+    fn raster(&self) -> Result<(u32, u32)> {
+        let bias = u32::from(self.depth_bias);
+        ensure!(!self.double_sided || bias == 0, "unsupported unlit skin rasterizer");
+        let state = mesh_raster(self.double_sided, bias)?;
+        let flags = if self.double_sided {
+            0x9190_0000
+        } else {
+            0x9180_0000 | (bias << 16)
+        };
+        Ok((state, flags))
+    }
+}
+
 /// Native shader variants and texture indices for each skinned draw material.
 pub struct SkinMaps<'a> {
     pub template: &'a [u8],
-    pub sphere: BTreeMap<u32, usize>,
+    /// A present entry selects the sphere permutation. A null initial
+    /// binding is valid when the animation supplies the texture later.
+    pub sphere: BTreeMap<u32, Option<usize>>,
+    pub secondary_template: Option<&'a [u8]>,
+    pub secondary_albedo: BTreeMap<u32, usize>,
+    pub normal: BTreeMap<u32, NormalMappedSkin>,
+    pub unlit: BTreeMap<u32, UnlitSkin>,
+    /// Per-material CBMaterial diffuse multipliers for the standard skin.
+    pub diffuse: BTreeMap<u32, [f32; 4]>,
     pub specular: BTreeMap<u32, usize>,
+    /// Override the template's rasterizer for standard skinned materials.
+    pub double_sided: BTreeMap<u32, bool>,
     pub constant_fog: std::collections::BTreeSet<u32>,
 }
 
@@ -258,7 +241,13 @@ impl<'a> SkinMaps<'a> {
         Self {
             template,
             sphere: BTreeMap::new(),
+            secondary_template: None,
+            secondary_albedo: BTreeMap::new(),
+            normal: BTreeMap::new(),
+            unlit: BTreeMap::new(),
+            diffuse: BTreeMap::new(),
             specular: BTreeMap::new(),
+            double_sided: BTreeMap::new(),
             constant_fog: Default::default(),
         }
     }
@@ -274,9 +263,23 @@ pub fn encode_skin_with_maps(
     maps: Option<&SkinMaps<'_>>,
 ) -> Result<Vec<u8>> {
     let choices = templates(template, SkinTemplate::Standard)?;
-    let unlit = unlit_template.map(|src| templates(src, SkinTemplate::Unlit)).transpose()?;
-    let sphere = maps.map(|m| templates(m.template, SkinTemplate::Sphere)).transpose()?;
-    let mut constant = maps.map(|m| templates(m.template, SkinTemplate::ConstantFog)).transpose()?;
+    let unlit = unlit_template
+        .map(|src| templates(src, SkinTemplate::Unlit))
+        .transpose()?;
+    let sphere = maps
+        .map(|m| templates(m.template, SkinTemplate::Sphere))
+        .transpose()?;
+    let dual = maps
+        .and_then(|m| m.secondary_template)
+        .map(|src| templates(src, SkinTemplate::DualAlbedo))
+        .transpose()?;
+    let normal = maps
+        .filter(|m| !m.normal.is_empty())
+        .map(|m| templates(m.template, SkinTemplate::Normal))
+        .transpose()?;
+    let mut constant = maps
+        .map(|m| templates(m.template, SkinTemplate::ConstantFog))
+        .transpose()?;
     if let Some(variants) = &mut constant
         && maps.is_some_and(|m| !m.constant_fog.is_empty())
     {
@@ -316,12 +319,42 @@ pub fn encode_skin_with_maps(
         let blend = blends.get(&(i as u32));
         let index = i as u32;
         let env = maps.and_then(|maps| maps.sphere.get(&index).copied());
-        let spec = maps.and_then(|maps| maps.specular.get(&index).copied()).unwrap_or(specular);
+        let second = maps.and_then(|maps| maps.secondary_albedo.get(&index).copied());
+        let surface = maps.and_then(|maps| maps.normal.get(&index));
+        let overlay = maps.and_then(|maps| maps.unlit.get(&index));
+        let spec = surface
+            .map(|s| s.specular)
+            .or_else(|| maps.and_then(|maps| maps.specular.get(&index).copied()))
+            .unwrap_or(specular);
+        ensure!(
+            second.is_none() || (env.is_none() && surface.is_none() && overlay.is_none()),
+            "incompatible secondary albedo for {}",
+            m.name
+        );
+        ensure!(
+            surface.is_none() || (env.is_none() && blend.is_none()),
+            "incompatible skin maps for {}",
+            m.name
+        );
+        ensure!(
+            overlay.is_none()
+                || (env.is_none() && matches!(blend, Some(SkinBlend::Alpha | SkinBlend::AddAlpha))),
+            "expected alpha blending for unlit skin {}",
+            m.name
+        );
         let choice = match blend {
-            None if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
-            None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) =>
-                constant.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
+            None if surface.is_some() => {
+                normal.as_ref().and_then(|v| v[m.cutout as usize].as_ref())
+            }
+            // GU uses the alpha-enabled dual layer for both additive and
+            // overlay draws. Its second sampler follows the UV1 matrix.
+            _ if second.is_some() => dual.as_ref().and_then(|v| v[1].as_ref()),
+            _ if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
+            None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) => constant
+                .as_ref()
+                .and_then(|v| v[m.cutout as usize].as_ref()),
             Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
+            _ if overlay.is_some() => unlit.as_ref().and_then(|t| t[0].as_ref()),
             Some(mode) if !mode.uses_source_alpha() => choices[0].as_ref(),
             _ => choices[m.cutout as usize].as_ref(),
         };
@@ -346,24 +379,83 @@ pub fn encode_skin_with_maps(
             };
             out.patch(row + 12, state);
             out.patch(row + 16, DS_ZTEST);
-            out.patch(row + 20, RS_MESH);
-            out.patch(row + 28, 0x8f90_0000u32);
+            let (raster, flags) = match overlay {
+                Some(layer) => layer.raster()?,
+                None if second.is_some() => (word(t.row, 20)?, word(t.row, 28)?),
+                None => (RS_MESH, 0x8f90_0000),
+            };
+            out.patch(row + 20, raster);
+            out.patch(row + 28, flags);
         }
         out.resize(out.len().next_multiple_of(16), 0);
         let pos = out.len();
-        // Copy only the static parameters, never a donor's eye animation.
+        // Copy only the static parameters, never the source animation.
         out.patch(row + 48, 0);
         out.patch(row + 52, pos.try_into()?);
         out.patch(row + 56, 0);
         out.extend(t.block);
+        if let Some(double_sided) = surface
+            .map(|s| s.double_sided)
+            .or_else(|| maps.and_then(|m| m.double_sided.get(&index).copied()))
+        {
+            out.patch(
+                row + 20,
+                if double_sided {
+                    RS_MESH_CN
+                } else {
+                    RS_MESH
+                },
+            );
+        }
+        if let Some(color) = surface
+            .map(|s| s.diffuse)
+            .or_else(|| overlay.map(|s| s.color))
+            .or_else(|| maps.and_then(|m| m.diffuse.get(&index).copied()))
+        {
+            ensure!(
+                color.iter().all(|v| v.is_finite()),
+                "invalid skin color for {}",
+                m.name
+            );
+            let n = (word(t.row, 24)? & 0xfff) as usize;
+            let offset = t.cb_material.context("missing skin CBMaterial")?;
+            ensure!(
+                offset >= n * 12 && offset + 16 <= t.block.len(),
+                "invalid skin CBMaterial"
+            );
+            for (i, channel) in color.iter().enumerate() {
+                out.patch(pos + offset + 4 * i, channel.to_bits());
+            }
+        }
         for &(off, h) in &t.slots {
             let idx = match h {
                 ALBEDO => m.albedo,
-                SPHERE => env.context("missing skin sphere map")?,
+                ALBEDO2 => second.context("missing secondary albedo")?,
+                SPECULAR if second.is_some() => {
+                    // This variant uses the two albedos and a null specular map.
+                    out.patch(pos + off, 0);
+                    continue;
+                }
+                NORMAL => surface.context("missing skin normal map")?.normal,
+                SPHERE => match env.context("missing skin sphere map")? {
+                    Some(texture) => texture,
+                    None => {
+                        out.patch(pos + off, 0);
+                        continue;
+                    }
+                },
                 _ => spec,
             };
             ensure!(idx < paths.len(), "invalid map for {}", m.name);
             out.patch(pos + off, (idx + 1).try_into()?);
+        }
+        if let Some(layer) = overlay
+            && let Some(track) = encode_uv_anim_block(layer.uv_anim)?
+        {
+            out.align(16);
+            out.patch(row + 48, track.len().try_into()?);
+            out.patch(row + 56, out.len().try_into()?);
+            out.extend(track);
         }
     }
     Ok(out)
@@ -414,6 +506,13 @@ pub enum StageBlendMode {
     Cutout,
     AlphaBlend,
     Additive,
+    Multiply,
+}
+
+impl StageBlendMode {
+    pub fn transparent(self) -> bool {
+        matches!(self, Self::AlphaBlend | Self::Additive | Self::Multiply)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -444,7 +543,7 @@ pub struct StageMaterial {
     pub uv_anim: StageUvAnim,
 }
 
-const MAT_STAGE_STD: u32 = 0x5fb0_ebe4; // nDraw::MaterialStd (lit stage terrain)
+const MAT_STAGE_STD: u32 = 0x5fb0_ebe4; // nDraw::MaterialStd (lit stage terrain and particles)
 const MAT_STAGE_CONSTANT: u32 = 0x2382_3d1b; // nDraw::MaterialConstant (unlit, no fog)
 const MAT_STAGE_CONSTANT_FOG: u32 = 0x3c89_94e1; // nDraw::MaterialConstantFog (unlit + fog fallback)
 
@@ -480,7 +579,6 @@ const DS_ZTEST_WRITE: u32 = 0xb813_91b9; // DSZTestWrite (Z-test + Z-write)
 const DS_ZTEST: u32 = 0x7d2f_61bb; // DSZTest (Z-test, Z-write OFF)
 
 const RS_MESH: u32 = 0x108c_f1c2; // RSMesh (cull back)
-const RS_MESH_BIAS4: u32 = 0x6d68_41c6; // RSMeshBias4 (cull back + bias)
 const RS_MESH_CN: u32 = 0x9233_31d0; // RSMeshCN (cull none / two-sided)
 
 const SAMPLER_ALBEDO_HASH: u32 = 0xcaa7_9222; // SSAlbedoMap (wrap)
@@ -609,7 +707,7 @@ pub fn encode_stage_with_normals(
             let mut has_std_alpha = false;
             let mut has_const_color = false;
             let mut has_const_alpha = false;
-            let mut has_cb_material = false;
+            let mut cb_material = None;
             for i in 0..n {
                 let cmd = word(block, 12 * i)? & 15;
                 let val = word(block, 12 * i + 4)?;
@@ -617,7 +715,7 @@ pub fn encode_stage_with_normals(
                 if cmd == 3 {
                     slots.push((12 * i + 4, h));
                 } else if cmd == 1 && h == CB_MATERIAL_HASH {
-                    has_cb_material = true;
+                    cb_material = Some(val as usize);
                 } else if cmd == 0 {
                     if val == FEAT_TRANSPARENCY_ALPHA {
                         has_std_alpha = true;
@@ -637,7 +735,7 @@ pub fn encode_stage_with_normals(
                 row,
                 block,
                 slots,
-                has_cb_material,
+                cb_material,
             };
             if tmpl.slots.iter().any(|&(_, h)| h == NORMAL) {
                 // m16a00d rock01: lit opaque, no alpha test or overlay pass.
@@ -667,13 +765,89 @@ pub fn encode_stage_with_normals(
 
     let lit_opaque = lit_opaque.context("missing static stage lit opaque MRL template")?;
     let unlit_tmpl = unlit_base.or(unlit_fog_base);
+    write_stage(paths, materials.iter(), header_word16.unwrap_or(0), |out, row, i, m| {
+        let normal = normals.get(&(i as u32));
+        let t = if normal.is_some() {
+            ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
+            normal_opaque.as_ref().context("missing GU stage normal shader")?
+        } else if m.unlit {
+            unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
+        } else if m.blend == StageBlendMode::Cutout {
+            lit_cutout.as_ref().unwrap_or(&lit_opaque)
+        } else {
+            &lit_opaque
+        };
+
+        out[row..row + 60].copy_from_slice(t.row);
+        let pos = out.len();
+        out.extend(t.block);
+
+        for &(off, h) in &t.slots {
+            let one_based = match h {
+                ALBEDO => (m.albedo + 1) as u32,
+                NORMAL => (*normal.context("missing stage normal map")? + 1) as u32,
+                _ => specular.map_or(0, |sp| (sp + 1) as u32),
+            };
+            out.patch(pos + off, one_based);
+        }
+
+        let pcnt = (word(t.row, 24)? & 0xfff) as usize;
+        for pi in 0..pcnt {
+            let p = pos + 12 * pi;
+            if word(out, p)? & 15 == 2 && word(out, p + 8)? == SAMPLER_ALBEDO_HASH {
+                out.patch(
+                    p + 4,
+                    if m.wrap_uv {
+                        SAMPLER_ALBEDO_HASH
+                    } else {
+                        SAMPLER_ALBEDO_CLAMP_HASH
+                    },
+                );
+            }
+        }
+
+        ensure!(
+            m.uv_anim == StageUvAnim::None || t.cb_material.is_some(),
+            "stage MRL template for {} missing CBMaterial (0x6c801214)",
+            m.name
+        );
+        let transparent = m.blend.transparent();
+        Ok(StagePass {
+            depth: if transparent { StageDepth::Test } else { StageDepth::TestWrite },
+            bias: if transparent && !m.two_sided { 4 } else { 0 },
+            alpha_ref: if m.blend == StageBlendMode::Cutout { 128 } else { 0 },
+        })
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum StageDepth {
+    Default,
+    Test,
+    Write,
+    TestWrite,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StagePass {
+    pub depth: StageDepth,
+    pub bias: u8,
+    pub alpha_ref: u8,
+}
+
+fn write_stage<'a>(
+    paths: &[String],
+    materials: impl ExactSizeIterator<Item = &'a StageMaterial>,
+    package: u32,
+    mut write_block: impl FnMut(&mut Vec<u8>, usize, usize, &StageMaterial) -> Result<StagePass>,
+) -> Result<Vec<u8>> {
     let mat_start = 28 + 76 * paths.len();
     let mut out = b"MRL\0".to_vec();
     for n in [
         0x22,
         materials.len().try_into()?,
         paths.len().try_into()?,
-        header_word16.unwrap_or(0),
+        package,
         28,
         mat_start.try_into()?,
     ] {
@@ -692,94 +866,41 @@ pub fn encode_stage_with_normals(
     }
     out.resize(mat_start + 60 * materials.len(), 0);
 
-    for (i, m) in materials.iter().enumerate() {
+    for (i, m) in materials.enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
-        let normal = normals.get(&(i as u32));
-        let t = if normal.is_some() {
-            ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
-            normal_opaque.as_ref().context("missing GU stage normal shader")?
-        } else if m.unlit {
-            unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
-        } else if m.blend == StageBlendMode::Cutout {
-            lit_cutout.as_ref().unwrap_or(&lit_opaque)
-        } else {
-            &lit_opaque
-        };
-
-        let is_trans_depth = matches!(m.blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
         let bs = match m.blend {
             StageBlendMode::Opaque | StageBlendMode::Cutout => BS_SOLID,
             StageBlendMode::AlphaBlend => BS_BLEND_ALPHA,
             StageBlendMode::Additive => BS_ADD_ALPHA,
-        };
-        let ds = if is_trans_depth {
-            DS_ZTEST
-        } else {
-            DS_ZTEST_WRITE
-        };
-        let rs = if m.two_sided {
-            RS_MESH_CN
-        } else if is_trans_depth {
-            RS_MESH_BIAS4
-        } else {
-            RS_MESH
+            StageBlendMode::Multiply => shader(0x18d, "BSMul"),
         };
         let pass_word = match m.blend {
             StageBlendMode::Opaque => 0x8c80_0000,
-            StageBlendMode::Cutout => 0x8d90_8000,
-            StageBlendMode::AlphaBlend | StageBlendMode::Additive => {
-                if m.two_sided {
-                    0x8f90_0000
-                } else {
-                    0x8f94_0000
-                }
+            StageBlendMode::Cutout => 0x8d90_0000,
+            StageBlendMode::AlphaBlend | StageBlendMode::Additive | StageBlendMode::Multiply => {
+                0x8f90_0000
             }
         };
-
         let row = mat_start + i * 60;
-        out[row..row + 60].copy_from_slice(t.row);
+        out.align(16);
+        let pos = out.len();
+        let pass = write_block(&mut out, row, i, m)?;
+        let bias = u32::from(pass.bias);
+        let ds = match pass.depth {
+            StageDepth::Default => shader(0x1b8, "DSDefault"),
+            StageDepth::Test => DS_ZTEST,
+            StageDepth::Write => shader(0x1bc, "DSZWrite"),
+            StageDepth::TestWrite => DS_ZTEST_WRITE,
+        };
+        let rs = mesh_raster(m.two_sided, bias)?;
         out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
         out.patch(row + 12, bs);
         out.patch(row + 16, ds);
         out.patch(row + 20, rs);
-        out.patch(row + 28, pass_word);
+        out.patch(row + 28, pass_word | (bias << 16) | (u32::from(pass.alpha_ref) << 8));
 
-        out.resize(out.len().next_multiple_of(16), 0);
-        let pos = out.len();
         out.patch(row + 52, pos.try_into()?);
-        out.patch(row + 56, 0);
-        out.extend(t.block);
-
-        for &(off, h) in &t.slots {
-            let one_based = match h {
-                ALBEDO => (m.albedo + 1) as u32,
-                NORMAL => (*normal.context("missing stage normal map")? + 1) as u32,
-                _ => specular.map_or(0, |sp| (sp + 1) as u32),
-            };
-            out.patch(pos + off, one_based);
-        }
-
-        let pcnt = (word(t.row, 24)? & 0xfff) as usize;
-        for pi in 0..pcnt {
-            let p = pos + 12 * pi;
-            if word(&out, p)? & 15 == 2 && word(&out, p + 8)? == SAMPLER_ALBEDO_HASH {
-                out.patch(
-                    p + 4,
-                    if m.wrap_uv {
-                        SAMPLER_ALBEDO_HASH
-                    } else {
-                        SAMPLER_ALBEDO_CLAMP_HASH
-                    },
-                );
-            }
-        }
-
         if let Some(anim_bytes) = encode_uv_anim_block(m.uv_anim)? {
-            ensure!(
-                t.has_cb_material,
-                "stage MRL template for {} missing CBMaterial (0x6c801214)",
-                m.name
-            );
             out.resize(out.len().next_multiple_of(16), 0);
             let anim_pos = out.len();
             out.patch(row + 48, u32::try_from(anim_bytes.len())?);
@@ -858,6 +979,46 @@ mod tests {
     }
 
     #[test]
+    fn skin_diffuse_is_finite_and_local_to_one_material() -> Result<()> {
+        let mut tpl = synthetic_template_mrl(&[(MAT_STAGE_STD, 0x8c80_0000, &[], true)]);
+        let row = word(&tpl, 24)? as usize;
+        let block = word(&tpl, row + 52)? as usize;
+        tpl.resize(block + 0xb0, 0);
+        tpl.patch(row + 8, 0xb0);
+        let materials = ["plain", "glowing"].map(|name| Material {
+            name: name.into(),
+            albedo: 0,
+            cutout: false,
+        });
+        let mut maps = SkinMaps::new(&tpl);
+        let encode = |maps: &SkinMaps<'_>| {
+            encode_skin_with_maps(
+                &tpl,
+                &["skin".into()],
+                &materials,
+                0,
+                &BTreeMap::new(),
+                None,
+                Some(maps),
+            )
+        };
+        let plain = encode(&maps)?;
+        let rgba = [2.0, 1.4, 0.0, 1.0];
+        maps.diffuse.insert(1, rgba);
+        let mut colored = encode(&maps)?;
+        let root = word(&colored, 24)? as usize;
+        let target = word(&colored, root + 60 + 52)? as usize + 0xa0;
+        for (i, value) in rgba.iter().enumerate() {
+            assert_eq!(word(&colored, target + 4 * i)?, value.to_bits());
+        }
+        colored[target..target + 16].copy_from_slice(&plain[target..target + 16]);
+        assert_eq!(colored, plain);
+        maps.diffuse.insert(1, [f32::NAN; 4]);
+        assert!(encode(&maps).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn skin_samples_alpha_for_either_blend_factor() -> Result<()> {
         let template = synthetic_template_mrl(&[
             (MAT_STAGE_STD, 0x8c80_0000, &[], true),
@@ -926,28 +1087,6 @@ mod tests {
         assert_eq!(word(&encoded, start + 36)?, 0x310);
         assert_eq!(word(&encoded, start + 40)?, 0x8500_3001);
         Ok(())
-    }
-
-    #[test]
-    fn effect_diffuse_keeps_materials_separate_and_preserves_uv() {
-        let mut template = synthetic_template_mrl(&[(MAT_STAGE_STD, 0, &[], false)]);
-        let row = word(&template, 24).unwrap() as usize;
-        let base = word(&template, row + 52).unwrap() as usize;
-        template.resize(base + 0xa0 + 128, 0);
-        template.patch(row + 8, 0xa0u32 + 128);
-        let mut data = effect_set(&template, &["a".into(), "b".into()], &["ta".into(), "tb".into()], true).unwrap();
-        let mut expected = data.clone();
-        let colors = [[0.7, 0.7, 0.7, 1.], [0.8, 0.9, 0.8, 1.]];
-        set_effect_diffuse(&mut data, &colors).unwrap();
-        for (index, color) in colors.iter().enumerate() {
-            let row = word(&expected, 24).unwrap() as usize + index * 60;
-            let offset = word(&expected, row + 52).unwrap() as usize + 0xa0;
-            for (i, value) in color.iter().enumerate() {
-                expected.patch(offset + i * 4, value.to_bits());
-            }
-        }
-        assert_eq!(data, expected);
-        assert!(set_effect_diffuse(&mut data, &colors[..1]).is_err());
     }
 
     #[test]

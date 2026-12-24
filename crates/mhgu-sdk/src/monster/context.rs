@@ -19,6 +19,7 @@ const ACTION_GROUP: Field<u8> = Field::at(29664);
 const ACTION_SLOT: Field<u8> = Field::at(29665);
 const PREV_GROUP: Field<u8> = Field::at(29666);
 const PREV_SLOT: Field<u8> = Field::at(29667);
+const ACTION_SEED: Field<u16> = Field::at(29672);
 const OWNED: Field<u8> = Field::at(29728);
 const BASE_KIND: Field<u8> = Field::at(46580);
 const SUB_KIND: Field<u8> = Field::at(46581);
@@ -32,6 +33,7 @@ const TARGET0_X: Field<f32> = Field::at(464);
 const TARGET0_Y: Field<f32> = Field::at(468);
 const TARGET0_Z: Field<f32> = Field::at(472);
 const TARGET_KIND: Field<u8> = Field::at(560);
+const TARGET_MODE: Field<u8> = Field::at(562);
 const TARGET_SLOTS_BASE: usize = 564;
 const HEALTH: Field<i32> = Field::at(880);
 const MAX_HEALTH: Field<i32> = Field::at(884);
@@ -39,6 +41,7 @@ const ENRAGED_STATE: Field<u8> = Field::at(1285);
 const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
 const SKIP_MONSTER_PUSH: Field<u8> = Field::at(1321);
+const SKIP_TERRAIN_PROBE: Field<u8> = Field::at(23765);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
 const QUEST_MAP: Field<u8> = Field::at(23734);
@@ -91,10 +94,34 @@ unsafe extern "C" fn play_motion(
     core::arch::naked_asm!("vldr s0,[sp]", "vmov s1,r2", "bx r3");
 }
 
-// GU B0870 reads the speed multiplier from hard-float s0 and updates status+920,
-// actor+1292 (rescaling active blends via 53A0F8), and actor+1612 (53A154).
+// B0170 takes both layer IDs and flags in r1..r3, with shared timing in s0/s1.
 #[unsafe(naked)]
-unsafe extern "C" fn set_speed(_actor: u32, _speed_bits: u32, _entry: usize) {
+unsafe extern "C" fn play_motion_pair(
+    _actor: u32,
+    _primary: u32,
+    _secondary: u32,
+    _flags: u32,
+    _blend: u32,
+    _first_frame: u32,
+    _entry: usize,
+) {
+    core::arch::naked_asm!(
+        "vldr s0,[sp]",
+        "vldr s1,[sp,#4]",
+        "ldr r12,[sp,#8]",
+        "bx r12"
+    );
+}
+
+// B0870 (motion speed) and 726DC (layer weight) both take one hard-float argument.
+#[unsafe(naked)]
+unsafe extern "C" fn set_motion_float(_actor: u32, _bits: u32, _entry: usize) {
+    core::arch::naked_asm!("vmov s0, r1", "bx r2");
+}
+
+// BF178 takes the contact height in s0 and reports contact in r0.
+#[unsafe(naked)]
+unsafe extern "C" fn landing_contact(_actor: u32, _bits: u32, _entry: usize) -> u32 {
     core::arch::naked_asm!("vmov s0, r1", "bx r2");
 }
 
@@ -159,12 +186,6 @@ impl<'a> MonsterContext<'a> {
         MonsterKind(self.actor.get(MONSTER_ID))
     }
 
-    /// Runtime MT Framework class name from `vtable[5]` (`getDTI()->mName`), e.g. `"uEm001_00"`.
-    #[deprecated(note = "use ctx.character().class_name()")]
-    pub fn class_name(&self) -> Option<&'static str> {
-        self.character().class_name()
-    }
-
     pub fn is_small(&self) -> bool {
         self.character()
             .class_name()
@@ -183,27 +204,73 @@ impl<'a> MonsterContext<'a> {
         MonsterSpawn::from_live(self.actor, self.status)
     }
 
-    #[deprecated(note = "use ctx.character().area()")]
-    pub fn area(&self) -> u8 {
-        self.character().area()
-    }
-
-    /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
-    pub fn active_area() -> Option<u8> {
-        Scene::active_area()
-    }
-
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).
     pub fn in_active_area(&self) -> bool {
         let area = self.character().area();
         area == 255 || Scene::active_area().is_none_or(|active| active == area)
     }
 
+    /// Shake the active quest camera without distance falloff. GU
+    /// 1CE9C sets 0x800 when neither an actor nor a point is supplied.
+    /// The caller still needs to be in the displayed area.
+    pub fn shake_camera_in_area(&self, preset: u8, horizontal: bool) {
+        let Some(area) = Scene::active_area() else {
+            return;
+        };
+        let owner_area = self.character().area();
+        if preset > 29
+            || (1u32 << preset) & 0x21c0_0fff == 0
+            || (owner_area != 255 && owner_area != area)
+        {
+            return;
+        }
+        let Some(manager) = (unsafe { crate::memory::singleton(0x184d750) }) else {
+            return;
+        };
+        let request: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x19148)) };
+        // 1D1AC adds the horizontal component for flag 0x400.
+        unsafe {
+            request(
+                manager.addr(),
+                preset.into(),
+                if horizontal { 0x400 } else { 0 },
+                0,
+                0,
+            );
+        }
+    }
+
+    /// Request a native quest-camera shake centered on a world position.
+    /// GU 49EAC checks the monster's area and forwards the request to the
+    /// active quest camera. GU selects duration, falloff and priority.
+    pub fn shake_camera_at(&self, preset: u8, position: [f32; 3]) {
+        if preset > 29
+            || !position.into_iter().all(f32::is_finite)
+            || Scene::active_area().is_none()
+            || unsafe { crate::memory::singleton(0x184d750) }.is_none()
+        {
+            return;
+        }
+        let request: unsafe extern "C" fn(u32, u32, *const f32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x49eac)) };
+        unsafe {
+            request(self.actor_address(), preset.into(), position.as_ptr(), 0);
+        }
+    }
+
     /// Skip GU's monster push pass (17CBF0) for this tick. A5198 resets
     /// this byte independently of the hunter contact flag at status +1320.
     pub fn suppress_monster_push(&mut self) {
         self.status.set(SKIP_MONSTER_PUSH, 1);
+    }
+
+    /// Runtime only. Set before A6298 on an opted-in common actor, on every peer.
+    #[doc(hidden)]
+    pub fn suppress_terrain_correction(&mut self) {
+        self.status.set(SKIP_TERRAIN_PROBE, 1); // BDF1C, BF340 and BE010
+        self.status.set(Field::at(1468), 1u8); // BF340 floor clamp
+        self.status.set(Field::at(2328), 1u8); // A62D4 wall correction
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).
@@ -240,6 +307,14 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Replace only the requested BDD collision gates in the native status mask.
+    /// Leave unrelated part-break bits intact (A3CB0).
+    pub fn set_collision_gates(&mut self, mask: u16, enabled: u16) {
+        let field = Field::<u16>::at(948);
+        self.status
+            .set(field, (self.broken_parts_mask() & !mask) | (enabled & mask));
+    }
+
     /// Synchronize a part stagger/break count byte (`status + 956 + 12 * part`) on the simulation owner.
     pub fn set_part_break_state(&mut self, part: u8, count: u8) {
         if self.locally_owned() && part < 8 {
@@ -247,10 +322,16 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Reward slots already credited by GU (99F98/9D458). Bit zero is
+    /// a non-reward condition and is independent of the detached-tail flag.
+    pub fn part_break_reward_mask(&self) -> u8 {
+        self.status.get::<u8>(Field::at(23742)) & 0x3e
+    }
+
     /// Whether GU has already recorded a part-break reward report for `slot`
     /// (`1..=5`, bit `1 << slot` in `status + 23742`).
     pub fn part_break_reward_reported(&self, slot: u8) -> bool {
-        (1..=5).contains(&slot) && (self.status.get::<u8>(Field::at(23742)) & (1 << slot)) != 0
+        (1..=5).contains(&slot) && self.part_break_reward_mask() & (1 << slot) != 0
     }
 
     /// Report a completed part-break reward slot (`1..=5`) through GU's native
@@ -275,6 +356,16 @@ impl<'a> MonsterContext<'a> {
             unsafe { core::mem::transmute(entry(0x9d458)) };
         unsafe { report(self.actor.addr(), u32::from(slot), 0) };
         self.part_break_reward_reported(slot)
+    }
+
+    /// Request a regular GU material pickup using the active quest's rHagi
+    /// row. GU owns the actor quota, floor projection and pickup pool.
+    pub fn drop_material(&self, position: [f32; 3]) -> bool {
+        self.locally_owned()
+            && position.into_iter().all(f32::is_finite)
+            && self.actor.get::<u32>(Field::at(30184)) != 0
+            && (0..5).all(|i| self.actor.get::<u32>(Field::at(30260 + 4 * i)) != 0)
+            && crate::combat::collision::hurt::drop_material(self.actor, position)
     }
 
     pub fn tail_detached(&self) -> bool {
@@ -311,23 +402,6 @@ impl<'a> MonsterContext<'a> {
     pub fn roster_slot(&self) -> Option<usize> {
         crate::entity::roster::slot_of(self.actor_address())
     }
-    /// World translation of a joint on the active monster model (uEnemy virtual +208).
-    #[deprecated(note = "use ctx.character().joint_position(joint)")]
-    pub fn joint_position(&self, joint: u16) -> Option<[f32; 3]> {
-        self.character().joint_position(joint)
-    }
-
-    /// Column-major world transform of a mapped joint on the current pose.
-    #[deprecated(note = "use ctx.character().joint_transform(joint)")]
-    pub fn joint_transform(&self, joint: u16) -> Option<[f32; 16]> {
-        self.character().joint_transform(joint)
-    }
-
-    /// Probe the active area's floor at an arbitrary world position using the actor's native collision mask.
-    #[deprecated(note = "use ctx.character().floor_at(position)")]
-    pub fn floor_at(&self, position: [f32; 3]) -> Option<f32> {
-        self.character().floor_at(position)
-    }
     /// Eligible airborne hunters in this actor's area. GU 16ABAC uses the same roster and activity predicates.
     pub fn airborne_hunters(&self) -> [Option<[f32; 3]>; 4] {
         self.hunter_positions(true)
@@ -359,8 +433,7 @@ impl<'a> MonsterContext<'a> {
                     && excluded(h.addr()) == 0
                     && hunter.area() == self.character().area()
                     && (!airborne
-                        || (h.get::<u8>(Field::at(10057)) & 0x40 != 0
-                            && hunter.evade_invulnerability_remaining() <= 0.))
+                        || (hunter.airborne() && hunter.evade_invulnerability_remaining() <= 0.))
                 {
                     *point = Some(hunter.character().position());
                 }
@@ -388,9 +461,167 @@ impl<'a> MonsterContext<'a> {
         self.status.get(Field::at(64))
     }
 
+    /// Switch a normal ground (0) or flying (1) actor with GU BC8B0. This
+    /// updates the wall probe as well as the movement mode used by BF340,
+    /// damage reactions and ground restraints. Landing snaps to GU's floor.
+    /// Call on each peer for a locally played motion, never to move a peer.
+    pub fn set_flying(&mut self, flying: bool) -> bool {
+        let mode = self.status.get(MOVE_MODE);
+        if mode == u8::from(flying) {
+            return true;
+        }
+        if mode > 1 || !self.has_movement_collision() {
+            return false;
+        }
+        let switch: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xbc8b0)) };
+        unsafe { switch(self.actor_address(), u32::from(flying)) };
+        true
+    }
+
+    fn has_movement_collision(&self) -> bool {
+        // BC8B0 and BCA40 dereference the DTB collision row returned by 712A4.
+        let Some(base) = (unsafe { Object::at(self.actor.get(Field::at(30184))) }) else {
+            return false;
+        };
+        let row = usize::from(self.status.get::<u8>(Field::at(23734)) == 103);
+        usize::from(base.get::<u8>(Field::at(197))) > row && base.get::<u32>(Field::at(132)) != 0
+    }
+
+    /// GU BCA40 raises a grounded actor by a size-scaled height and switches
+    /// to its flying collision row. Re-entering flight never adds height twice.
+    pub fn take_off(&mut self, height: f32) -> bool {
+        let mode = self.status.get(MOVE_MODE);
+        if mode == 1 {
+            return true;
+        }
+        if mode != 0 || !height.is_finite() || !self.has_movement_collision() {
+            return false;
+        }
+        unsafe { set_motion_float(self.actor.addr(), height.to_bits(), entry(0xbca40)) };
+        true
+    }
+
+    /// GU BF178 checks the current position against the terrain, including
+    /// the scaled contact offset. On contact it refreshes the floor used by
+    /// set_flying(false). The action decides when to switch movement modes.
+    pub fn check_landing(&mut self, height: f32) -> bool {
+        self.status.get(MOVE_MODE) == 1
+            && height.is_finite()
+            && unsafe { crate::memory::singleton(0x21270e0) }.is_some()
+            && unsafe { landing_contact(self.actor.addr(), height.to_bits(), entry(0xbf178)) == 1 }
+    }
+
+    /// Set the actor-local velocity and acceleration consumed by GU 7A8DC.
+    pub fn set_local_motion(&mut self, velocity: [f32; 3], acceleration: [f32; 3]) {
+        if velocity.into_iter().chain(acceleration).all(f32::is_finite) {
+            self.status.set(Field::at(16), velocity);
+            self.status.set(Field::at(32), acceleration);
+        }
+    }
+
+    /// Integrate one scene tick in GU's current pitch, yaw and roll. Call
+    /// once per moving tick, independently of the animation playback speed.
+    pub fn step_local_motion(&mut self) {
+        let step: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0x7a8dc)) };
+        unsafe { step(self.actor.addr(), self.status.addr() + 80, 0) };
+    }
+
+    /// Add the root delta of a separate LMT track over the primary layer's
+    /// current-to-next interval. GU B0EB0 applies actor size and heading.
+    pub fn apply_motion_track(&mut self, clip: u16, heading: Angle) {
+        if clip >> 8 >= 16 {
+            return;
+        }
+        let apply: unsafe extern "C" fn(u32, u32, u32, *const f32) =
+            unsafe { core::mem::transmute(entry(0xb0eb0)) };
+        let axes = [1., 1., 1., 0.];
+        unsafe {
+            apply(
+                self.actor.addr(),
+                clip.into(),
+                heading.units().into(),
+                axes.as_ptr(),
+            )
+        };
+    }
+
     pub fn primary_target_position(&self) -> Option<[f32; 3]> {
         (self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE)) != 255)
             .then(|| self.status.get(Field::at(464)))
+    }
+
+    /// Resolve the primary target's native floor zone (GU 979CC).
+    /// An absent target, unloaded actor or missing surface has no zone.
+    pub fn primary_target_zone(&self) -> Option<u8> {
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        if slot == 255 {
+            return None;
+        }
+        let kind = self.status.get(TARGET_KIND);
+        // 979CC delegates to the target manager for actors, or queries
+        // the collision manager at the cached target position.
+        let manager = match kind {
+            1 => 0x1885b58,
+            2 => 0x1885468,
+            3 => 0x1851fe0,
+            7 if self.actor.get::<u8>(Field::at(29436)) == 10 => 0x1892550,
+            _ => 0x21270e0,
+        };
+        unsafe { crate::memory::singleton(manager) }?;
+        let mode = self.status.get(TARGET_MODE);
+        let zone: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x979cc)) };
+        let id = unsafe {
+            zone(
+                self.actor_address(),
+                0,
+                0,
+                kind.into(),
+                mode.into(),
+                slot.into(),
+            )
+        };
+        (id < 255).then_some(id as u8)
+    }
+
+    /// A borrowed live hunter for the primary player target. C2EB4
+    /// handles masked slots and checks the actor's player DTI.
+    pub fn primary_hunter_actor(&self) -> Option<Hunter<'_>> {
+        self.primary_hunter()?;
+        unsafe { crate::memory::singleton(0x1885b58) }?;
+        let at: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2eb4)) };
+        let mode = self.status.get(TARGET_MODE);
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        unsafe { Hunter::from_raw(at(self.actor_address(), mode.into(), slot.into())) }
+    }
+
+    /// The Palico branch of GU 8EBE0, before the extra floor comparison.
+    /// 1129214 tests both the airborne bit and its suppression bit.
+    pub fn primary_palico_airborne(&self) -> bool {
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        if self.status.get(TARGET_KIND) != 2
+            || slot == 255
+            || unsafe { crate::memory::singleton(0x1885468) }.is_none()
+        {
+            return false;
+        }
+        let find: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2f88)) };
+        let airborne: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x1129214)) };
+        let actor = unsafe {
+            find(
+                self.actor_address(),
+                self.status.get(TARGET_MODE).into(),
+                slot.into(),
+            )
+        };
+        unsafe { Object::at(actor) }.is_some_and(|cat| {
+            cat.get::<u32>(Field::at(13096)) != 0 && unsafe { airborne(actor) } == 1
+        })
     }
 
     /// Individual player index currently followed by GU's primary target.
@@ -402,7 +633,7 @@ impl<'a> MonsterContext<'a> {
         if index == 255 {
             return None;
         }
-        let slot = if self.status.get::<u8>(Field::at(562)) == 10 {
+        let slot = if self.status.get(TARGET_MODE) == 10 {
             index.trailing_zeros() as u8
         } else {
             index
@@ -414,7 +645,7 @@ impl<'a> MonsterContext<'a> {
     pub fn track_hunter(&mut self, slot: u8) {
         if slot < 4 && self.locally_owned() {
             self.status.set(TARGET_KIND, 1);
-            self.status.set(Field::at(562), 0u8);
+            self.status.set(TARGET_MODE, 0);
             self.status.set(Field::at(TARGET_SLOTS_BASE), slot);
             let refresh: unsafe extern "C" fn(u32, u32, u32) -> u32 =
                 unsafe { core::mem::transmute(entry(0xc46c8)) };
@@ -428,7 +659,7 @@ impl<'a> MonsterContext<'a> {
     pub fn clear_primary_target(&mut self) {
         if self.locally_owned() {
             self.status.set(TARGET_KIND, 0);
-            self.status.set(Field::at(562), 0u8);
+            self.status.set(TARGET_MODE, 0);
             self.status.set(Field::at(TARGET_SLOTS_BASE), 255u8);
         }
     }
@@ -574,18 +805,37 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
-    /// Set the authoritative position consumed by GU A8138 before updating the model.
+    /// Set the AI owner's authoritative position outside motion playback.
     pub fn set_simulation_position(&mut self, position: [f32; 3]) {
-        if self.locally_owned() && position.iter().all(|n| n.is_finite()) {
+        if self.locally_owned() {
+            self.set_motion_position(position);
+        }
+    }
+
+    /// Apply displacement or a resolved landing from the accepted action on
+    /// this console. GU A8138 consumes the simulation position before posing
+    /// the model. This leaves the previous sample and terrain checks intact.
+    pub fn set_motion_position(&mut self, position: [f32; 3]) {
+        if position.into_iter().all(f32::is_finite) {
             self.status.set(Field::at(64), position);
         }
     }
 
-    /// Apply the simulation owner's heading to the same status field as GU 77124.
-    pub fn set_yaw(&mut self, heading: crate::geometry::Angle) {
-        if self.locally_owned() {
-            self.status.set(STATUS_YAW_U16, u32::from(heading.units()));
+    /// Rebase a terrain-independent motion on each peer after GU accepted the action.
+    /// Move the previous sample with it so this change of origin creates no velocity.
+    /// Ordinary grounded motions use `set_motion_position` and `set_yaw`.
+    pub fn set_motion_pose(&mut self, position: [f32; 3], heading: Angle) {
+        if self.status.get(SKIP_TERRAIN_PROBE) != 0 && position.iter().all(|n| n.is_finite()) {
+            self.status.set(Field::at(0), position);
+            self.status.set(Field::at(64), position);
+            self.set_yaw(heading);
         }
+    }
+
+    /// Apply the local heading used by GU 77124 and root motion. Run an
+    /// accepted action's turns on every peer. Keep AI decisions in owner code.
+    pub fn set_yaw(&mut self, heading: crate::geometry::Angle) {
+        self.status.set(STATUS_YAW_U16, u32::from(heading.units()));
     }
 
     /// Facing from GU's enemy status, used by its target-angle calculation.
@@ -608,30 +858,26 @@ impl<'a> MonsterContext<'a> {
         self.status.get(GROUND_Y)
     }
 
-    #[deprecated(note = "use ctx.character().position()")]
-    pub fn position(&self) -> [f32; 3] {
-        self.character().position()
-    }
-
-    /// Whether GU has bound an rModel to this actor (the resource set by 939DA4).
-    #[deprecated(note = "use ctx.character().has_model()")]
-    pub fn has_model(&self) -> bool {
-        self.character().has_model()
-    }
-
-    #[deprecated(note = "use ctx.character().scale()")]
-    pub fn scale(&self) -> [f32; 3] {
-        self.character().scale()
-    }
-
     pub fn current_action(&self) -> ActionId {
         ActionId::new(self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT))
     }
 
-    /// Current sample on the active GU animation track.
-    #[deprecated(note = "use ctx.character().motion_sample()")]
-    pub fn motion_sample(&self) -> f32 {
-        self.character().motion_sample()
+    /// GU 76154 stores the accepted action's random word here and copies it
+    /// into the native action message. Reading it does not advance the scene RNG.
+    pub fn action_seed(&self) -> u16 {
+        self.actor.get(ACTION_SEED)
+    }
+
+    /// A reproducible draw from the accepted GU action. Index by marker or
+    /// projectile component, so omitted effects and repeated samples cannot
+    /// shift subsequent draws. Cache the result for events outliving the action.
+    pub fn action_roll(&self, index: u32) -> u32 {
+        // Mix the indexed word with the MurmurHash3 32-bit finalizer.
+        let offset = 0x9e37_79b9u32.wrapping_mul(index.wrapping_add(1));
+        let mut x = u32::from(self.action_seed()).wrapping_add(offset);
+        x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
+        x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
+        x ^ (x >> 16)
     }
 
     /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
@@ -639,8 +885,35 @@ impl<'a> MonsterContext<'a> {
         self.status.get(Field::at(24076))
     }
 
+    /// GU A2C04 sets the paralysis bit. A synthetic ground restraint may
+    /// share its action and countdown without setting this bit.
+    pub fn is_paralyzed(&self) -> bool {
+        self.status.get::<u8>(Field::at(24072)) & 4 != 0
+    }
+
     pub fn set_ailment_frames(&mut self, frames: f32) {
         self.status.set(Field::at(24076), frames.max(0.));
+    }
+
+    /// Start the full native hold after an authored fall. Read the same DT
+    /// tune row as A28BC/A2C04/A2F0C without applying the ailment twice.
+    /// A synthetic restraint has no active ailment bit and keeps its own timer.
+    pub fn restart_ailment_timer(&mut self) {
+        let offset = match self.status.get::<u8>(Field::at(24072)) & (1 | 4 | 16) {
+            1 => 156,
+            4 => 160,
+            16 => 164,
+            _ => return,
+        };
+        // 71078 returns the DT tune object +100. Duration is row +6.
+        if let Some(tune) = unsafe { Object::at(self.actor.get(Field::at(30188))) }
+            && let Some(row) = unsafe { Object::at(tune.get(Field::at(offset))) }
+        {
+            let frames = row.get::<i16>(Field::at(6));
+            if frames > 0 {
+                self.set_ailment_frames(f32::from(frames));
+            }
+        }
     }
 
     /// Finish a custom action's timed control via the same cleanup as GU 76154.
@@ -706,10 +979,42 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Start two simultaneous LMT clips with GU's common timing and motion flags.
+    /// ACD9C reserves two layers for enemies. Keep the primary on a single-layer actor.
+    pub fn play_clip_pair(
+        &mut self,
+        clips: [u16; 2],
+        first_frame: u32,
+        blend_frames: f32,
+        flags: u32,
+        weight: f32,
+    ) {
+        if self.actor.get::<u32>(Field::at(1188)) < 2 || !weight.is_finite() {
+            self.play_clip_blended(clips[0], first_frame, blend_frames);
+            return;
+        }
+        unsafe {
+            play_motion_pair(
+                self.actor.addr(),
+                clips[0].into(),
+                clips[1].into(),
+                flags,
+                blend_frames.to_bits(),
+                (first_frame as f32).to_bits(),
+                entry(0xb0170),
+            );
+            set_motion_float(
+                self.actor.addr(),
+                weight.clamp(0.0, 1.0).to_bits(),
+                entry(0x726dc),
+            );
+        }
+    }
+
     /// Apply a motion playback speed multiplier via GU B0870 (`status+920`, `actor+1292`, `actor+1612`).
     pub fn set_motion_speed(&mut self, speed: f32) {
         if speed.is_finite() && speed > 0.0 {
-            unsafe { set_speed(self.actor.addr(), speed.to_bits(), entry(0xb0870)) };
+            unsafe { set_motion_float(self.actor.addr(), speed.to_bits(), entry(0xb0870)) };
         }
     }
 
@@ -725,6 +1030,13 @@ impl<'a> MonsterContext<'a> {
     /// Open a fresh serial on the selected GU channel, with its own HDE/HTS row.
     pub fn open_attack_channel(&mut self, channel: AttackChannel, row: u16, flags: u32) {
         self.open_attack_channel_with(channel, row, flags, 1, 0.0);
+    }
+
+    /// Start a contact immediately and keep its hit serial until the caller
+    /// closes or replaces the channel. GU 7DC2C uses 0x800 to skip the HDE
+    /// start delay and 2 to keep the active duration refreshed each tick.
+    pub fn open_sustained_attack_channel(&mut self, channel: AttackChannel, row: u16) {
+        self.open_attack_channel_with(channel, row, 0, 0x802, 0.0);
     }
 
     /// Open a fresh serial on the selected GU channel clocked by pure scene time (`7DC2C` `a4 = 5`),
@@ -850,17 +1162,34 @@ impl<'a> MonsterContext<'a> {
         &mut self,
         first: u32,
         segments: &[MotionSegment<'_>],
-        mut blend: impl FnMut(&Self, u16) -> f32,
-        mut on_marker: impl FnMut(&mut Self, u16, u32, f32),
+        blend: impl FnMut(&Self, u16) -> f32,
+        on_marker: impl FnMut(&mut Self, u16, u32, f32),
         on_complete: impl FnOnce(&mut Self),
     ) {
+        if self.tick_motion_sequence_local(first, segments, blend, on_marker)
+            && self.locally_owned()
+        {
+            on_complete(self);
+        }
+    }
+
+    /// Advance clips and markers on either peer. Returns true on the last
+    /// clip's terminal sample. Callers supporting mid-action AI handoffs can
+    /// retain this signal until ownership changes or a new action starts.
+    pub fn tick_motion_sequence_local(
+        &mut self,
+        first: u32,
+        segments: &[MotionSegment<'_>],
+        mut blend: impl FnMut(&Self, u16) -> f32,
+        mut on_marker: impl FnMut(&mut Self, u16, u32, f32),
+    ) -> bool {
         const PHASE: Field<u8> = Field::at(417);
         let phase = self.status.get(PHASE);
         if segments.is_empty()
             || phase == 255
             || segments.iter().map(|s| s.markers.len() + 1).sum::<usize>() > 254
         {
-            return;
+            return false;
         }
         let action = self.current_action();
         let mut entering = phase == 0;
@@ -890,7 +1219,7 @@ impl<'a> MonsterContext<'a> {
                 self.status.set(PHASE, 1 + cursor as u8);
                 on_marker(self, segment.clip, stamp, frame);
                 if self.current_action() != action || self.status.get(PHASE) != 1 + cursor as u8 {
-                    return;
+                    return false;
                 }
             }
             if i + 1 < segments.len() {
@@ -900,7 +1229,7 @@ impl<'a> MonsterContext<'a> {
                     frame.is_finite() && frame >= segment.transition as f32
                 };
                 if !ready {
-                    return;
+                    return false;
                 }
                 base = end + 1;
                 cursor = base;
@@ -908,15 +1237,7 @@ impl<'a> MonsterContext<'a> {
                 start = 0;
             }
         }
-        if !entering && self.locally_owned() && self.character().motion_ended() {
-            on_complete(self);
-        }
-    }
-
-    /// Whether GU has reported the terminal sample of the active motion.
-    #[deprecated(note = "use ctx.character().motion_ended()")]
-    pub fn motion_ended(&self) -> bool {
-        self.character().motion_ended()
+        !entering && self.character().motion_ended()
     }
 
     /// Restart the motion sequence owned by this action's behavior callback.
@@ -945,6 +1266,29 @@ impl<'a> MonsterContext<'a> {
                 unsafe { core::mem::transmute(*methods.add(1056 / 4)) };
             unsafe { body_point(actor) };
         }
+    }
+
+    /// Finish the local pose through GU, retaining a generation-checked
+    /// reference only if the native body point was created by this call.
+    /// Point ownership, skill rolls and rewards remain with the engine.
+    pub fn finish_slain_motion_tracked(&mut self) -> Option<crate::gather::BodyCarve> {
+        let handle = Field::<i32>::at(23864);
+        let vacant = self.status.get(handle) == -1;
+        let track = vacant && crate::gather::track_allocations();
+        self.finish_slain_motion();
+        if !track {
+            return None;
+        }
+        crate::gather::BodyCarve::capture(self.status.get(handle), self.character().area())
+    }
+
+    /// Call once on entry to a custom damage reaction, as GU A134C does.
+    /// GU 82D8C keeps protected scripts and otherwise lets 8282C choose
+    /// the recovery state. This resets the local cursor without dispatching.
+    pub fn interrupt_emc_for_reaction(&mut self) {
+        let interrupt: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x82d8c)) };
+        unsafe { interrupt(self.actor_address(), 18, 0) };
     }
 
     pub fn next_emc_action(&self) -> Option<ActionId> {
@@ -984,12 +1328,15 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
-    fn main_script(&self, state: u8) -> Option<u32> {
+    fn emc_script(&self, table: u8, state: u8) -> Option<u32> {
+        if table >= 21 {
+            return None;
+        }
         let tables = unsafe { Object::at(self.actor.get(Field::at(29428))) }?;
-        let main = unsafe { Object::at(tables.get(Field::at(0))) }?;
+        let scripts = unsafe { Object::at(tables.get(Field::at(4 * usize::from(table)))) }?;
         // GU script lists are null-terminated. Stop at the first missing row.
         for i in 0..=state {
-            let pc = main.get::<u32>(Field::at(4 * usize::from(i)));
+            let pc = scripts.get::<u32>(Field::at(4 * usize::from(i)));
             if pc == 0 {
                 return None;
             }
@@ -1000,6 +1347,31 @@ impl<'a> MonsterContext<'a> {
         None
     }
 
+    /// Local interpreter position (table, slot, byte offset of the next instruction).
+    /// Match against known offsets of the loaded program. A network action packet
+    /// does not transfer this cursor, and a missing or unrelated cursor is possible.
+    pub fn emc_position(&self) -> Option<(u8, u8, u32)> {
+        let pc = self.actor.get::<u32>(Field::at(29432));
+        if pc == 0 {
+            return None;
+        }
+        let table = self.emc_table();
+        let slot = self.emc_state();
+        let start = self.emc_script(table, slot)?;
+        Some((table, slot, pc.checked_sub(start)?))
+    }
+
+    /// Evaluate the first arm of GU's EMC 2E for target slot zero. GU uses
+    /// the stored coordinates even when the target index has been cleared.
+    pub fn emc_target_positive(&self) -> bool {
+        // 87520 receives the operands, then scans to the else on a negative
+        // angle. Two empty arms let GU calculate its own skip without moving PC.
+        const ARGS: &[u8] = &[0, 0, 0x2e, 2, 0x2e, 0xff, 0xff];
+        let branch: unsafe extern "C" fn(u32, *const u8) -> i32 =
+            unsafe { core::mem::transmute(entry(0x87520)) };
+        unsafe { branch(self.actor_address(), ARGS.as_ptr()) == 0 }
+    }
+
     /// Return to a main-table state after an interruption. Discard the macro
     /// return stack and delay as GU 8282C does, without replaying spawn setup.
     /// A missing state keeps the native continuation.
@@ -1007,7 +1379,7 @@ impl<'a> MonsterContext<'a> {
         if !self.locally_owned() || self.status.get::<u8>(Field::at(417)) == 255 {
             return;
         }
-        if let Some(pc) = self.main_script(state) {
+        if let Some(pc) = self.emc_script(0, state) {
             self.actor.set(Field::at(29432), pc);
             self.actor.set(EMC_TABLE, 0);
             self.actor.set(EMC_STATE, state);
@@ -1018,18 +1390,99 @@ impl<'a> MonsterContext<'a> {
         self.resume_emc();
     }
 
+    /// Resolve the primary target through GU C2884 and retain the resulting
+    /// point until the next explicit update.
+    pub fn capture_look_target(&mut self) {
+        let capture: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2884)) };
+        unsafe {
+            capture(self.actor_address(), 0, 0);
+        }
+    }
+
+    /// Configure GU A79F8 for the current frame. The six positive and
+    /// negative shares correspond to indices in the DTP look list.
+    pub fn track_from(
+        &mut self,
+        origin: [f32; 3],
+        yaw: u16,
+        rate: f32,
+        positive: [u16; 6],
+        negative: [u16; 6],
+    ) {
+        if !origin.into_iter().all(f32::is_finite) || !rate.is_finite() || rate <= 0. {
+            return;
+        }
+        self.actor.set(Field::at(29996), positive);
+        self.actor.set(Field::at(30008), negative);
+        self.actor.set(Field::at(30020), rate);
+        self.actor.set(Field::at(30024), 3u8);
+        self.actor.set(Field::at(30025), 1u8);
+        self.actor
+            .set(Field::at(30032), [origin[0], origin[1], origin[2], 0.]);
+        self.actor.set(Field::at(30064), u32::from(yaw));
+    }
+
+    /// Run GU's normal paint handler without re-entering a species callback.
+    pub fn apply_paint(&mut self) {
+        let apply: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc0908)) };
+        unsafe {
+            apply(self.actor_address());
+        }
+    }
+
+    /// Airborne-hit buildup queued by GU 9DBF8, before the A3300 pass.
+    pub fn take_mount_buildup(&mut self) -> u16 {
+        let queued = Field::<i16>::at(1242);
+        let amount = self.status.get(queued).max(0);
+        self.status.set(queued, 0);
+        amount as u16
+    }
+
+    /// Add to this tick's queue, leaving the threshold and eligibility to GU.
+    pub fn queue_mount_buildup(&mut self, amount: u16) {
+        let queued = Field::<i16>::at(1242);
+        self.status.set(
+            queued,
+            self.status.get(queued).saturating_add_unsigned(amount),
+        );
+    }
+
+    /// Native airborne-hit meter, separate from the KO and exhaust meters.
+    pub fn mount_buildup(&self) -> u16 {
+        self.status.get::<i16>(Field::at(23950)).max(0) as u16
+    }
+    pub fn restore_mount_buildup(&mut self, amount: u16) {
+        let threshold = self.status.get::<i16>(Field::at(23952)).max(0);
+        self.status
+            .set(Field::at(23950), amount.min(threshold as u16) as i16);
+    }
+
+    /// Replace GU's queued rage and clear the pending enrage bit for a
+    /// controller that supplies its own native rage state.
+    pub fn set_pending_rage(&mut self, value: u16) {
+        self.status
+            .set(Field::at(1296), value.min(i16::MAX as u16) as i16);
+        let requests = Field::<u16>::at(866);
+        self.status.set(requests, self.status.get(requests) & !4);
+    }
+
     /// Complete a plugin-owned decision action without starting an animation.
     pub fn resume_emc(&mut self) {
         let phase = Field::<u8>::at(417);
         // A replica may finish its recovery just before it becomes the owner.
         // Only consume the phase when we can actually schedule GU's interpreter.
         if self.locally_owned() && self.status.get(phase) != 255 {
+            let previous = self.status.get(phase);
             self.status.set(phase, 255);
             let table = self.actor.get(Field::<*const usize>::at(0));
             let resume: unsafe extern "C" fn(u32) -> u32 =
                 unsafe { core::mem::transmute(*table.add(988 / 4)) };
-            unsafe {
-                resume(self.actor_address());
+            if unsafe { resume(self.actor_address()) } == super::behavior::RETRY
+                && self.status.get(phase) == 255
+            {
+                self.status.set(phase, previous);
             }
         }
     }
@@ -1071,6 +1524,16 @@ impl<'a> MonsterContext<'a> {
         let select: unsafe extern "C" fn(u32, u32, u32) =
             unsafe { core::mem::transmute(entry(0xbabb8)) };
         unsafe { select(self.actor.addr(), u32::from(slot), u32::from(alt_row)) };
+    }
+
+    /// Point a single live hitzone at a resident GU ten-byte row. Like BABB8,
+    /// this updates a per-actor pointer, leaving the shared DTT untouched.
+    /// Call reset_hit_zones to return to the native table.
+    pub fn set_static_hit_zone(&mut self, slot: u8, row: &'static [u8; 10]) {
+        if slot < 8 && self.actor.get::<u32>(Field::at(30188)) != 0 {
+            self.status
+                .set(Field::at(1048 + 4 * usize::from(slot)), row.as_ptr() as u32);
+        }
     }
 
     /// Check GU's native rage flag (`0x81744`: `actor+5129 & 0x40 == 0 && status+1304 == 1`,
@@ -1202,18 +1665,14 @@ impl<'a> MonsterContext<'a> {
         self.status.get(FEROCIOUS_STATE) != 0
     }
 
-    /// Part-break state for `part` (`0x9d428`: `[status + 956 + 12 * part]`).
+    /// Native stagger count (9D428), capped at 14 by 97DDC and 99D64.
+    /// CB22C restores all eight counts and remaining durability before a
+    /// received action starts. See `part_break_stage` for cut/break progress.
     pub fn part_break_state(&self, part: u8) -> u8 {
         if part >= 8 {
             return 0;
         }
         self.status.get(Field::at(956 + 12 * usize::from(part)))
-    }
-
-    /// Quest difficulty with zero-based rank values.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
-    pub fn quest_rank_raw(&self) -> u8 {
-        Scene::quest_rank().map_or(0, |rank| rank as u8)
     }
 
     /// Active `EMC` table index (`actor+29436`).

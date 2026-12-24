@@ -1,23 +1,61 @@
 //! Convert MH4U 3DS monster archives for the primary and any named actors
 //! into Switch MHGU 1.4 enemy ARCs, icons, battle BGM STQR/Opus, and Rust SDK bindings.
 mod attacks;
+mod commands;
 mod companion;
+mod native;
 mod source;
-pub use attacks::WorldAttack;
+pub use attacks::{WorldAttack, WorldCapsule};
+pub use commands::{ActionLink, ActionMarker, Destination, single_area};
+pub use mh4u_resource::emc::EmcFile;
 pub use mh4u_resource::etd::AttackRow;
+pub use mhgu_resource::dtp::BreakReward;
+pub use native::{NativeQuery, inspect as inspect_actions};
 use source::ResolvedAssets;
 
 #[derive(Default)]
 pub struct Extensions {
     pub carve_geometry: CarveGeometry,
+    /// Build a separately loaded encounter scene using the same mesh conversion settings.
+    pub scene: Option<fn(&SceneBuilder<'_>, &mut String) -> Result<()>>,
+    /// Map this entity's MH4U EMD conditions to GU reward groups.
+    pub break_rewards: &'static [(u8, BreakReward)],
     pub world_attacks: Vec<WorldAttack>,
+    pub world_capsules: Vec<WorldCapsule>,
     pub effect_routes: &'static [EffectRoute],
+    /// Fixed MH4U surface for encounters on a single terrain (C09908).
+    /// Unset preserves the GU proof's surface selector.
+    pub effect_surface: Option<u8>,
+    /// Multiply dry dust by the current stage's native PEC colour.
+    pub stage_dust_color: bool,
+    /// Translucent sheets that use the GU additive glow pass, by albedo leaf.
+    pub additive_glow: &'static [&'static str],
+    /// Restore static joint rotations that were supplied by a source pose callback.
+    pub joint_pose: Option<JointPose>,
     /// Logical root of the companion's relative subtree, if it shares the main skeleton.
     pub relative_root: Option<u8>,
     /// A shared model can include another actor's detachable tail.
     pub skip_tail_model: bool,
     /// A GUI atlas position verified by the content plugin.
     pub icon_tile: Option<[u32; 2]>,
+    /// Optional primary battle cue from sound/bgm/battle/bgm_bat.stq.
+    pub battle_track: Option<u16>,
+    /// Adapt stage-specific commands after folding the source species, before event relocation.
+    pub edit_commands: Option<fn(&mut EmcFile) -> Result<()>>,
+    /// Unconditional end-of-motion sequences starting at a direct EMC action.
+    pub action_chains: &'static [&'static [(u8, u8)]],
+    /// Extra edges, including native conditions and early handoffs on a motion sample.
+    pub action_links: &'static [ActionLink],
+    /// Opt into native extraction only for handlers supported by this actor's player.
+    pub native_handlers: &'static [u32],
+    /// Bind source predicates to existing GU actor queries.
+    pub native_queries: &'static [(NativeQuery, u8)],
+}
+
+pub struct JointPose {
+    pub reference: u16,
+    pub clips: &'static [u16],
+    pub joints: &'static [u8],
 }
 
 pub struct EffectRoute {
@@ -32,14 +70,14 @@ use clap::Parser;
 use mh4u_resource::{
     arc::{self as m4_arc, Asset as ArcAsset},
     effect,
-    emc::EmcFile,
-    etd::{EmdFile, EtdFile},
+    etd::{BreakRow, EmdFile, EtdFile},
     model::ModFile,
     mrl::MrlFile,
     opus, tex,
 };
 use mhgu_resource::{
     arc::{self as gu_arc, Asset as GuAsset},
+    dtp::PartBreak,
     tex as gu_tex,
 };
 mod appearance;
@@ -71,6 +109,8 @@ struct Args {
     #[arg(long)]
     dat: PathBuf,
     #[arg(long)]
+    elf: Option<PathBuf>,
+    #[arg(long)]
     romfs: PathBuf,
     #[arg(long)]
     output_native: PathBuf,
@@ -95,8 +135,11 @@ fn crop_and_upscale_icon(micon_rgba: &[u8], sheet_w: u32, col: u32, row: u32) ->
         col < sheet_w / CELL && row < micon_rgba.len() as u32 / 4 / sheet_w / CELL,
         "icon tile {col},{row} outside sheet"
     );
-    let x0 = col * CELL;
+    // cmn_micon packs seven 36px columns per 256px page. The last
+    // four pixels of each page are padding. Rows are contiguous.
+    let x0 = (col / 7) * 256 + (col % 7) * CELL;
     let y0 = row * CELL;
+    ensure!(x0 + CELL <= sheet_w, "icon crosses the sheet edge");
     let mut dst = vec![0u8; (OUT * OUT * 4) as usize];
     for y in 0..OUT {
         let fy = (y as f32 + 0.5) * (CELL as f32 / OUT as f32) - 0.5;
@@ -144,10 +187,12 @@ fn crop_and_upscale_icon(micon_rgba: &[u8], sheet_w: u32, col: u32, row: u32) ->
 struct BuiltEntity {
     world_rows: BTreeMap<String, u16>,
     extra_events: Vec<(usize, usize, u8)>,
+    follow_ups: commands::FollowUps,
     parent_joint: Option<u8>,
     resources: String,
     sound_srqr_path: String,
     surface_sets: Vec<Vec<(i32, String)>>,
+    strips: Vec<Vec<mh4u_resource::etd::SurfaceStrip>>,
     logical_to_physical: BTreeMap<u8, u8>,
 }
 
@@ -157,6 +202,107 @@ struct Inputs<'a> {
     extensions: &'a Extensions,
     skin_mrl: &'a [u8],
     sphere_mrl: &'a [u8],
+}
+
+/// A content-specific scheduler can reference additional skinned props
+/// without publishing their resources as part of an enemy's motion banks.
+pub struct SceneBuilder<'a> {
+    inputs: &'a Inputs<'a>,
+    common: &'a [ArcAsset],
+    quest: &'a [ArcAsset],
+    pub dat: &'a std::path::Path,
+    pub romfs: &'a std::path::Path,
+    pub output: &'a std::path::Path,
+    /// Native PEL template used for scene-local effect lists.
+    pub proof: &'a [u8; 160],
+}
+
+impl SceneBuilder<'_> {
+    /// Keep the original request IDs when the scene targets the new bank directly.
+    pub fn sound_bank(
+        &self,
+        source: &[ArcAsset],
+        request: &ArcAsset,
+        path: &str,
+    ) -> Result<Vec<GuAsset>> {
+        let mut assets = Vec::new();
+        sound::bank(
+            source,
+            request,
+            path,
+            &format!(r"{path}\wav"),
+            0,
+            &mut assets,
+        )?;
+        Ok(assets)
+    }
+
+    pub fn effects(&self, arc: &[ArcAsset], tag: &str) -> Result<Vec<GuAsset>> {
+        effects::scene_lists(tag, arc, self.common, self.quest)
+    }
+
+    pub fn model(&self, arc: &[ArcAsset], source: &str, tag: &str) -> Result<Vec<GuAsset>> {
+        let model = ModFile::parse(&m4_arc::find_asset(arc, source, m4_arc::MODEL)?.data)?;
+        let material = MrlFile::parse(&m4_arc::find_asset(arc, source, m4_arc::MATERIAL)?.data)?;
+        let (mut assets, mrl, model) =
+            convert_skinned_body(&model, &material, None, arc, self.inputs, tag)?;
+        let name = format!(r"enemy\{tag}\mod\{tag}");
+        assets.push(GuAsset {
+            name: name.clone(),
+            kind: gu_arc::MATERIAL,
+            data: mrl,
+        });
+        assets.push(GuAsset {
+            name,
+            kind: gu_arc::MODEL,
+            data: model,
+        });
+        Ok(assets)
+    }
+}
+
+fn map_breaks(rows: &[BreakRow], mapping: &[(u8, BreakReward)]) -> Result<Vec<PartBreak>> {
+    if mapping.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rewards: BTreeMap<_, _> = mapping.iter().copied().collect();
+    ensure!(
+        rewards.len() == mapping.len(),
+        "duplicate EMD break condition mapping"
+    );
+    ensure!(
+        rewards
+            .keys()
+            .all(|id| rows.iter().any(|r| r.condition == *id)),
+        "break mapping refers to a missing EMD condition"
+    );
+    rows.iter()
+        .map(|row| {
+            let &reward = rewards
+                .get(&row.condition)
+                .with_context(|| format!("unmapped EMD break condition {}", row.condition))?;
+            Ok(PartBreak {
+                part: row.part,
+                count: row.count,
+                reward,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn break_slots_are_explicit_and_local_to_an_entity() -> Result<()> {
+    let rows = [BreakRow {
+        part: 5,
+        count: 1,
+        condition: 0,
+    }];
+    let slot = (0, BreakReward::Any(1));
+    assert!(map_breaks(&rows, &[])?.is_empty());
+    assert_eq!(map_breaks(&rows, &[slot])?[0].reward, BreakReward::Any(1));
+    assert!(map_breaks(&rows, &[slot, slot]).is_err());
+    assert!(map_breaks(&rows, &[(3, BreakReward::Any(1))]).is_err());
+    Ok(())
 }
 
 fn build_entity_arc(
@@ -205,12 +351,32 @@ fn build_entity_arc(
             "missing body carve joint {joint}"
         );
     }
+    // Both MRLs reference the same ARC, but a severed tail can have its
+    // own normal map even when its base colour is shared (em006).
+    let tail_name = format!("{}_tail", source.model.name);
+    let tail = em_arc
+        .iter()
+        .find(|a| a.kind == m4_arc::MODEL && a.name == tail_name);
+    ensure!(
+        tail.is_some() || !gathering.has_tail(),
+        "tail drops without a tail model"
+    );
+    ensure!(
+        !gathering.has_tail() || !inputs.extensions.skip_tail_model,
+        "tail drops on a suppressed model"
+    );
+    let tail = if let Some(model) = tail.filter(|_| !inputs.extensions.skip_tail_model) {
+        let mrl = m4_arc::find_asset(em_arc, &tail_name, m4_arc::MATERIAL)?;
+        Some((model, MrlFile::parse(&mrl.data)?))
+    } else {
+        None
+    };
     let (tex_assets, gu_mrl_bytes, gu_mod_bytes) = convert_skinned_body(
         &mod_file,
         &mrl_file,
+        tail.as_ref().map(|(_, mrl)| mrl),
         em_arc,
-        skin_mrl_tpl,
-        sphere_tpl,
+        inputs,
         &tag_name,
     )?;
     let body_tex_paths: Vec<String> = tex_assets.iter().map(|a| a.name.clone()).collect();
@@ -232,26 +398,11 @@ fn build_entity_arc(
         data: gu_mod_bytes,
     });
 
-    // Discover a severed model independently of drops.
-    let tail_name = format!("{}_tail", source.model.name);
-    let has_tail = em_arc
-        .iter()
-        .any(|a| a.kind == m4_arc::MODEL && a.name == tail_name);
-    ensure!(
-        has_tail || !gathering.has_tail(),
-        "tail drops without a tail model"
-    );
-    ensure!(
-        !gathering.has_tail() || !inputs.extensions.skip_tail_model,
-        "tail drops on a suppressed model"
-    );
-    if has_tail && !inputs.extensions.skip_tail_model {
-        let tail_mod =
-            ModFile::parse(&m4_arc::find_asset(em_arc, &tail_name, m4_arc::MODEL)?.data)?;
-        let tail_mrl_raw = &m4_arc::find_asset(em_arc, &tail_name, m4_arc::MATERIAL)?.data;
+    if let Some((model, tail_mrl)) = tail {
+        let tail_mod = ModFile::parse(&model.data)?;
         let (tail_mrl_bytes, tail_mod_bytes) = convert_tail_prop(
             &tail_mod,
-            tail_mrl_raw,
+            &tail_mrl,
             &body_tex_paths,
             spec_idx,
             skin_mrl_tpl,
@@ -285,10 +436,30 @@ fn build_entity_arc(
             companion::validate_relative_tracks(&lmt.data, root, parent)?;
         }
         let lmt_path = format!(r"enemy\{tag_name}\mot\{tag_name}{suffix}");
+        let mut data = lmt.data.clone();
+        if let Some(pose) = &inputs.extensions.joint_pose {
+            let reference = source
+                .motions
+                .get(&((pose.reference >> 8) as u8))
+                .context("missing reference motion bank")?;
+            for &clip in pose
+                .clips
+                .iter()
+                .filter(|&&clip| clip >> 8 == u16::from(bank))
+            {
+                companion::copy_static_rotations(
+                    &reference.data,
+                    pose.reference as u8,
+                    &mut data,
+                    clip as u8,
+                    pose.joints,
+                )?;
+            }
+        }
         assets.push(GuAsset {
             name: lmt_path,
             kind: gu_arc::MOTION,
-            data: lmt.data.clone(),
+            data,
         });
     }
 
@@ -330,12 +501,25 @@ fn build_entity_arc(
         etd.shape_groups
             .resize_with(usize::from(last) + 1, Vec::new);
     }
-    let world_rows = attacks::append(&mut etd, &inputs.extensions.world_attacks)?;
-    let emd = EmdFile::parse(
-        &m4_arc::find_asset(em_data_arc, etd_path_4u, mh4u_resource::etd::EMD_KIND)
-            .with_context(|| format!("missing EMD {etd_path_4u}"))?
-            .data,
+    let world_rows = attacks::append(
+        &mut etd.attacks,
+        &mut etd.shape_groups,
+        &inputs.extensions.world_attacks,
+        &inputs.extensions.world_capsules,
     )?;
+    let source_emd = &m4_arc::find_asset(em_data_arc, etd_path_4u, mh4u_resource::etd::EMD_KIND)
+        .with_context(|| format!("missing EMD {etd_path_4u}"))?
+        .data;
+    let emd = EmdFile::parse(source_emd)?;
+    for row in &emd.tracking {
+        ensure!(
+            logical_to_physical.contains_key(&row.joint),
+            "missing tracking joint {}",
+            row.joint
+        );
+    }
+    let breaks = map_breaks(&emd.breaks, inputs.extensions.break_rewards)
+        .with_context(|| format!("{src_tag}: break rewards"))?;
 
     // Preserve empty and alternate poses. The plugin decides when to activate each set.
     let mut surface_sets = Vec::new();
@@ -391,7 +575,7 @@ fn build_entity_arc(
     assets.push(GuAsset {
         name: dtb_path,
         kind: KIND_DTB,
-        data: emd.encode_gu_dtb(),
+        data: emd.encode_gu_dtb(gathering.shiny_count()),
     });
 
     let dtt_path = format!(r"enemy\dt_tune\{tag_name}_dttune");
@@ -402,8 +586,40 @@ fn build_entity_arc(
     });
 
     // EMC (fold MH4U 0x46 species checks and repack into GU 21-table EMC).
-    let mut emc = EmcFile::parse(&source.commands.data)?;
+    let mut emc =
+        EmcFile::parse(&source.commands.data).with_context(|| format!("{src_tag}: EMC"))?;
     emc.fold_species_checks(source_species)?;
+    if let Some(edit) = inputs.extensions.edit_commands {
+        edit(&mut emc).with_context(|| format!("{src_tag}: edit EMC"))?;
+    }
+    let native = if inputs.extensions.native_handlers.is_empty() {
+        BTreeMap::new()
+    } else {
+        let result = native::extract(
+            inputs.args.elf.as_deref(),
+            source_species,
+            &source.motions,
+            &emc,
+            Some(inputs.extensions),
+        )?;
+        let report = inputs
+            .args
+            .bindings
+            .with_file_name(format!("{tag_name}.actions.tsv"));
+        if let Some(dir) = report.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&report, result.report)?;
+        result.edges
+    };
+    let follow_ups = commands::expand_chains(
+        &mut emc,
+        inputs.extensions.action_chains,
+        inputs.extensions.action_links,
+        &source.motions,
+        native,
+    )
+    .with_context(|| format!("{src_tag}: EMC action chains"))?;
     let extra_events = emc.relocate_extra_events()?;
     let gu_emc = emc.encode_gu()?;
     let emc_path = format!(r"enemy\cmd_tbl\{tag_name}_cmdtbl");
@@ -423,10 +639,13 @@ fn build_entity_arc(
         &inputs.args.romfs,
         entity.target,
     )?);
-    inputs
-        .extensions
-        .carve_geometry
-        .assets(&tag_name, gathering, &mut assets)?;
+    inputs.extensions.carve_geometry.assets_with_look(
+        &tag_name,
+        gathering,
+        &breaks,
+        &emd.tracking,
+        &mut assets,
+    )?;
 
     let resources = monster_port::resources(
         entity.target,
@@ -445,10 +664,21 @@ fn build_entity_arc(
         resources,
         world_rows,
         extra_events,
+        follow_ups,
         sound_srqr_path: sound_path,
         surface_sets,
+        strips: emd.surface_sets,
         logical_to_physical,
     })
+}
+
+fn monster_mrl(romfs: &Path, tag: &str) -> Result<Vec<u8>> {
+    let raw = fs::read(romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
+    gu_arc::entries(&raw)?
+        .into_iter()
+        .find(|e| e.kind == gu_arc::MATERIAL && e.name.ends_with(&format!(r"\mod\{tag}")))
+        .with_context(|| format!("missing GU monster material {tag}"))?
+        .unpack()
 }
 
 pub fn run(extensions: Extensions) -> Result<()> {
@@ -459,11 +689,24 @@ pub fn run(extensions: Extensions) -> Result<()> {
 pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> Result<()> {
     let args = Args::parse();
     let profiles = monster_port::load(&args.profile)?;
+    let enemies = args.romfs.join("nativeNX/arc/enemy");
     for (_, entity) in &profiles {
+        let target = entity.target;
+        let tag = target.tag();
+        // Only native families can host subspecies outside the compact block.
+        // Never overwrite a resource from the unmodified GU RomFS.
+        let variant = target.base <= 88
+            && target.variant != 0
+            && enemies
+                .join(format!("em{:03}_00.arc", target.base))
+                .is_file();
         ensure!(
-            (90..=99).contains(&entity.target.base),
-            "outside MH4U target range: {}",
-            entity.target.tag()
+            (90..=99).contains(&target.base) || variant,
+            "outside MH4U target range or missing GU base: {tag}"
+        );
+        ensure!(
+            !enemies.join(format!("{tag}.arc")).exists(),
+            "occupied GU species: {tag}"
         );
     }
     // Load MH4U source archives.
@@ -471,26 +714,9 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     let core_common = m4_arc::read_arc(&args.dat.join("eng/data/core_common.arc"))?;
     let core_quest = m4_arc::read_arc(&args.dat.join("eng/data/core_quest.arc"))?;
 
-    // GU monster materials with and without a sphere map, both using the
-    // native skinned declaration without a tangent-space normal texture.
-    let monster_mrl = |tag: &str| -> Result<Vec<u8>> {
-        let raw = fs::read(args.romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
-        gu_arc::entries(&raw)?
-            .into_iter()
-            .find(|e| e.kind == gu_arc::MATERIAL && e.name.ends_with(&format!(r"\mod\{tag}")))
-            .with_context(|| format!("missing GU monster material {tag}"))?
-            .unpack()
-    };
-    let skin_mrl_tpl = monster_mrl("em030_00")?;
-    let sphere_tpl = monster_mrl("em023_00")?;
-    let fx_tpl_raw = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))
-        .context("read GU player/quest/w00.arc template")?;
-    let fx_mrl_tpl = gu_arc::entries(&fx_tpl_raw)?
-        .into_iter()
-        .find(|e| e.kind == gu_arc::MATERIAL && e.name == r"effect\base\cm153_000")
-        .context("missing cm153_000 effect MRL template in player/quest/w00.arc")?
-        .unpack()?;
-
+    // em023 provides both normal-mapped and sphere-mapped skin permutations.
+    let skin_mrl_tpl = monster_mrl(&args.romfs, "em030_00")?;
+    let sphere_tpl = monster_mrl(&args.romfs, "em023_00")?;
     let mut micon = None;
     let load_icons = || {
         tex::decode(
@@ -503,7 +729,9 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             .data,
         )
     };
-    let native_pel = gu_arc::entries(&fx_tpl_raw)?
+    let weapon = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))
+        .context("read GU player/quest/w00.arc for particle proof")?;
+    let native_pel = gu_arc::entries(&weapon)?
         .into_iter()
         .find(|e| e.kind == effect::GU_PEL_KIND && e.name == r"effect\pel\pl\w00_000")
         .context("missing native particle proof")?
@@ -513,8 +741,13 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
         "//! Generated by mh4u-monster-port.\nuse core::ffi::CStr;\nuse mhgu_sdk::monster::species::{Resource, ResourceSlot};\n",
     );
     let mut primary_joints = BTreeMap::new();
+    let mut battle_track = None;
     for (role, entity) in &profiles {
         let ext = extensions(role)?;
+        if let Some(track) = ext.battle_track {
+            ensure!(role == "body", "a companion cannot own the battle track");
+            battle_track = Some(track);
+        }
         ensure!(
             role != "body" || ext.relative_root.is_none(),
             "primary cannot have relative motion"
@@ -541,9 +774,8 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             &em_arc,
             &core_common,
             &core_quest,
-            &fx_mrl_tpl,
             &proof,
-            ext.effect_routes,
+            &ext,
             &tag,
         )?;
         let inputs = Inputs {
@@ -563,6 +795,20 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             std::mem::take(&mut effects.assets),
         )
         .with_context(|| format!("converting {role} ({tag})"))?;
+        if let Some(build) = ext.scene {
+            build(
+                &SceneBuilder {
+                    inputs: &inputs,
+                    common: &core_common,
+                    quest: &core_quest,
+                    dat: &args.dat,
+                    romfs: &args.romfs,
+                    output: &args.output_native,
+                    proof: &proof,
+                },
+                &mut out,
+            )?;
+        }
         if role == "body" {
             primary_joints = built.logical_to_physical.clone();
         }
@@ -570,10 +816,20 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     }
     let primary_profile = &profiles[0].1;
     let primary_tag = primary_profile.target.tag();
-    let bgm_dir = args.dat.join("sound/bgm/stage/wav");
-    let music = format!("bgm_{}", primary_profile.source);
+    let (bgm_dir, music) = if let Some(id) = battle_track {
+        let bank = args.dat.join("sound/bgm/battle");
+        let stq = fs::read(bank.join("bgm_bat.stq"))?;
+        let wave = mh4u_resource::sound::battle_wave(&stq, id)?;
+        (bank.join("wav"), wave.to_owned())
+    } else {
+        (
+            args.dat.join("sound/bgm/stage/wav"),
+            format!("bgm_{}", primary_profile.source),
+        )
+    };
     let mut tracks = Vec::new();
-    for track in 1..=u16::MAX {
+    let last = if battle_track.is_some() { 1 } else { u16::MAX };
+    for track in 1..=last {
         let suffix = if track == 1 {
             String::new()
         } else {
@@ -581,6 +837,11 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
         };
         let file = bgm_dir.join(format!("{music}{suffix}.mca"));
         if !file.is_file() {
+            ensure!(
+                battle_track.is_none(),
+                "missing battle wave {}",
+                file.display()
+            );
             break;
         }
         let path = format!("sound/bgm/em/wav/bgm_{primary_tag}_p{track}");

@@ -58,7 +58,7 @@ impl Target {
 pub fn load<C: DeserializeOwned>(file: &Path) -> Result<Vec<(String, Entity<C>)>> {
     parse(&fs::read_to_string(file)?).with_context(|| {
         format!(
-            "parse {} (see docs/porting/resource-migration.md)",
+            "parse {} (see tools/monster-port/README.md)",
             file.display()
         )
     })
@@ -163,7 +163,7 @@ pub fn resources(id: Target, assets: &[Asset], suffix: &str) -> Result<String> {
             0x1ac7b52d => "Body",
             0x59d9c3da => "BaseParameters",
             0x48e8ac29 => "Tuning",
-            0x1bbc291e => "Parts",
+            arc::PARTS => "Parts",
             0x33a84e14 => {
                 let index = (0..5)
                     .find(|i| asset.name == format!(r"enemy\hagi\hagi_s{i}_{tag}"))

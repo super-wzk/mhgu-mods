@@ -10,6 +10,31 @@ from frontier_quest import members
 ENEMY = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX/arc/enemy"
 
 
+def arena_floor():
+    """Read the packed m60 ground SBC, including replacement platforms."""
+    path = ROOT / "plugins/mh4u-maps/dist/mh4u-maps/romfs/nativeNX/loc/arc/stage/map_com/m60.arc"
+    data, = [unpack() for name, *_, unpack in members(path.read_bytes())
+             if name.endswith("a01d-a-g00")]
+    objects, attrs, parts, faces, vertices = struct.unpack_from("<HHIII", data, 16)
+    assert faces == 1912
+    tree = 84 + 80 * objects + 28 * parts
+    first = tree + 64 + 112 * word(data, tree + 48)
+    coords = first + 32 * faces
+    table = coords + 16 * vertices
+    assert table + 32 * attrs <= len(data)
+    for obj in range(objects):
+        start, count, base, size, group = struct.unpack_from("<5I", data, 84 + 80 * obj + 52)
+        for index in range(start, start + count):
+            offset = first + 32 * index
+            if struct.unpack_from("<f", data, offset + 4)[0] < .7:
+                continue
+            a, b, c, attr = struct.unpack_from("<4H", data, offset + 12)
+            assert max(a, b, c) < size and attr < attrs
+            zone = data[table + 32 * attr + 7]
+            pts = [struct.unpack_from("<3f", data, coords + (base + v) * 16) for v in (a, b, c)]
+            yield group, zone, tuple(sum(axis) / 3 for axis in zip(*pts))
+
+
 def read_actor(tag):
     model, motions, surfaces = None, {}, {}
     for name, kind, _, _, unpack in members((ENEMY / f"{tag}.arc").read_bytes()):
@@ -56,6 +81,10 @@ def multiply(parent, local):
 def reference_pose(model, bank, slot):
     """Resolve the LMT reference pose through physical parents, indexed by logical ID."""
     values = {(t[3], t[1]): struct.unpack_from("<4f", t, 16) for t in tracks(bank, slot)}
+    return joint_transforms(model, values)
+
+
+def joint_transforms(model, values):
     count, = struct.unpack_from("<H", model, 6)
     base = word(model, 36)
     world, result = [], {}
@@ -76,6 +105,81 @@ def reference_pose(model, bank, slot):
     return result
 
 
+def verify_motion_poses(g, front, rear, banks):
+    """Sample compressed LMT tracks at clip endpoints and during paired motions."""
+    import math
+    from functools import cache
+    from unicorn import arm_const as arm
+
+    def bits(f):
+        return struct.unpack("<I", struct.pack("<f", f))[0]
+
+    def sqrtf(*_):
+        x, = struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))
+        g.cpu.reg_write(arm.UC_ARM_REG_S0, bits(math.sqrt(x)))
+
+    g.stub(0x13EFDDC, sqrtf)
+    g.stub(0x13F0ED4, lambda lo, hi, *_: bits(lo + (hi << 32)))
+    cursor, row, payload, bounds = g.alloc(16), g.alloc(36), g.alloc(32768), g.alloc(32)
+
+    @cache
+    def pose(clip, frame):
+        bank, slot = banks[clip >> 8], clip & 255
+        if frame == -1:
+            frame = word(bank, word(bank, 8 + 4 * slot) + 8) - 1
+        values = {}
+        for t in tracks(bank, slot):
+            if t[1] not in (0, 1):
+                continue
+            # Relocate the payload and optional normalization bounds as B49E78 does.
+            g.cpu.mem_write(row, t)
+            size, offset = struct.unpack_from("<II", t, 8)
+            if offset:
+                assert size <= 32768
+                g.cpu.mem_write(payload, bank[offset:offset + size])
+                g.put(row + 12, payload)
+            offset = word(t, 32)
+            if offset and t[0] not in (0, 1, 2, 3, 6, 8, 9):
+                g.cpu.mem_write(bounds, bank[offset:offset + 32])
+                g.put(row + 32, bounds)
+            g.run(0xAFE6B4, cursor, row)
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, bits(frame))
+            g.run(0xAFE6D4, cursor)
+            d0, d1 = (g.cpu.reg_read(reg) for reg in (arm.UC_ARM_REG_D0, arm.UC_ARM_REG_D1))
+            values[t[3], t[1]] = struct.unpack("<4f", struct.pack("<QQ", d0, d1))
+        return joint_transforms(front if slot < 100 else rear, values)
+
+    try:
+        for first, recovery, idle, joint in (
+            (533, 535, 21, 5), (770, 771, 1, 5), (790, 791, 21, 5), (810, 811, 41, 5),
+            (614, 615, 101, 157), (614, 617, 101, 157),
+        ):
+            end = pose(first, -1)[joint][12:15]
+            rest = pose(idle, 0)[joint][12:15]
+            assert math.dist(end, rest) > 2800, first
+            assert math.dist(end, pose(recovery, 0)[joint][12:15]) < 45, recovery
+            assert math.dist(pose(recovery, -1)[joint][12:15], rest) < 8, idle
+        for clip, frame, y, expected in ((573, 197, -14539, 2035), (576, 81, -17949, -313)):
+            local = pose(clip, frame)[0][13]
+            assert local > 16000 and abs(local + y - expected) < 1, (clip, local)
+
+        corpse = pose(829, -1)
+        # Check the actual skinned rim during motion, including offset idle samples.
+        for clip, frame, rear_frame in (
+            (1, 216, 220), (61, 1039, 1039), (63, 1345, 1341),
+            (573, 197, 197), (576, 81, 81), (575, 332, 332),
+        ):
+            body = pose(clip, frame)
+            tail = attach(body[0], pose(clip + 100, rear_frame))
+            a = shell_vertices(skin_triangles(front, body, 0))
+            b = shell_vertices(skin_triangles(rear, tail, 1))
+            assert len(a & b) == 14, (clip, frame, rear_frame)
+        return {joint: corpse[joint] for joint in (5, 101)}
+    finally:
+        for pc in (0x13EFDDC, 0x13F0ED4):
+            g.cpu.hook_del(g.traps.pop(pc))
+
+
 def triangles(sbc, mat):
     top, grid, objects, rows, pairs, faces, vertices = struct.unpack_from("<IIHHIII", sbc, 8)
     assert (top, grid, objects, rows) == (0, 2, 1, 1)
@@ -89,6 +193,14 @@ def triangles(sbc, mat):
     for i in range(faces):
         indices = struct.unpack_from("<3H", sbc, first + i * 32 + 12)
         yield [coords[j] for j in indices]
+
+
+def attach(anchor, joints):
+    return {joint: multiply(anchor, local) for joint, local in joints.items()}
+
+
+def shell_vertices(triangles):
+    return {tuple(round(x, 3) for x in vertex) for tri in triangles for vertex in tri}
 
 
 def skin_triangles(model, pose, group):
@@ -171,10 +283,11 @@ def check_push(g, tag, pose, pairs):
     assert found == pairs
 
 
-def verify_surfaces(g=None):
-    front, body, front_sbc = read_actor("em090_00")
-    rear, tail, rear_sbc = read_actor("em091_00")
+def verify_surfaces(g=None, body_tag="em096_00", tail_tag="em097_00"):
+    front, body, front_sbc = read_actor(body_tag)
+    rear, tail, rear_sbc = read_actor(tail_tag)
     check_tracks(body, tail)
+    corpse = verify_motion_poses(g, front, rear, body) if g is not None else None
     faces, shell = [], []
     anchor = reference_pose(front, body[0], 1)[0]
     halves = []
@@ -183,18 +296,15 @@ def verify_surfaces(g=None):
     ):
         pose = reference_pose(model, bank, slot)
         if group == 1:
-            pose = {joint: multiply(anchor, local) for joint, local in pose.items()}
+            pose = attach(anchor, pose)
         if g is not None:
             if group == 0:
-                check_push(g, "em090_00", pose, {(2, 1), (3, 2)})
+                check_push(g, body_tag, pose, {(2, 1), (3, 2)})
             else:
-                check_push(g, "em091_00", pose, {(140, 141), (141, 142)})
-        vertices = set()
-        halves.append(vertices)
-        for tri in skin_triangles(model, pose, group):
-            vertices.update(tuple(round(x, 3) for x in v) for v in tri)
-            if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri):
-                shell.append(tri)
+                check_push(g, tail_tag, pose, {(140, 141), (141, 142)})
+        skin = list(skin_triangles(model, pose, group))
+        halves.append(shell_vertices(skin))
+        shell.extend(tri for tri in skin if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri))
         for bone, data in surfaces.items():
             if bone != 5:  # Head is still intact.
                 faces.extend((bone, tri) for tri in triangles(data, pose[bone]))
@@ -217,8 +327,10 @@ def verify_surfaces(g=None):
         # At these six reference points the largest separation is 55 units.
         top = max(h for tri in shell if (h := height(tri, -2200, z)) is not None)
         assert abs(top - y) < 60, (z, top, y)
+    return corpse
 
 
 if __name__ == "__main__":
     verify_surfaces()
+    verify_surfaces(None, "em096_01", "em097_01")
     print("verify_surfaces: OK")
