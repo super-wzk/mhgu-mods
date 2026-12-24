@@ -1,6 +1,6 @@
 # 怪物移植的公共配置
 
-[边境](../mhfz-monster-port/README.md)和 [MH4U](../mh4u-monster-port/README.md) 使用同一套 `port.toml`。旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
+[边境](../mhfz-monster-port/README.md)和 [MH4U](../mh4u-monster-port/README.md) 使用同一套 `port.toml`。
 
 普通怪物只需声明一次源资源和目标身份。
 
@@ -30,11 +30,11 @@ target = 111
 
 ```toml
 source = "em024"
-target = 90
+target = 96
 
 [entities.tail]
 source = "em083"
-target = 91
+target = 97
 ```
 
 按需增加 `[entities.角色名]`，每个实体都独立定位资源和生成 ARC。主实体排第一，其余按角色名字典序排列。目标编号组合必须唯一。

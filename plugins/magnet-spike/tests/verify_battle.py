@@ -1,7 +1,6 @@
 """Replay the packaged Magnet Spike through GU's normal hunter dispatcher."""
 
 import itertools
-import json
 import math
 import os
 from pathlib import Path
@@ -16,7 +15,7 @@ from unicorn.arm_const import (
 
 from verify_magnet_spike import PLUGIN, REPO, ROOT
 from verify_media import verify_audio, verify_gauge, verify_effect_tracks
-from verify_peer import capture_action, capture_position, shock_contacts, verify_peer
+from verify_peer import capture_action, capture_position, settle_shock, shock_contacts, verify_peer
 from damage_target import damage_target
 from verify_swing_frames import loop_frames
 from verify_ranges import vita_contact_clock, verify_contact_clock, verify_ranges, verify_marked_row
@@ -25,6 +24,7 @@ from verify_style import (
     QUEST_CAMERA, QUEST_CAMERA_ORBIT, QUEST_CAMERA_TERRAIN, QUEST_CAMERA_UPDATE, SAVE, SETTLE_GUARD,
     WEAPON_DISPATCH, api_for, boot, character_save, pause_and_resume, quest_arc, select_character, setup_controller,
 )
+import hit_lifecycle as hits_api
 
 sys.path.insert(0, str(REPO / "tools/tests"))
 from verify_packed_release import assets
@@ -51,19 +51,13 @@ def particle_allocator(g):
 
 
 def replay(*, inputs_only=False):
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
-    }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(saved).encode(), ("registry",))
+    saved = character_save({}, equipment=0x1001)
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), saved, ("registry",))
     bind_meter = g.get(api_for(g, b"mhgu::WeaponMeter", b"WMTR"))
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),
                    begin=bind_meter, end=bind_meter)
-    bind_target = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL") + 16)
-    def capture_observer(cpu, *_):
-        g.restrained_query = cpu.reg_read(UC_ARM_REG_R1)
-    observer_hook = g.cpu.hook_add(UC_HOOK_CODE, capture_observer, begin=bind_target, end=bind_target)
+    observer_hook = hits_api.capture(g, lambda _, fields: setattr(g, "restrained_query", fields["target"]))
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)
@@ -464,7 +458,7 @@ def replay(*, inputs_only=False):
 def verify_sprint_turn(g, actor, set_action, tick):
     from verify_assets import Machine, MEM
 
-    source = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    source = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x1000
     source.c.mem_write(hunter, b"\1")
     source.trap(0x817C7966, lambda *_: 1)
@@ -1340,7 +1334,7 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         before = sum(meter()[0])
         g.run(0x9D67C, monster)
         g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2., *point))
-        g.run(0x16C0C0, collision, pulse, monster)
+        settle_shock(g, collision, pulse, monster)
         after = sum(meter()[0])
         assert math.isclose(after - before, .24, abs_tol=.001), (before, after)
         g.run(0x9D67C, monster)
@@ -1385,10 +1379,21 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     assert g.half(actor + 9482) == 0x8000 + 78 and motions[-1][0] == 1049
     tick(frame=39.)
     assert byte(hit + 5) == 0
+    # The GU strike uses the primary thunder channel even with dragon in slot two.
+    stats = g.get(actor + 5060) + 800
+    saved_elements = [bytes(g.cpu.mem_read(stats + offset, 4)) for offset in (4, 34)]
+    g.cpu.mem_write(stats + 4, struct.pack('<hh', 42, 26))
+    g.cpu.mem_write(stats + 34, struct.pack('<hh', 3, 4))
     tick(frame=42.)
+    element = g.get(hit + 72), g.half(hit + 80)
+    assert element == (0x40, 42), element
+    for offset, saved_value in zip((4, 34), saved_elements):
+        g.cpu.mem_write(stats + offset, saved_value)
+    print("Magnet Spike primary thunder contact with a secondary dragon stat passed", flush=True)
     assert byte(hit + 5) == 1 and g.get(hit + 12) == g.get(hit + 112) == actor
     actual = g.half(hit + 56), byte(hit + 86), byte(hit + 108)
     assert actual == (43, 0, 0x92), actual
+    assert g.get(hit + 64) & 3 == 2
     verify_attack_hitstop(g, actor, hit, monster, hurt)
     assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0., 14.)
     assert g.get(hit + 132) == shapes[r"player\hit\frontier_ms\melee_1"]
@@ -1406,9 +1411,9 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         assert first == (2, 50., 60., 90., 120., 100., 90., 300.), first
         assert other == (2, 50., x + 40., 90., 120., x, 90., 300.), other
 
-    verify_contact_clock(g, hit, REPO / "mhfz/eboot.bin.elf", 0, 14)
+    verify_contact_clock(g, hit, REPO / "research/mhfz/eboot.bin.elf", 0, 14)
     verify_ranges(g, actor, part, hit, collision, shapes,
-                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "mhfz/eboot.bin.elf")
+                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "research/mhfz/eboot.bin.elf")
     g.put(collision + 10288, 0)
     g.run(0x1696FC, hit)
 
@@ -1722,8 +1727,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
         if x is not None:
             assert pulses[-6:] == [(layer, (x, 30., 40.)) for layer in range(284, 290)]
 
-    def fresh_strike():
-        g.run(g.hooks[INIT_HUNTER], actor)
+    def fresh_strike(*, new_hunt=True):
+        if new_hunt:
+            g.run(g.hooks[INIT_HUNTER], actor)
         blades = [actor + offset for offset in (12320, 12504)]
         for blade in blades:
             g.run(0x1687A8, blade)
@@ -1744,6 +1750,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     hit = fresh_strike()
 
     def contacts(count):
+        assert g.cpu.mem_read(hit + 5, 1)[0], "cannot settle a closed strike"
         for _ in range(count):
             g.put(factor, 0x3f800000)
             g.run(g.hooks[0x17885C], 0, hit, monster, hurt, actor, factor)
@@ -2171,6 +2178,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     controls()
     set_action(1, 0)
     tick(native_pad=True)
+    hit = fresh_strike(new_hunt=False)  # The previous contact closed when the hunter returned to idle.
     contacts(42)  # The replacement starts with its own accumulation.
     point(870.)
     landing()
@@ -2202,6 +2210,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert [layer for layer, _, _ in caster_effects[before_caster:] if 555 <= layer < 570] == list(range(555, 570))
     controls()
 
+    hit = fresh_strike(new_hunt=False)
     landing()
     contacts(79)  # 3397 is below the second threshold of 3420.
     collide(2.)
@@ -2302,11 +2311,11 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
     g.cpu.mem_write(monster + 29728, b"\1")
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3
-    submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+    submit = hits_api.strike(g)
     rejected = []
 
     def reject_once(cpu, *_):
-        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and cpu.reg_read(UC_ARM_REG_R3):
+        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and hits_api.group_tag(g, cpu.reg_read(UC_ARM_REG_R3))[2]:
             rejected.append(True)
             cpu.reg_write(UC_ARM_REG_R0, 0)
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
@@ -2326,8 +2335,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
                for _, owner, joint, point in impact[55:])
     assert [cue for _, bank, cue, _ in sounds[cue_start:] if bank == "blade" and cue in (26, 27)] == [26,27]
     strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == 600)
+    assert g.get(strike + 64) & 3 == 2  # Family 121 row 8 carries the cut part flag.
     assert g.get(strike + 132) == shapes[r"player\hit\frontier_ms\bind_finisher"]
-    verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
+    verify_contact_clock(g, strike, REPO / "research/mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
     g.put(collision + 10288, 0)
     assert g.run(0x1696FC, strike) == 1
     kind, radius = struct.unpack("<B3xf", g.cpu.mem_read(collision + 8240, 8))
@@ -3125,7 +3135,16 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0x16B15C, collision)
         assert g.half(status + 1160) == 0
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", WEAPON, 0x8000 + state))
+        # The same family-121 row uses the original action's physical weights.
+        saved_weights = g.half(actor + 11120)
+        weights = []
+        resolver = g.originals[0x17885C]
+        token = g.cpu.hook_add(UC_HOOK_CODE, lambda *_: weights.append(g.half(actor + 11120)),
+                               begin=resolver, end=resolver)
         g.run(0x16B15C, collision)
+        g.cpu.hook_del(token)
+        assert weights == [100 if state == 105 else 100 << 8], (state, weights)
+        assert g.half(actor + 11120) == saved_weights and g.get(strike + 64) & 3 == 2
         damage = g.half(status + 1160)
         assert damage > 0
         action_count = len(monster_actions)
@@ -3396,7 +3415,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
                 assert math.dist((x,z),(origin[0]+math.sin(yaw)*reach,origin[2]+math.cos(yaw)*reach)) < .02
                 assert (x,z) == (x2,z2)
                 active.append(cycle)
-        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "mhfz/eboot.bin.elf", 4, 30)) if live]
+        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "research/mhfz/eboot.bin.elf", 4, 30)) if live]
         assert active == expected, (follow_up, active, expected)
         g.cpu.mem_write(clock, saved_clock)
         if restore:
@@ -4732,7 +4751,7 @@ def frontier_guard_stop():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM
 
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor, weapon, attacker = (MEM + offset for offset in (0x1000, 0x3000, 0x4000))
     fz.c.mem_write(actor + 3, b"\x0d")
     fz.trap(0x81818BF8, lambda *_: weapon)
@@ -4767,7 +4786,7 @@ def frontier_impact_charge():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM, STOP
 
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor = MEM + 0x4000
     m.put(0x82BB48C0, MEM + 0x1000)
     m.put(MEM + 0x1000 + 2956, MEM + 0x2400)
@@ -4799,7 +4818,7 @@ def frontier_impact_charge():
 def frontier_refill_curve():
     from verify_assets import Machine, MEM
 
-    machine = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    machine = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter, ext = 0x83A28E70, MEM + 0x4000
     machine.c.mem_write(hunter, bytes([1, 0, 0, 13]))
     machine.put(0x82BB48C0, MEM + 0x1000)

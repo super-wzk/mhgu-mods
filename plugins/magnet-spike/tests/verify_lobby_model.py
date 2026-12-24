@@ -1,6 +1,5 @@
 """Replay GU hunter positions and part updates on return to the lobby."""
 
-import json
 import struct
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
@@ -11,7 +10,7 @@ from verify_style import MANAGER, SAVE, boot, character_save, select_character
 
 class Lobby:
     def __init__(self, content=True):
-        g = self.g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+        g = self.g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
         if content:
             exports = g.load(PLUGIN, 0x9200000)
             for hook in ("forge_onLoad", "forge_onInit"):
@@ -103,13 +102,7 @@ class Lobby:
         g.stub(address, callback)
 
     def select(self, equipment):
-        saved = json.loads(character_save({}))
-        saved["data"]["inventory"] = {
-            "instances": {} if equipment is None else {"1": {"equipment": equipment, "upgrade": 0}},
-            "equipped": None if equipment is None else 1,
-            "sets": {},
-        }
-        self.g.files[SAVE] = json.dumps(saved).encode()
+        self.g.files[SAVE] = character_save({}, equipment=equipment)
         select_character(self.g, 0)
 
     def load(self, manager, kind, name, flags):

@@ -142,17 +142,17 @@ def register_derivation_weapons(g):
     return equip_fn, grant, upgrade_fn, instance_fn
 
 
-def verify():
+def verify(tiered=False):
     save = json.loads(character_save({}))
-    save["data"]["inventory"] = {
+    save["data"]["equipment_box"] = {
         "instances": {
             "1": {"equipment": 0x1210, "upgrade": 0},
             "2": {"equipment": 0x1212, "upgrade": 0},
         },
         "equipped": 1,
-        "sets": {},
+        "next_id": 3,
     }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(save).encode(), order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), json.dumps(save).encode(), order=("registry",))
     g.romfs["app:/nativeNX/table/equipment/custom_pack/reverse_child.json"] = json.dumps(
         {
             "weapon": 18,
@@ -167,11 +167,15 @@ def verify():
                     "model": "weapon\\custom\\w18\\eclipse",
                     "derived_from": {
                         "from": 0x1211,
-                        "level": 2,
+                        "level": 1 if tiered else 2,
                         "recipe": {"materials": [[100, 1]]},
+                        **({"steps": [{
+                            "level": 2, "target_level": 2, "recipe": {"materials": [[100, 2]]},
+                        }]} if tiered else {}),
                     },
                     "levels": [
-                        {"attack": 360, "sharpness_type": 68, "sharpness_level": 10, "slots": 3}
+                        {"attack": 360, "sharpness_type": 68, "sharpness_level": 10, "slots": 3},
+                        {"attack": 380, "sharpness_type": 68, "sharpness_level": 11, "slots": 3},
                     ],
                 }
             ],
@@ -234,12 +238,8 @@ def verify():
     g.stub(0x56FE88, lambda p, grp, part, val, *_: panel_nums.update({(p, grp, part): val}))
     g.stub(0x56FDE0, lambda p, grp, part, val: panel_nums.update({(p, grp, part): val}))
 
-    # Enter smithy upgrades from smith home row 3.
-    rows = smith.render_category()
-    assert rows[3] == "扩展装备强化", rows
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    g.run(0x54EDEC, smith.cursor, 4, 1, 0)
+    smith.open_upgrades()
 
     # Scenario A: Instance 1 (Proto Blade Lv.1) has locked derivation (requires Lv.3) at branch 0.
     flags = g.get(smith.owner + 11808)
@@ -249,6 +249,8 @@ def verify():
     assert g.half(b0 + 10) == 3 and g.half(b0 + 12) == 0x1211 and g.half(b0 + 14) == 0
     assert g.string(g.get(b0 + 20)) == "要求等级：Lv.3"
 
+    # Switch from the unpadded grid fixture to GU's chS recipe template (14/54).
+    g.cpu.mem_write(msg_req, "？？（LV%2d开放）\0".encode("utf-8"))
     # Open recipe list for Instance 1: row 0 = LevelUp, row 1 = locked Derive -> Furious Edge.
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
@@ -257,7 +259,7 @@ def verify():
     rec1 = smith.owner + 10452 + 48
     assert g.half(rec0) == 0 and g.half(rec0 + 12) == 1
     assert g.half(rec1) == 0x210 and g.half(rec1 + 2) == 0x1211 and g.half(rec1 + 12) == 2
-    assert "要求等级：Lv.3" in smith.rows[1]
+    assert smith.rows[1] == "？？（LV 3开放）", smith.rows
 
     # Moving to locked row 1 hides preview and pressing A buzzes without changing instance.
     smith.press(DOWN)
@@ -278,18 +280,26 @@ def verify():
         assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1210, target_upg)
         assert (1, 118) in smith.sounds
 
+    def leave_upgrades():
+        # A character load discards every grid pointer from the prior session.
+        for _ in range(6):
+            if g.cpu.mem_read(smith.owner + 4, 1) == b"\x01":
+                return
+            smith.press(B)
+        raise AssertionError("smithy failed to return to the category list")
+
+    leave_upgrades()
     # Install 2-slot jewel (2638) into Instance 1 (Lv.3 has 3 slots, Furious Edge Lv.1 has 1 slot -> overflow!).
     save_character(g)
     saved = json.loads(g.files[SAVE])
-    saved["data"]["inventory"]["decorations"] = {"1": [2638, 0, 0]}
+    saved["data"]["equipment_box"]["instances"]["1"]["decorations"] = [2638]
     g.files[SAVE] = json.dumps(saved).encode()
     select_character(g, 0)
 
     # Check item_box-full guard when item_box cannot receive overflowed jewel.
     full_box = bytes(struct.pack("<HH", 1, 1) * 1000)
     g.cpu.mem_write(item_box + 26, full_box)
-    smith.press(B)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
     smith.press(A)
     assert g.half(smith.owner + 10452 + 48) == 2  # Blocked::Space!
     sounds_before = len(smith.sounds)
@@ -344,18 +354,15 @@ def verify():
     smith.press()
     assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1211, 1)
 
+    leave_upgrades()
     save_character(g)
     select_character(g, 0)
     assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1211, 1)
-    reloaded = json.loads(g.files[SAVE])["data"]["inventory"]
+    reloaded = json.loads(g.files[SAVE])["data"]["equipment_box"]["instances"]["1"]
     assert not reloaded.get("decorations")
 
     # Scenario C: Max-level weapon 0x1212 (no level-up recipe, only unlocked derivation -> 0x1211) + unequipped -> equip prompt.
-    while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
-        smith.press(B)
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
     # Move right to grid slot 1 (Instance 2 = 0x1212) and check flags == 2 (no level-up, no 0x400 block).
     smith.press(RIGHT)
     assert g.get(smith.owner + 11808) == 2
@@ -373,13 +380,13 @@ def verify():
     assert g.run(instance_fn, 0, out) and g.get(out) == 2
 
     # Scenario D: Reverse-declared JSON child 0x1213 (derived_from 0x1211 Lv.2) projects onto parent 0x1211 in smithy!
-    g.put(pouch + 26, (1 << 16) | 100)
+    g.put(pouch + 26, ((2 if tiered else 1) << 16) | 100)
     smith.press()  # finish state 12 from Scenario C upgrade/equip
     while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
         smith.press(B)
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
+    assert g.half(smith.owner + 8380) == 1  # Equipped instance 2, same equipment ID.
+    smith.press(LEFT)
     # Grid slot 0 is Instance 1 (0x1211 Lv.2, now unlocked to derive into Eclipse Blade 0x1213!).
     assert g.get(smith.owner + 11808) == 2
     assert g.half(b0 + 6) == 2 and g.half(b0 + 12) == 0x1213 and g.string(g.get(b0 + 20)) == "Eclipse Blade"
@@ -396,7 +403,8 @@ def verify():
     smith.press(LEFT)
     smith.press(A)
     assert g.get(wallet + 36) == wallet_before_eclipse - 600
-    assert g.run(instance_fn, 1, out) and struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 0x1213, 0)
+    assert g.run(instance_fn, 1, out) and struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 0x1213, int(tiered))
+    assert g.half(pouch + 28) == 0
     assert g.run(instance_fn, 0, out) and g.get(out) == 1
 
     print("Extended weapon derivation (forward + reverse derived_from, locked, unlocked, preview, compare, overflow return, max-level, equip) passed")
@@ -404,3 +412,4 @@ def verify():
 
 if __name__ == "__main__":
     verify()
+    verify(tiered=True)
