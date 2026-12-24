@@ -2,8 +2,6 @@
 
 `mhfz-monster-port` 从标准画质的 Frontier 怪物 PAC 生成 GU 1.4 敌人 ARC，同时生成物种插件可直接包含的 Rust 绑定。每个怪物使用一份 TOML 资源配置。模型、骨骼动作、战斗表和粒子可独立转换。需要物种原生选招和动作分派时，通过构建入口注册 `Extensions::behavior`，生成 GU EMC 和动作映射。
 
-旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
-
 [mhfz-resource](../mhfz-resource/README.md) 提供 PAC、模型、骨架、动作、粒子和音库的共用读写能力。本工具处理怪物的资源发现、通道绑定、战斗表和插件绑定。
 
 标准画质 PAC 的成员 0–5 依次存放本体模型与骨架、贴图、动作、特效模型、特效贴图和特效库。动作按 MOT 通道绑定到 FSKL 第一棵根骨架上的对应标签。
@@ -35,15 +33,15 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 ## 验证转换结果
 
-独立资源检查见[模型与动作](docs/model.md#动作通道与空槽)。以下两项回归需要先按[构建说明](../../docs/build.md)生成极吼和霸种的开发成品，并导出 `MHFZ_DAT` 和 `MHGU_ROMFS`。
+独立资源检查见[模型与动作](docs/model.md#动作通道与空槽)。按[构建说明](../../docs/build.md)导出 `MHFZ_DAT` 和 `MHGU_ROMFS`，用对应插件的 `package.py` 生成开发成品。
 
-第一项核对源 PAC 的可绘制编号、动作表引用和成品绑定。
+第一项检查四份成品绑定的 `BankSource` 路径与 `EffectUnique` 一致，并核对源 PAC 的可绘制编号和各层发射延时。动作特效回归独立扫描 PAC，比对极吼雷狼龙 5 个片段的 32 条事件、霸种冥雷龙 6 个片段的 69 条事件、红莲狮子 17 个主通道片段的 99 条事件和[炎角龙](../../plugins/em007_11-varusaburosu/README.md#验证)进食片段 147 的 7 条事件。
 
 ```sh
 cargo test --manifest-path tools/mhfz-monster-port/Cargo.toml --test effect_catalog -- --ignored
 ```
 
-下列检查核对独立 CLI 无需动作跟踪即可导出资源、命令表仅随插件生成、包内 EMC 与独立文件一致，同时比较 EMD 动作行、身体与耐性数据、攻击窗口和粒子。极吼的 708 层仅允许移动子层循环和雷球深度策略有差异。霸种的 3,269 个 PAC 层与插件包逐字节一致，插件另加 52 层，其中 23 层用于普通爆破。动作特效回归独立扫描 PAC，比对极吼五个片段的 32 条事件和霸种六个片段的 69 条事件。
+下列检查需要极吼和霸种的成品。核对独立 CLI 无需动作跟踪即可导出资源、命令表仅随插件生成、包内 EMC 与独立文件一致，同时比较 EMD 动作行、身体与耐性数据、攻击窗口和粒子。极吼的 708 层仅允许移动子层循环和雷球深度策略有差异。霸种的 3,269 个 PAC 层与插件包逐字节一致，插件另加 52 层，其中 23 层用于普通爆破。
 
 ```sh
 cargo test --release --manifest-path tools/mhfz-monster-port/Cargo.toml --test standalone -- --ignored

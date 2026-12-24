@@ -7,7 +7,7 @@ from verify_species_variants import alloc_keys, find_service, pack_reg
 BUILD, DRAW, ROW, DETAIL, PAGES = 0x5B0B48, 0x5B083C, 0x5B0CF4, 0x5B20B0, 0x5B2BE0
 
 def verify(content_first):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks.update({BUILD, DRAW, ROW, DETAIL, 0x55BC4C, 0x560CA4, 0x50B64,
                          0x526E00, 0x526DD4, 0x526E44, 0x523104, 0x526EB0, 0x526EF8})
     g.inline_hooks.update(g.grid_hooks)
@@ -29,7 +29,8 @@ def verify(content_first):
         boot(g, PLUGIN, 0x5000000)
     assert {BUILD, DRAW, ROW, DETAIL} <= g.hooks.keys()
     select_save(g, 0)
-    register = g.get(find_service(g, b"mhgu::MonsterNotes", b"MNT1"))
+    registry = find_service(g, b"mhgu::MonsterRegistryV1", b"MGR1")
+    register = g.get(g.get(registry + 4))
     bad = g.alloc(80)
     g.put(bad, 57)
     assert g.run(register, bad) != 0
@@ -106,7 +107,7 @@ def verify(content_first):
     select_save(g, 1)
     assert g.run(BUILD, panel) == 8
     # A second mod may opt into immediate unlock and provide only an ecology page.
-    species = g.get(find_service(g, b"mhgu::Species", b"SPC7"))
+    species = g.get(g.get(registry))
     variant = 0x0639
     assert g.run(species, pack_reg(g, species_id=variant, base_kind=1, base_template=57,
                                    resource_kind=1, resource_template=57, keys=alloc_keys(g, []))) == 0

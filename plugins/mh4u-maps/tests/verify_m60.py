@@ -152,7 +152,10 @@ def verify_light(light, area):
     assert props["ColorFog", "mExponentDensity"] == ((6., 27.5)[area],)
     fog = ((0.189873, 0.276302, 0.410127), (0.153821, 0.138650, 0.099343))
     assert props["ColorFog", "mColor"][:3] == fog[area]
-    assert props["BloomFilter", "mThrethold"] == (0.5,)
+    assert props["BloomFilter", "mThrethold"] == (0.9,)
+    assert props["BloomFilter", "mBloomColor"][:3] == (
+        (0.8, 0.8, 0.8), (0.903067, 0.871452, 0.696933)
+    )[area]
     for i, (mode, factor) in enumerate(((2, 0.53), (5, 0.55))):
         assert props[f"mCorrector[{i}]", "mType"] == (mode,)
         assert props[f"mCorrector[{i}]", "mFactor"][:3] == (factor,) * 3
@@ -172,7 +175,82 @@ def material_rgb(mrl, index, buffer, offset):
     raise AssertionError(f"missing buffer {buffer:#x} in material {index}")
 
 
-def verify_scene_assets(resources):
+def verify_storm_light(data, count, strings):
+    groups = {}
+    colors = {}
+    for i in range(count):
+        kind, prop, keys, parent, label, _, time, values = struct.unpack_from(
+            "<BBHIII8xII", data, 24 + i * 32
+        )
+        if not keys or struct.unpack_from("<I", data, 24 + parent * 32 + 12)[0] != 0x5982031D:
+            continue
+        field = data[strings + label:].split(b"\0", 1)[0]
+        if field == b"mGroup":
+            assert (kind, prop, keys) == (6, 6, 1)
+            groups[parent], = struct.unpack_from("<I", data, values)
+        elif field == b"mColor":
+            assert (kind, prop, keys) == (8, 20, 18)
+            colors[parent] = time, values
+    assert len(groups) == 1 and set(colors) == set(groups)
+    light, = groups
+    assert groups[light] == 4
+    time, values = colors[light]
+    frames = (0, 55, 63, 74, 155, 175, 252, 270, 472, 493, 726, 734, 745, 826, 846, 923, 941, 1164)
+    assert struct.unpack_from("<18I", data, time) == tuple(
+        f | (0x03000000 if f in (55, 63, 155, 252, 472) else 0) for f in frames
+    )
+    for i, brightness in enumerate((1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1)):
+        assert struct.unpack_from("<4f", data, values + 16 * i) == (brightness,) * 3 + (0.,)
+
+
+def verify_area_sound(g, entries, area, tag):
+    expected = ([1, 2, 3], [1, 2, 11, 12, 13, 15, 16, 17, 18, 35, 36])[area]
+    base = rf"sound\se\map\m60d\{tag}"
+    path = rf"{base}\snd_{tag}"
+    bank = entries[path, 0x15D782FB]()
+    assert bank[:8] == b"SBKR\x04\0\0\0"
+    groups, waves = struct.unpack_from("<2I", bank, 8)
+    cursor = 20 + groups * 12
+    resolved = set()
+    for _ in range(waves):
+        end = bank.index(0, cursor)
+        wave = bank[cursor:end].decode()
+        assert wave.startswith(base + "\\wav\\")
+        assert struct.unpack_from("<I", bank, end+1)[0] == 0x79C47B59
+        assert entries[wave, 0x79C47B59]()[:4] == b"\x02\0\0\0"
+        resolved.add(wave)
+        cursor = end + 81
+    assert len(resolved) == (3, 9)[area]
+    req = entries[path, 0x1BCC4966]()
+    assert req[:8] == b"SRQR\x05\0\0\0"
+    count = struct.unpack_from("<I", req, 8)[0]
+    assert count == len(expected)
+    ptr = struct.unpack_from("<I", req, 52 + count*132)[0]
+    assert req[ptr:].split(b"\0")[0].decode() == path
+    resource, table = g.alloc(176), g.alloc(count*132)
+    g.cpu.mem_write(table, req[52:52+count*132])
+    g.put(resource+80,1)
+    g.put(resource+104,count)
+    g.put(resource+108,table)
+    for i, cue in enumerate(expected):
+        assert g.run(0xB68280,resource,cue)==table+132*i
+    assert not g.run(0xB68280,resource,4096+1)
+    ses = entries[rf"sound\call\map\m60d\{tag}",0x2543B93E]()
+    assert ses[:8] == b"SES\0\x06\x07\x16\x20"
+    src = ROOT / f"game_resources/mh4u/loc/data/m08a{area:02}.arc"
+    orig = next(u() for _, kind, _, _, u in members(src.read_bytes(),expected_version=19) if kind==0x68CD2933)
+    assert struct.unpack_from("<I",ses,8)[0]==area+1
+    for i in range(area+1):
+        p, = struct.unpack_from("<I",ses,20+8*i)
+        q, = struct.unpack_from("<I",orig,20+8*i)
+        assert ses[p:p+12]==orig[q:q+12] and ses[p+16:p+20]==orig[q+12:q+16]
+        assert ses[p+20:p+28]==bytes(8)
+        assert ses[p+28:p+92].split(b"\0")[0].decode()==path
+        size = 16*ses[p+5]
+        assert ses[p+92:p+92+size]==orig[q+88:q+88+size]
+
+
+def verify_scene_assets(g, resources):
     # Check the *value offsets* used by GU, not just strings surviving in SDL.
     scenes = ((("a00", "a01", "a02"), ("a03", "a04", "a05"), ("a06",)),
               (("a00", "a01"), ("sky",)))
@@ -181,6 +259,7 @@ def verify_scene_assets(resources):
         base = rf"stage\m60d\{tag}"
         arc = MH4U_MAPS_DIST / f"arc/stage/m60d/a{area:02}.arc"
         entries = {(n, k): u for n, k, _, _, u in members(arc.read_bytes())}
+        verify_area_sound(g, entries, area, tag)
         verify_light(entries[rf"{base}\sdl\{tag}-f", 0x4C0DB839](), area)
         for slot, targets in enumerate(slots):
             name = rf"{base}\sdl\{tag}-a{slot:02}"
@@ -190,13 +269,11 @@ def verify_scene_assets(resources):
             strings, = struct.unpack_from("<I", data, 20)
             models = set()
             draw = None
-            flashes = []
+            if area == 1 and slot == 0:
+                verify_storm_light(data, count, strings)
             for i in range(count):
                 off = 24 + 32 * i
                 kind, prop, keys = struct.unpack_from("<BBH", data, off)
-                if area == 1 and slot == 0 and (kind, prop, keys) == (8, 20, 18):
-                    values, = struct.unpack_from("<I", data, off + 28)
-                    flashes.append(struct.unpack_from("<72f", data, values)[::4])
                 if targets == ("sky",):
                     label, = struct.unpack_from("<I", data, off + 8)
                     if data[strings + label:].startswith(b"Draw\0"):
@@ -213,12 +290,14 @@ def verify_scene_assets(resources):
                     model = data[start + 4:].split(b"\0", 1)[0].decode("ascii")
                     assert (model, resource) in entries and (model, 0x2749C8A8) in entries
                     models.add(model)
-            if area == 1 and slot == 0:
-                assert flashes == [(1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1)]
             if targets == ("sky",):
                 assert draw == 1
             assert models == {rf"{base}\{tag}-{target}" for target in targets}, models
             resources[path_hash(name), 0x4C0DB839] = 0x60020000 + area * 5 + slot
+        if area == 0:
+            camp = entries[rf"{base}\{tag}", 0x2749C8A8]()
+            start, = struct.unpack_from("<I", camp, 24)
+            assert struct.unpack_from("<I", camp, start + 22 * 60 + 28)[0] == 0x8D9C6000
         if area == 1:
             terrain = rf"{base}\{tag}"
             rock = "rock01_NM"
@@ -230,6 +309,8 @@ def verify_scene_assets(resources):
                 part = f"{tag}-k{i:02}"
                 expected = {0: rock, 2: rock, 6: "nobo02_NM"} if i == 3 else {0: rock}
                 verify_terrain_normals(props, rf"{base}\{part}\{part}", expected)
+                mrl = props[rf"{base}\{part}\{part}", 0x2749C8A8]()
+                assert material_rgb(mrl, 0, 0x7B2C216D, 176) == ((0.107828, 0., 0.136171)[i - 1],) * 3
             sky = entries[rf"{base}\{tag}-sky", 0x2749C8A8]()
             assert struct.unpack_from("<I", sky, struct.unpack_from("<I", sky, 24)[0])[0] == 0x3C8994E1
             storm = entries[rf"{base}\{tag}-a00", 0x2749C8A8]()
@@ -237,10 +318,25 @@ def verify_scene_assets(resources):
             assert [struct.unpack_from("<I", storm, start + i * 60)[0] for i in range(4)] == [
                 0x23823D1B, 0x23823D1B, 0x5FB0EBE4, 0x23823D1B,
             ]
+            # The storm overlays write depth and cull back faces, unlike
+            # the double-sided lightning sheets in the same light group.
+            for i, raster in ((0, 0x108CF1C2), (1, 0x5342A1CE), (3, 0x5342A1CE)):
+                assert struct.unpack_from("<3I", storm, start + i * 60 + 12) == (
+                    0xD3B1D18E, 0xB81391B9, raster,
+                )
+            bolt = entries[terrain + "-a01", 0x2749C8A8]()
+            offset, = struct.unpack_from("<I", bolt, 24)
+            assert struct.unpack_from("<3I", bolt, offset + 12) == (
+                0xD3B1D18E, 0xB81391B9, 0x923331D0,
+            )
             rock_mrl = entries[terrain, 0x2749C8A8]()
             assert material_rgb(rock_mrl, 1, 0x6C801214, 0) == (0.207878, 0.088363, 0.053804)
             assert material_rgb(rock_mrl, 2, 0x6C801214, 0) == (0.,) * 3
             assert material_rgb(rock_mrl, 2, 0x7B2C216D, 112) == (0.5,) * 3
+            assert material_rgb(rock_mrl, 0, 0x7B2C216D, 176) == (0.181112,) * 3
+            assert material_rgb(rock_mrl, 1, 0x7B2C216D, 176) == (0.122149, 0.064408, 0.064408)
+            assert material_rgb(rock_mrl, 5, 0x7B2C216D, 176) == (0.141076,) * 3
+            assert material_rgb(storm, 2, 0x7B2C216D, 176) == (1.,) * 3
             assert material_rgb(storm, 2, 0x6C801214, 0) == (0.485981,) * 3
             assert material_rgb(storm, 3, 0x7B2C216D, 208) == (0.915888,) * 3
             tex = rf"{base}\{tag}_sky05_BM"
@@ -250,7 +346,7 @@ def verify_scene_assets(resources):
 
 def main():
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; run plugins/mh4u-maps/package.py first"
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
 
     # Verify both plugin load orders register m60 cleanly.
     test_load_order(elf, sdk_first=False)
@@ -274,7 +370,7 @@ def main():
         (path_hash(r"stage\m60d\m60a01d\sdl\m60a01d-k03"), 0x4C0DB839): 0x60010013,
         (path_hash(r"table\stage\kowareObjData\m60d"), 0x02DD067F): 0x60010020,
     }
-    verify_scene_assets(resources)
+    verify_scene_assets(g, resources)
     g.stub(lookup, lambda _c, _l, h, k: resources.get((h, k), 0))
 
     # Area 1 terrain MOD, k01/k02/k03 SDLs, and kowareObjData lookup on m60 day & night fallback (160).
