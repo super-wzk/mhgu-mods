@@ -1,6 +1,7 @@
-//! Accel Axe hit shapes (we15_hit_data00..08 + burst) and converted MHXR sound banks.
+//! Accel Axe hit shapes (we15_hit_data00..08 + burst).
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use crate::{battle, motion};
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     character::Character,
     combat::{
@@ -8,10 +9,9 @@ use mhgu_sdk::{
         melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
     },
     geometry::Angle,
-    hunter::{self, Hunter},
+    hunter,
+    hunter::party::HunterStates,
     motion::MotionFrame,
-    sound::Bank,
-    sync::Shared,
     weapon::style::{action, movement},
 };
 
@@ -51,30 +51,14 @@ static SHAPES: [CachedHitShape; 16] = [
     CachedHitShape::new(cr"player\hit\xr_ax\slam"),
 ];
 
-static WEAPON_SE: Bank = Bank::new(cr"sound\se\pl\xr_ax\weapon");
-static COMMON_SE: Bank = Bank::new(cr"sound\se\pl\xr_ax\common");
-
 pub unsafe fn preload() {
     for s in &SHAPES {
         unsafe { s.preload() };
     }
     unsafe {
-        WEAPON_SE.preload();
-        COMMON_SE.preload();
+        crate::sound::preload();
         crate::fx::preload();
         crate::gauge::ART.preload();
-    }
-}
-
-pub unsafe fn play_weapon_se(actor: u32, cue: u8) {
-    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
-        WEAPON_SE.play_hunter(hunter, cue);
-    }
-}
-
-pub unsafe fn play_common_se(actor: u32, cue: u8) {
-    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
-        COMMON_SE.play_hunter(hunter, cue);
     }
 }
 
@@ -89,16 +73,16 @@ struct ActiveStrike {
     center: Option<[f32; 3]>,
 }
 
-static ACTIVE: Shared<[Option<ActiveStrike>; 2]> = Shared::new([None; 2]);
+static ACTIVE: HunterStates<[Option<ActiveStrike>; 2]> = HunterStates::new(|| [None; 2]);
 
-pub fn clear_contacts() {
-    ACTIVE.with(|slots| *slots = [None; 2]);
+pub fn clear_contacts(actor: u32) {
+    ACTIVE.remove(actor);
 }
 
 /// Only touch the live hunter's contacts while GU still owns the same serial.
 /// A replacement action may already have reused one of the two blade slots.
 pub unsafe fn cancel_contacts(actor: u32) {
-    let strikes = ACTIVE.with(|slots| core::mem::take(slots));
+    let strikes = ACTIVE.with(actor, |slots| core::mem::take(slots));
     for (offset, strike) in BLADE_CONTACT_OFFSETS.into_iter().zip(strikes) {
         let hit = actor + offset;
         if let Some(strike) = strike
@@ -117,7 +101,7 @@ unsafe fn serial(hit: u32) -> u16 {
     unsafe { ((hit + 52) as *const u16).read() }
 }
 
-unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
+pub(super) unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
     let joint = match shape {
         SHAPE_SHOT => 5,
         SHAPE_RISING_SHOT | SHAPE_HEAVY_SHOT => 4,
@@ -145,7 +129,7 @@ pub unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     let Some(contact) = (unsafe { Contact::from_raw(hit) }) else {
         return 0;
     };
-    let Some(mut strike) = ACTIVE.with(|slots| slots[index]) else {
+    let Some(mut strike) = ACTIVE.with(actor, |slots| slots[index]) else {
         return 0;
     };
     if strike.actor != actor || strike.serial != unsafe { serial(hit) } {
@@ -156,7 +140,7 @@ pub unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
         if strike.center.is_none() {
             strike.center = unsafe { blast_center(actor, strike.shape) }
                 .filter(|point| point.iter().all(|v| v.is_finite()));
-            ACTIVE.with(|slots| slots[index] = Some(strike));
+            ACTIVE.with(actor, |slots| slots[index] = Some(strike));
         }
         return u32::from(
             strike
@@ -220,7 +204,7 @@ pub unsafe fn submit_strike(
     };
     let blades = BLADE_CONTACT_OFFSETS.map(|off| actor + off);
     let previous = blades.map(|hit| unsafe { serial(hit) });
-    if !strike.submit(actor, &shape) {
+    if !HitPolicy::DEFAULT.strike(actor, &strike, &shape) {
         return;
     }
     // GU chooses a free slot and may reuse either one for the next segment.
@@ -240,7 +224,7 @@ pub unsafe fn submit_strike(
                 radius,
                 center: None,
             };
-            ACTIVE.with(|slots| slots[i] = Some(active));
+            ACTIVE.with(actor, |slots| slots[i] = Some(active));
             break;
         }
     }

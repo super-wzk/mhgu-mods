@@ -1,6 +1,6 @@
 //! Native GU 1.4 data table layouts and idempotent table extension helpers.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::BTreeMap;
 use core::mem;
 use mhgu_sdk::{
     amulet::{AmuletSkillEntry, AmuletSlotEntry, AmuletTierRegistration},
@@ -31,6 +31,19 @@ pub(super) enum BaseVariant {
     ExtraByte,
     /// Bowgun layout with no `mElement` byte (`w04, w06`).
     Bowgun,
+}
+
+impl BaseVariant {
+    pub(super) fn special_skill_offset(self) -> usize {
+        self.sort_offset() + 3
+    }
+
+    fn sort_offset(self) -> usize {
+        match self {
+            Self::Bowgun => 22,
+            Self::Standard | Self::ExtraByte => 24,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,9 +279,51 @@ pub(super) fn weapon_table(kind: WeaponKind) -> Option<&'static WeaponTableDesc>
     WEAPON_TABLES.iter().find(|t| t.kind == kind.gu_id())
 }
 
+// GU 142268 asks the base row's virtual method at +52 for its sort ID.
+// Read the same fields for both resident and archived records, without
+// constructing temporary equipment or requiring live armor wrappers.
+pub(super) fn sort_id(kind: u8, id: u16) -> u16 {
+    let (slot, stride, offset) = match kind {
+        1..=5 => (15, ARMOR_SERIES_FNS.stride, 8),
+        7..=21 => {
+            let Some(d) = weapon_table(WeaponKind::from_gu(kind - 7).unwrap()) else {
+                return id;
+            };
+            (
+                20 + d.s_equip_slot,
+                d.base_fns.stride,
+                d.base_variant.sort_offset(),
+            )
+        }
+        // Charm CDD48 -> CE338 returns the tier index itself.
+        _ => return id,
+    };
+    unsafe {
+        let manager = read_u32(forge::mem::text_addr() + 0x1856b18);
+        if manager == 0 {
+            return id;
+        }
+        let table = read_u32(manager + 4 * slot as u32);
+        if table == 0 || u32::from(id) >= read_u32(table + 100) {
+            return id;
+        }
+        let rows = read_u32(table + 108);
+        if rows == 0 {
+            return id;
+        }
+        read_at(rows + u32::from(id) * stride as u32, offset)
+    }
+}
+
 // Tracks `(table_obj, current_data_ptr)` so repeated calls never double-extend
 // the same table buffer while freshly loaded table objects still extend once.
-static EXTENDED_BUFFERS: Shared<BTreeSet<(u32, u32)>> = Shared::new(BTreeSet::new());
+static EXTENDED_BUFFERS: Shared<BTreeMap<(u32, u32), core::ops::Range<usize>>> =
+    Shared::new(BTreeMap::new());
+
+// Rows already present when we extended the table may belong to another mod.
+pub(super) fn added_row(obj: u32, rows: u32, index: usize) -> bool {
+    EXTENDED_BUFFERS.with(|seen| seen.get(&(obj, rows)).is_some_and(|range| range.contains(&index)))
+}
 
 unsafe fn read_at<T: Copy>(base: u32, offset: usize) -> T {
     unsafe { ((base as usize + offset) as *const T).read_unaligned() }
@@ -283,7 +338,7 @@ pub(super) unsafe fn read_u32(addr: u32) -> u32 {
 }
 
 pub(super) unsafe fn is_table_extended(obj: u32) -> bool {
-    obj != 0 && EXTENDED_BUFFERS.with(|seen| seen.contains(&(obj, unsafe { read_u32(obj + 108) })))
+    obj != 0 && EXTENDED_BUFFERS.with(|seen| seen.contains_key(&(obj, unsafe { read_u32(obj + 108) })))
 }
 
 pub(super) unsafe fn extend_table(
@@ -297,12 +352,12 @@ pub(super) unsafe fn extend_table(
     }
     let old_count = unsafe { read_u32(obj + 100) } as usize;
     let old_ptr = unsafe { read_u32(obj + 108) };
-    if EXTENDED_BUFFERS.with(|seen| seen.contains(&(obj, old_ptr))) {
+    if EXTENDED_BUFFERS.with(|seen| seen.contains_key(&(obj, old_ptr))) {
         return Some(old_count);
     }
     if new_count <= old_count {
         EXTENDED_BUFFERS.with(|seen| {
-            seen.insert((obj, old_ptr));
+            seen.insert((obj, old_ptr), old_count..old_count);
         });
         return Some(old_count);
     }
@@ -338,7 +393,7 @@ pub(super) unsafe fn extend_table(
         *((obj + 108) as *mut u32) = new_ptr;
         *((obj + 100) as *mut u32) = new_count as u32;
         EXTENDED_BUFFERS.with(|seen| {
-            seen.insert((obj, new_ptr));
+            seen.insert((obj, new_ptr), old_count..new_count);
         });
     }
     Some(old_count)
@@ -361,14 +416,14 @@ pub(super) unsafe fn write_weapon_base(
         write_at::<u8>(row_ptr, 15, entry.rarity);
         write_at::<u32>(row_ptr, 16, entry.price);
         write_at::<u8>(row_ptr, 20, entry.price_change_lv);
+        write_at::<u16>(row_ptr, variant.sort_offset(), entry.sort_id);
+        write_at::<u8>(row_ptr, variant.special_skill_offset(), entry.special_skill);
 
         match variant {
             BaseVariant::Standard => {
                 write_at::<u8>(row_ptr, 21, entry.element);
                 write_at::<u8>(row_ptr, 22, entry.color_index);
-                write_at::<u16>(row_ptr, 24, entry.sort_id);
                 write_at::<u8>(row_ptr, 26, entry.named);
-                write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 33, entry.derive_id);
             }
@@ -376,17 +431,13 @@ pub(super) unsafe fn write_weapon_base(
                 write_at::<u8>(row_ptr, 21, entry.element);
                 write_at::<u8>(row_ptr, 22, entry.element2_or_extra);
                 write_at::<u8>(row_ptr, 23, entry.color_index);
-                write_at::<u16>(row_ptr, 24, entry.sort_id);
                 write_at::<u8>(row_ptr, 26, entry.named);
-                write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 33, entry.derive_id);
             }
             BaseVariant::Bowgun => {
                 write_at::<u8>(row_ptr, 21, entry.color_index);
-                write_at::<u16>(row_ptr, 22, entry.sort_id);
                 write_at::<u8>(row_ptr, 24, entry.named);
-                write_at::<u8>(row_ptr, 25, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 26, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 31, entry.derive_id);
             }

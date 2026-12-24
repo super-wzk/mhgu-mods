@@ -65,15 +65,10 @@ pub fn prepare() -> bool {
     if !DRAWING.load(Ordering::Acquire) && particle::bind_model(&RENDERER) {
         DRAWING.store(true, Ordering::Release)
     }
-    unsafe {
-        FX.preload();
-        WIND.preload();
-        DUST.preload()
-    }
     OBSERVED.load(Ordering::Acquire) && DRAWING.load(Ordering::Acquire)
 }
 pub fn ready() -> bool {
-    unsafe { FX.resource() != 0 && DUST.resource() != 0 && WIND.resource() != 0 }
+    OBSERVED.load(Ordering::Acquire) && DRAWING.load(Ordering::Acquire)
 }
 fn emit(owner: u32, route: usize, pose: Anchor, action: bool, shot: Option<Point>) -> u32 {
     // Bank calls accepted once per PEL layer. A shot owns the entire

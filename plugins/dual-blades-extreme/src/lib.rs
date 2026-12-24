@@ -68,7 +68,7 @@ mod entry {
 
     static RULES: Rules = Rules {
         ground_motion: Some(mhfz_sdk::weapon::draw_sheathe_roll),
-        ..mhfz_sdk::weapon::RULES
+        ..Rules::EMPTY
     };
 
     static CONTROLS: HunterController =
@@ -111,13 +111,23 @@ mod entry {
             return;
         }
         let components = mhfz_sdk::weapon::Components {
+            strike_weights: mhfz_sdk::weapon::fixed_weights::<{ super::program::HITZONE_WEIGHTS }>,
             rules: &RULES,
             preload: motion::preload,
             playback: &battle::PLAYBACK,
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&EXTREME) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &EXTREME,
+                mhgu_sdk::combat::hit::HitHooks {
+                    physical: Some(&battle::POWER),
+                    on_mark: Some(battle::record_contact),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id

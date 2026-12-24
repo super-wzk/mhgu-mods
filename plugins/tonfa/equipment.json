@@ -28,8 +28,8 @@
         { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
         { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
         { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 240, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 290, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
         { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
       ]
     },

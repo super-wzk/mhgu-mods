@@ -1,5 +1,6 @@
 """Replay a monster world sweep through GU's native capsule and hit dispatch."""
 
+import math
 import struct
 from pathlib import Path
 
@@ -21,9 +22,11 @@ def verify(elf):
     ex = g.load(SDK_NRO, 0x6000000)
     g.run(ex["forge_onLoad"], MANAGER)
     g.run(ex["forge_onInit"], MANAGER)
-    api = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
+    world = find_service(g, b"mhgu::MonsterWorldV1", b"MWD1")
+    world_api = g.get(world)
+    api = g.get(world + 20)
     spawn, sweep, contact = struct.unpack("<3I", g.cpu.mem_read(api, 12))
-    cancel = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1") + 4)
+    cancel = g.get(world_api + 4)
 
     def write(addr, fmt, *values):
         g.cpu.mem_write(addr, struct.pack(fmt, *values))
@@ -134,15 +137,15 @@ def verify(elf):
     assert g.run(sweep, owner, identity, capsule) == 0
 
     # With only the SDK loaded, opt in explicitly to a tracked joint hit.
-    # The original boolean API stays available alongside the new handle.
-    simple = g.get(find_service(g, b"mhgu::MonsterAttachedAttack", b"MAA1"))
-    tracked = g.get(find_service(g, b"mhgu::MonsterAttachedAttack::Handle", b"MAA2"))
+    # The boolean and tracked-handle entries live in MonsterWorldV1.
+    simple = g.get(g.get(world + 8))
+    tracked = g.get(g.get(world + 12))
     collect = 0x16abac
     g.stub(collect, lambda *_: 0)
     g.stub(0x887648, lambda *_: 0)
     g.stub(0x13EFDC4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
     # 168BE8 asks the owner for its type before binding the contact area.
-    methods, get_type, descriptor = g.alloc(24), g.alloc(4), g.alloc(20)
+    methods, get_type, descriptor = g.alloc(2048), g.alloc(4), g.alloc(20)
     g.put(owner, methods)
     g.put(methods + 20, get_type)
     g.put(descriptor + 4, g.get(0x1898674))
@@ -158,8 +161,77 @@ def verify(elf):
         return g.get(manager + 8224)
 
     assert not collect_head()
+    create = g.get(world_api)
+    move = g.get(g.get(world + 16))
+    resize = g.get(find_service(g, b"mhgu::MonsterWorldAttack::Radius", b"MWR1"))
+
+    def set_radius(actor, handle, radius):
+        return g.run(resize, actor, handle, struct.unpack("<I", struct.pack("<f", radius))[0])
+    for off in (148, 152, 360, 432, 436, 440, 520, 528, 548, 624, 1704):
+        g.put(methods + off, noop)
+    write(cfg, "<32s", bytes(32))
+    write(cfg, "<HHHB", 0, 24, 40, 2)
+    write(shape, "<3H6xf", 0xffff, 0xffff, 0, 20.)
+    arg = g.alloc(32)
+    write(arg, "<HH3ffffI", 0, 0, -260., 0., 180., 1., 0., 0., 0)
+    shot = g.run(create, owner, arg)
+    assert shot and g.run(contact, owner, shot) == 0xffffffff
+    assert not set_radius(target, shot, 50.)
+    for radius in (0., -1., math.inf, math.nan):
+        assert not set_radius(owner, shot, radius)
+    for x, z in [(-260., 0.), (260., 0.), (260., 180.)]:
+        write(arg, "<3f", x, 0., z)
+        assert g.run(move, owner, shot, arg)
+    first = collect_head()
+    assert not set_radius(owner, shot, 80.)
+    middle = g.get(first + 44)
+    last = g.get(middle + 44)
+    assert last and not g.get(last + 44)
+    assert g.half(first + 52) == g.half(middle + 52) == g.half(last + 52)
+    # The first and last legs miss. The middle leg alone intersects
+    # the hunter at the bend, and must survive segment cleanup as a result.
+    g.put(manager + 10288, 0)
+    for leg in (first, middle, last):
+        write(leg + 6, "<B", 255)  # 16919C reset omitted by the collect fixture
+        assert g.run(g.hooks[0x1696FC], leg) == 1
+    # The preceding HDS scan marked this hunter already hit. Reset its
+    # per-pass flag and history, as 17260C normally does.
+    write(target + 12768, "<164s", bytes(164))
+    scan(used=3, reset_list=False)
+    assert [byte(leg + 6) for leg in (first, middle, last)] == [255, 2, 255]
+    assert g.run(contact, owner, shot) == 2
+    assert g.run(contact, target, shot) == 0xffffffff
+    assert collect_head() == last and not g.get(last + 44)
+    g.put(manager + 10288, 0)
+    write(last + 6, "<B", 255)
+    assert g.run(g.hooks[0x1696FC], last) == 1
+    write(target + 12768, "<164s", bytes(164))
+    scan(used=1, reset_list=False)
+    assert g.run(contact, owner, shot) == 255
+    serial = g.half(last + 52)
+    timing = bytes(g.cpu.mem_read(last + 92, 8))
+    assert set_radius(owner, shot, 80.)
+    assert collect_head() == last and g.half(last + 52) == serial
+    assert bytes(g.cpu.mem_read(last + 92, 8)) == timing
+    g.put(manager + 10288, 0)
+    assert g.run(g.hooks[0x1696FC], last) == 1
+    assert struct.unpack("<B3x4f", g.cpu.mem_read(manager + 8240, 20)) == (1, 80., 260., 0., 180.)
+    g.run(cancel, owner, shot)
+    assert not set_radius(owner, shot, 80.)
+    write(arg, "<HH3ffffI", 0, 0, 0., 0., 0., 1., 0., 0., 0)
+    write(shape + 4, "<H", 1)
+    capsule_id = g.run(create, owner, arg)
+    assert capsule_id and not set_radius(owner, capsule_id, 80.)
+    g.run(cancel, owner, capsule_id)
+    write(shape + 4, "<H", 0)
+    assert g.run(contact, owner, shot) == 0xffffffff
+    assert not collect_head()
+    print("SDK only: HDE contact on a middle segment, subsequent miss and cancellation OK")
+    write(cfg, "<HHH", 2, 24, 40)
+    write(shape, "<H", 0)
     g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
     handle = g.run(tracked, owner, 0)
+    assert not set_radius(owner, handle, 80.)
     native = collect_head()
     assert handle and native and g.half(native + 56) == 40
     g.run(cancel, target, handle)
@@ -180,5 +252,5 @@ def verify(elf):
 
 
 if __name__ == "__main__":
-    verify((ROOT / "mhgu/main.elf").read_bytes())
+    verify((ROOT / "research/mhgu/main.elf").read_bytes())
     print("Monster world sweep: native scan, damage, poison, serial, capacity and release OK")

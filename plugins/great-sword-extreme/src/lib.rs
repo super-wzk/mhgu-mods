@@ -12,8 +12,6 @@ mod combat;
 #[cfg(target_arch = "arm")]
 mod fx;
 #[cfg(target_arch = "arm")]
-mod guard_body;
-#[cfg(target_arch = "arm")]
 mod program;
 #[cfg(target_arch = "arm")]
 mod sound;
@@ -32,7 +30,7 @@ mod entry {
         // FZ 8174277A exempts w00 state 65 from the stamina gate, with a 90° cone.
         guard_half_angle: 0x4000,
         ground_motion: Some(mhfz_sdk::weapon::draw_sheathe_roll),
-        ..mhfz_sdk::weapon::RULES
+        ..Rules::EMPTY
     };
 
     static CONTROLS: HunterController = HunterController {
@@ -72,8 +70,7 @@ mod entry {
         if let Err(err) = registry.register(
             &EXTREME,
             c"极之型大剑",
-            c"精准防御成功不耗耐力与锋利度，\r\n\
-              可短暂阻挡地面怪物的正面位移。\r\n\
+            c"精准防御成功不耗耐力与锋利度。\r\n\
               挡住怪物攻击三次可发动辉烈剑。\r\n\
               不动可抵抗硬直，兽魂附身强化下一击。\r\n\
               详见猎人笔记的武器操作指南。",
@@ -85,30 +82,29 @@ mod entry {
             return;
         }
         let components = mhfz_sdk::weapon::Components {
+            strike_weights: mhfz_sdk::weapon::fixed_weights::<{ super::program::HITZONE_WEIGHTS }>,
             rules: &RULES,
             preload: motion::preload,
             playback: &super::battle::PLAYBACK,
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&EXTREME) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &EXTREME,
+                mhgu_sdk::combat::hit::HitHooks {
+                    expand: Some(super::combat::expand),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id
             );
         }
-        super::guard_body::install();
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gs", c"arc\\frontier\\gs");
         motion::install();
-        if !unsafe {
-            mhgu_sdk::weapon::style::world_contact::bind(EXTREME.id, super::combat::expand)
-        } {
-            forge::log::prelude::warn!("Extreme GS: world contact service unavailable");
-        }
-        mhgu_sdk::weapon::style::world_contact::bind_cut_priority(
-            EXTREME.id,
-            super::combat::prioritizes_cut,
-        );
         super::fx::install(EXTREME.id);
     }
 }

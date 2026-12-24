@@ -7,7 +7,7 @@ mod hc;
 mod objects;
 mod wind;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
     combat::collision::hurt::MonsterSpawn,
     geometry::Angle,
@@ -386,6 +386,7 @@ struct Instance {
     descent: Option<Descent>,
     roar_entry: Option<(u16, f32)>,
     recovery_blend: f32,
+    no_blend_next: bool,
     opening: Opening,
     actor: u32,
     record: u32,
@@ -411,7 +412,16 @@ fn take(a: u32) -> Option<Instance> {
 fn put(s: Instance) {
     INSTANCES.with(|v| v.push(s))
 }
+static BGM_OWNER: AtomicU32 = AtomicU32::new(0);
+extern "C" fn select_bgm(_: u16) -> u32 {
+    if BGM_OWNER.load(Ordering::Relaxed) == 0 {
+        mhgu_sdk::sound::bgm::NO_OVERRIDE
+    } else {
+        24
+    }
+}
 fn dispose(a: u32) {
+    let _ = BGM_OWNER.compare_exchange(a, 0, Ordering::Relaxed, Ordering::Relaxed);
     if let Some(mut s) = take(a) {
         if let Some(mut c) = unsafe { Ctx::from_raw(a) } {
             if let Some(action) = s.action.as_mut() {
@@ -512,6 +522,7 @@ extern "C" fn created(c: &mut Ctx) {
         descent: None,
         roar_entry: None,
         recovery_blend: 0.,
+        no_blend_next: false,
         count: 0,
         seen: 0,
         traced_walk: false,
@@ -584,7 +595,9 @@ impl Instance {
         let a = self.actor;
         let r = self.record;
         let recovery_blend = core::mem::take(&mut self.recovery_blend);
+        let no_blend_next = core::mem::take(&mut self.no_blend_next);
         if ptr(a, 0x1428) != r || ptr(a, 0) != self.table || c.spawn() != self.spawn {
+            let _ = BGM_OWNER.compare_exchange(a, 0, Ordering::Relaxed, Ordering::Relaxed);
             self.descent = None;
             self.objects.clear(c);
             fx::stop_all(a);
@@ -594,6 +607,11 @@ impl Instance {
             return Route::Native;
         }
         let target = identity(c);
+        if target && c.health().0 > 0 && c.in_active_area() {
+            BGM_OWNER.store(a, Ordering::Relaxed);
+        } else {
+            let _ = BGM_OWNER.compare_exchange(a, 0, Ordering::Relaxed, Ordering::Relaxed);
+        }
         // Resource setup can complete after the SDK creation callback.
         if target && ptr(a, 0x7628) == 0 {
             bind_area_action(a);
@@ -717,6 +735,7 @@ impl Instance {
                             return Route::Native;
                         }
                         self.recovery_blend = blend;
+                        self.no_blend_next = matches!(old.code, 81 | 82);
                     }
                     return Route::Finish;
                 }
@@ -794,8 +813,14 @@ impl Instance {
             .find(|&&(_, id, _)| id == prior && c.character().motion_ended())
             .map(|x| x.0);
         // A5BD0 can replace 31 before its first animation update. Carry
-        // the unused fade once. This is not an actual idle for 81C2F866.
-        let (start, blend) = if recovery_blend > 0.
+        // the unused fade once, and keep blend=0 after 81/82 yaw transfer
+        // so GU 95123C never double-blends the baked b0 rotation.
+        let (start, blend) = if no_blend_next
+            && channel(a, 31)
+            && c.character().motion_sample() == 0.
+        {
+            (if code == 32 { 30 } else { 0 }, 0.)
+        } else if recovery_blend > 0.
             && channel(a, 31)
             && c.character().motion_sample() == 0.
         {
@@ -1002,6 +1027,13 @@ extern "C" fn bind() {
         0x818, 0x918, 0xa18, 0xb18, 0xc18, 0xd18, 0xe18, 0xf18) {
         forge::log::prelude::error!("HC84 registration failed: {err:?}");
         return;
+    }
+    if !mhgu_sdk::sound::bgm::register(
+        MonsterKind(b.species),
+        c"sound\\bgm\\em\\bgm_em024_04",
+        select_bgm,
+    ) {
+        forge::log::prelude::error!("HC84 BBG1 registration failed");
     }
     REGISTERED.store(true, Ordering::Release);
 }
