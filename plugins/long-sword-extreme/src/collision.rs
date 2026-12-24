@@ -1,6 +1,7 @@
 //! GU contact setup for Frontier long sword attacks.
 use crate::{native, read, write};
 use mhgu_sdk::combat::collision::{CachedHitShape, Contact};
+use mhgu_sdk::combat::hit::HitPolicy;
 
 pub(super) const BLADE_TEMPLATE: u16 = 1;
 
@@ -49,13 +50,14 @@ pub(super) unsafe fn setup(
         hdp[3] &= 0x7fff_ffff;
         hdp[9] &= !(255 << 8);
         hdp[12] &= 0x00ff_ffff;
-        contact.prepare_world_attack(actor, &hdp, shape);
-        contact.set_attacker_hitstop(hitstop);
+        HitPolicy::DEFAULT
+            .hitstop(hitstop)
+            .world(actor, contact, &hdp, shape);
         clear_native_spirit(contact.as_raw());
     }
 }
 
-unsafe extern "C" fn collision_pass(manager: u32) {
+pub(super) unsafe extern "C" fn collision_pass(manager: u32) {
     unsafe {
         for index in 0..crate::peer::COUNT {
             let slot = crate::peer::Slot(index);
@@ -65,8 +67,4 @@ unsafe extern "C" fn collision_pass(manager: u32) {
             crate::release::collision_pass(slot, manager);
         }
     }
-}
-
-pub(super) fn install() {
-    unsafe { mhgu_sdk::weapon::style::world_contact::bind_pass(crate::STYLE_ID, collision_pass) };
 }

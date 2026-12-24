@@ -1,6 +1,5 @@
 """Replay native wall and ground hit-reaction exits with expanded weapons."""
 
-import json
 import struct
 import sys
 from pathlib import Path
@@ -13,13 +12,7 @@ from verify_style import (
 
 
 def replay(elf, plugin=None, equipment_id=None):
-    saved = json.loads(character_save({}))
-    if equipment_id is not None:
-        saved["data"]["inventory"] = {
-            "instances": {"1": {"equipment": equipment_id, "upgrade": 0}},
-            "equipped": 1, "sets": {},
-        }
-    g = boot(elf, json.dumps(saved).encode(), ("registry",))
+    g = boot(elf, character_save({}, equipment=equipment_id), ("registry",))
     if plugin is not None:
         path = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins"
         exports = g.load(path / (plugin.replace("-", "_") + ".nro"), 0x9200000)
@@ -93,7 +86,7 @@ def replay(elf, plugin=None, equipment_id=None):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     replay(elf)
     replay(elf, "tonfa", 0x1101)
     replay(elf, "magnet-spike", 0x1001)

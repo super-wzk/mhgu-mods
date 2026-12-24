@@ -4,14 +4,15 @@ use alloc::vec::Vec;
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, Contact, ContactPool, scene_frames},
-        melee::{self, Strike, StrikePower},
+        hit::HitPolicy,
+        melee::Strike,
     },
-    hunter,
+    hunter::{
+        self,
+        party::{self, Member},
+    },
     sync::Shared,
-    weapon::style::{
-        remote::{self, Roster},
-        world_contact,
-    },
+    weapon::style::remote::{self, Roster},
 };
 
 #[derive(Clone, Copy)]
@@ -65,7 +66,7 @@ static SHAPE: CachedHitShape = CachedHitShape::new(c"player\\hit\\frontier_ms\\s
 static SEQUENCES: Shared<Vec<Sequence>> = Shared::new(Vec::new());
 
 struct Sequence {
-    owner: u32,
+    owner: Member,
     area: u8,
     age: f32,
     next: usize,
@@ -78,7 +79,6 @@ struct Sequence {
 #[derive(Clone, Copy)]
 struct Pulse {
     point: [f32; 3],
-    power: StrikePower,
     direction: [f32; 3],
 }
 
@@ -91,7 +91,7 @@ impl Sequence {
     }
 
     fn stop(&mut self) {
-        self.owner = 0;
+        self.owner = Member::default();
         for (contact, _) in self.hits() {
             contact.disable();
         }
@@ -104,22 +104,26 @@ impl Sequence {
             .filter(|entry| entry.0 <= self.age)
         {
             self.next += 1;
-            let (point, yaw) = unsafe { hunter::world_offset(self.owner, offset) };
+            let (point, yaw) = unsafe { hunter::world_offset(self.owner.actor, offset) };
             unsafe {
                 match event {
                     Event::Opening(route) => {
-                        if hunter::in_displayed_area(self.owner) {
+                        if hunter::in_displayed_area(self.owner.actor) {
                             crate::fx::shock(route, point, yaw);
                         }
-                        crate::sound::shock(self.owner, point);
+                        crate::sound::shock(self.owner.actor, point);
                     }
                     Event::Flash(route) | Event::LocalFlash(route) => {
-                        if (matches!(event, Event::Flash(_)) || local) && hunter::in_displayed_area(self.owner) {
+                        if (matches!(event, Event::Flash(_)) || local)
+                            && hunter::in_displayed_area(self.owner.actor)
+                        {
                             crate::fx::shock(route, point, yaw);
                         }
                     }
                     Event::Hit(index, flash) => {
-                        if let Some(route) = flash.filter(|_| hunter::in_displayed_area(self.owner)) {
+                        if let Some(route) =
+                            flash.filter(|_| hunter::in_displayed_area(self.owner.actor))
+                        {
                             crate::fx::shock(route, point, yaw);
                         }
                         self.spawn(
@@ -142,7 +146,7 @@ impl Sequence {
         }
         self.age += frames;
         if self.next == self.timeline.len() && !active {
-            self.owner = 0;
+            self.owner = Member::default();
         }
     }
 
@@ -165,24 +169,22 @@ impl Sequence {
         };
         let (mode, boosts) = if local {
             (
-                motion::local_pose(self.owner).unwrap_or_default().mode,
-                magnet::boosts(self.owner),
+                motion::local_pose(self.owner.actor)
+                    .unwrap_or_default()
+                    .mode,
+                magnet::boosts(self.owner.actor),
             )
         } else {
-            let pose = unsafe { peer::pose(self.owner) }.unwrap_or_default();
+            let pose = unsafe { peer::pose(self.owner.actor) }.unwrap_or_default();
             (pose.mode, pose.boosts)
         };
         strike.power.bonus = program::power_bonus(boosts, mode);
-        self.pulses[index] = Pulse {
-            point,
-            power: strike.power,
-            direction,
-        };
+        self.pulses[index] = Pulse { point, direction };
         let contacts = self
             .contacts
             .get_or_insert_with(|| unsafe { ContactPool::new(HIT_COUNT) });
         let contact = contacts.iter().nth(index).unwrap();
-        unsafe { contact.prepare_world_strike(self.owner, &strike, &shape) };
+        unsafe { HitPolicy::DEFAULT.world_strike(self.owner.actor, contact, &strike, &shape) };
     }
 }
 
@@ -222,21 +224,25 @@ pub(super) unsafe fn detached(
 }
 
 unsafe fn begin(actor: u32, init: impl FnOnce(&mut Sequence)) {
+    let Some(key) = party::member(actor) else {
+        return;
+    };
     let area = unsafe { hunter::area(actor) };
     SEQUENCES.with(|sequences| {
-        let index = sequences.iter().position(|sequence| sequence.owner == 0);
+        let index = sequences
+            .iter()
+            .position(|sequence| sequence.owner.actor == 0);
         let sequence = if let Some(index) = index {
             &mut sequences[index]
         } else {
             sequences.push(Sequence {
-                owner: 0,
+                owner: Member::default(),
                 area,
                 age: 0.,
                 next: 0,
                 timeline: &[],
                 pulses: [Pulse {
                     point: [0.; 3],
-                    power: program::SHOCK_STRIKE.power,
                     direction: [0.; 3],
                 }; HIT_COUNT],
                 contacts: None,
@@ -244,7 +250,7 @@ unsafe fn begin(actor: u32, init: impl FnOnce(&mut Sequence)) {
             });
             sequences.last_mut().unwrap()
         };
-        sequence.owner = actor;
+        sequence.owner = key;
         sequence.area = area;
         sequence.age = 0.;
         sequence.next = 0;
@@ -265,7 +271,7 @@ pub(super) fn reset(actor: u32) {
         SEQUENCES.with(|sequences| {
             for sequence in sequences
                 .iter_mut()
-                .filter(|sequence| sequence.owner == actor)
+                .filter(|sequence| sequence.owner.actor == actor)
             {
                 sequence.stop();
             }
@@ -273,22 +279,23 @@ pub(super) fn reset(actor: u32) {
     }
 }
 
-unsafe extern "C" fn pass(manager: u32) {
+pub(super) unsafe extern "C" fn pass(manager: u32) {
     let local = unsafe { hunter::local() }.filter(|&actor| unsafe { hunter::is_quest(actor) });
     let area = local.map(|actor| unsafe { hunter::area(actor) });
     let roster = unsafe { Roster::current() };
     let frames = scene_frames();
-    unsafe { crate::native_media::advance(local, area, roster.as_ref(), frames) };
+    unsafe { crate::native_media::advance(area, roster.as_ref(), frames) };
     SEQUENCES.with(|sequences| {
-        for sequence in sequences.iter_mut().filter(|sequence| sequence.owner != 0) {
-            let owner = sequence.owner;
-            let is_local = local == Some(owner);
+        for sequence in sequences
+            .iter_mut()
+            .filter(|sequence| sequence.owner.actor != 0)
+        {
+            let key = sequence.owner;
+            let owner = key.actor;
+            let is_local = key.role.controlled();
             let live = area == Some(sequence.area)
-                && (is_local
-                    || roster
-                        .as_ref()
-                        .is_some_and(|roster| roster.peer_index(owner).is_some())
-                        && remote::is_position_event_peer(STYLE.id, owner));
+                && roster.as_ref().and_then(|r| r.get(key.index())) == Some(key)
+                && (is_local || remote::is_position_event_peer(STYLE.id, owner));
             if !live || !unsafe { hunter::area(owner) == sequence.area && hunter::is_alive(owner) }
             {
                 sequence.stop();
@@ -299,7 +306,10 @@ unsafe extern "C" fn pass(manager: u32) {
     });
 }
 
-unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
+pub(super) unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
+    let Some(owner) = party::member(owner) else {
+        return 0;
+    };
     SEQUENCES.with(|sequences| {
         let (radius, height) = program::SHOCK_CAPSULE;
         for sequence in sequences.iter().filter(|sequence| sequence.owner == owner) {
@@ -321,24 +331,4 @@ unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
         }
         0
     })
-}
-
-extern "C" fn strike_power(owner: u32, hit: u32, power: &mut StrikePower) -> bool {
-    SEQUENCES.with(|sequences| {
-        let Some((_, pulse)) = sequences
-            .iter()
-            .filter(|sequence| sequence.owner == owner)
-            .flat_map(Sequence::hits)
-            .find(|(contact, _)| contact.as_raw() == hit && contact.enabled())
-        else {
-            return false;
-        };
-        *power = pulse.power;
-        true
-    })
-}
-
-pub(super) fn bind() -> bool {
-    (unsafe { world_contact::bind(STYLE.id, expand) && world_contact::bind_pass(STYLE.id, pass) })
-        && melee::bind_world_strike_power(STYLE.id, strike_power)
 }

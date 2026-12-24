@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EFL: u32 = 0x6d5ae854;
 const PEL: u32 = 0x5a525c16;
+const STAGE_LIGHT_GROUP: u32 = 0x04;
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
 pub const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 const MESH_WINDOW: u8 = 1 << 4;
@@ -70,7 +71,12 @@ impl MeshDraw {
         if self.lights == 0 && self.runtime_tint {
             return Ok(());
         }
-        params[119] |= self.lights << 2;
+        if self.lights != 0 {
+            // A9AF40 passes model +8 to C9016C. A zero mask excludes both
+            // the stage ambient (BD0DAC) and directional lights (BD25BC).
+            put(params, 8, STAGE_LIGHT_GROUP);
+            params[119] |= self.lights << 2;
+        }
         if !self.runtime_tint {
             params[119] |= FIXED_TINT;
             // GU can cull zero-alpha nodes in A956D8 before our draw callback.
@@ -106,13 +112,18 @@ impl MeshDraw {
     }
 }
 
-fn color_keys(model: &mut Vec<u8>, mut keys: Vec<(u32, [u8; 4])>, delay: u32) -> Result<()> {
+fn color_keys(
+    model: &mut Vec<u8>,
+    mut keys: Vec<(u32, [u8; 4])>,
+    delay: u32,
+    repeat: bool,
+) -> Result<()> {
     ensure!(!keys.is_empty(), "empty EFL colour curve");
     delay_visible_keys(&mut keys, delay);
     ensure!(keys.len() < 256, "too many EFL colour keys");
     let offset = model.len().try_into()?;
     short(model, 66, offset);
-    model.extend((keys.len() as u32 | 0x200).to_le_bytes());
+    model.extend((keys.len() as u32 | 0x200 | if repeat { 0x40000000 } else { 0 }).to_le_bytes());
     for (time, rgba) in keys {
         model.extend(time.to_le_bytes());
         model.extend(rgba);
@@ -245,6 +256,7 @@ fn delay_visible_keys<T: Default + Copy>(keys: &mut Vec<(u32, T)>, delay: u32) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum UvSampling {
     Linear,
+    Repeat,
     Stepped,
     Tiles,
 }
@@ -266,7 +278,7 @@ fn primary_uv(
     speed: [f32; 2],
     origin: [f32; 2],
     offsets: &[(u32, V3)],
-    stepped: bool,
+    sampling: UvSampling,
     delay: u32,
 ) -> Result<()> {
     if sheet.is_none() && offsets.is_empty() && speed == [0.; 2] && origin == [0.; 2] {
@@ -291,9 +303,12 @@ fn primary_uv(
         ensure!(offsets.len() < 256, "too many primary UV keys");
         for axis in 0..2 {
             put(&mut uv, 48 + axis * 4, model.len().try_into()?);
-            model.extend(
-                (offsets.len() as u32 | if stepped { 0x18000000 } else { 0 }).to_le_bytes(),
-            );
+            let flags = match sampling {
+                UvSampling::Linear => 0,
+                UvSampling::Repeat => 0x40000000,
+                _ => 0x18000000,
+            };
+            model.extend((offsets.len() as u32 | flags).to_le_bytes());
             for &(age, value) in offsets {
                 model.extend((delay + age).to_le_bytes());
                 model.extend(value[axis].to_le_bytes());
@@ -601,6 +616,7 @@ pub struct Layer {
     pub movement: Keys,
     pub repeat_movement: bool,
     pub color: Vec<(u32, [u8; 4])>,
+    pub repeat_color: bool,
     pub uv_speed: [f32; 2],
     pub uv_origin: [f32; 2],
     pub uv_keys: Keys,
@@ -678,6 +694,7 @@ impl Layer {
             movement: vec![(0, [0.; 3])],
             repeat_movement: false,
             color: vec![(0, [255; 4])],
+            repeat_color: false,
             uv_speed: [0.; 2],
             uv_origin: [0.; 2],
             uv_keys: Vec::new(),
@@ -728,6 +745,7 @@ pub struct Compiler {
     proof: [u8; 160],
     rows: Vec<u8>,
     count: u16,
+    list_start: u16,
     routes: Vec<u8>,
     assets: Vec<Asset>,
     mesh_layers: BTreeMap<usize, Vec<(usize, u32)>>,
@@ -786,6 +804,7 @@ impl Compiler {
             proof,
             rows: vec![],
             count: 0,
+            list_start: 0,
             routes: vec![],
             assets: vec![],
             mesh_layers: BTreeMap::new(),
@@ -949,14 +968,14 @@ impl Compiler {
         if sheet.is_some() {
             layer.color = vec![(0, [255; 4])];
         }
-        color_keys(&mut model, layer.color, delay)?;
+        color_keys(&mut model, layer.color, delay, layer.repeat_color)?;
         primary_uv(
             &mut model,
             sheet.as_ref(),
             layer.uv_speed,
             layer.uv_origin,
             &layer.uv_keys,
-            layer.uv_sampling != UvSampling::Linear,
+            layer.uv_sampling,
             delay,
         )?;
         wide::encode(
@@ -1086,7 +1105,7 @@ impl Compiler {
         if layer.inherit_joint_rotation {
             proof[56] = 0;
         }
-        short(&mut proof, 48, id);
+        short(&mut proof, 48, id - self.list_start);
         self.rows.extend(proof);
         Ok(())
     }
@@ -1582,6 +1601,7 @@ impl Compiler {
                         movement,
                         repeat_movement: movement_period.is_some(),
                         color,
+                        repeat_color: false,
                         uv_speed,
                         uv_origin,
                         uv_keys,
@@ -1787,18 +1807,28 @@ impl Compiler {
         Ok(())
     }
 
-    pub fn finish(mut self) -> (Vec<Asset>, Vec<u8>) {
+    /// Drain the current PEL. Further selectors start at zero without
+    /// duplicating the mesh bank or losing the EFL shading fixups.
+    pub fn take_list(&mut self, name: &str) -> Asset {
         let mut pel = b"PEL\0".to_vec();
-        for n in [15u32, 0, u32::from(self.count)] {
+        for n in [15u32, 0, u32::from(self.count - self.list_start)] {
             pel.extend(n.to_le_bytes());
         }
-        pel.extend(self.rows);
+        self.list_start = self.count;
+        pel.append(&mut self.rows);
         pel.extend(0u32.to_le_bytes());
-        self.assets.push(Asset {
-            name: format!(r"effect\{}\particles", self.namespace),
+        Asset {
+            name: format!(r"effect\{}\{name}", self.namespace),
             kind: PEL,
             data: pel,
-        });
+        }
+    }
+
+    pub fn finish(mut self) -> (Vec<Asset>, Vec<u8>) {
+        if self.list_start == 0 || self.list_start < self.count {
+            let pel = self.take_list("particles");
+            self.assets.push(pel);
+        }
         (self.assets, self.routes)
     }
 }
@@ -1806,6 +1836,25 @@ impl Compiler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_lit_meshes_request_gu_stage_lights() -> Result<()> {
+        for lights in [0, 1, 3] {
+            let model = 80;
+            let mut efl = vec![0; model + 320];
+            put(&mut efl, 52, ((model - 48) as u32) << 8 | 5);
+            MeshDraw {
+                lights,
+                runtime_tint: true,
+                fog: true,
+                lighting: vec![],
+            }
+            .write(&mut efl, 0)?;
+            assert_eq!(word(&efl, model + 8), if lights == 0 { 0 } else { 4 });
+            assert_eq!(efl[model + 119], lights << 2);
+        }
+        Ok(())
+    }
 
     #[test]
     fn light_table_coexists_with_birth_wide_camera_and_depth_fields() -> Result<()> {
@@ -1836,6 +1885,7 @@ mod tests {
         assert_eq!(word(&efl, 8) as usize, efl.len() - 48);
         assert_eq!(word(&efl, 64), 432);
         let params = &efl[model..];
+        assert_eq!(word(params, 8), 4);
         assert_eq!(half(params, 112)?, 512);
         assert_eq!(params[114..119], original[model + 114..model + 119]);
         assert_eq!(params[119], 3 | 3 << 2 | FIXED_TINT | MATERIAL_LIGHT);
@@ -1854,7 +1904,12 @@ mod tests {
         let mut efl = vec![0; model];
         put(&mut efl, 52, ((model - 48) as u32) << 8 | 5);
         let mut params = vec![0; 320];
-        color_keys(&mut params, vec![(0, [25, 100, 0, 0]), (8, [75; 4])], 4)?;
+        color_keys(
+            &mut params,
+            vec![(0, [25, 100, 0, 0]), (8, [75; 4])],
+            4,
+            false,
+        )?;
         efl.extend(params);
         MeshDraw {
             lights: 0,
@@ -1863,6 +1918,7 @@ mod tests {
             lighting: vec![],
         }
         .write(&mut efl, 4)?;
+        assert_eq!(word(&efl, model + 8), 0);
         assert_eq!(efl[model + 119], FIXED_TINT);
         let curve = &efl[model + 320..];
         assert_eq!(word(curve, 0), 0x204);

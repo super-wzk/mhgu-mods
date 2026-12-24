@@ -4,20 +4,22 @@ use crate::{
 };
 use mhfz_sdk::{
     action::{Cursor, Time, blend_ticks},
+    combat::{GU_EVADE_BASE_FRAMES, evade_bonus_frames},
     effects::MotionClock,
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     character::Character,
     combat::melee,
     hunter,
+    hunter::party::HunterStates,
     motion::MotionFrame,
-    sync::Shared,
     weapon::style::{
         Input, PASS, action,
         input::{self, Pad, PadButton},
         movement,
-        remote::{self, PeerStates, Roster},
+        remote::{self, Roster},
     },
 };
 
@@ -48,8 +50,7 @@ struct Battle {
     airborne: bool,
     sprint: mhfz_sdk::sprint::Sprint,
 }
-static LOCAL: Shared<Option<Battle>> = Shared::new(None);
-static PEERS: PeerStates<Battle> = PeerStates::new();
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 pub static PLAYBACK: remote::Playback = remote::Playback {
     tick: peer,
     observe: Some(observe),
@@ -64,11 +65,11 @@ pub static POSITION: remote::PositionState = remote::PositionState {
     decode: decode_position,
 };
 
-unsafe extern "C" fn encode_tier(_: u32) -> u8 {
-    crate::gauge::sample().action
+unsafe extern "C" fn encode_tier(actor: u32) -> u8 {
+    crate::gauge::sample(actor).action
 }
-unsafe extern "C" fn encode_position(_: u32) -> remote::PositionSample {
-    crate::gauge::sample()
+unsafe extern "C" fn encode_position(actor: u32) -> remote::PositionSample {
+    crate::gauge::sample(actor)
 }
 unsafe extern "C" fn decode_tier(actor: u32, tier: u8) {
     unsafe {
@@ -85,7 +86,7 @@ unsafe extern "C" fn decode_position(actor: u32, sample: remote::PositionSample)
     let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else {
         return;
     };
-    PEERS.update(index, actor, |slot, _| {
+    BATTLES.update_peer(index, actor, |slot, _| {
         let b = slot.get_or_insert_with(|| Battle::new(actor));
         if sample.weapon <= 3 {
             b.form = sample.weapon & 2;
@@ -112,7 +113,7 @@ unsafe extern "C" fn observe(local: u32) {
                     && unsafe { hunter::visible_to(a, local) }
             })
             .unwrap_or(0);
-        PEERS.update(index, actor, |slot, _| {
+        BATTLES.update_peer(index, actor, |slot, _| {
             if let Some(b) = slot {
                 let (group, id) = unsafe { action::current(actor) };
                 if !action::custom(group, id) {
@@ -235,7 +236,7 @@ fn direction_choice(yaw: Option<u16>, choices: [u8; 4]) -> u8 {
     }]
 }
 
-fn hop_follow(keys: u32, frame: f32, receive: f32, stamina: bool) -> Option<u8> {
+fn hop_follow(actor: u32, keys: u32, frame: f32, receive: f32, stamina: bool) -> Option<u8> {
     // 81ECEBE4 buffers a weapon input or a dash. A weapon input can
     // replace a dash before the hop's execution gate.
     if frame >= receive {
@@ -251,7 +252,7 @@ fn hop_follow(keys: u32, frame: f32, receive: f32, stamina: bool) -> Option<u8> 
         ] {
             if keys & (1 << key) != 0
                 && (key != 1 || stamina)
-                && (!matches!(key, 18 | 19) || crate::gauge::ready())
+                && (!matches!(key, 18 | 19) || crate::gauge::ready(actor))
             {
                 return Some(target);
             }
@@ -381,7 +382,7 @@ impl Battle {
                         unsafe { crate::fx::muzzle(actor, value >= 108) };
                     }
                     let (tier, evade_bonus) = if local {
-                        let sample = crate::gauge::sample();
+                        let sample = crate::gauge::sample(actor);
                         (sample.action, sample.weapon & 1 != 0)
                     } else {
                         (self.peer_tier, self.peer_evade_bonus)
@@ -410,18 +411,30 @@ impl Battle {
                 }
                 12 if local => self.poise = true,
                 13 | 14 if local => {
+                    // The sprint attack (1) and kick rebound (34) also use
+                    // event 14 with seven ticks, but are not evades.
+                    let base = if event == 14 && value == 7 && !matches!(cursor.state, 1 | 34) {
+                        GU_EVADE_BASE_FRAMES
+                    } else {
+                        2. * f32::from(value)
+                    };
                     let bonus = if event == 14 {
-                        unsafe { mhfz_sdk::combat::evade_bonus_frames(actor) }
+                        unsafe { evade_bonus_frames(actor) }
                     } else {
                         0.
+                    };
+                    // 136 starts its second clip at 6, 141/142 start at 40.
+                    // Only elapsed playback can count against the evade.
+                    let late = if late > 0. {
+                        let step = program::step(cursor.state, cursor.time.step).unwrap();
+                        late.min((cursor.time.frame - f32::from(step.start)).max(0.))
+                    } else {
+                        late
                     };
                     unsafe {
                         // 81ECB76C assigns the new evade clock, including on
                         // a cancel out of another evade with time remaining.
-                        movement::set_evade_invulnerability(
-                            actor,
-                            (2. * f32::from(value) + bonus - late).max(0.),
-                        )
+                        movement::set_evade_invulnerability(actor, (base + bonus - late).max(0.))
                     };
                 }
                 16 if local => {
@@ -447,11 +460,13 @@ impl Battle {
                     unsafe { mhfz_sdk::feedback::camera(actor, preset) };
                 }
                 17 if local => unsafe { movement::spend_stamina(actor, 150., 150.) },
-                18 if local => crate::gauge::spend(program::param(1418) * program::param(1420)),
+                18 if local => {
+                    crate::gauge::spend(actor, program::param(1418) * program::param(1420))
+                }
                 19 => {
                     self.form = value as u8;
                     if local {
-                        crate::gauge::form(self.form);
+                        crate::gauge::form(actor, self.form);
                     }
                 }
                 20 | 21 => {
@@ -580,9 +595,9 @@ impl Battle {
             crate::dragon::start_dance(actor);
         }
         if local {
-            crate::gauge::take_hit();
+            crate::gauge::take_hit(actor);
             if dance_start {
-                crate::gauge::spend(program::param(1468));
+                crate::gauge::spend(actor, program::param(1468));
             }
             if !matches!(id, 46 | 59 | 87 | 91..=94 | 140) {
                 self.charged = false;
@@ -595,7 +610,7 @@ impl Battle {
                 movement::spend_stamina(actor, 150., 150.);
                 movement::grant_evade_invulnerability(
                     actor,
-                    14. + mhfz_sdk::combat::evade_bonus_frames(actor),
+                    GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor),
                 );
             }
         }
@@ -627,7 +642,7 @@ impl Battle {
             return false;
         }
         if local && dance_start {
-            crate::gauge::start_dance();
+            crate::gauge::start_dance(actor);
         }
         if local {
             if program::hop_clip(id).is_some()
@@ -754,6 +769,7 @@ impl Battle {
                     let stamina = unsafe { movement::has_evade_stamina(actor, 150.) };
                     if matches!(self.hop_follow, None | Some(158))
                         && let Some(target) = hop_follow(
+                            actor,
                             keys,
                             press.map_or(sample.frame, |time| time.frame),
                             receive,
@@ -776,7 +792,7 @@ impl Battle {
             unsafe { extended_step(actor, id, sample) };
             // 81ED1426 branches to w11:18 on a hard first contact only
             // for this group of ordinary ground punches.
-            if unsafe { melee::take_deflection(actor) }
+            if unsafe { take_deflection(actor) }
                 && matches!(id,
                     14..=16 | 20 | 24 | 28 | 30 | 48 | 60 | 61 | 64 | 65 | 71..=74 | 82 | 83
                 )
@@ -792,7 +808,7 @@ impl Battle {
             if self.airborne
                 && let Some(next) = unsafe {
                     self.flight
-                        .update(actor, id, step.clip, sample, crate::gauge::take_hit())
+                        .update(actor, id, step.clip, sample, crate::gauge::take_hit(actor))
                 }
             {
                 unsafe { self.enter(actor, next) };
@@ -804,7 +820,7 @@ impl Battle {
                 let window = self.punch.window(step.clip, sample);
                 for frame in [70, 86, 108, 130, 148, 170, 192, 214, 232, 254, 274, 296] {
                     if window.contains(&(frame as f32)) {
-                        crate::gauge::spend(program::param(1468));
+                        crate::gauge::spend(actor, program::param(1468));
                     }
                 }
                 // 827ACF74 contains steering windows, centered on eight
@@ -826,7 +842,7 @@ impl Battle {
                 }
             }
             if matches!(id, 57 | 118..=126 | 137 | 138)
-                && !crate::gauge::has_ex()
+                && !crate::gauge::has_ex(actor)
                 && unsafe { self.enter(actor, 58) }
             {
                 return;
@@ -834,11 +850,11 @@ impl Battle {
             // 81ECC7F8 latches the shoulder during the charging actions.
             if !self.charged
                 && keys & (1 << 22) != 0
-                && crate::gauge::ready()
+                && crate::gauge::ready(actor)
                 && (cursor.accepts_command(22, |c| c == 16)
                     || id == 46 && cursor.accepts_command(21, |c| c == 16))
             {
-                crate::gauge::spend(program::param(1470) * program::param(1420));
+                crate::gauge::spend(actor, program::param(1470) * program::param(1420));
                 self.charged = true;
                 self.plume_in = 0.;
             }
@@ -861,7 +877,7 @@ impl Battle {
             }
             // The 1416 short-form rows gate EX release on condition 16.
             // A round charged with the last blue segment has already paid.
-            let ex = crate::gauge::ready() || id == 46 && self.charged;
+            let ex = crate::gauge::ready(actor) || id == 46 && self.charged;
             if !self.airborne
                 && cursor.art_window(|c| eligible(c, self.form, stamina, ex, self.charged))
                 && unsafe { action::activate_hunter_art(actor) }
@@ -904,14 +920,20 @@ impl Battle {
                     if let Some(clip) = program::hop_clip(id) {
                         let (receive, execute) = hop_window(clip);
                         time.blend <= 0.
-                            && (hop_follow(keys, time.frame, receive, stamina).is_some()
+                            && (hop_follow(actor, keys, time.frame, receive, stamina).is_some()
                                 || id < program::HOP + 4
                                     && stamina
                                     && keys & 1 != 0
                                     && time.frame >= execute)
                     } else {
                         cursor.press_window(keys, time, |c| {
-                            eligible(c, self.form, stamina, crate::gauge::ready(), self.charged)
+                            eligible(
+                                c,
+                                self.form,
+                                stamina,
+                                crate::gauge::ready(actor),
+                                self.charged,
+                            )
                         })
                     }
                 }
@@ -947,7 +969,7 @@ impl Battle {
 }
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    let result = LOCAL.try_with(|slot| {
+    let result = BATTLES.try_with(actor, |slot| {
         if slot.as_ref().is_none_or(|b| b.actor != actor) {
             crate::gauge::reset(actor);
             *slot = Some(Battle::new(actor));
@@ -966,6 +988,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
         let dance = matches!(state, Some(57 | 118..=126 | 137 | 138))
             || state == Some(58) && unsafe { MotionFrame::sample(actor) }.frame < 110.;
         crate::gauge::tick(
+            actor,
             elapsed,
             state,
             clip,
@@ -1016,7 +1039,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
                 // sprint attacks. The brake calls 81ECF348 on every update.
                 if (!sprint || sample.blend > 0. || sample.frame >= 24.)
                     && keys & (1 << 18) != 0
-                    && crate::gauge::ready()
+                    && crate::gauge::ready(actor)
                     && unsafe { b.enter(actor, 159) }
                 {
                     return 0;
@@ -1045,7 +1068,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
                         Some(35)
                     } else if keys & (1 << 3) != 0 {
                         Some(if sprint { 1 } else { 19 })
-                    } else if keys & (1 << 19) != 0 && crate::gauge::ready() {
+                    } else if keys & (1 << 19) != 0 && crate::gauge::ready(actor) {
                         Some(57)
                     } else if keys & (1 << 5) != 0 {
                         Some(5)
@@ -1125,7 +1148,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
                     // 81ECE132 sets short form on v3 == 10 (0x5B, X+A) and long form on v3 == 2 (X).
                     let form = if short_draw { 0 } else { 2 };
                     b.form = form;
-                    crate::gauge::form(form);
+                    crate::gauge::form(actor, form);
                     if unsafe { b.begin(actor, 0, true) } {
                         return 0;
                     }
@@ -1156,7 +1179,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
             .find_map(|(key, id)| {
                 (keys & (1 << key) != 0
                     && !(guarding && key == 1)
-                    && (!matches!(key, 18 | 19) || crate::gauge::ready()))
+                    && (!matches!(key, 18 | 19) || crate::gauge::ready(actor)))
                 .then_some(id)
             })
         };
@@ -1177,7 +1200,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    LOCAL.try_with(|slot| {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot {
             b.charge_fx.clear();
             *b = Battle {
@@ -1186,13 +1209,14 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
             };
         }
     });
-    crate::controls::reset();
+    crate::controls::reset(actor);
 }
 
-pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
-    LOCAL.try_with(|slot| *slot = None);
-    crate::controls::reset();
-    crate::gauge::reset(0);
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    BATTLES.remove(actor);
+    crate::controls::reset(actor);
+    crate::gauge::remove(actor);
+    crate::piston::remove(actor);
 }
 
 unsafe extern "C" fn peer(actor: u32, id: u8) {
@@ -1202,14 +1226,14 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
     if !unsafe { hunter::local().is_some_and(|h| hunter::visible_to(actor, h)) } {
         return;
     }
-    PEERS.update(index, actor, |slot, _| unsafe {
+    BATTLES.update_peer(index, actor, |slot, _| unsafe {
         slot.get_or_insert_with(|| Battle::new(actor))
             .run(actor, id, 0, false, None)
     });
 }
 
 pub fn press_time(actor: u32, id: u8) -> Option<mhfz_sdk::action::Time> {
-    LOCAL.with(|b| {
+    BATTLES.with(actor, |b| {
         let state = b.as_ref().filter(|b| b.actor == actor)?;
         let c = state.cursor.as_ref().filter(|c| c.state == id)?;
         let mut t = c.time;
@@ -1230,11 +1254,13 @@ pub fn press_time(actor: u32, id: u8) -> Option<mhfz_sdk::action::Time> {
 }
 
 pub fn begin_hunt(actor: u32) {
-    LOCAL.with(|slot| *slot = Some(Battle::new(actor)));
-    crate::controls::reset();
+    BATTLES.with(actor, |slot| *slot = Some(Battle::new(actor)));
+    crate::controls::reset(actor);
     crate::gauge::reset(actor);
-    for index in 0..remote::PLAYER_COUNT {
-        PEERS.update(index, 0, |_, _| {});
+    if unsafe { hunter::local() } == Some(actor) {
+        for index in 0..remote::PLAYER_COUNT {
+            BATTLES.update_peer(index, 0, |_, _| {});
+        }
     }
 }
 
@@ -1247,7 +1273,7 @@ pub unsafe extern "C" fn guard(
     let Some(id) = action::custom_id(current.0, current.1) else {
         return Decision::Native;
     };
-    if !LOCAL.with(|state| {
+    if !BATTLES.with(actor, |state| {
         state.as_ref().is_some_and(|b| {
             b.actor == actor && b.guard_point && b.cursor.as_ref().is_some_and(|c| c.state == id)
         })

@@ -5,10 +5,10 @@ use core::{
 };
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
 use mhgu_sdk::{
-    equipment_effect::{
-        EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
-        ParamType, ParamView, TemplateId,
+    equipment::{
+        EquipmentManager, EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView, TemplateId,
     },
+    equipment::effects::EffectTemplate,
     hunter::{ContactSound, Hunter},
     motion::MotionFrame,
     particle,
@@ -83,7 +83,7 @@ static SOUND_TEMPLATE: EffectTemplate = {
 };
 
 pub(super) fn register_effect_template() -> Result<(), RegisterError> {
-    let fx = EquipmentEffectRegistry::current().ok_or(RegisterError::Invalid)?;
+    let fx = EquipmentManager::current().ok_or(RegisterError::Invalid)?.effects();
     let tid = fx
         .register_template(&SOUND_TEMPLATE)
         .map_err(|_| RegisterError::Invalid)?;
@@ -93,7 +93,7 @@ pub(super) fn register_effect_template() -> Result<(), RegisterError> {
 
 fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
     let tid = TemplateId::new(SOUND_TEMPLATE_ID.load(Ordering::Acquire))?;
-    let fx = EquipmentEffectRegistry::current()?;
+    let fx = EquipmentManager::current()?.effects();
     let handle = unsafe { fx.resolve_for_actor(actor, tid)? };
     OVERRIDES.with(|list| {
         list.get(handle.checked_sub(1)?)
@@ -148,7 +148,7 @@ pub(super) unsafe fn splash(actor: u32, surface: u16, point: [f32; 3]) {
     };
     if matches!(surface, 0 | 3 | 20) {
         BANKS[1].play_hunter_at(hunter, 46, point);
-    } else if crate::magnet::scene_tick() & 7 != 0 {
+    } else if crate::magnet::scene_tick(actor) & 7 != 0 {
         BANKS[1].play_hunter_at(hunter, 112, point);
     }
 }
