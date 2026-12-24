@@ -1,11 +1,13 @@
 //! Carry one accepted style block through GU collision, cost and recoil.
-use super::local_entry;
+use super::controlled_entry;
+use core::cell::Cell;
 use core::sync::atomic::{
     AtomicBool, AtomicPtr, AtomicU32,
     Ordering::{Acquire, Relaxed, Release},
 };
 use mhgu_sdk::{
     hunter,
+    hunter::party::HunterStates,
     monster::direction,
     weapon::style::{
         action,
@@ -17,12 +19,17 @@ use mhgu_sdk::{
 const GROUP: u16 = 32;
 const GUARD_ACTIVE: u32 = 16;
 const MIN_GUARD_STAMINA: f32 = 150.;
-static ACTOR: AtomicU32 = AtomicU32::new(0);
+#[derive(Clone, Copy)]
+struct Block {
+    invulnerability: f32,
+    recoil: u32,
+    sharpness_power: u32,
+}
+static BLOCKS: HunterStates<Option<Block>> = HunterStates::new(|| None);
+
+// These are call-stack markers, restored around each nested GU invocation.
 static SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
 static IN_PLACE_SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
-static INVULNERABILITY: AtomicU32 = AtomicU32::new(0);
-static RECOIL_TIER: AtomicU32 = AtomicU32::new(0);
-static SHARPNESS_POWER: AtomicU32 = AtomicU32::new(0);
 static SHARPNESS_ENABLED: AtomicBool = AtomicBool::new(false);
 static SHARPNESS: guard::SharpnessService = guard::SharpnessService(bind_sharpness);
 
@@ -40,9 +47,67 @@ extern "C" fn bind_sharpness(style: u32, policy: guard::SharpnessPolicy) -> bool
 struct IncomingHit {
     actor: u32,
     hit: u32,
+    replaced_sound: Cell<bool>,
 }
 static INCOMING: AtomicPtr<IncomingHit> = AtomicPtr::new(core::ptr::null_mut());
 static IMPACT: guard::Impact = guard::Impact(impact_position);
+
+unsafe fn feedback_for(actor: u32) -> Option<guard::GuardFeedback> {
+    if actor == 0 || super::controller::mode_active(actor) {
+        return None;
+    }
+    let entry = unsafe {
+        super::equipped_entry(actor).or_else(|| super::multiplayer::advertised_entry(actor))?
+    };
+    entry.stance()?.feedback
+}
+
+// 1798CC has already checked the hit's effect type, area and guard result.
+// 179E5C also handles target kind 3, which is not a hunter.
+#[forge::hook(offset = 0x179e5c)]
+unsafe fn guard_effect(manager: u32, hit: u32, point: u32, angles: u32, target: u32) -> u32 {
+    unsafe {
+        if target == 0
+            && let Some(incoming) = INCOMING.load(Relaxed).as_ref()
+            && incoming.hit == hit
+            && incoming.actor == ((hit + 176) as *const u32).read()
+            && ((manager + 10292) as *const u32).read() != 0
+            && let Some(feedback) = feedback_for(incoming.actor)
+        {
+            let position = (point as *const [f32; 3]).read_unaligned();
+            let yaw = ((incoming.actor + 12824) as *const u16).read();
+            let replaced = feedback(incoming.actor, &position, yaw);
+            incoming.replaced_sound.set(replaced.sound);
+            if replaced.effect {
+                return 0;
+            }
+        }
+    }
+    original!(manager, hit, point, angles, target)
+}
+
+// Both 178B00 and 175FF4 issue a separate sound request after the effect.
+// Keep the decision on the current collision, including for nested contacts.
+#[forge::hook(offset = 0x17fc78)]
+unsafe fn hit_sound(
+    manager: u32,
+    actor: u32,
+    kind: u32,
+    hit: u32,
+    point: u32,
+    power: u32,
+    guarded: u32,
+) {
+    if guarded == 1
+        && let Some(incoming) = unsafe { INCOMING.load(Relaxed).as_ref() }
+        && incoming.actor == actor
+        && incoming.hit == hit
+        && incoming.replaced_sound.replace(false)
+    {
+        return;
+    }
+    original!(manager, actor, kind, hit, point, power, guarded)
+}
 
 static PRIVATE_ENTRY: guard::PrivateGuardEntry = guard::PrivateGuardEntry(own_private_entry);
 extern "C" fn own_private_entry(style: u32) -> bool {
@@ -54,15 +119,27 @@ extern "C" fn own_private_entry(style: u32) -> bool {
     true
 }
 
-static STANCE: guard::Stance = guard::Stance(bind_stance);
-extern "C" fn bind_stance(style: u32, angle: u16) -> bool {
+static STANCE: guard::StanceService = guard::StanceService(bind_stance);
+extern "C" fn bind_stance(style: u32, stance: &'static guard::Stance) -> bool {
+    static FEEDBACK_INSTALLED: AtomicBool = AtomicBool::new(false);
     let Some(entry) = super::registered_entry(style).filter(|e| e.kind.is_some()) else {
         return false;
     };
-    if angle > 0x8000 {
+    if stance.half_angle > 0x8000 {
         return false;
     }
-    entry.stance_angle.store(u32::from(angle), Relaxed);
+    if stance.half_angle == 0 {
+        entry.stance.store(core::ptr::null_mut(), Release);
+        return true;
+    }
+    entry
+        .stance
+        .store(core::ptr::from_ref(stance).cast_mut(), Release);
+    if stance.feedback.is_some() && !FEEDBACK_INSTALLED.swap(true, Relaxed) {
+        let base = forge::mem::text_addr();
+        forge::install_hook!(base, guard_effect);
+        forge::install_hook!(base, hit_sound);
+    }
     true
 }
 
@@ -86,7 +163,11 @@ unsafe fn in_place(entry: &super::Entry, actor: u32) -> Option<&'static guard::I
 
 #[forge::hook(offset = 0x16bb38)]
 unsafe fn hunter_collision(manager: u32, hit: u32, actor: u32) -> u32 {
-    let mut context = IncomingHit { actor, hit };
+    let mut context = IncomingHit {
+        actor,
+        hit,
+        replaced_sound: Cell::new(false),
+    };
     let previous = INCOMING.swap(&mut context, Relaxed);
     let value = unsafe {
         mhgu_sdk::monster::world::resolve_hunter(manager, hit, || original!(manager, hit, actor))
@@ -113,10 +194,11 @@ unsafe fn attack_direction(manager: u32, hit: u32, start: u32, end: u32) -> u32 
 
 unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
     unsafe {
-        let Some(&IncomingHit { actor: owner, hit }) = INCOMING.load(Relaxed).as_ref() else {
+        let Some(incoming) = INCOMING.load(Relaxed).as_ref() else {
             return false;
         };
-        if actor != owner || hit == 0 || ((hit + 176) as *const u32).read() != actor {
+        let hit = incoming.hit;
+        if actor != incoming.actor || hit == 0 || ((hit + 176) as *const u32).read() != actor {
             return false;
         }
         out.write(((hit + 32) as *const [f32; 3]).read_unaligned());
@@ -125,7 +207,7 @@ unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
 }
 
 pub(super) fn pending(actor: u32) -> bool {
-    actor != 0 && ACTOR.load(Acquire) == actor
+    BLOCKS.with(actor, |block| block.is_some())
 }
 
 pub(super) fn permits_private_recoil(actor: u32) -> bool {
@@ -141,7 +223,7 @@ unsafe fn recoil_slot(actor: u32) -> Option<u16> {
 }
 
 pub(super) fn clear(actor: u32) {
-    let _ = ACTOR.compare_exchange(actor, 0, Relaxed, Relaxed);
+    BLOCKS.remove(actor);
 }
 
 unsafe fn has_guard_up(actor: u32) -> bool {
@@ -197,7 +279,7 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
         if !custom && group != GROUP {
             return accepted;
         }
-        let Some(entry) = local_entry(actor) else {
+        let Some(entry) = controlled_entry(actor) else {
             return accepted;
         };
         if recoil_slot(actor).is_none() {
@@ -208,12 +290,13 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
         if custom && let Some(rule) = in_place(entry, actor) {
             return u32::from(guardable(actor, angle as u16, rule.half_angle));
         }
-        let stance = entry.stance_angle.load(Relaxed) as u16;
-        if stance != 0 && matches!((group, slot), (GROUP, 0 | 1 | 9)) {
+        if let Some(stance) = entry.stance()
+            && matches!((group, slot), (GROUP, 0 | 1 | 9))
+        {
             return u32::from(
                 *((actor + 9488) as *const u32) & GUARD_ACTIVE != 0
                     && *((actor + 5088) as *const f32) >= MIN_GUARD_STAMINA
-                    && guardable(actor, angle as u16, stance),
+                    && guardable(actor, angle as u16, stance.half_angle),
             );
         }
         let Some(policy) = entry.style.guard else {
@@ -233,14 +316,16 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
             Decision::Native => accepted,
             Decision::Reject => 0,
             Decision::InPlace => u32::from(
-                half_angle != 0
-                    && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
+                half_angle != 0 && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
             ),
             Decision::Precise => {
-                INVULNERABILITY.store(result.invulnerability.to_bits(), Relaxed);
-                RECOIL_TIER.store(result.recoil, Relaxed);
-                SHARPNESS_POWER.store(result.sharpness_power, Relaxed);
-                ACTOR.store(actor, Release);
+                BLOCKS.with(actor, |block| {
+                    *block = Some(Block {
+                        invulnerability: result.invulnerability,
+                        recoil: result.recoil,
+                        sharpness_power: result.sharpness_power,
+                    })
+                });
                 accepted.max(1)
             }
         }
@@ -252,10 +337,10 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
     unsafe {
         let (group, slot) = action::current(actor);
         let custom = action::custom(group, slot);
-        if (!custom && group != GROUP) || ((actor + 5068) as *const u32).read() & 1 == 0 {
+        if (!custom && group != GROUP) || !mhgu_sdk::weapon::style::input::commands_enabled(actor) {
             return original!(actor, kind, damage, special);
         }
-        let Some(entry) = local_entry(actor) else {
+        let Some(entry) = controlled_entry(actor) else {
             return original!(actor, kind, damage, special);
         };
         clear(actor);
@@ -308,11 +393,9 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
 
 #[forge::hook(offset = 0x2f4b20)]
 unsafe fn reaction(actor: u32, recoil: u32, impact: u32, damage: *mut i32) -> u32 {
-    let recoil = if pending(actor) {
-        RECOIL_TIER.load(Relaxed)
-    } else {
-        recoil
-    };
+    let recoil = BLOCKS
+        .with(actor, |b| b.map(|v| v.recoil))
+        .unwrap_or(recoil);
     original!(actor, recoil, impact, damage)
 }
 
@@ -321,15 +404,18 @@ unsafe fn sharpness(actor: u32, amount: i32, fixed: u32) -> u32 {
     unsafe {
         if amount < 0
             && SHARPNESS_ENABLED.load(Acquire)
-            && let Some(entry) = local_entry(actor)
+            && let Some(entry) = controlled_entry(actor)
         {
             let policy = entry.sharpness_policy.load(Acquire);
-            if !policy.is_null() && core::mem::transmute::<_, guard::SharpnessPolicy>(policy)(actor) {
+            if !policy.is_null() && core::mem::transmute::<_, guard::SharpnessPolicy>(policy)(actor)
+            {
                 return 0;
             }
         }
-        if amount < 0 && fixed == 0 && pending(actor) {
-            let threshold = SHARPNESS_POWER.load(Relaxed);
+        if amount < 0
+            && fixed == 0
+            && let Some(threshold) = BLOCKS.with(actor, |b| b.map(|v| v.sharpness_power))
+        {
             if threshold == GuardResult::NO_SHARPNESS_COST {
                 return 0;
             }
@@ -346,12 +432,11 @@ unsafe fn sharpness(actor: u32, amount: i32, fixed: u32) -> u32 {
 }
 
 pub(super) unsafe fn after_change(actor: u32, group: u32, slot: u32) {
-    if !pending(actor) {
+    let Some(invulnerability) = BLOCKS.with(actor, |b| b.map(|v| v.invulnerability)) else {
         return;
-    }
+    };
     unsafe {
         if group == u32::from(GROUP) && recoil_slot(actor).map(u32::from) == Some(slot) {
-            let invulnerability = f32::from_bits(INVULNERABILITY.load(Relaxed));
             movement::grant_evade_invulnerability(actor, invulnerability);
             movement::grant_body_push_ignore(actor, invulnerability);
         } else {

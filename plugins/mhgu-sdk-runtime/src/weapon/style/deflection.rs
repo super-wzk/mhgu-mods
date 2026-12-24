@@ -1,8 +1,8 @@
 //! Match native blade contacts to a registered style's deflection window.
-use core::sync::atomic::Ordering;
+use super::attack::weights;
 use mhgu_sdk::{
     combat::melee,
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{action, rules::Deflection},
 };
 
@@ -19,24 +19,21 @@ impl Window {
     }
 }
 
-static WINDOW: Shared<Option<Window>> = Shared::new(None);
-static API: melee::DeflectionService = melee::DeflectionService(take);
+static WINDOW: HunterStates<Option<Window>> = HunterStates::new(|| None);
 
 pub(super) unsafe fn contact_serial(hit: u32) -> u16 {
     unsafe { *((hit + 52) as *const u16) }
 }
 
 struct Impact {
-    actor: u32,
-    hit: u32,
     action: (u16, u16),
     serial: u16,
     callback: melee::BladeImpact,
 }
-static IMPACT: Shared<Option<Impact>> = Shared::new(None);
+static IMPACT: HunterStates<[Option<Impact>; 2]> = HunterStates::new(|| [None, None]);
 
-unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeImpact) {
-    if actor == 0 || unsafe { super::local_hunter() } != actor {
+pub(super) unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeImpact) {
+    if crate::weapon::party::controlled(actor).is_none() {
         return;
     }
     let Some(&offset) = melee::BLADE_CONTACT_OFFSETS.get(hand as usize) else {
@@ -46,10 +43,8 @@ unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeI
     let current = unsafe { action::current(actor) };
     if action::custom(current.0, current.1) {
         let serial = unsafe { contact_serial(hit) };
-        IMPACT.with(|slot| {
-            *slot = Some(Impact {
-                actor,
-                hit,
+        IMPACT.with(actor, |slots| {
+            slots[hand as usize] = Some(Impact {
                 action: current,
                 serial,
                 callback,
@@ -59,18 +54,15 @@ unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeI
 }
 
 unsafe fn impact(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32) {
-    if target == 0
-        || part == 0
-        || ratio.is_null()
-        || !melee::BLADE_CONTACT_OFFSETS.contains(&hit.wrapping_sub(actor))
-    {
+    if target == 0 || part == 0 || ratio.is_null() {
         return;
     }
-    let event = IMPACT.with(|slot| {
-        slot.take_if(|i| {
-            i.actor == actor
-                && i.hit == hit
-                && unsafe { i.serial == contact_serial(hit) && i.action == action::current(actor) }
+    let Some(hand) = super::attack::blade_hand(actor, hit) else {
+        return;
+    };
+    let event = IMPACT.with(actor, |slots| {
+        slots[hand].take_if(|i| unsafe {
+            i.serial == contact_serial(hit) && i.action == action::current(actor)
         })
     });
     if let Some(i) = event {
@@ -86,20 +78,13 @@ unsafe fn impact(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32
 }
 
 pub(super) fn clear(actor: u32) {
-    IMPACT.with(|slot| {
-        slot.take_if(|i| i.actor == actor);
-    });
-    WINDOW.with(|window| {
-        window.take_if(|active| active.actor == actor);
-    });
+    IMPACT.remove(actor);
+    WINDOW.remove(actor);
 }
 
 pub(super) fn submitted(actor: u32, slot: u16, hand: usize, serial: Option<u16>) {
-    IMPACT.with(|pending| {
-        pending
-            .take_if(|i| i.actor == actor && i.hit == actor + melee::BLADE_CONTACT_OFFSETS[hand]);
-    });
-    WINDOW.with(|window| {
+    IMPACT.with(actor, |slots| slots[hand] = None);
+    WINDOW.with(actor, |window| {
         let Some(serial) = serial else {
             if let Some(active) = window.as_mut().filter(|active| active.actor == actor) {
                 active.serials[hand] = None;
@@ -119,9 +104,9 @@ pub(super) fn submitted(actor: u32, slot: u16, hand: usize, serial: Option<u16>)
     });
 }
 
-unsafe extern "C" fn take(actor: u32) -> bool {
+pub(super) unsafe extern "C" fn take(actor: u32) -> bool {
     let current = unsafe { action::current(actor) };
-    WINDOW.with(|window| {
+    WINDOW.with(actor, |window| {
         window
             .take_if(|active| active.matches(actor, current) && active.deflected)
             .is_some()
@@ -129,53 +114,42 @@ unsafe extern "C" fn take(actor: u32) -> bool {
 }
 
 unsafe fn record(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32) {
-    let offset = hit.wrapping_sub(actor);
-    let Some(hand) = melee::BLADE_CONTACT_OFFSETS
-        .iter()
-        .position(|&blade| blade == offset)
-    else {
+    let Some(hand) = super::attack::blade_hand(actor, hit) else {
         return;
     };
     if target == 0 {
         return;
     }
-    let Some(policy) = unsafe { super::local_entry(actor) }
-        .and_then(|entry| entry.rules())
-        .and_then(|rules| rules.deflection)
+    let Some(policy) =
+        unsafe { super::controlled_entry(actor) }.and_then(super::attack::deflection_rule)
     else {
         return;
     };
     let (current, serial) = unsafe { (action::current(actor), contact_serial(hit)) };
-    let response = WINDOW.with(|window| {
-        let active = window.as_mut()?;
-        if !active.matches(actor, current) || active.serials[hand] != Some(serial) {
-            return None;
-        }
-        let factor = unsafe {
-            if *((part + 10) as *const u16) & 0x2000 != 0 {
-                0.
-            } else {
-                ratio.read()
-            }
-        };
-        let result = policy(factor);
-        if result != Deflection::KeepWindow {
-            active.serials = [None; 2];
-        }
-        Some(result)
-    });
-    // Run GU's equipment and status callbacks outside the lock, then
-    // recheck ownership before publishing the result.
-    if response == Some(Deflection::Recoil) && !unsafe { ignores_deflection(actor, hit) } {
-        WINDOW.with(|window| {
-            if let Some(active) = window
-                .as_mut()
-                .filter(|active| active.matches(actor, current))
-            {
-                active.deflected = true;
-            }
-        });
+    let matches =
+        |active: &Window| active.matches(actor, current) && active.serials[hand] == Some(serial);
+    if !WINDOW.with(actor, |window| window.as_ref().is_some_and(matches)) {
+        return;
     }
+    // Call plugin rules and GU's equipment callbacks outside the state lock.
+    let factor = unsafe {
+        if *((part + 10) as *const u16) & 0x2000 != 0 {
+            0.
+        } else {
+            ratio.read()
+        }
+    };
+    let response = policy(factor);
+    if response == Deflection::KeepWindow {
+        return;
+    }
+    let recoil = response == Deflection::Recoil && !unsafe { ignores_deflection(actor, hit) };
+    WINDOW.with(actor, |window| {
+        if let Some(active) = window.as_mut().filter(|w| matches(w)) {
+            active.serials = [None; 2];
+            active.deflected |= recoil;
+        }
+    });
 }
 
 // GU 2A87A8 normally takes the stronger grade across the hunter's hands.
@@ -218,7 +192,7 @@ unsafe fn after_hit(actor: u32, hit: u32, target: u32, part: u32, factor: *const
     unsafe {
         crate::weapon::style::attack::stop::record(actor, hit, target, part, factor);
         impact(actor, hit, target, part, factor);
-        notify_contact(actor, hit, target);
+        super::attack::contact(actor, hit, target, part, factor);
         record(actor, hit, target, part, factor);
     }
 }
@@ -234,7 +208,11 @@ unsafe fn hunter(
     factor: *const f32,
     element: u32,
 ) -> u32 {
-    let result = original!(manager, hit, target, part, point, actor, factor, element);
+    let result = unsafe {
+        weights::resolve(actor, hit, target, || {
+            original!(manager, hit, target, part, point, actor, factor, element)
+        })
+    };
     unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }
@@ -250,44 +228,16 @@ unsafe fn alternate(
     factor: *const f32,
     element: u32,
 ) -> u32 {
-    let result = original!(manager, hit, target, part, point, actor, factor, element);
+    let result = unsafe {
+        weights::resolve(actor, hit, target, || {
+            original!(manager, hit, target, part, point, actor, factor, element)
+        })
+    };
     unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }
 
-unsafe extern "C" fn bind_contact(id: u32, callback: melee::ContactCallback) {
-    if let Some(entry) = super::registered_entry(id) {
-        entry
-            .blade_contact
-            .store(callback as *mut (), Ordering::Release);
-    }
-}
-
-unsafe fn notify_contact(actor: u32, hit: u32, target: u32) {
-    if actor == 0 || target == 0 || hit.wrapping_sub(actor) != melee::BLADE_CONTACT_OFFSETS[0] {
-        return;
-    }
-    let entry =
-        unsafe { super::playback_style(actor) }.and_then(|style| super::registered_entry(style.id));
-    let Some(entry) = entry else {
-        return;
-    };
-    let callback = entry.blade_contact.load(Ordering::Acquire);
-    if !callback.is_null() {
-        let notify: melee::ContactCallback = unsafe { core::mem::transmute(callback) };
-        unsafe { notify(actor) };
-    }
-}
-
 pub(super) fn install(base: u32) {
-    static CONTACT: melee::ContactService = melee::ContactService(bind_contact);
-    unsafe {
-        static IMPACT_API: melee::ImpactService = melee::ImpactService(watch_impact);
-        melee::publish_impact(&IMPACT_API);
-        melee::publish_contact(&CONTACT);
-    }
-    if unsafe { melee::publish_deflection(&API) } {
-        forge::install_hook!(base, hunter);
-        forge::install_hook!(base, alternate);
-    }
+    forge::install_hook!(base, hunter);
+    forge::install_hook!(base, alternate);
 }

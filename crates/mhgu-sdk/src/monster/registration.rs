@@ -3,20 +3,20 @@
 use super::{
     MonsterKind, MonsterSelector,
     ailments::{self, AilmentRules},
-    behavior::{self, BehaviorHooks, BehaviorRegistry, EmcQueryFn, MonsterDestroyFn},
+    behavior::{self, BehaviorExt, BehaviorHooks, BehaviorRegistry, EmcQueryFn, MonsterDestroyFn},
     direction::{self, AttackDirection},
     emc::EmcOverlay,
-    hit::{self, AttackRateBonusFn, DamageCreditFn, DamageQueuedFn, HunterHitFn},
+    hit::{self, AttackRateBonusFn, CombatHooks, DamageCreditFn, DamageQueuedFn, HunterHitFn},
     network::{self, CheckedCodec, Codec},
     policy::BehaviorProfile,
     program::BehaviorProgram,
-    services::{MonsterBehaviorV2, MonsterCombatV1, MonsterNetworkV1, MonsterRegistryV1},
+    services::{MonsterBehaviorV3, MonsterCombatV2, MonsterNetworkV1, MonsterRegistryV1},
     species::{self, MonsterBase, SpeciesDefinition, SpeciesManager, notes::MonsterNote},
 };
 use crate::service;
 
 service::startup_queue!(
-    @ready || MonsterBehaviorV2::behavior().is_some(),
+    @ready || MonsterBehaviorV3::behavior().is_some(),
     c"mhgu::MonsterBehaviorStartupV1",
     b"MBS1",
     "Run a plugin's monster behavior or extension setup once `mhgu-sdk-runtime` is ready.",
@@ -35,6 +35,9 @@ pub struct MonsterEntity {
     pub note: Option<&'static MonsterNote>,
     pub selector: MonsterSelector,
     pub hooks: Option<&'static BehaviorHooks>,
+    /// Per-actor-class extensions are scoped to the exact CommonLarge species.
+    pub behavior_ext: Option<&'static BehaviorExt>,
+    pub combat: Option<&'static CombatHooks>,
     pub profile: Option<&'static BehaviorProfile>,
     pub program: Option<&'static BehaviorProgram>,
     pub emc: Option<&'static EmcOverlay>,
@@ -55,6 +58,8 @@ impl MonsterEntity {
             selector: MonsterSelector::for_species(species.id),
             note: None,
             hooks: None,
+            behavior_ext: None,
+            combat: None,
             profile: None,
             program: None,
             emc: None,
@@ -84,7 +89,10 @@ impl MonsterEntity {
                 && s.sub_kind.get().is_none_or(|sub| sub == id.sub_id())
         };
         if !id.is_valid_large()
-            || (self.replication.is_some() && matches!(self.species.base, MonsterBase::Native(_)))
+            || (matches!(self.species.base, MonsterBase::Native(_))
+                && (self.replication.is_some()
+                    || self.combat.is_some()
+                    || self.behavior_ext.is_some()))
             || (self.hooks.is_some() && !matches(self.selector))
             || self.profile.is_some_and(|p| !matches(p.selector))
             || self.program.is_some_and(|p| p.kind != id)
@@ -96,25 +104,31 @@ impl MonsterEntity {
         if self.note.is_some() && MonsterRegistryV1::notes().is_none() {
             return Err(RegisterError::Unavailable("notes"));
         }
-        if self.needs_behavior() && MonsterBehaviorV2::behavior().is_none() {
+        if self.needs_behavior() && MonsterBehaviorV3::behavior().is_none() {
             return Err(RegisterError::Unavailable("behavior"));
         }
-        if self.emc_query.is_some() && MonsterBehaviorV2::query().is_none() {
+        if self.behavior_ext.is_some() && MonsterBehaviorV3::register().is_none() {
+            return Err(RegisterError::Unavailable("behavior_ext"));
+        }
+        if self.combat.is_some() && MonsterCombatV2::register().is_none() {
+            return Err(RegisterError::Unavailable("combat"));
+        }
+        if self.emc_query.is_some() && MonsterBehaviorV3::query().is_none() {
             return Err(RegisterError::Unavailable("emc_query"));
         }
-        if self.directions.is_some() && MonsterCombatV1::directions().is_none() {
+        if self.directions.is_some() && MonsterCombatV2::directions().is_none() {
             return Err(RegisterError::Unavailable("directions"));
         }
-        if self.ailments.is_some() && MonsterCombatV1::ailments().is_none() {
+        if self.ailments.is_some() && MonsterCombatV2::ailments().is_none() {
             return Err(RegisterError::Unavailable("ailments"));
         }
-        if self.on_hunter_hit.is_some() && MonsterCombatV1::hit().is_none() {
+        if self.on_hunter_hit.is_some() && MonsterCombatV2::hit().is_none() {
             return Err(RegisterError::Unavailable("hunter_hit"));
         }
         if (self.on_damage_queued.is_some()
             || self.on_damage_credit.is_some()
             || self.attack_rate_bonus.is_some())
-            && MonsterCombatV1::damage().is_none()
+            && MonsterCombatV2::damage().is_none()
         {
             return Err(RegisterError::Unavailable("damage"));
         }
@@ -159,6 +173,15 @@ impl MonsterEntity {
                 Err(RegisterError::Rejected(id, name))
             }
         };
+        if let Some(callbacks) = self.behavior_ext {
+            let register =
+                MonsterBehaviorV3::register().ok_or(RegisterError::Unavailable("behavior_ext"))?;
+            check("behavior_ext", register(id, callbacks))?;
+        }
+        if let Some(callbacks) = self.combat {
+            let register = MonsterCombatV2::register().ok_or(RegisterError::Unavailable("combat"))?;
+            check("combat", register(id, callbacks))?;
+        }
         if let Some(query) = self.emc_query {
             check("emc_query", behavior::bind_emc_query(id, query))?;
         }
@@ -226,7 +249,7 @@ pub fn register(definition: &MonsterDefinition) -> Result<(), RegisterError> {
         return Err(RegisterError::Empty);
     }
     let manager = SpeciesManager::current().ok_or(RegisterError::Unavailable("species"))?;
-    if definition.on_destroy.is_some() && MonsterBehaviorV2::destroy().is_none() {
+    if definition.on_destroy.is_some() && MonsterBehaviorV3::destroy().is_none() {
         return Err(RegisterError::Unavailable("on_destroy"));
     }
     for (i, entity) in entities.iter().enumerate() {
