@@ -17,7 +17,7 @@ PROBE = r'''#![no_std]
 use mhgu_sdk::{
     character::Character,
     combat::collision::hurt::HurtScene,
-    equipment_effect::part_fx,
+    equipment::effects::part_fx,
     hunter::Hunter,
     monster::context::MonsterContext,
     sound::Bank,
@@ -37,9 +37,8 @@ pub extern "C" fn monster(actor: u32, area: u8, active: bool, ended: bool) -> u3
     let Some(mut ctx) = (unsafe { MonsterContext::from_raw(actor) }) else { return line!() };
     let c = ctx.character();
     check!(c.actor_address() == actor && c.class_name() == Some("uEnemy"));
-    check!(ctx.class_name() == c.class_name() && ctx.area() == c.area());
     check!(c.area() == area && ctx.in_active_area() == active);
-    check!(ctx.position() == c.position() && c.position() == [10., 20., 30.]);
+    check!(c.position() == [10., 20., 30.]);
     check!(ctx.simulation_position() == [1., 2., 3.] && ctx.yaw() == 0x4000);
     // Simulation yaw 0x4000 (+90 deg) rotates local [0, 2, 3] to [+3, +2, 0], distinct from model_yaw 0x8000.
     let offset = ctx.world_offset([0., 2., 3.]);
@@ -49,10 +48,10 @@ pub extern "C" fn monster(actor: u32, area: u8, active: bool, ended: bool) -> u3
             && (offset[2] - 30.).abs() < 1e-4
             && c.model_yaw() == 0x8000
     );
-    check!(ctx.scale() == c.scale() && c.scale() == [2., 3., 4.]);
-    check!(ctx.motion_sample() == c.motion_sample() && c.motion_sample() == 12.5);
-    check!(ctx.motion_ended() == c.motion_ended() && c.motion_ended() == ended);
-    check!(ctx.has_model() == c.has_model() && !c.has_model());
+    check!(c.scale() == [2., 3., 4.]);
+    check!(c.motion_sample() == 12.5);
+    check!(c.motion_ended() == ended);
+    check!(!c.has_model());
     check!(!c.draw_group_visible(511) && !c.draw_group_visible(512));
     unsafe { c.set_draw_group_visible(511, true); c.set_draw_group_visible(512, true); }
     check!(c.draw_group_visible(511) && !c.draw_group_visible(512));
@@ -75,6 +74,7 @@ pub unsafe extern "C" fn player(actor: u32, visible: bool, alive: bool) -> u32 {
         check!(h.area() == hunter::area(actor) && h.in_displayed_area() == visible);
         check!(hunter::in_displayed_area(actor) == visible);
         check!(h.equipped_weapon() == Some(5) && hunter::equipped_weapon(actor) == Some(5));
+        check!(h.attack_power() == Some(360));
         check!(h.is_female() && hunter::is_female(actor));
         check!(movement::position(actor) == c.position() && c.position() == [4., 5., 6.]);
         check!(movement::scene_frames(actor) == c.scene_frames() && c.scene_frames() == 0.5);
@@ -96,11 +96,11 @@ pub unsafe extern "C" fn joints(actor: u32, joint: u32, direct: u32, parent: u32
     let id = joint as u16;
     let mapped = (direct != 0).then_some([7., 8., 9.]);
     let raw = (direct != 0).then_some([1., 2., 3.]);
-    check!(c.has_model() == (parent != 0) && c.has_model() == ctx.has_model());
+    check!(c.has_model() == (parent != 0));
     check!(c.particle_parent().unwrap_or(0) == parent);
-    check!(c.joint_position(id) == mapped && ctx.joint_position(id) == mapped);
+    check!(c.joint_position(id) == mapped);
     let m = c.joint_transform(id);
-    check!(ctx.joint_transform(id) == m && m.map(|m| [m[12], m[13], m[14]]) == mapped);
+    check!(m.map(|m| [m[12], m[13], m[14]]) == mapped);
     check!(c.direct_joint_matrix_addr(joint).unwrap_or(0) == direct);
     check!(c.direct_joint_position(joint) == raw);
     check!(c.direct_joint_transform(joint).map(|m| [m[12], m[13], m[14]]) == raw);
@@ -131,7 +131,7 @@ pub unsafe extern "C" fn terrain(actor: u32, hit: bool, shallow: bool) -> u32 {
     let c = ctx.character();
     let p = [12., 34., 56.];
     let floor = hit.then_some(80.);
-    check!(ctx.floor_at(p) == floor && c.floor_at(p) == floor);
+    check!(c.floor_at(p) == floor);
     let normal = c.ground_heights(p);
     let deep = c.ground_heights_with_tolerance(p, 2.);
     check!(normal == hit.then_some((80., None)));
@@ -148,6 +148,7 @@ pub unsafe extern "C" fn unequipped(actor: u32) -> u32 {
     let Some(h) = (unsafe { Hunter::from_raw(actor) }) else { return line!() };
     unsafe {
         check!(h.equipped_weapon().is_none());
+        check!(h.attack_power().is_none());
         check!(!h.has_skill(0x4000_0000) && !h.has_food_skill(0x4000_0000) && h.evasion_level() == 0);
     }
     0
@@ -186,7 +187,7 @@ pub unsafe extern "C" fn audio(player: u32, enemy: u32) -> u32 {
     unsafe { legacy.play(player, 1); legacy.play_at(player, 2, at); }
     BANK.play_hunter(h, 1);
     BANK.play_hunter_at(h, 2, at);
-    legacy.play_monster_at(&ctx, 3, ctx.position());
+    legacy.play_monster_at(&ctx, 3, ctx.character().position());
     legacy.play_monster_at(&ctx, 4, at);
     BANK.play_monster(&ctx, 3);
     BANK.play_monster_at(&ctx, 4, at);
@@ -284,7 +285,7 @@ def verify_terrain(g, check, enemy):
     for surface in (None, -100000., 77.5, 78.):
         calls.clear()
         check("terrain", enemy, surface is not None, surface == 78.)
-        assert calls == [172, 168, "query"] * 6, calls
+        assert calls == [172, 168, "query"] * 5, calls
 
 
 def verify_audio(g, check, player, enemy):
@@ -331,7 +332,7 @@ def verify_audio(g, check, player, enemy):
             assert (g.get(row + 16), g.get(row + 20), g.get(row + 28), g.get(row + 32)) == (
                 4096 + cue, actor, actor, resource)
         assert not g.get(queue + len(rows) * 36)
-    # Verify equipment_effect::part_fx::play_srqr_cue shared path (zero resource and live group 7).
+    # Verify equipment::effects::part_fx::play_srqr_cue shared path (zero resource and live group 7).
     g.put(player + 4180, 3)
     g.cpu.mem_write(queue, bytes(64 * 36))
     check("part_fx_probe", player, 0)
@@ -375,7 +376,7 @@ def verify_hurt_joints(g, check, enemy, status, player):
 
 
 def replay(path):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     exports = g.load(path, 0x6000000)
     for name in ("forge_onLoad", "forge_onInit"):
         g.run(exports[name], MANAGER)
@@ -413,6 +414,8 @@ def replay(path):
     check("unequipped", player)
     equipment = g.alloc(1280)
     g.put(player + 5060, equipment)
+    g.run(0xE174C, equipment + 4, 0, 360)
+    assert g.run(0xE173C, equipment + 4, 0) == 360
     g.put(equipment + 1236, 5)
     g.put(equipment + 1240, 1)
     g.put(player + 5280, 0x2000)

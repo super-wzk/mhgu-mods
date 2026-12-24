@@ -11,14 +11,15 @@ REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / "plugins/mhgu-sdk-runtime/tests"))
 from verify_weapon_arts import Scene, float_bits
 from verify_style import CHANGE_ACTION, DISPATCH, api_for, quest_entries
+import hit_lifecycle as hits_api
 
 
 def source():
     from verify_assets import Machine, MEM, REG, STOP, arm
 
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     blob = (ROOT / "target/assets/sword_shield.fsns").read_bytes()
-    assert blob[:8] == b"FSNS\x02\0\x35\0"
+    assert blob[:8] == b"FSNS\x03\0\x35\0"
     base, bank, table, actor = [MEM + i for i in (0x1000, 0x2000, 0x4000, 0x20000)]
     m.put(0x82BB48C0, base)
     m.put(base + 0x614, bank)
@@ -400,22 +401,16 @@ def replay():
         return 1
 
     s.stub(0x168960, construct)
-    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
-    s.stub(
-        g.get(api + 8),
-        lambda owner, attack, *_: (
-            hits.append(struct.unpack("<HHffIII", g.cpu.mem_read(attack, 24))) or 1
-        ),
-    )
-    stun = api_for(g, b"mhgu::StyleStunAttackV1", b"STA1")
     shield_stun = []
 
-    def shield(owner, attack, buildup, _):
+    def record_attack(owner, attack, policy, _):
         hits.append(struct.unpack("<HHffIII", g.cpu.mem_read(attack, 24)))
-        shield_stun.append(buildup)
+        buildup = hits_api.stun(g, policy)
+        if buildup is not None:
+            shield_stun.append(buildup)
         return 1
 
-    s.stub(g.get(stun), shield)
+    s.stub(hits_api.submit(g), record_attack)
     s.stub(0x27E608, lambda *_: 1)
     s.stub(0x27F678, lambda *_: 0)
     s.stub(0x27F5D0, lambda *_: 0)
@@ -619,7 +614,7 @@ def replay():
         assert g.half(a + 1204) == 1448
         assert tick(30, command) == 0x8000 + dest
     print(
-        "GU w01: oil application and stacking, 31+8/16 independent contacts, expiry, buffered slash and shield loop passed"
+        "GU w01: oil application and stacking, 31+16 independent contacts, expiry, buffered slash and shield loop passed"
     )
     round_force(s, waves, load, shape)
 

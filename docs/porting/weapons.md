@@ -15,11 +15,15 @@
 
 ## 控制器组接入
 
+同一风格可同时出现在玩家、模拟猎人和远端队友身上。用 `party::member(actor)` 判断角色，用 `HunterStates<T>` 保存按人变化的状态。完成隔离后，极之型风格用 `Components::bind_multi_hits`，自行登记组件的武器用 `party::enable_style`。未声明多实例的风格保持原有用途。参见[任务猎人与多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。
+
 边境极之型和边境扩展武器都使用 [`mhfz_sdk::weapon::GROUP`](../../crates/mhfz-sdk/src/weapon.rs)。在 `src/lib.rs` 里通过 `mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)` 创建常驻 `HunterController`，赋给 `Style.controls`。需要过滤原始按键或调整镜头时，直接在描述符上填可选回调。就绪后随风格或扩展武器登记一次，成功后再用 `weapon::Components` 绑定规则、预读、远端回放、收刀和手册。
 
 共用的动作时钟、冲刺和弹刀规则由 [mhfz-sdk](../../crates/mhfz-sdk/README.md) 提供。各武器只运行自己的 `update`，按需组合这些能力和本武器派生。`suspend` 清除输入缓存、判定、持续效果和动作游标，保留该武器的形态与资源。`exit` 负责彻底释放。处理 `Retired` 时只用地址识别原记录。
 
 探险武器使用 [mhxr-sdk](../../crates/mhxr-sdk/README.md) 的 `weapon::controller` 和 `weapon::Components`。沿用同一 GU 注册入口和控制器生命周期，按来源选择装备组与绘制规则。参考[爆速斧入口](../../plugins/accel-axe/src/lib.rs)和[特效路由](../../tools/mhxr-weapon-port/README.md#输出与特效)。
+
+[褪色者](../../plugins/tarnished/docs/implementation.md)在一个独立武器类型中按装备选择动作集。先登记词条模板，再注册类型。按实际武器槽解析招式和派生，展示挂点按预览装备解析。验收时用同类型的无词条装备和共用动作集的两件装备检查换装与输入清理。
 
 独立环境或事件需要接管猎人时，定义优先级大于 0 的组和成员。`matches` 声明持续条件，`select` 选择成员，也可从本地事件调用 `start`。在 `keep_native` 里明确允许继续执行的 GU 动作。退出时让管理器恢复仍有效的下层组。参考[独立插件示例](../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)、[接口约定](../../crates/mhgu-sdk/docs/style.md#猎人控制器组)和[联机报文](../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)。运行时与使用方一起重建。
 
@@ -46,7 +50,7 @@
 ## 2. 转换与核对资源
 
 1. **创建构建入口**。参考同类插件的 Cargo、Forge 目标、`build.rs` 和 `package.py`。更新 crate、NRO、入口符号、资源命名空间和生成路径。由[打包工具](../../tools/frontier_package.py)组织转换与 Forge 构建，核对 `include_bytes!` 实际读到本次产物。
-2. **转换动作与程序**。在[宿主转换器](../../tools/mhfz-weapon-port/README.md)读取源记录，保留空槽、循环点和提前交接。分别核对男女骨架、根位移、持刀手、副手和武器部件。检查动作程序的版本、段长度和枚举值是否与插件读取端一致。
+2. **转换动作与程序**。在[宿主转换器](../../tools/mhfz-weapon-port/README.md)读取源记录，保留空槽、循环点和提前交接。分别核对男女骨架、根位移、持刀手、副手和武器部件。检查动作程序的版本、段长度和枚举值是否与插件读取端一致。按[原表对照](../../tools/mhfz-weapon-port/README.md#武器的斩打权重)分别核对武器基础斩打权重、动作特例、部位积蓄和眩晕值。
 3. **转换表现与命中**。按实际图集、音库和形状生成私有资源。检查 LMT 槽、HDP/HTS、PEL → EFL → MOD/MRL → TEX、SRQR → SBKR → ADPCM 的路径及类型。先验证资源存在，再捕获实际播放或提交。
 4. **校正时钟**。分开记 FZ 逻辑刻、MOT 帧和 GU 场景帧。回放 30 与 60 Hz，比较混合结束、半速、循环回绕、非零起播与一次推进多帧。选一个事件验证同帧重复采样只触发一次。具体规则见[动作资源与时序](../reference/weapon-runtime.md#动作资源与时序)。
 
@@ -78,7 +82,7 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 | 实现顺序 | 处理要点 | 独立观察值 |
 | --- | --- | --- |
 | 输入与方向 | 组合、长按、松键、预输入、死区和肩键交换。分开记录选招时与执行时的方向 | 请求组与槽、实际动作、当前及目标朝向 |
-| 判定与防御 | 用 GU 结算刀身与独立攻击，标明接触序号、延迟、持续、命中停顿和资源消费。区分普通防御、原地防御点及反击 | HP、斩味、气绝、硬直、骑乘值、命中归属 |
+| 判定与防御 | 用 [`HitHooks` 与 `HitPolicy`](../../crates/mhgu-sdk/docs/combat.md#猎人攻击结算) 统一登记和提交刀身与独立攻击，标明接触序号、延迟、持续、命中停顿和资源消费。区分普通防御、原地防御点及反击 | HP、斩味、气绝、硬直、骑乘值、命中归属 |
 | 槽与狩技 | 明确增减时机、暂停条件、上限和跨招保留。检查原生狩技后续与强制退出 | 逻辑值、HUD、狩技槽与可操作状态 |
 | 表现与清理 | 按事件或原版条件触发声音、粒子、镜头、震动。状态退出、切装、任务结束时清理循环对象 | 触发次数、挂点、持续时间、残留 |
 | 联机 | 通过 `remote::bind_playback` 等服务同步实际接受的动作，按名册槽和装备确认身份 | 发送与接收片段、命中结算端、进出区与换人后的状态 |
@@ -86,6 +90,8 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 具体接口与 GU 入口见[交接和命中](../reference/weapon-runtime.md#注册与动作交接)、[联机与资源](../../plugins/mhgu-sdk-runtime/docs/network.md)。在本插件 `src/manual.txt` 只写玩家要用的操作与提示，[分页和按键格式](../../plugins/mhgu-sdk-runtime/docs/styles.md#武器风格)由运行时统一解析。
 
 ## 5. 按功能验收
+
+修改猎人身份、输入或多实例状态时，运行[四槽回放](../../plugins/mhgu-sdk-runtime/tests/verify_hunter_party.py)。新增支持多实例的武器还要检查同武器交错输入、同址换人、镜头与 HUD 归属及发包隔离。
 
 用**新武器自己的 NRO 和资源**执行下表。旧插件的回放只证明对应共用入口仍正常。
 

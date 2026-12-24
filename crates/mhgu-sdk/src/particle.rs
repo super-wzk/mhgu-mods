@@ -1,7 +1,10 @@
 //! GU particle resources, anchors, unit lifecycle tracking, and model particle renderers.
+mod radial;
+pub use radial::RadialBlur;
+
 use crate::{
     memory::{Field, Object, entry, singleton},
-    resource::CachedResource,
+    resource::{CachedResource, Resource, ResourcePath, ResourceRef},
     service,
 };
 use core::{
@@ -198,7 +201,7 @@ impl<const N: usize> TrackedUnits<N> {
     /// returned here so an accepted unit always keeps its tracking slot.
     pub unsafe fn emit_layers(
         &self,
-        bank: &Bank,
+        bank: &Emitter<impl Resource>,
         route: usize,
         anchor: Anchor,
         pending: u32,
@@ -233,6 +236,13 @@ pub enum Anchor {
         joint: i16,
         offset: Option<[f32; 3]>,
     },
+    /// Like Joint, with a local multiplier on the particle size only.
+    ScaledJoint {
+        parent: u32,
+        joint: i16,
+        offset: Option<[f32; 3]>,
+        scale: f32,
+    },
     /// Follow the live joint basis even when the PEL defaults to world orientation.
     JointPose {
         parent: u32,
@@ -255,22 +265,144 @@ pub enum Anchor {
     },
 }
 
+impl Anchor {
+    /// Fill GU's proof override after unit initialization, before 3267D0.
+    pub(crate) fn write_proof(self, proof: Object<'_>) {
+        let world = |position: [f32; 3], angles: [u16; 3]| {
+            proof.set(Field::at(4), 0xau32);
+            proof.set(Field::at(12), 1u32);
+            proof.set(Field::at(70), 3u8);
+            proof.set(Field::at(176), position);
+            proof.set(
+                Field::at(32),
+                angles.map(|angle| f32::from(angle) * 360. / 65536.),
+            );
+        };
+        match self {
+            Anchor::World(position, yaw) => world(position, [0, yaw, 0]),
+            Anchor::RotatedWorld(position, angles) => world(position, angles),
+            Anchor::ScaledWorld {
+                position,
+                angles,
+                scale,
+            } => {
+                world(position, angles);
+                // Override the PEL Euler order for 32AA44 and 327608.
+                // Property 30 makes 31C3A8 multiply the scales.
+                proof.set(Field::at(4), 0xau32 | (1 << 4) | (1 << 30));
+                proof.set(Field::at(71), 4u8);
+                proof.set(Field::at(48), [scale; 3]);
+            }
+            Anchor::Joint {
+                parent,
+                joint,
+                offset,
+            }
+            | Anchor::ScaledJoint {
+                parent,
+                joint,
+                offset,
+                ..
+            }
+            | Anchor::JointPose {
+                parent,
+                joint,
+                offset,
+            }
+            | Anchor::JointYaw {
+                parent,
+                joint,
+                offset,
+                ..
+            }
+            | Anchor::JointAngles {
+                parent,
+                joint,
+                offset,
+                ..
+            } => {
+                if let Some(offset) = offset {
+                    proof.set(Field::at(16), offset);
+                }
+                let mut properties = 0x28u32 | u32::from(offset.is_some());
+                if let Anchor::ScaledJoint { scale, .. } = self {
+                    // 31C3A8 multiplies the PEL scale. 31D92C still applies the
+                    // parent scale once, independently of the joint-local offset.
+                    properties |= 1 << 30;
+                    proof.set(Field::at(48), [scale; 3]);
+                }
+                if matches!(self, Anchor::JointPose { .. }) {
+                    // GU 31CC6C keeps explicitly supplied PEL property 7.
+                    properties |= 1 << 7;
+                    proof.set(Field::at(72), 0u8);
+                }
+                let angles = match self {
+                    Anchor::JointYaw { yaw, .. } => Some([0, yaw, 0]),
+                    Anchor::JointAngles { angles, .. } => Some(angles),
+                    _ => None,
+                };
+                if let Some(angles) = angles {
+                    properties |= (1 << 1) | (1 << 7);
+                    proof.set(Field::at(32), angles.map(|a| f32::from(a) * 360. / 65536.));
+                    proof.set(Field::at(72), 2u8);
+                }
+                proof.set(Field::at(4), properties);
+                proof.set(Field::at(12), 2u32);
+                proof.set(Field::at(66), joint);
+                proof.set(Field::at(70), 0u8);
+                proof.set(Field::at(192), parent);
+            }
+        }
+    }
+}
+
 pub fn transform_offset(m: &[f32; 16], offset: [f32; 3]) -> [f32; 3] {
     core::array::from_fn(|i| {
         m[12 + i] + m[i] * offset[0] + m[4 + i] * offset[1] + m[8 + i] * offset[2]
     })
 }
 
-pub struct Bank {
+const DTI_PEL: u32 = 0x1889fdc;
+
+/// A persistent PEL cache for callers that explicitly preload or borrow the resource.
+pub type Bank = Emitter<CachedResource>;
+/// Immutable path and routes. Each submission acquires a temporary GU reference.
+pub type BankSource = Emitter<ResourcePath>;
+/// A ready PEL shared across submissions on the game thread. Each clone owns one GU reference.
+pub type BankRef = Emitter<ResourceRef>;
+
+/// Route operations shared by [Bank], [BankSource] and [BankRef].
+#[derive(Clone, Copy)]
+pub struct Emitter<R> {
     routes: &'static [u8],
-    resource: CachedResource,
+    resource: R,
+}
+
+impl BankSource {
+    pub const fn new(path: &'static CStr, routes: &'static [u8]) -> Self {
+        Self {
+            routes,
+            resource: ResourcePath::new(DTI_PEL, path),
+        }
+    }
+
+    /// Share a single lookup across several routes. Each live particle retains its own PEL.
+    ///
+    /// # Safety
+    /// Open, clone and drop all references on the game thread while the GU resource manager is live.
+    pub unsafe fn open(&self) -> Option<BankRef> {
+        Some(BankRef {
+            routes: self.routes,
+            resource: unsafe { self.resource.open() }?,
+        })
+    }
 }
 
 impl Bank {
     pub const fn new(path: &'static CStr, routes: &'static [u8]) -> Self {
         Self {
             routes,
-            resource: CachedResource::new(0x1889fdc, path),
+            resource: CachedResource::new(DTI_PEL, path),
         }
     }
 
@@ -289,7 +421,41 @@ impl Bank {
     pub unsafe fn resource(&self) -> u32 {
         unsafe { self.resource.get() }.unwrap_or(0)
     }
+}
 
+/// Each valid 3268D8 handle owns a registration until its selector batch ends.
+struct ManagerHandle {
+    manager: u32,
+    handle: u32,
+    id: u32,
+}
+
+impl ManagerHandle {
+    unsafe fn acquire(manager: u32, pel: u32) -> Option<Self> {
+        let acquire: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x3268d8)) };
+        let handle = unsafe { Object::at(acquire(manager, pel, 0)) }?;
+        let id = handle.get(Field::<u32>::at(4));
+        if id == u32::MAX {
+            return None;
+        }
+        Some(Self {
+            manager,
+            handle: handle.addr(),
+            id,
+        })
+    }
+}
+
+impl Drop for ManagerHandle {
+    fn drop(&mut self) {
+        let release: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0x326c78)) };
+        unsafe { release(self.manager, self.handle, 0) };
+    }
+}
+
+impl<R: Resource> Emitter<R> {
     /// Spawn the selectors in this route using a world or joint anchor.
     ///
     /// # Safety
@@ -306,9 +472,7 @@ impl Bank {
         let Some((first, count)) = self.route(route) else {
             return;
         };
-        unsafe {
-            self.emit_selectors(first..first + count, |_| anchor, |_, unit| accepted(unit))
-        };
+        unsafe { self.emit_selectors(first..first + count, |_| anchor, |_, unit| accepted(unit)) };
     }
 
     /// Submit a route with a separate anchor for each layer, indexed from zero.
@@ -367,11 +531,15 @@ impl Bank {
             .filter(|&i| pending & (1 << i) != 0)
             .map(|i| first + i);
         unsafe {
-            self.emit_selectors(requested, |_| anchor, |selector, unit| {
-                let layer = usize::from(selector - first);
-                remaining &= !(1 << layer);
-                accepted(layer, unit);
-            });
+            self.emit_selectors(
+                requested,
+                |_| anchor,
+                |selector, unit| {
+                    let layer = usize::from(selector - first);
+                    remaining &= !(1 << layer);
+                    accepted(layer, unit);
+                },
+            );
         }
         remaining
     }
@@ -389,19 +557,14 @@ impl Bank {
             if singleton(0x2126f48).is_none() {
                 return;
             }
-            let pel = self.resource();
-            if pel == 0 {
-                return;
-            }
-            let acquire: unsafe extern "C" fn(u32, u32, u32) -> u32 =
-                core::mem::transmute(entry(0x3268d8));
-            let Some(handle) = Object::at(acquire(manager.addr(), pel, 0)) else {
+            // 326990 retains the PEL on first registration, before the lookup expires.
+            let Some(handle) = self
+                .resource
+                .with_ready(|pel| ManagerHandle::acquire(manager.addr(), pel))
+            else {
                 return;
             };
-            let id = handle.get(Field::<u32>::at(4));
-            if id == u32::MAX {
-                return;
-            }
+            let id = handle.id;
             let allocate: unsafe extern "C" fn(u32, u32) -> u32 =
                 core::mem::transmute(entry(0x3288c4));
             let init: unsafe extern "C" fn(u32) = core::mem::transmute(entry(0x328900));
@@ -412,81 +575,7 @@ impl Bank {
                     continue;
                 };
                 init(unit.addr());
-                let proof = unit.embedded(128);
-                let world = |position: [f32; 3], angles: [u16; 3]| {
-                    proof.set(Field::at(4), 0xau32);
-                    proof.set(Field::at(12), 1u32);
-                    proof.set(Field::at(70), 3u8);
-                    proof.set(Field::at(176), position);
-                    proof.set(
-                        Field::at(32),
-                        angles.map(|angle| f32::from(angle) * 360. / 65536.),
-                    );
-                };
-                let anchor = anchor(selector);
-                match anchor {
-                    Anchor::World(position, yaw) => world(position, [0, yaw, 0]),
-                    Anchor::RotatedWorld(position, angles) => world(position, angles),
-                    Anchor::ScaledWorld {
-                        position,
-                        angles,
-                        scale,
-                    } => {
-                        world(position, angles);
-                        // Override the PEL Euler order for 32AA44 and 327608.
-                        // Property 30 makes 31C3A8 multiply the scales.
-                        proof.set(Field::at(4), 0xau32 | (1 << 4) | (1 << 30));
-                        proof.set(Field::at(71), 4u8);
-                        proof.set(Field::at(48), [scale; 3]);
-                    }
-                    Anchor::Joint {
-                        parent,
-                        joint,
-                        offset,
-                    }
-                    | Anchor::JointPose {
-                        parent,
-                        joint,
-                        offset,
-                    }
-                    | Anchor::JointYaw {
-                        parent,
-                        joint,
-                        offset,
-                        ..
-                    }
-                    | Anchor::JointAngles {
-                        parent,
-                        joint,
-                        offset,
-                        ..
-                    } => {
-                        if let Some(offset) = offset {
-                            proof.set(Field::at(16), offset);
-                        }
-                        let mut properties = 0x28u32 | u32::from(offset.is_some());
-                        if matches!(anchor, Anchor::JointPose { .. }) {
-                            // GU 31CC6C keeps explicitly supplied PEL property 7.
-                            properties |= 1 << 7;
-                            proof.set(Field::at(72), 0u8);
-                        }
-                        let angles = match anchor {
-                            Anchor::JointYaw { yaw, .. } => Some([0, yaw, 0]),
-                            Anchor::JointAngles { angles, .. } => Some(angles),
-                            _ => None,
-                        };
-                        if let Some(angles) = angles {
-                            properties |= (1 << 1) | (1 << 7);
-                            proof.set(Field::at(32), angles.map(|a| f32::from(a) * 360. / 65536.));
-                            proof.set(Field::at(72), 2u8);
-                        }
-                        proof.set(Field::at(4), properties);
-                        proof.set(Field::at(12), 2u32);
-                        proof.set(Field::at(66), joint);
-                        proof.set(Field::at(70), 0u8);
-                        proof.set(Field::at(192), parent);
-                    }
-                }
+                anchor(selector).write_proof(unit.embedded(128));
                 if spawn(manager.addr(), unit.addr(), id, 1, u32::from(selector), 0) == 0 {
                     let vtable: *const usize = unit.get(Field::at(0));
                     let destroy: unsafe extern "C" fn(u32) =
@@ -496,9 +585,6 @@ impl Bank {
                     accepted(selector, unit.addr());
                 }
             }
-            let release: unsafe extern "C" fn(u32, u32, u32) =
-                core::mem::transmute(entry(0x326c78));
-            release(manager.addr(), handle.addr(), 0);
         }
     }
 }
@@ -510,7 +596,9 @@ impl Bank {
 pub unsafe fn model_path_starts_with(params: u32, prefix: &[u8]) -> bool {
     params != 0
         && prefix.len() <= 48
-        && unsafe { core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix }
+        && unsafe {
+            core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix
+        }
 }
 
 /// Draw from GU's particle RNG (`0xAECE50` / `0xB91E68`), independently of combat/scene rolls.
