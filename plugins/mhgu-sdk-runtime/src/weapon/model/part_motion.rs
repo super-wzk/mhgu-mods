@@ -1,10 +1,13 @@
+use super::projection;
 use super::{equipment, read, set};
 use crate::weapon::{gu, inventory, resource, style};
+use alloc::collections::BTreeMap;
 use core::sync::atomic::{
     AtomicU32,
     Ordering::{Acquire, Release},
 };
 use mhgu_sdk::weapon::style::part_motion::{self, Motions, Pose};
+use mhgu_sdk::{equipment::effects::StateProviderFn, sync::Shared, weapon::WeaponId};
 
 #[derive(Clone, Copy)]
 struct LoopSample {
@@ -122,7 +125,7 @@ pub(super) fn registered(
     if index != 0 {
         return equipment.offhand.map(|part| part.motions);
     }
-    let entry = equipment.entry;
+    let entry = equipment.entry?;
     unsafe { entry.part_motion.load(Acquire).as_ref() }
 }
 
@@ -357,12 +360,92 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
     }
 }
 
+// 3084C4 reads cEquip again for the sheathed joint and scale. During
+// asynchronous swaps keep the old part on its own path until its mesh matches.
+pub(super) unsafe fn bound_native(
+    part: u32,
+    actor: u32,
+) -> Option<super::records::DisplayEquipment> {
+    if !crate::equipment::wide::enabled() || actor == 0 || part == 0 {
+        return None;
+    }
+    unsafe {
+        let manager = read(forge::mem::text_addr() + 0x1885b58);
+        let source = read(actor + 5060);
+        if manager == 0 || source == 0 || read(part + 48) != actor || read(actor + 5068) & 8 != 0 {
+            return None;
+        }
+        let shown = super::display(manager, actor)?;
+        let weapon = shown.definition;
+        let native = weapon.native?;
+        let kind = native.kind;
+        if crate::gu::read::<u8>(source, 1236) == kind {
+            return None;
+        }
+        let index = (0..2).find(|i| read(actor + 9120 + 4 * i) == part)?;
+        if let Some(model) = weapon.part_model(index as usize) {
+            let mesh = resource::cached_ready(0x21251c8, model.model)?;
+            return (read(part + 240) == mesh).then_some(shown);
+        }
+        (read(part + 4992) == u32::from(native.current_model_id())
+            && read(part + 5072) == gu!(0x277830, manager, u32::from(kind), index))
+        .then_some(shown)
+    }
+}
+
 #[forge::hook(offset = 0x3078b8)]
 unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
-    let result = original!(part, actor, kind);
+    let result = if let Some(w) = unsafe { bound_native(part, actor) } {
+        unsafe { projection::with_weapon(actor, w, |_| original!(part, actor, kind)) }
+    } else {
+        original!(part, actor, kind)
+    };
     unsafe { track(part, actor) };
-    unsafe { crate::equipment::effects::on_extended_weapon_part_update(part, actor) };
+    // 3077F0 runs the gimmick controller next only if +5081 is set.
+    // Defer to its final state channels in that case, for every weapon.
+    if part != 0 && unsafe { crate::gu::read::<u8>(part, 5081) } == 0 {
+        unsafe { crate::equipment::effects::on_weapon_part_update(part, actor, None) };
+    }
     result
+}
+
+#[forge::hook(offset = 0x307b70)]
+unsafe fn gimmick_update(part: u32, actor: u32, kind: u32) -> u32 {
+    let result = original!(part, actor, kind);
+    if part != 0 {
+        let channels = unsafe { (crate::gu::read(part, 5088), crate::gu::read(part, 5096)) };
+        unsafe { crate::equipment::effects::on_weapon_part_update(part, actor, Some(channels)) };
+    }
+    result
+}
+
+pub(crate) fn install_gimmick_update(base: u32) {
+    forge::install_hook!(base, gimmick_update);
+}
+
+static STATE_PROVIDERS: Shared<BTreeMap<u16, StateProviderFn>> = Shared::new(BTreeMap::new());
+
+pub(crate) fn state_provider(class: u16) -> Option<StateProviderFn> {
+    STATE_PROVIDERS.with(|providers| providers.get(&class).copied())
+}
+
+pub(crate) unsafe extern "C" fn bind_state_provider(
+    weapon_id: u16,
+    provider: StateProviderFn,
+) -> i32 {
+    if !mhgu_sdk::service::on_game_thread() || !WeaponId::is_custom(weapon_id) {
+        return 2;
+    }
+    STATE_PROVIDERS.with(|providers| {
+        if let Some(&existing) = providers.get(&weapon_id) {
+            if core::ptr::fn_addr_eq(existing, provider) {
+                return 0;
+            }
+            return 1;
+        }
+        providers.insert(weapon_id, provider);
+        0
+    })
 }
 
 pub(super) fn install(base: u32) {

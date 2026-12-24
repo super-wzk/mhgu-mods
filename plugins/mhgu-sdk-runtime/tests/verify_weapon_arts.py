@@ -9,7 +9,7 @@ from unicorn import UC_HOOK_MEM_WRITE, arm_const as arm
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
-from verify_style import character_save, STYLE_IDS, api_for, boot, hunters, load_registered_style, quest_entries, setup_controller
+from verify_style import character_save, STYLE_IDS, boot, hunters, load_registered_style, quest_entries, setup_controller
 
 
 def float_bits(value):
@@ -18,7 +18,7 @@ def float_bits(value):
 
 class Scene:
     def __init__(self, weapon, name, vtable):
-        g = self.g = boot((REPO / "mhgu/main.elf").read_bytes(),
+        g = self.g = boot((REPO / "research/mhgu/main.elf").read_bytes(),
                           character_save({weapon: STYLE_IDS[name + '-extreme']}), ("registry",))
         g.inline_hooks = g.inline_hooks | {0x2B4E7C, 0x11A4D8C}
         if weapon == 1:
@@ -60,10 +60,53 @@ class Scene:
             g.run(0x11A8BBC, a, 0)  # native w08 quest/equip initializer
         self.tick()
 
-    def field(self, name):
+    def symbol(self, name, kind):
         symbol, = (s for s in self.symbols if f"6battle{len(name)}{name}" in s
-                   and s.split()[1] == "b" and s.split()[2].split(".")[0].endswith(name))
+                   and s.split()[1] == kind and s.split()[2].split(".")[0].endswith(name))
         return 0x9200000 + int(symbol.split()[0], 16)
+
+    def demon_phase(self):
+        g = self.g
+        packet = g.alloc(160)
+        self.stub(g.originals[0x1FED90], lambda *_: 0)
+        g.run(0x1FED90, packet, self.actor, 0)
+        value = (g.get(packet + 16) >> 16) & 15
+        assert value & 8, "dual blade state missing from netPlAction"
+        return value & 3
+
+    def activate_demon(self, phase):
+        # w06 action 65 enters, then upgrades twice while R stays held.
+        # Advance the actual action events without spending scene time.
+        g, a = self.g, self.actor
+        if self.demon_phase() == phase:
+            return
+        elapsed = g.get(a + 28)
+        g.put(a + 28, 0)
+        g.put(self.inputs, 1 << 27)
+        self.stub(0x2A25F0, lambda *_: 0)
+        self.action(16, 0x8000 + (65 if phase else 18))
+        for frame in (0, 32, 63)[:max(phase, 1)]:
+            g.put(a + 1268, 0)
+            g.put(a + 1280, float_bits(frame))
+            self.tick()
+        g.put(a + 28, elapsed)
+        g.put(self.inputs, 0)
+        # Release the activating shoulder and clear its sprint latch.
+        g.run(self.suspend, a)
+        assert self.demon_phase() == phase, (phase, self.demon_phase())
+
+    def flame(self):
+        # GU's widget publishes the release gauge as a fraction of its width.
+        g = self.g
+        widget = g.alloc(200)
+        g.put(widget + 36, g.alloc(700))
+        data = (REPO / "plugins/dual-blades-extreme/target/assets/dual_blades.fdba").read_bytes()
+        maximum, = struct.unpack_from("<H", data, len(data) - 216 + 180)
+        g.put(widget + 124, float_bits(maximum))
+        for addr in (0x6578F8, 0x54E344, 0x54E38C):
+            self.stub(addr, lambda *_: 0)
+        g.run(g.hooks[0x64B830], widget)
+        return struct.unpack("<f", g.cpu.mem_read(widget + 116, 4))[0]
 
     def tick(self):
         self.g.run(self.controller, self.actor, self.inputs)
@@ -76,7 +119,7 @@ class Scene:
 
 def switch_axe():
     s = Scene(8, "switch-axe", 0x174D838)
-    g, a, hud = s.g, s.actor, s.field("HUD")
+    g, a, hud = s.g, s.actor, s.symbol("HUD", "b")
     def meters():
         s.tick()
         packed = g.get(hud)
@@ -293,8 +336,22 @@ def sword_phial(s):
     s.stub(0x887660, lambda *_: 0)  # fixture shape belongs to the scene
     s.stub(load, lambda _, kind, *__: shape if kind == 0x1857810 else 0)
     flags = []
-    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
-    s.stub(g.get(registry + 8), lambda _, attack, *__: flags.append(g.get(attack + 12)) or 1)
+    # Keep the policy, serial and contact callbacks from the real submission.
+    # Observe the flags GU receives from the runtime at the constructor.
+    template = g.alloc(56)
+    g.put(a + 12700, shape)
+    s.stub(g.originals[0x2A8A88], lambda *_: template)
+    s.stub(g.get(g.get(a) + 1992), lambda *_: 0)
+
+    def construct(owner, *_):
+        stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+        hit = g.get(stack)
+        g.cpu.mem_write(hit + 5, b"\1")
+        g.put(hit + 12, owner)
+        g.cpu.mem_write(hit + 52, struct.pack("<H", g.half(hit + 52) + 1))
+        flags.append(g.get(stack + 12))
+
+    s.stub(0x2B72D4, construct)
     slash_skills(s)
     for state, frame, sword in ((0, 56, False), (70, 70, True)):
         flags.clear()
@@ -390,32 +447,56 @@ def slash_skills(s):
 
 def long_sword():
     s = Scene(7, "long-sword", 0x174CF64)
-    g, a, cut = s.g, s.actor, s.field("CUT")
+    g, a = s.g, s.actor
+    g.put(a + 5078, 100)
+    # Ask the packaged controller for its release tier. Declining the
+    # transition keeps the gauge intact, even when hud_state was inlined.
+    requests = []
+
+    def decline(*_):
+        table = g.get(a + 9384)
+        entry = g.get(g.get(table + 20))
+        command = g.get(entry + 8) + 100
+        requests.append((g.half(command), g.half(command + 2)))
+        return 0
+
+    s.stub(0x2E9D54, decline)
+
+    def release_tier():
+        previous = bytes(g.cpu.mem_read(a + 9478, 6))
+        s.action(1, 0)
+        requests.clear()
+        g.put(s.inputs, 1 << 8)
+        s.tick()
+        g.put(s.inputs, 0)
+        g.cpu.mem_write(a + 9478, previous)
+        return list(requests)
+
     hit = a + 12320
     # Bind GU's color virtual to the built detour, preserving its native
     # one-contact latch in 119F574. Other native moves can also request +1.
     g.put(g.get(a) + 2064, g.hooks[0x119ED98])
-    for slot, expected in ((30, 0), (54, 425), (62, 850), (54, 850)):
+    for slot, expected in ((30, []), (54, [(16, 0x8053)]), (62, [(16, 0x8054)]), (54, [(16, 0x8054)])):
         s.action(16, slot)
         g.cpu.mem_write(a + 13116, b"\1\1")
         for flags, kind in ((0, 1), (0x4000, 0), (0x4000, 1), (0x4000, 1)):
             g.put(hit + 48, flags)
-            previous = g.get(cut)
+            previous = release_tier()
             g.run(0x119F574, a, hit, 1, kind)
-            assert g.get(cut) == (expected if flags and kind else previous)
+            actual = release_tier()
+            assert actual == (expected if flags and kind else previous), (slot, flags, kind, actual)
             assert g.get(a + 13104) == 0
-    g.put(a + 5078, 100)
     g.run(s.suspend, a)
     s.action(1, 0)
     s.tick()
-    assert g.get(cut) == 850, "suspension discarded the Long Sword meter"
+    assert release_tier() == [(16, 0x8054)], "suspension discarded the Long Sword meter"
     g.cpu.hook_del(g.traps.pop(0x2A309C))
     for duration, remaining in ((0, 60), (120, 85)):
         g.put(a + 10112, 85)
         g.put(a + 13112, float_bits(duration))
         g.run(0x2A309C, a, (-25) & 0xFFFFFFFF, 0)
         assert g.get(a + 10112) == remaining
-    print("Long Sword: Sakura contact, repeat hit, 425/850 cap, no color and Unhinged Spirit cost passed")
+    print("Long Sword: Sakura contact, repeat hit, release tiers, no color and Unhinged Spirit cost passed")
 
 
 def dual_blades():
@@ -431,6 +512,7 @@ def dual_blades():
     cases = ((False, 60, 60), (True, 60, 61), (True, 100, 100), (True, 0, 0), (False, 60, 60))
     for hand, offset in enumerate((12320, 12504)):
         hit, armed = a + offset, a + 13156 + 4 * hand
+        g.put(hit + 12, a)
         for active, initial_hp, expected_hp in cases:
             g.put(a + 13144, float_bits(600 if active else 0))
             g.cpu.mem_write(hp, struct.pack("<3h", initial_hp, 100, initial_hp))

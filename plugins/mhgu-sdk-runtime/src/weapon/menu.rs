@@ -1,36 +1,40 @@
 //! GU equipment-box inventory, status and equipment-set panels.
 use crate::weapon::records;
-use super::{gu, icon, inventory, local_hunter, profile, read, set, sets};
-use core::ffi::CStr;
+use super::{gu, icon, inventory, profile, read, set};
+use crate::equipment::sets;
 use mhgu_sdk::sync::Shared;
 
-/// GU equipment description layout (57FF24 and 58565C), populated from
-/// an SDK definition instead of indexing the native equipment catalogue.
-pub(super) unsafe fn details(
-    panel: u32,
-    entry: Option<inventory::RegisteredEquipment>,
-    level: u32,
-    jewels: crate::weapon::decorations::Jewels,
-) {
-    unsafe { details_for_equipment(panel, entry, level, jewels, 0) }
-}
-
-pub(super) unsafe fn details_for_equipment(
-    panel: u32,
-    entry: Option<inventory::RegisteredEquipment>,
-    level: u32,
-    jewels: crate::weapon::decorations::Jewels,
-    equipment: u32,
-) {
-    if panel != 0 {
-        unsafe {
-            gu!(0x57f468, panel, 0, 0, 0, 0, 0, 0, 0);
-            set(panel, 80, 0u32);
+/// Native weapons use GU's own page builder. Independent classes have
+/// no corresponding GU pages and supply their own layout below.
+pub(crate) unsafe fn details(panel: u32, shown: Option<records::DisplayEquipment>, equipment: u32) {
+    if panel == 0 {
+        return;
+    }
+    unsafe {
+        if let Some(w) = shown
+            && let Some(header) = w.native_header()
+        {
+            let mut scratch = [0u32; 11];
+            let ptr = scratch.as_mut_ptr() as u32;
+            gu!(0xdaba4, ptr);
+            w.write_payload(ptr, header);
+            records::with_record(ptr, w, || {
+                let flags = if equipment == 0 { 0x10048 } else { 0x18048 };
+                let cursor = read::<u32>(panel, 76);
+                if cursor != 0 {
+                    gu!(0x552988, ptr, 0, cursor, flags, read::<u32>(cursor, 24), 0);
+                }
+                gu!(0x57f468, panel, ptr, 0, equipment, 0, flags, 0, 0);
+            });
+            gu!(0xdad24, ptr);
+            return;
+        }
+        gu!(0x57f468, panel, 0, 0, 0, 0, 0, 0, 0);
+        set(panel, 80, 0u32);
+        if let Some(w) = shown {
             details_with_stats(
                 panel,
-                entry,
-                level,
-                jewels,
+                w,
                 DetailStats {
                     equipment,
                     ..DetailStats::default()
@@ -47,51 +51,31 @@ struct DetailStats {
     compared_equipment: u32,
 }
 
-unsafe fn details_with_stats(
-    panel: u32,
-    entry: Option<inventory::RegisteredEquipment>,
-    level: u32,
-    jewels: crate::weapon::decorations::Jewels,
-    stats: DetailStats,
-) {
+unsafe fn details_with_stats(panel: u32, weapon: records::DisplayEquipment, stats: DetailStats) {
     if panel == 0 {
         return;
     }
     unsafe {
-        if let Some(entry) = entry {
-            gu!(0x56e528, panel, 17, 1);
-
-            gu!(0x56ea08, panel, 17, 3, entry.name.as_ptr() as u32);
-            icon::equipment(panel, 17, 2, entry);
-            let messages = read::<u32>(forge::mem::text_addr(), 0x1899220);
-            if messages != 0 {
-                gu!(0x56ea08, panel, 17, 4, gu!(0x55bc4c, messages, 1, 30));
-            }
-            gu!(0x56fe88, panel, 17, 7, level, 0, 0);
-            if let Some(upgrade) = level
-                .checked_sub(1)
-                .filter(|&i| (i as usize) < entry.levels.len())
-            {
-                clear_level_badge(panel);
-                if read::<u32>(panel, 248) == 5 {
-                    gu!(0x56e528, panel, 6, 1);
-                    gu!(0x56e808, panel, 6, 1, entry.details.as_ptr() as u32);
-                    gu!(0x56e530, panel, 6, 5, 0);
-                } else {
-                    stat_page(
-                        panel,
-                        records::DisplayEquipment {
-                            definition: entry,
-                            upgrade: upgrade as u16,
-                            jewels,
-                        },
-                        stats,
-                    );
-                }
-            }
+        let entry = weapon.definition;
+        gu!(0x56e528, panel, 17, 1);
+        gu!(0x56ea08, panel, 17, 3, entry.name.as_ptr() as u32);
+        icon::equipment(panel, 17, 2, entry);
+        let messages = read::<u32>(forge::mem::text_addr(), 0x1899220);
+        if messages != 0 {
+            gu!(0x56ea08, panel, 17, 4, gu!(0x55bc4c, messages, 1, 30));
+        }
+        gu!(0x56fe88, panel, 17, 7, u32::from(weapon.upgrade) + 1, 0, 0);
+        clear_level_badge(panel);
+        if read::<u32>(panel, 248) == 5 {
+            gu!(0x56e528, panel, 6, 1);
+            gu!(0x56e808, panel, 6, 1, entry.details.as_ptr() as u32);
+            gu!(0x56e530, panel, 6, 5, 0);
+        } else {
+            stat_page(panel, weapon, stats);
         }
     }
 }
+
 unsafe fn clear_level_badge(panel: u32) {
     if unsafe { read::<u32>(panel, 36) } == 0 {
         return;
@@ -103,15 +87,14 @@ unsafe fn clear_level_badge(panel: u32) {
     }
 }
 
-pub(super) fn owned_count(equipment: u16) -> (u32, bool) {
+pub(crate) fn owned_count(equipment: u16) -> (u32, bool) {
     crate::save::CHARACTER.with(|save| {
         let count = save
-            .inventory
-            .instances
-            .values()
-            .filter(|i| i.equipment == equipment)
+            .equipment_box
+            .weapons()
+            .filter(|(_,i)| i.equipment == equipment)
             .count() as u32;
-        (count, save.inventory.instances.len() < crate::save::INVENTORY_LIMIT)
+        (count, inventory::next_id(&save.equipment_box).is_some())
     })
 }
 
@@ -129,14 +112,14 @@ fn affinity(base: i32, equipment: u32) -> (i32, bool) {
     (base, false)
 }
 
-unsafe fn stat_color(panel: u32, group: u32, part: u32, color: u32) {
+pub(crate) unsafe fn stat_color(panel: u32, group: u32, part: u32, color: u32) {
     unsafe {
         let palette = read::<u32>(forge::mem::text_addr(), 0x1899458);
         gu!(0x56e6fc, panel, group, part, gu!(0x560e90, palette, color));
     }
 }
 
-fn comparison_color(value: i32, compared: Option<i32>, default: u32) -> u32 {
+pub(crate) fn comparison_color(value: i32, compared: Option<i32>, default: u32) -> u32 {
     match compared.map(|other| value.cmp(&other)) {
         Some(core::cmp::Ordering::Less) => 3,
         Some(core::cmp::Ordering::Greater) => 10,
@@ -236,7 +219,7 @@ unsafe fn stat_page(panel: u32, weapon: records::DisplayEquipment, stats: Detail
         if ranged {
             return;
         }
-        sharpness_bar(panel, level, stats.equipment, stats.compared_equipment);
+        sharpness_bar(panel, weapon, stats.equipment, stats.compared_equipment);
     }
 }
 
@@ -252,12 +235,13 @@ fn handicraft(equipment: u32) -> u32 {
     }
 }
 
-unsafe fn sharpness_bar(panel: u32, level: mhgu_sdk::weapon::EquipmentLevel, aggregate: u32, compared: u32) {
+unsafe fn sharpness_bar(panel: u32, shown: records::DisplayEquipment, aggregate: u32, compared: u32) {
     unsafe {
         let messages = read::<u32>(forge::mem::text_addr(), 0x1899220);
         if messages == 0 { return; }
         let layout = read::<u32>(panel, 36);
-        let Some(curve) = super::stats::sharpness_curve(level.sharpness_type) else {
+        let level = shown.level();
+        let Some(curve) = shown.sharpness() else {
             return;
         };
         if layout == 0 {
@@ -301,12 +285,12 @@ unsafe fn sharpness_bar(panel: u32, level: mhgu_sdk::weapon::EquipmentLevel, agg
 }
 #[forge::hook(offset = 0x5859f4)]
 unsafe fn sharpness_detail(panel: u32, record: u32) -> u32 {
-    if let Some(w) = unsafe { records::for_record(record) } {
+    if let Some(w) = unsafe { records::for_record(record) } && w.definition.native.is_none() {
         unsafe {
             let flags = read::<u32>(panel, 80);
             let aggregate = if flags & 0x8000 != 0 { read(panel, 184) } else { 0 };
             let compared = if flags & 0x4000 != 0 { read(panel, 188) } else { 0 };
-            sharpness_bar(panel, w.level(), aggregate, compared);
+            sharpness_bar(panel, w, aggregate, compared);
         }
         return 0;
     }
@@ -321,7 +305,7 @@ unsafe fn equipment_name(panel: u32, group: u32, part: u32, record: u32, a: u32,
     }
     out
 }
-fn ranged(kind: u32) -> bool {
+pub(crate) fn ranged(kind: u32) -> bool {
     if kind < mhgu_sdk::weapon::WeaponKind::COUNT as u32 {
         // GU's ranged types are heavy bowgun, light bowgun and bow.
         return matches!(kind, 4 | 6 | 10);
@@ -329,264 +313,6 @@ fn ranged(kind: u32) -> bool {
     inventory::weapon_type(kind as u16).is_some_and(|(_, weapon)| weapon.ranged)
 }
 
-pub(in crate::weapon) mod grid;
-const EXTENSION_TITLE: &CStr = c"扩展装备箱";
-
-// GU's first page has nine real row widgets. Stock row 5 uses message
-// Lb_ItemBoxMsg:5 (Manage Equipment). Insert below it and scroll the last
-// row into view when all ten entries are present.
-const INVENTORY_ROW: u32 = 6;
-const HOME_ROWS: u32 = 9;
-
-#[derive(Clone, Copy)]
-struct HomeMenu {
-    owner: u32,
-    panel: u32,
-    row: u32,
-    stock_count: u32,
-}
-
-static HOME_MENU: Shared<Option<HomeMenu>> = Shared::new(None);
-
-impl HomeMenu {
-    fn stock_row(self) -> u32 {
-        self.row - u32::from(self.row >= INVENTORY_ROW)
-    }
-
-    unsafe fn current(owner: u32) -> Option<Self> {
-        unsafe {
-            if read::<u32>(owner, 60) != 0 || read::<u32>(owner, 52) == 0 {
-                return None;
-            }
-            let equipment = inventory::actor_equipment(local_hunter());
-            if equipment == 0
-                || profile::equipment_weapon(equipment) as usize >= crate::save::WEAPONS
-            {
-                return None;
-            }
-            let panel = gu!(0x65cb3c, owner, 0);
-            if panel == 0 || read::<u32>(panel, 84) != owner + 300 || gu!(0x65cb3c, owner, 2) == 0 {
-                return None;
-            }
-            // 5C1CE0 allocates all 9 row widgets (+112/+116), while 5C3FAC writes
-            // the active stock count (8 or 9) to panel +92 and 714598 writes it to
-            // the cursor (+314).
-            let stock_count = u32::from(read::<u8>(owner, 314));
-            if !(INVENTORY_ROW..=HOME_ROWS).contains(&stock_count)
-                || read::<u8>(owner + 300, 14) == 0
-            {
-                return None;
-            }
-            let saved = HOME_MENU.with(|home| *home);
-            let row = saved
-                .filter(|home| {
-                    home.owner == owner && home.panel == panel && home.stock_count == stock_count
-                })
-                .map_or_else(
-                    || {
-                        let stock = read::<u32>(owner, 112).min(stock_count - 1);
-                        stock + u32::from(stock >= INVENTORY_ROW)
-                    },
-                    |home| home.row,
-                );
-            Some(Self {
-                owner,
-                panel,
-                row,
-                stock_count,
-            })
-        }
-    }
-
-    unsafe fn apply(self) {
-        HOME_MENU.with(|home| *home = Some(self));
-        unsafe {
-            set(self.owner, 112, self.stock_row());
-            gu!(0x557d90, self.owner + 300, self.stock_row());
-        }
-    }
-}
-
-// Run the real cursor with one extra choice. Restore the retail row and count
-// before 713DB8 reads them for hints or dispatches a stock command.
-#[forge::hook(offset = 0x54ee98)]
-unsafe fn navigate_home(cursor: u32, buttons: u32) -> u32 {
-    let home = HOME_MENU.with(|home| *home);
-    unsafe {
-        let Some(mut home) =
-            home.filter(|home| cursor == home.owner + 300 && read::<u32>(home.owner, 64) == 1)
-        else {
-            return original!(cursor, buttons);
-        };
-        let columns: u8 = read(cursor, 14);
-        let count: u16 = read(cursor, 20);
-        set(cursor, 14, (home.stock_count + 1) as u8);
-        set(cursor, 20, (home.stock_count + 1) as u16);
-        gu!(0x557d90, cursor, home.row);
-        let moved = original!(cursor, buttons);
-        home.row = gu!(0x557d78, cursor);
-        set(cursor, 14, columns);
-        set(cursor, 20, count);
-        home.apply();
-        moved
-    }
-}
-
-#[forge::hook(offset = 0x713db8)]
-unsafe fn equipment_box(ui: u32) -> u32 {
-    unsafe {
-        let phase: u32 = read(ui, 64);
-        if phase == 0 || phase == 2 {
-            HOME_DRAW.with(|state| *state = None);
-            grid::close();
-            HOME_MENU.with(|home| *home = None);
-        }
-        if phase != 1 {
-            let out = original!(ui);
-            if matches!(phase, 0 | 3 | 4)
-                && read::<u32>(ui, 64) == 1
-                && let Some(home) = HomeMenu::current(ui)
-            {
-                HOME_DRAW.with(|state| *state = None);
-                home.apply();
-            }
-            return out;
-        }
-        let Some(home) = HomeMenu::current(ui) else {
-            HOME_MENU.with(|home| *home = None);
-            return original!(ui);
-        };
-        HOME_MENU.with(|state| *state = Some(home));
-        home.apply();
-        let out = original!(ui);
-        if read::<u32>(ui, 64) == 3 {
-            let selected_extension = HOME_MENU
-                .with(|state| state.is_some_and(|h| h.owner == ui && h.row == INVENTORY_ROW));
-            if selected_extension {
-                grid::open_submenu(ui);
-            }
-        }
-        out
-    }
-}
-
-#[derive(Clone, Copy)]
-struct HomeDraw {
-    panel: u32,
-    first: u32,
-    rows: u32,
-    selected: u32,
-    enabled: [u8; 9],
-    submenu: bool,
-}
-
-static HOME_DRAW: Shared<Option<HomeDraw>> = Shared::new(None);
-
-// Own the home page at the same boundary as GU's panel update. Its common
-// list update (5C54BC) otherwise repaints the old selection before 5C2034.
-#[forge::hook(offset = 0x5c1fa4)]
-unsafe fn draw_home(panel: u32) -> u32 {
-    unsafe {
-        let Some(home) = HOME_MENU.with(|h| *h).filter(|h| {
-            h.panel == panel
-                && read::<u32>(panel, 84) == h.owner + 300
-                && matches!(read::<u32>(h.owner, 64), 1 | 3)
-                && read::<u32>(panel, 152) == 0
-        }) else {
-            HOME_DRAW.with(|state| {
-                if state.is_some_and(|old| old.panel == panel) {
-                    *state = None;
-                }
-            });
-            return original!(panel);
-        };
-        let first = home.row.saturating_sub(HOME_ROWS - 1);
-        let selected = home.row - first;
-        let rows = (home.stock_count + 1).min(HOME_ROWS);
-        let enabled = read::<[u8; 9]>(panel, 164);
-        let submenu = read::<u32>(home.owner, 64) == 3;
-        let cursor = home.owner + 300;
-        let stock = read::<u8>(cursor, 13);
-        // GU also draws the child cursor, labels and popup position from this same panel.
-        let out = if submenu {
-            set(cursor, 13, selected as u8);
-            let out = original!(panel);
-            set(cursor, 13, stock);
-            out
-        } else {
-            0
-        };
-        let old = HOME_DRAW.with(|state| {
-            state.replace(HomeDraw {
-                panel,
-                first,
-                rows: home.stock_count,
-                selected,
-                enabled,
-                submenu,
-            })
-        });
-        let new_layout = old.is_none_or(|old| {
-            old.panel != panel
-                || old.first != first
-                || old.rows != home.stock_count
-                || old.submenu != submenu
-        });
-        if new_layout {
-            // Retail initializes the title, prompts and child panels once.
-            if !submenu {
-                gu!(0x5c2034, panel);
-            }
-            let capacity = read::<u32>(panel, 92);
-            if capacity < rows {
-                set(panel, 92, rows);
-            }
-            gu!(0x5c5500, panel, rows);
-            if capacity < rows {
-                set(panel, 92, capacity);
-            }
-        }
-        // 5C56E8 positions the actual cursor sprite using the visible row.
-        set(cursor, 13, selected as u8);
-        gu!(0x5c56e8, panel);
-        set(cursor, 13, stock);
-        for visible in 0..rows {
-            let row = first + visible;
-            let widget = read::<u32>(forge::mem::text_addr() + 0x16328f0, 4 * visible);
-            let native = (row - u32::from(row > INVENTORY_ROW)) as usize;
-            if new_layout || submenu {
-                if row == INVENTORY_ROW {
-                    gu!(0x56ea08, panel, widget, 1, EXTENSION_TITLE.as_ptr() as u32);
-                } else {
-                    let msg = read::<u8>(forge::mem::text_addr() + 0x1632974, native as u32);
-                    gu!(0x56fc58, panel, widget, 1, 1, 22, u32::from(msg));
-                }
-            }
-            if new_layout
-                || submenu
-                || old.is_some_and(|prev| {
-                    (prev.selected == visible) != (selected == visible)
-                        || row != INVENTORY_ROW && prev.enabled[native] != enabled[native]
-                })
-            {
-                let available = if row == INVENTORY_ROW {
-                    1
-                } else {
-                    enabled[native]
-                };
-                let color = gu!(
-                    0x550354,
-                    u32::from(available),
-                    u32::from(selected == visible),
-                    0,
-                    0
-                );
-                gu!(0x56e6fc, panel, widget, 1, color);
-            }
-        }
-        out
-    }
-}
 
 #[forge::hook(offset = 0x62fb78)]
 unsafe fn status_style(ui: u32, equipment: u32, details: u32) -> u32 {
@@ -619,6 +345,10 @@ unsafe fn status_style_small(ui: u32) -> u32 {
 // Keep the preview weapon with that widget until the next refresh or initialization.
 static SET_PREVIEW: Shared<Option<(u32, u32, u32)>> = Shared::new(None);
 static DETAIL_SET: Shared<Option<u32>> = Shared::new(None);
+
+pub(crate) fn preview_missing_weapon() -> bool {
+    DETAIL_SET.with(|current| *current).is_some_and(sets::preview_missing)
+}
 
 #[forge::hook(offset = 0x62e258)]
 unsafe fn status_weapon(ui: u32) -> u32 {
@@ -663,7 +393,7 @@ unsafe fn equipment_overview(ui: u32) -> u32 {
 
 #[forge::hook(offset = 0x57edac)]
 unsafe fn detail_page_count(record: u32, compared: u32, flags: u32) -> u32 {
-    unsafe { records::with_neutral_pair(record, compared, |a, b| original!(a, b, flags)) }
+    unsafe { records::with_display_pair(record, compared, |a, b| original!(a, b, flags)) }
 }
 
 // 674880 (pause menu) and 72AB38 (change equipment) pass a weapon record
@@ -681,19 +411,17 @@ unsafe fn status_weapon_details(
 ) -> u32 {
     let weapon = unsafe { records::for_record(record) };
     let out = unsafe {
-        records::with_neutral_pair(record, compared, |a, b| {
+        records::with_display_pair(record, compared, |a, b| {
             original!(panel, a, b, equipment, other, flags, player, other_player)
         })
     };
     unsafe {
         let page = read::<u32>(panel, 248);
-        if let Some(weapon) = weapon && matches!(page, 0..=2 | 5) {
+        if let Some(weapon) = weapon && weapon.definition.native.is_none() && matches!(page, 0..=2 | 5) {
             let compare = flags & 0x4000 != 0 && other != 0;
             details_with_stats(
                 panel,
-                Some(weapon.definition),
-                u32::from(weapon.upgrade) + 1,
-                weapon.jewels,
+                weapon,
                 DetailStats {
                     equipment: if flags & 0x8000 != 0 { equipment } else { 0 },
                     compared_record: if compare { compared } else { 0 },
@@ -801,10 +529,6 @@ unsafe fn draw_set_details(ui: u32, equipment: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
-    forge::install_hook!(base, equipment_box);
-    forge::install_hook!(base, navigate_home);
-    forge::install_hook!(base, draw_home);
-    grid::install(base);
     forge::install_hook!(base, status_style);
     forge::install_hook!(base, status_style_small);
     forge::install_hook!(base, status_weapon);

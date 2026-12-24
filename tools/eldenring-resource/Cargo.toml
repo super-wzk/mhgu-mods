@@ -1,0 +1,21 @@
+[package]
+name = "eldenring-resource"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+binrw = "0.15"
+flate2 = "1"
+glam = "0.33"
+lewton = "0.10"
+oozextract = "0.5.8"
+openssl = "0.10"
+ruzstd = "0.8"
+texture2ddecoder = "0.1.2"
+thiserror = "2"
+vfs = "0.13"
+ww2ogg = "0.1"
+
+[dev-dependencies]
+anyhow = "1"

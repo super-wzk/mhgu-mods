@@ -13,6 +13,39 @@ use core::ffi::CStr;
 const HUNTER_GROUP: u32 = 7;
 const MONSTER_GROUP: u32 = 8;
 
+/// Preloaded GU world sound banks. These use native request IDs.
+#[derive(Clone, Copy)]
+pub enum WorldBank {
+    Quest,
+    Area,
+}
+
+impl WorldBank {
+    /// Queue a positional request through the current quest or area bank.
+    pub fn play_at(self, area: u8, id: u16, position: [f32; 3]) {
+        if !position.into_iter().all(f32::is_finite) || !crate::service::on_game_thread() {
+            return;
+        }
+        let Some(engine) = (unsafe { crate::memory::singleton(0x1896f5c) }) else {
+            return;
+        };
+        let pc = match self {
+            Self::Quest => 0x4ef098,
+            Self::Area => 0x4ef334,
+        };
+        let play: unsafe extern "C" fn(u32, u32, *const f32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(pc)) };
+        unsafe {
+            play(
+                engine.addr(),
+                u32::from(id),
+                position.as_ptr(),
+                u32::from(area),
+            );
+        }
+    }
+}
+
 pub struct Bank {
     resource: CachedResource,
 }
@@ -39,7 +72,14 @@ impl Bank {
 
     /// Queue a hunter-owned cue (mixer group 7) at the given world position.
     pub fn play_hunter_at(&self, hunter: Hunter<'_>, id: u8, position: [f32; 3]) {
-        unsafe { self.queue_at(HUNTER_GROUP, hunter.actor_address(), id, position) };
+        self.try_play_hunter_at(hunter, id, position);
+    }
+
+    /// Return false if the engine, bank or cue is unavailable. True means the
+    /// request was submitted to GU, which still owns area and mixer limits.
+    pub fn try_play_hunter_at(&self, hunter: Hunter<'_>, id: u8, position: [f32; 3]) -> bool {
+        let actor = hunter.actor_address();
+        unsafe { self.queue_at_cue(HUNTER_GROUP, actor, u16::from(id), position) }
     }
 
     /// Queue a cue owned by a live monster at its current model root position.
@@ -86,18 +126,14 @@ impl Bank {
         }
     }
 
-    unsafe fn queue_at(&self, group: u32, actor: u32, id: u8, position: [f32; 3]) {
-        unsafe { self.queue_at_cue(group, actor, u16::from(id), position) };
-    }
-
-    unsafe fn queue_at_cue(&self, group: u32, actor: u32, id: u16, position: [f32; 3]) {
+    unsafe fn queue_at_cue(&self, group: u32, actor: u32, id: u16, position: [f32; 3]) -> bool {
         let Some(engine) = (unsafe { audio_engine() }) else {
-            return;
+            return false;
         };
         let Some(resource) = (unsafe { self.resource.get() }) else {
-            return;
+            return false;
         };
-        unsafe { queue_with_engine(engine, group, actor, resource, id, position) };
+        unsafe { queue_with_engine(engine, group, actor, resource, id, position) }
     }
 }
 
@@ -182,15 +218,18 @@ unsafe fn queue_with_engine(
     resource: u32,
     id: u16,
     position: [f32; 3],
-) {
+) -> bool {
     unsafe {
         let cue = 4096 + u32::from(id);
         let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
             core::mem::transmute(crate::memory::entry(0xb68280));
-        if lookup(resource, cue) != 0 {
-            let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
-                core::mem::transmute(crate::memory::entry(0x4eeaa4));
-            queue(engine, group, resource, cue, actor, position.as_ptr() as u32);
+        if lookup(resource, cue) == 0 {
+            return false;
         }
+        let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
+            core::mem::transmute(crate::memory::entry(0x4eeaa4));
+        let point = position.as_ptr() as u32;
+        queue(engine, group, resource, cue, actor, point);
+        true
     }
 }

@@ -184,7 +184,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         (26114, 1, 22), (25423, 1, 20), (21338, 1, 18),
         (21339, 1, 11), (21314, 1, 18), (21315, 1, 11),
     ])
-    game = Game((REPO / "mhgu/main.elf").read_bytes())
+    game = Game((REPO / "research/mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x1EB1E8, 0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }
@@ -493,7 +493,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         requests[resource] = {struct.unpack_from("<H", srqr, 52 + 132 * i)[0]
                               for i in range(struct.unpack_from("<I", srqr, 8)[0])}
     plus = resources[0x2125BEC, rf"sound\se\em\{TAG}\plus"]
-    assert requests[plus] == set(range(4096, 4096 + 21))
+    assert requests[plus] == {4096 + offset + i for offset in (0, 256) for i in range(21)}
     patch(0xB68280, lambda res, cue, *_: int(cue in requests[res]))
     patch(0x4DF890, lambda engine, area, *_: int(area == cpu.mem_read(actor + 4180, 1)[0]))
     emitted, fx_parent = particle_fixture(game, actor, patch, pel, resources)
@@ -569,7 +569,9 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
                 assert clips[-1] == 119
             tick(True)
             assert clips[-1] == 120
-    check_clip_120_audio([4])
+    # Base 4 was already requested on this instance. After rebind and
+    # awakening the replacement rows 5 and 2 use their initial tags.
+    check_clip_120_audio([256 + 4])
     emitted.clear()
     for frame in range(46, 54):
         sample(float(frame))

@@ -23,7 +23,7 @@ use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, part_motion, remote, rules},
+    style::{RegisterError, Style, guard, part_motion, remote, rules},
 };
 
 const TYPE: WeaponId = WeaponId::new(17).unwrap();
@@ -68,7 +68,12 @@ static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     guard_half_angle: 20025, // mhfdat +0x65c, row 11: 110 degrees.
     skill_applicable: Some(skill_applicable),
-    ..mhfz_sdk::weapon::RULES
+    ..rules::Rules::EMPTY
+};
+
+static STANCE: guard::Stance = guard::Stance {
+    half_angle: RULES.guard_half_angle,
+    feedback: Some(fx::guard_impact),
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -101,13 +106,26 @@ fn register() -> Result<(), RegisterError> {
     )?;
     equipment::register()?;
     let components = mhfz_sdk::weapon::Components {
+        strike_weights: mhfz_sdk::weapon::fixed_weights::<{ program::HITZONE_WEIGHTS }>,
         rules: &RULES,
         preload: motion::preload,
         playback: &battle::PLAYBACK,
         sheathe: Some(&motion::SHEATHE),
         manual: include_str!("manual.txt"),
     };
-    if !unsafe { components.bind(&STYLE) } {
+    if !unsafe {
+        components.bind_hits(
+            &STYLE,
+            mhgu_sdk::combat::hit::HitHooks {
+                begin_hunt: Some(dragon::reset),
+                hitstop: Some(media::contact_stop),
+                on_part: Some(gauge::impact),
+                attack_pass: Some(gauge::evade_contact),
+                finish_pass: Some(dragon::update),
+                ..Default::default()
+            },
+        )
+    } {
         return Err(RegisterError::Invalid);
     }
     if !archive::bind(archive::Route {
@@ -116,16 +134,14 @@ fn register() -> Result<(), RegisterError> {
         dependency: None,
     }) || !part_motion::bind(STYLE.id, &motion::PRIMARY)
         || !fx::bind_charge(STYLE.id)
-        || !mhgu_sdk::combat::hitstop::bind(STYLE.id, media::contact_stop)
         || !mhgu_sdk::weapon::style::hud::bind_meter(STYLE.id, gauge::meter)
-        || !mhgu_sdk::combat::melee::bind_part_impact(STYLE.id, gauge::impact)
-        || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
-        || !mhgu_sdk::combat::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
-        || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
-        || !mhgu_sdk::weapon::style::guard::bind_stance(STYLE.id, RULES.guard_half_angle)
+        || !guard::bind_stance(STYLE.id, &STANCE)
         || !remote::bind_position_state(STYLE.id, &battle::POSITION)
     {
+        return Err(RegisterError::Invalid);
+    }
+    if !unsafe { mhgu_sdk::hunter::party::enable_style(STYLE.id) } {
         return Err(RegisterError::Invalid);
     }
     trail::install();
