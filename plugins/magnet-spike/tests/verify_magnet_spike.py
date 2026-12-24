@@ -140,7 +140,7 @@ def verify_notes(g):
 
 
 def verify(sdk_last, preview_only=False):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
         exports = g.load(path, 0x9200000 if path == PLUGIN else 0x9000000)
@@ -154,7 +154,7 @@ def verify(sdk_last, preview_only=False):
     assert g.get(g.run(base, 0x1001) + 12) == 100
     assert g.get(g.run(base, 0x1002) + 12) == 20000
     progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
-                   (210, 1, 18, 9), (240, 2, 68, 9), (270, 2, 14, 10), (300, 3, FINAL_CURVE, 10)]
+                   (210, 1, 18, 9), (245, 2, 68, 9), (280, 2, 14, 10), (320, 3, FINAL_CURVE, 10)]
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
         record = g.run(level, 0x1001, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(record, 12)) == (
@@ -272,21 +272,13 @@ def verify(sdk_last, preview_only=False):
     smith.press(B)
     smith.press(B)
     assert g.cpu.mem_read(smith.owner + 4, 1) == b"\1"
-    title = "扩展装备强化"
-    def open_upgrades():
-        rows = smith.render_category()
-        assert set(rows) == set(range(5)) and rows[3] == title, rows
-        g.run(0x557D90, smith.cursor, 2)
-        smith.press(DOWN)
-        assert smith.render_category()[3] == title and smith.highlights[3] == 4
-        smith.press(A)
-        assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
-        assert g.half(smith.owner + 8388) == 2
-    open_upgrades()
+    smith.open_upgrades()
     smith.press(B)
     assert g.cpu.mem_read(smith.owner + 4, 1) == bytes([1])
-    assert smith.render_category()[3] == title and smith.highlights[3] == 4
-    open_upgrades()
+    assert len(smith.render_category()) == 4 and smith.highlights[2] == 4
+    smith.open_upgrades()
+    # GU focuses the equipped second copy. Explicitly choose the first for this test.
+    smith.press(LEFT)
     g.put(pouch + 26, (1 << 16) | POTION)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
@@ -327,7 +319,7 @@ def verify(sdk_last, preview_only=False):
     assert g.cpu.mem_read(smith.owner + 5, 1) == bytes([1])
     smith.press(B)
     smith.press(DOWN)
-    assert smith.render_category()[3] == title and smith.highlights[4] == 4
+    assert len(smith.render_category()) == 4 and smith.highlights[3] == 4
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 1) == b"\2" and g.cpu.mem_read(smith.owner + 76, 1) == b"\3"
 
@@ -436,7 +428,7 @@ def verify_icon(g):
 
 
 def verify_room_icons():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     overhead_hooks = {0x5C7638, 0x5C82B4, 0xA42430}
     g.inline_hooks = g.inline_hooks | overhead_hooks | {0x56E6A8}
     g.grid_hooks = g.grid_hooks | overhead_hooks
@@ -444,10 +436,7 @@ def verify_room_icons():
         exports = g.load(path, base)
         for cb in ("forge_onLoad", "forge_onInit"):
             g.run(exports[cb], MANAGER)
-    data = json.loads(character_save({}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 0}},
-                                 "equipped": 1, "sets": {}}
-    g.files[SAVE] = json.dumps(data).encode()
+    g.files[SAVE] = character_save({}, equipment=0x1001)
     select_character(g, 0)
     panel, layout, groups, group, nodes, sprite = verify_icon(g)
     manager, network, peer = g.alloc(40032), g.alloc(3200), g.alloc(1376)
@@ -642,7 +631,7 @@ def verify_overhead_icon(g, panel, packet, texture):
 
 
 def verify_status_panels():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     plugin = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(plugin[callback], MANAGER)
@@ -653,10 +642,8 @@ def verify_status_panels():
     weapon = equipment + 24
     g.cpu.mem_write(weapon + 4, struct.pack("<3H", 14, 1, 0))
     g.cpu.mem_write(weapon + 48, struct.pack("<3H", 1 | (2 << 10), 5, 8))
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 7}},
-                                   "equipped": 1, "sets": {}}
-    g.files[SAVE] = json.dumps(saved).encode()
+    saved = character_save({}, equipment=0x1001, upgrade=7)
+    g.files[SAVE] = saved
     select_character(g, 0)
 
     list_panel, detail = g.alloc(464), g.alloc(256)
@@ -703,7 +690,7 @@ def verify_status_panels():
 
     # Keep GU's widget positioning calls. Supply only the layout, colour widths,
     # and labels so the test observes the marker's real X coordinate.
-    g.files[SAVE] = json.dumps(saved).encode()
+    g.files[SAVE] = saved
     select_character(g, 0)
     tables, curves, entries = g.alloc(256), g.alloc(112), g.alloc(20 * (FINAL_CURVE + 1))
     g.put(0x1856B18, tables)
@@ -772,7 +759,7 @@ def verify_status_panels():
     g.put(preview_skills + 996, 1 << (83 % 32))
     g.run(0x57F468, detail, weapon, 0, preview, 0, 0x8000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
     assert visible[2, 9] and bonuses[-1] == 2 and widths[2, 18] == 180
     assert struct.unpack("<f", g.cpu.mem_read(sprites[9] + 128, 4))[0] == 198
 
@@ -785,7 +772,7 @@ def verify_status_panels():
     g.put(candidate + 832, 30)
     g.run(0x57F468, detail, candidate + 24, weapon, candidate, preview, 0xc000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (320, 0), numbers
     assert not visible[2, 5] and not visible[2, 6]
     assert not visible[2, 9] and not visible[2, 10] and widths[2, 18] == 160
 
@@ -868,11 +855,8 @@ def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
         header = bytearray(636)
         struct.pack_into("<HH", header, 272, 15, 1)
         header[576] = 8
-        data = json.loads(character_save({}))
-        data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 3}},
-                                     "equipped": 1, "sets": {}}
-        sidecar = json.dumps(data).encode()
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
+        sidecar = character_save({}, equipment=0x1001, upgrade=3)
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
     def register():
         plugin = g.load(PLUGIN, 0x9200000)
         for callback in ("forge_onLoad", "forge_onInit"):
@@ -955,12 +939,7 @@ def verify_equipment(g, api):
     g.stub(0x3F8398, lambda *_: 0)
 
     def equip(id, upgrade=0, jewels=None):
-        saved = json.loads(character_save({}))
-        saved["data"]["inventory"] = {"instances": {"1": {"equipment": id, "upgrade": upgrade}},
-                                      "equipped": 1, "sets": {}}
-        if jewels is not None:
-            saved["data"]["inventory"]["decorations"] = {"1":jewels}
-        g.files[SAVE] = json.dumps(saved).encode()
+        g.files[SAVE] = character_save({}, equipment=id, upgrade=upgrade, jewels=jewels)
         select_character(g, 0)
 
     equip(0x10ff, 1)
@@ -989,7 +968,7 @@ def verify_equipment(g, api):
 
     equip(0x1001, 7)  # Load a saved Lv.8 trial instance through the equipment hook.
     g.run(0xDEE34, eq + 4)
-    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (300, 0, 10, 0, 0, 0, 0, 0)
+    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (320, 0, 10, 0, 0, 0, 0, 0)
     # Run GU's DDD48 skill tally on the transient weapon row with two installed
     # jewels. The native fallback has a different jewel and must keep it.
     equip(0x1001,7,[2638,2639,0])
@@ -1043,12 +1022,12 @@ def verify_equipment(g, api):
             g.put(words + 4 * (skill // 32), 1 << (skill % 32))
         g.run(0xE1EEC, eq + 4)
         assert g.run(0xE173C, eq + 4, 14) == expected
-    assert g.run(0xDB7E0, eq + 24) == 300
+    assert g.run(0xDB7E0, eq + 24) == 320
     assert g.run(0xDB028, eq + 24) == 8
     saved_slot = json.loads(g.files[SAVE])
     saved_slot["slot"] = 1
-    saved_slot["data"]["inventory"]["decorations"]["1"] = [2639, 0, 0]
-    saved_slot["data"]["inventory"]["instances"]["1"]["upgrade"] = 3
+    saved_slot["data"]["equipment_box"]["instances"]["1"]["decorations"] = [2639]
+    saved_slot["data"]["equipment_box"]["instances"]["1"]["upgrade"] = 3
     g.files[SAVE.replace("-0.", "-1.")] = json.dumps(saved_slot).encode()
     preview_eq, select_manager, file_data = g.alloc(1376), g.alloc(200), g.alloc(4096)
     g.put(select_manager + 40, file_data)
@@ -1062,7 +1041,7 @@ def verify_equipment(g, api):
     candidate_points = g.alloc(44)
     g.put(manager + 12508 + 64, candidate_points)
     # A real title slot read, its aggregate copy, and the native weapon getters.
-    for slot, level, power in ((1, 4, 170), (0, 8, 300), (2, 1, 0)):
+    for slot, level, power in ((1, 4, 170), (0, 8, 320), (2, 1, 0)):
         assert g.run(0x3E1208, select_manager, slot, preview_eq)
         g.run(0x274488, manager, preview_eq)
         target = manager + 12508
@@ -1364,10 +1343,10 @@ def verify_decoration_comparison(g):
     equipped = g.get(0x1885B58) + 124
     before, after, stock = (g.alloc(1376) for _ in range(3))
     saved = json.loads(g.files[SAVE])
-    saved["data"]["inventory"]["instances"]["1"]["upgrade"] = 7
+    saved["data"]["equipment_box"]["instances"]["1"]["upgrade"] = 7
     g.cpu.mem_write(equipped + 34, struct.pack("<3H", 2640, 0, 0))
     for preview, jewel in ((before, 2638), (after, 2639)):
-        saved["data"]["inventory"]["decorations"] = {"1": [jewel, 0, 0]}
+        saved["data"]["equipment_box"]["instances"]["1"]["decorations"] = [jewel]
         g.files[SAVE] = json.dumps(saved).encode()
         select_character(g, 0)
         g.put(preview + 64, g.alloc(44))
@@ -1472,7 +1451,9 @@ def verify_action_tables():
 
 def verify_turn_table():
     data = (ROOT / "target/assets/magnet_spike.fmsa").read_bytes()
-    assert data[:8] == struct.pack("<4sHH", b"FMSA", 7, 165)
+    assert data[:8] == struct.pack("<4sHH", b"FMSA", 8, 165)
+    bank, = struct.unpack_from("<I", data, 12)
+    assert data[bank - 4:bank] == b"HZ\x64\x64"
     assert b"MSBR" not in data
     end = data.index(b"MSTR")
     caps = struct.unpack_from("<165h", data, end + 4)

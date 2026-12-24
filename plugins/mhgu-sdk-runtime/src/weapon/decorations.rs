@@ -2,16 +2,22 @@
 use super::{gu, inventory, read};
 use crate::save::CHARACTER;
 
-pub(super) type Jewels = [u16; 3];
+pub(crate) type Jewels = [u16; 3];
 
-pub(super) fn installed(id: u32) -> Jewels {
+pub(crate) fn installed(id: u32) -> Jewels {
     CHARACTER.with(|p| {
-        p.inventory
-            .decorations
-            .get(&id)
-            .copied()
-            .unwrap_or_default()
+        p.equipment_box
+            .weapon(id)
+            .map_or([0; 3], |item| item.decorations)
     })
+}
+
+pub(super) fn fits(w: super::records::DisplayEquipment, jewels: [u16; 3]) -> bool {
+    let slots = jewels
+        .into_iter()
+        .filter(|&j| j != 0)
+        .try_fold(0u8, |sum, j| sum.checked_add(cost(j)?));
+    slots.is_some_and(|used| used <= w.level().slots)
 }
 
 fn global(offset: u32) -> u32 {
@@ -27,13 +33,13 @@ fn jewel_record(item: u16) -> Option<u32> {
     (row != 0).then_some(row)
 }
 
-pub(super) fn cost(item: u16) -> Option<u8> {
+pub(crate) fn cost(item: u16) -> Option<u8> {
     let row = jewel_record(item)?;
     let slots = unsafe { read(row, 4) };
     (1..=3).contains(&slots).then_some(slots)
 }
 
-pub(super) fn refresh() {
+pub(crate) fn refresh() {
     unsafe {
         let local = inventory::actor_equipment(super::local_hunter());
         let current = inventory::current_equipment();
