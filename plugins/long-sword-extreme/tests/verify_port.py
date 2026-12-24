@@ -142,14 +142,14 @@ def dry_dust():
 
 def source():
     dry_dust()
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     def ptr(p):
         return int.from_bytes(fz.c.mem_read(p, 4), "little")
     name = "太刀".encode("cp932") + bytes(1)
     assert bytes(fz.c.mem_read(ptr(0x82CB0558 + 7 * 4), len(name))) == name
     path = b"motion" + bytes([92]) + b"w07.mot" + bytes(1)
     assert bytes(fz.c.mem_read(ptr(0x82BB30E8 + 4 * ptr(0x8258A2EC + 7 * 4)), len(path))) == path
-    assert DATA[:8] == b"FLSA" + struct.pack("<2H", 2, 85)
+    assert DATA[:8] == b"FLSA" + struct.pack("<2H", 3, 85)
     assert sum(bool(records(i, 0, "<6H")) for i in range(85)) == 64
     for sex in "mf":
         for group, count in ((0, 9), (2, 3), (4, 54)):
@@ -800,7 +800,7 @@ def plugin(elf, selected):
 
 if __name__ == "__main__":
     source()
-    elf=(REPO/"mhgu/main.elf").read_bytes()
+    elf=(REPO/"research/mhgu/main.elf").read_bytes()
     startup_camera(elf)
     plugin(elf,True)
     plugin(elf,False)

@@ -37,8 +37,51 @@ pub(super) fn write(
         writeln!(out, "    ],")?;
     }
     writeln!(out, "];")?;
+    // Unlike ordinary stage SBCs, a rideable monster can provide a
+    // separate hunter-only floor, using the original EMD strip order.
+    if !entity.strips.is_empty() {
+        writeln!(out, "pub const STRIPS_{key}: &[&[(u8,&[[f32;3]])]] = &[")?;
+        for set in &entity.strips {
+            writeln!(out, "    &[")?;
+            for strip in set {
+                ensure!(
+                    strip.vertices.iter().flatten().all(|f| f.is_finite()),
+                    "invalid EMD vertex"
+                );
+                writeln!(
+                    out,
+                    "        ({}, &{:?}),",
+                    u8::try_from(strip.bone_id)?,
+                    strip.vertices
+                )?;
+            }
+            writeln!(out, "    ],")?;
+        }
+        writeln!(out, "];")?;
+    }
+    // All actors implement the same MEF event layout. A pair can play events
+    // through one handler and still choose an independent particle bank.
+    if role == "body" {
+        // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode)`.
+        writeln!(out, "#[derive(Clone, Copy)]")?;
+        writeln!(out, "pub struct MefSpan {{")?;
+        writeln!(out, "    pub clip: u16,")?;
+        writeln!(out, "    pub start: u16,")?;
+        writeln!(out, "    pub end: u16,")?;
+        writeln!(out, "    pub route: u16,")?;
+        writeln!(out, "    pub bone: i16,")?;
+        writeln!(out, "    pub offset: [f32; 3],")?;
+        writeln!(out, "    pub follow: bool,")?;
+        writeln!(out, "    pub angles: [u16; 3],")?;
+        writeln!(out, "    pub gate: u8,")?;
+        writeln!(out, "    pub mode: u8,")?;
+        writeln!(out, "}}")?;
+    }
     if role != "body" {
         writeln!(out, "pub mod entity_{role} {{ use super::CStr;")?;
+        if !effects.routes.is_empty() {
+            writeln!(out, "pub use super::MefSpan;")?;
+        }
     }
     writeln!(
         out,
@@ -56,7 +99,7 @@ pub(super) fn write(
     for (name, row) in &entity.world_rows {
         writeln!(out, "pub const HDE_{name}: u16 = {row};")?;
     }
-    if effects.route_count > 0 {
+    if !effects.routes.is_empty() {
         write_effects(out, effects)?;
     }
     if role != "body" {
@@ -244,11 +287,10 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
         "pub const EFFECT_PEL: &CStr = c{:?};",
         effects.pel_path
     )?;
-    let mut route_bytes = Vec::with_capacity(effects.route_count * 4);
-    for idx in 0..effects.route_count {
-        let sel = idx as u16;
-        route_bytes.extend(sel.to_le_bytes());
-        route_bytes.extend(1u16.to_le_bytes());
+    let mut route_bytes = Vec::with_capacity(effects.routes.len() * 4);
+    for &(first, count) in &effects.routes {
+        route_bytes.extend(first.to_le_bytes());
+        route_bytes.extend(count.to_le_bytes());
     }
     writeln!(
         out,
@@ -259,20 +301,6 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
         writeln!(out, "pub const FX_{ident}: usize = {route_idx};")?;
     }
 
-    // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode)`.
-    writeln!(out, "#[derive(Clone, Copy)]")?;
-    writeln!(out, "pub struct MefSpan {{")?;
-    writeln!(out, "    pub clip: u16,")?;
-    writeln!(out, "    pub start: u16,")?;
-    writeln!(out, "    pub end: u16,")?;
-    writeln!(out, "    pub route: u16,")?;
-    writeln!(out, "    pub bone: i16,")?;
-    writeln!(out, "    pub offset: [f32; 3],")?;
-    writeln!(out, "    pub follow: bool,")?;
-    writeln!(out, "    pub angles: [u16; 3],")?;
-    writeln!(out, "    pub gate: u8,")?;
-    writeln!(out, "    pub mode: u8,")?;
-    writeln!(out, "}}")?;
     writeln!(out, "pub const MEF_SPANS: &[MefSpan] = &[")?;
     for sp in &effects.spans {
         let Some(def) = effects.mef_defs.get(&sp.mef_key) else {
@@ -310,7 +338,7 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
 
     // One definition can be used by many clips. Keep placement flags per
     // route so plugins that only need follow don't grow their event tables.
-    let mut flags = vec![0u32; effects.route_count];
+    let mut flags = vec![0u32; effects.routes.len()];
     for (&key, &route) in &effects.mef_routes {
         flags[usize::from(route)] = effects.mef_defs[&key].flags;
     }

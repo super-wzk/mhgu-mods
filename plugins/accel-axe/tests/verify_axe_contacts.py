@@ -5,6 +5,18 @@ import struct
 from damage_target import damage_target
 
 
+def rig(g, owner, points):
+    mapping, matrices = g.alloc(256), g.alloc(160 * len(points))
+    g.put(owner + 1172, matrices)
+    g.put(owner + 1176, mapping)
+    g.cpu.mem_write(mapping, bytes([255]) * 256)
+    for i, (joint, center) in enumerate(points.items()):
+        g.cpu.mem_write(mapping + joint, bytes([i]))
+        g.cpu.mem_write(matrices + 16 + 160*i, struct.pack(
+            "<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *center, 1))
+    return matrices
+
+
 def verify_contacts(g, actor, callbacks, set_action, attack, press, dispatch):
     monster, status, _, _, collision, _ = damage_target(g, 0x174D838)
     g.cpu.mem_write(g.get(actor + 5060) + 800, struct.pack("<h", 100))
@@ -17,21 +29,10 @@ def verify_contacts(g, actor, callbacks, set_action, attack, press, dispatch):
     g.put(weapon + 48, actor)
     g.put(weapon + 240, g.alloc(384))
 
-    def rig(owner, points):
-        mapping, matrices = g.alloc(256), g.alloc(160 * len(points))
-        g.put(owner + 1172, matrices)
-        g.put(owner + 1176, mapping)
-        g.cpu.mem_write(mapping, bytes([255]) * 256)
-        for i, (joint, center) in enumerate(points.items()):
-            g.cpu.mem_write(mapping + joint, bytes([i]))
-            g.cpu.mem_write(matrices + 16 + 160*i, struct.pack(
-                "<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *center, 1))
-        return matrices
-
     # Separate the hands far enough that an incorrect hand can never hit by accident.
-    rig(actor, {2: (50, 80, 20), 8: (-300, 90, 0), 12: (300, 90, 0)})
+    rig(g, actor, {2: (50, 80, 20), 8: (-300, 90, 0), 12: (300, 90, 0)})
     rising_origin = (33., 80., 170.)
-    markers = rig(weapon, {4: rising_origin, 5: (-48, 100, 120)})
+    markers = rig(g, weapon, {4: rising_origin, 5: (-48, 100, 120)})
 
     def start(state):
         for hit in (blade, other):
@@ -163,7 +164,7 @@ def verify_contacts(g, actor, callbacks, set_action, attack, press, dispatch):
 
     attack(0x100, 4, 1404)
     for _ in range(30):
-        g.run(callbacks["IndependentMelee"], actor, 21, 0x3F800000, 0)
+        g.run(callbacks["on_strike"], actor, 21, 0x3F800000, 0)
     attack(0x4000, 18, 1422)
     press(0)
     handoff(1, 1402, 35, 36, 24, 350)
