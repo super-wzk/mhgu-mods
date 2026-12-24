@@ -22,7 +22,7 @@ PASS, FINISH, RETURN_TO_SLOT = 0xFFFFFFFF, 0xFFFFFFFD, 0xFFFFFFFC
 
 def verify_load_order(example):
     """Check a real consumer NRO on both sides of the startup queue."""
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     sdk = boot(elf, None, ("registry",))
     register = sdk.get(find_service(sdk, b"mhgu::ControllerManagerV1", b"HCM1"))
     modules = ((PROVIDER, PROVIDER_BASE), (example, 0x9200000))
@@ -58,7 +58,7 @@ def verify_load_order(example):
 
 
 def verify_sdk_only():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     actor, _, _ = hunters(g)
     for site in (DISPATCH, WEAPON_DISPATCH, CHANGE_ACTION):
         g.stub(g.originals[site], lambda *_: 37)
@@ -68,7 +68,7 @@ def verify_sdk_only():
 
 def verify_groups():
     """Drive one equipped style and several independently registered modes."""
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({0: 40, 1: 41}), ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), character_save({0: 40, 1: 41}), ("registry",))
     actor, equipment, _ = hunters(g)
     set_action = setup_controller(g, actor)
     set_action(1, 0)
@@ -335,17 +335,14 @@ def verify_equipped_members():
     """Run the real update, suspend and exit of each packaged controller."""
     from verify_climbing import WEAPONS, load_hunter
 
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     for plugin, weapon, vtable in WEAPONS:
         if not plugin:
             continue
         g, actor, _, desc, _ = load_hunter(elf, plugin, weapon, vtable)
         controls = g.get(desc + 20)
         calls = []
-        for label, offset in (("update", 0), ("exit", 4), ("suspend", 24)):
-            address = g.get(controls + offset)
-            g.cpu.hook_add(UC_HOOK_CODE, lambda *_, label=label: calls.append(label),
-                           begin=address, end=address)
+        g.observe_controller(controls, lambda label, _: calls.append(label))
         set_action = setup_controller(g, actor)
         set_action(1, 0)
         g.put(actor + 5088, 0x44610000)

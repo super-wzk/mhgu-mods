@@ -14,7 +14,7 @@ GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `4
 | `0x15339C`、`0x152960` | ARC 路径和共享资源。覆盖碰撞、模型、光照、可选区域场景 `-a00..-a04`、区域信息、小地图、采集、环境特效与区域关联表 `53872`（`relation\m{m:02}\m{m:02}a{a:02}`） |
 | `0x61225C`、`0x613170`、`0x6135FC`、`0x614778` | 任务板的地图名与底图。行绘制入口由 `quest/board.rs` 共享 |
 
-[任务服务](../src/quest/mod.rs)（`QST4`）扫描 `app:/nativeNX/table/quest/**/*.json`。清单与 C ABI 均拒绝登记低于 10000000 的任务 ID，解锁查询对这些 ID 保持原生行为。
+[任务服务](../src/quest/mod.rs)（`QST5`，兼容 `QST4`）扫描 `app:/nativeNX/table/quest/**/*.json`。清单与 C ABI 均拒绝登记低于 10000000 的任务 ID，解锁查询对这些 ID 保持原生行为。
 
 任务条目用 `category`（`village`、`hub`、`arena`、`training`、`special_permit`）、`star`、`prowler` 与 `group` 决定分类。`unlock` 支持 `always`、`mirror`、`locked`。`required_species` 可写单个 ID 或数组，指定的物种须全部登记。见[任务示例](../examples/README.md)、[任务回放](../tests/verify_quest_registry.py)和[任务上限回放](../tests/verify_quest_limits.py)。
 
@@ -35,7 +35,7 @@ GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `4
 | 自定义任务存档位图侧车与越界保护 | `0x526A38`、`0x523DA4`、`0x523F30`、`0x523D00`、`0x523E44`、`0x526C84`、`0x526B98` |
 | 斗技、训练预设隔离 | `0x3C07A4`、`0x3C09EC`、`0x3C131C`、`0x3C1568`、`0x3C2038` |
 
-任务清单的可选字段 `required_map` 接收一个自定义基础地图 ID（`28..=99`）。夜晚任务填写同一个基础 ID，`+100` 只写入任务数据。登记该地图后，任务才可按原有规则开放、接取、发布或参团。使用 GU 原生地图的任务省略该字段。
+任务清单的可选字段 `required_map` 接收一个自定义基础地图 ID（`28..=99`）。夜晚任务填写同一个基础 ID，`+100` 只写入任务数据。登记该地图后，任务才可按原有规则开放、接取、发布或参团。使用 GU 原生地图的任务省略该字段。另有可选字段 `player_start_area` 可指定 `STG2` 注册地图的首次出生区；运行时检查区域编号小于该地图的登记区数，省略或越界时沿用地图默认规则。
 
 ## 任务报酬
 
@@ -47,13 +47,13 @@ GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `4
 
 ## 怪物服务与兼容
 
-`monster::when_ready` 与旧就绪入口共用 `MBS1`。运行时发布物种、行为、战斗、世界攻击、联机和报酬六组服务。旧 NRO 仍可按原标签找到相同函数表。各服务只安装一套挂钩，方向、异常和采集等按需启用的服务仍在首次有效登记或请求时生效。详见[迁移指南](../../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)与[服务回放](../tests/verify_monster_services.py)。
+`monster::when_ready` 使用 `MBS1`。运行时发布物种（`MGR1`）、行为（`MHB3`）、战斗（`MCB2`）、世界攻击（`MWD1` + `MWR1`）、联机（`MNW1`）和报酬（`MRW1`）六组服务，旧单项端点及 `MHB2`、`MCB1` 不再发布。各服务只安装一套挂钩，方向、异常和采集等按需启用的服务仍在首次有效登记或请求时生效。详见[统一注册](../../../crates/mhgu-sdk/docs/monsters.md#统一注册)与[服务回放](../tests/verify_monster_services.py)。
 
 ## 独立物种与变种
 
 运行时通过 `mhgu::MonsterRegistryV1`（`MGR1`）接收独立大型怪物物种及自定义变种声明（`base_id` `1..=255`、`sub_id` `0..=15`，严禁覆盖原版 137 个基础种与原生变种或占用小型怪位 `0x1000`）。`MonsterBase::Native(template)` 复用指定原生物种的构造器与虚表并转发其 CRO 模块状态，`MonsterBase::CommonLarge` 使用公共 `uFestaEnemy` 的原生分配器、构造器和销毁流程；GU 1.4 的大型怪物表引用 61 种原生类型。
 
-`MonsterBase::CommonLargeNoTerrain` 使用 `SPC7` 的 `base_kind = 2`，登记结构大小不变。旧运行时会拒绝这个编号，使用它的插件需要配套更新 SDK。运行时只在该物种复制出的虚表上替换 `+680` 原空函数 `6C028`。`ADB3C` 先由 `A5198` 清掉上一帧标志，再经这个虚方法设置 `status+2328/23765/1468`，随后 `A6298` 跳过墙壁、地面探测与高度校正，`A8138` 以动作坐标生成模型矩阵。独立物种默认值、原生模板和未登记怪物保留 GU 校正。猎人碰撞与怪物互推独立处理。见[物种隔离回放](../tests/verify_species_variants.py)。
+`MonsterBase::CommonLargeNoTerrain` 使用 `MGR1` 物种表的 `base_kind = 2`，登记结构大小不变。旧运行时会拒绝这个编号，使用它的插件需要配套更新 SDK。运行时只在该物种复制出的虚表上替换 `+680` 原空函数 `6C028`。`ADB3C` 先由 `A5198` 清掉上一帧标志，再经这个虚方法设置 `status+2328/23765/1468`，随后 `A6298` 跳过墙壁、地面探测与高度校正，`A8138` 以动作坐标生成模型矩阵。独立物种默认值、原生模板和未登记怪物保留 GU 校正。猎人碰撞与怪物互推独立处理。见[物种隔离回放](../tests/verify_species_variants.py)。
 
 `ResourceSource::Native { base, overrides }` 从原版 51 槽资源行继承未覆盖的槽位，仅把 `overrides` 槽路由至自定义资源缓存查找；当无资源覆盖且名称、HR 点数均继承时直接复用原版行，不消耗 `137–254` 的自定义行槽位。`55BC4C`/`55BAC0` 按当前语言字节（`sScene + 165`）返回九语言本地化名称或回落到原版模板行；`ACB1C` 缺省参数表按原生模板行或行 0 安全回退。离线回放见[物种与变种注册回放](../tests/verify_species_variants.py)。
 
@@ -69,15 +69,15 @@ GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 
 
 ## 怪物异常服务
 
-`mhgu::MonsterCombatV1`（`MCB1`）按完整物种编号分派异常规则。`9D8B4` 在同帧合并前处理单击，`755B4` 在 GU 装入普通或陷阱内反应计时后通知已登记的物种。运行时对未登记物种保留 GU 的命中、难度、计时及捕获判定。接口见 [mhgu-sdk](../../../crates/mhgu-sdk/docs/monsters.md#怪物异常与受制反应)。
+`mhgu::MonsterCombatV2`（`MCB2`）按完整物种编号分派异常规则。`9D8B4` 在同帧合并前处理单击，`755B4` 在 GU 装入普通或陷阱内反应计时后通知已登记的物种。运行时对未登记物种保留 GU 的命中、难度、计时及捕获判定。接口见 [mhgu-sdk](../../../crates/mhgu-sdk/docs/monsters.md#怪物异常与受制反应)。
 
 ## 怪物行为服务
 
-怪物插件通过 `MonsterEntity` 按物种声明伤害回调，由 `MCB1` 分派。`on_damage_queued` 在 GU `9D6F8` 成功提交伤害后逐笔派发，`attack_rate_bonus` 在 `C0528` 写入原生攻击系数后叠加有限数值，`on_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽（其他来源使用 `u8::MAX`）。
+怪物插件通过 `MonsterEntity` 按物种声明伤害回调，由 `MCB2` 分派。`on_damage_queued` 在 GU `9D6F8` 成功提交伤害后逐笔派发，`attack_rate_bonus` 在 `C0528` 写入原生攻击系数后叠加有限数值，`on_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽（其他来源使用 `u8::MAX`）。
 
 硬直阈值事件内可读取 `MonsterContext::damage_reaction_yaw` 取得 GU 保存的受击反应角。每个回调入口按需挂接，其他物种维持 GU 原生流程。[霸种成品回放](../../em110-supremacy-doragyurosu/tests/verify_port.py)
 
-`MonsterContext::motion_ended` 查询 GU 动作完成状态，`restart_motion_sequence` 将当前动作回调的片段游标归零。拥有怪物模拟权的回调可调用 `extend_enrage`，给 GU 已进入活跃态的怒计时设置下限。原生动作和怒状态的转换继续由 GU 处理。
+`Character::motion_ended` 查询 GU 动作完成状态，`restart_motion_sequence` 将当前动作回调的片段游标归零。拥有怪物模拟权的回调可调用 `extend_enrage`，给 GU 已进入活跃态的怒计时设置下限。原生动作和怒状态的转换继续由 GU 处理。
 
 GU 在 826B4 初始化怪物时调用 7109C 获取原生表。SDK 对本机控制的实例和已注册自定义物种的客机实例依次查找 `nativeNX/enemy/<类名去掉 u 后转小写>/main.em`、`main.emc`。加载器读取 EM 文件头的 `version 1;`，核对 `species N;` 与当前怪物种类，再使用编译出的 GU 命令表。独立 EMC 直接读取。原有表的槽位必须全部覆盖。无匹配资源或首次加载失败时沿用原版。已有资源更新失败时，新实例可继续使用同种类且覆盖原始槽位的上次有效版本。已绑定的实例保留脚本及宏续行指针直到析构，下一实例初始化时读取更新。[三层格式与导出](../../../crates/mhgu-monster-dsl/README.md#原版怪物的无损导出与装回)
 
@@ -103,7 +103,7 @@ GU 的内联分配、整池重建 `31A4F4`、释放 `31A198` 都会逐槽调用 
 
 ### 派发顺序与回退
 
-[怪物模块](../src/monster.rs)通过 `MonsterBehaviorV2`（`MHB2`）提供行为、EMC `0x6F` 物种查询（`vtable[133]`）和 `0xC9D98` 析构前回调。`MonsterCombatV1` 负责命中与伤害。音频模块另发布 `mhgu::BattleBgmV1`（`BBG1`，按需挂接 `0x4E60D4` 为已登记物种绑定私有 `.stqr` 与阶段选曲，见[BGM、查询与析构回放](../tests/verify_bgm_and_query.py)）。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
+[怪物模块](../src/monster.rs)通过 `MonsterBehaviorV3`（`MHB3`）提供行为、EMC `0x6F` 物种查询（`vtable[133]`）和 `0xC9D98` 析构前回调。`MonsterCombatV2` 负责命中与伤害。音频模块另发布 `mhgu::BattleBgmV1`（`BBG1`，按需挂接 `0x4E60D4` 为已登记物种绑定私有 `.stqr` 与阶段选曲，见[BGM、查询与析构回放](../tests/verify_bgm_and_query.py)）。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
 
 | GU 入口 | 执行顺序 |
 | --- | --- |
@@ -112,16 +112,30 @@ GU 的内联分配、整池重建 `31A4F4`、释放 `31A198` 都会逐槽调用 
 | `82F80` EMC | 对已登记 `EmcOverlay` 的怪物克隆并替换 `rEnemyCmd` 表指针（`actor+29428`），解释原生流中的 `0xA8` 条件块和 `0xA9` 效应 |
 | `99DB8`、`178B00` | 部位阈值重置和按物种登记的猎人命中确认 |
 | `CC154` 动作接收 | [可选的动作包校验](network.md#大型怪动作与状态)在 GU 写入姿态或重置阶段前执行，未登记时保留原生派发 |
-| `C9D98` 析构 | 先通知 `MonsterDestroyV1` 订阅者并清理世界攻击，再调用原版析构并清理实例跟踪与绑定记录 |
+| `C9D98` 析构 | 先通知 `MHB3` 析构订阅者并清理世界攻击，再调用原版析构并清理实例跟踪与绑定记录 |
 
 联机物种可用[大型怪动作与状态](network.md#大型怪动作与状态)在切招前传递分支参数，在动作期间同步持续变化的状态。
 
+## 可选的受击、承载与演出
+
+注册接口见 [SDK](../../../crates/mhgu-sdk/docs/monsters.md#受击与承载)。战斗与行为扩展通过 `MCB2`/`MHB3` 提供（旧怪物函数表已移除），任务演出扩展由 `QST5` 提供并继续发布兼容端点 `QST4`。空注册时不挂载专属入口，已存在的伤害派发在没有处理器时直接继续原流程。
+
+- [战斗与行为回调](../src/species/response.rs)保存在对应物种的定义内。`MCB2` 按需覆盖私有表槽 38、140、143、175、209、240，安装 `0x9A34C`，与武器共用 `0x9A828` 派发。`MHB3` 处理槽 247、`0xA79F8` 和 `0xC09C8`。两组各自检查原槽位，未启用的槽位保留原样。
+- [`mhgu::HunterInteractionV1`](../src/hunter_interaction.rs) 以一张表提供[两个注册入口](../../../crates/mhgu-sdk/docs/scene.md#猎人交互)。各入口首次登记才安装自己的挂钩。运行时按登记顺序检查，调用内容方时不持有注册表锁。
+  - 动态地面只在 `0x2E846C` 对应猎人的主射线 `0x18192C` 内合并接触。其他角色、通用射线与相机仍用原生地形，离开此次查地即清理上下文。
+  - 远端搬运在 `0x2FFD60` 检查猎人身份、动作、道具和现有模型。匹配外部搬运物时先置状态 2，随后仍执行 GU 的模型选择。原生搬运物与未匹配动作不改状态。
+- [`mhgu::QuestV5` 的演出处理](../src/quest/intro.rs) 按任务、场地和区域进入 `sEventCtrl`。原生演出仍查 107 行表、主控和观看位。自定义演出不索引观看位或占用已用演员槽。网络出发包保持原样。结束归还预览演员、资源和音频通道。
+- 如登记了预览 MSS，`14E7B4` 创建的演员经 `4D5E30` 引用对应猎人的声库。匹配专用语音资源时只替换预览槽的请求库。`298CE4` 没有实战猎人的音序更新，所以在 `14DFDC` 确认仍在播放时推进 `4D5E90`。如提供预览 PEL，使用 `3268D8 / 326C78` 更换预览演员的效果句柄，由 `539BD8` 负责最终释放。
+- [服务回放](../tests/verify_monster_services.py) 检查 SDK 单载、早注册、组合登记、旧端点已移除和缺失服务。选择启用后另跑[双实体、承载与演出用例](../../em090-dalamadur/docs/validation.md#原版与成品交叉检查)。
+
 ## 世界攻击与扫掠
 
-物种显式提交的世界攻击与独立绑骨攻击在 GU 碰撞遍历前登记。绑骨接触体使用原生 HTS 展开入口 `1696FC`，切换动作保留其命中序号。`MonsterWorldV1` 同时提供返回布尔值和返回独立句柄的接口，兼容 `MAA1` 和 `MAA2`。物种显式使用后者时可在换片或中断时撤销单个绑骨判定。取消时检查拥有者和句柄，旧句柄不能撤销槽位复用后的新判定。[独立加载与撤销回放](../tests/verify_world_sweep.py)覆盖旧接口、错误拥有者与失效句柄。常规攻击优先使用原生形状槽，超出 64 槽的独立攻击组在对应猎人结算时临时展开并恢复。客机同样提交本机判定。AI 控制权变化时保留现有命中序号，怪物离区、死亡、被替换或销毁时撤销。[世界攻击接口](../../../crates/mhgu-sdk/src/monster/world.rs)
+物种显式提交的世界攻击与独立绑骨攻击在 GU 碰撞遍历前登记。绑骨接触体使用原生 HTS 展开入口 `1696FC`，切换动作保留其命中序号。`MonsterWorldV1` 同时提供返回布尔值和返回独立句柄两个绑骨入口。物种显式使用后者时可在换片或中断时撤销单个绑骨判定。取消时检查拥有者和句柄，旧句柄不能撤销槽位复用后的新判定。[独立加载与撤销回放](../tests/verify_world_sweep.py)覆盖布尔与句柄接口、错误拥有者与失效句柄。常规攻击优先使用原生形状槽，超出 64 槽的独立攻击组在对应猎人结算时临时展开并恢复。客机同样提交本机判定。AI 控制权变化时保留现有命中序号，怪物离区、死亡、被替换或销毁时撤销。[世界攻击接口](../../../crates/mhgu-sdk/src/monster/world.rs)
 
 物种首次登记 HDE 传播方向时启用 `16DA88` 转接。运行时按接触地址、拥有者和命中序号匹配方向，猎人相对方向使用 `16BB38` 当前处理的猎人。未匹配时回到 GU 原生方向计算。[攻击方向接口](../../../crates/mhgu-sdk/src/monster/direction.rs)
 
 HDE 世界攻击通过 `sustain_world_attack_swept` 启用单球体扫掠。每次移动产生一段胶囊。累计多段时，各段按飞行顺序进入 GU 碰撞列表，共享拥有者、来袭方向与命中序号。每段占一个形状槽，超出 64 槽时沿用猎人临时展开。运行时在 `16B15C` 结束后撤销该轮各段。[HDE 世界攻击接口](../../../crates/mhgu-sdk/src/monster/world.rs)
+
+`MWR1` 是单独发布的可选服务，保留原世界攻击服务表的布局。`set_world_sphere_radius` 只更新调用者仍在场的单球 HDE。挂接、胶囊、多形状和未扫描的扫掠均被拒绝。未调用时保留原始半径。[回放](../tests/verify_world_sweep.py)核对 SDK 单载、跨个体拒绝、过期句柄和扫描前后的半径。
 
 HDS 世界攻击的扫掠扩展在 `16B15C` 扫描前提交普通世界空间胶囊，扫描后按现有世界攻击句柄记录接触字节。只有实际提交并指定怪物接收反应的接触体才启用并命中 `172BF0` 转接。猎人受击、其他接触体和未启用扩展的扫描沿用 GU 路径。[HDS 扫掠接口](../../../crates/mhgu-sdk/src/monster/world/sweep.rs)

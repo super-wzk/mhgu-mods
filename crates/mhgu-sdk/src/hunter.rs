@@ -5,6 +5,11 @@
 //! Fields that belong exclusively to `uPlayerQuest` require either [`Hunter::is_quest`] or a
 //! quest-hunter callback contract.
 
+pub mod carry;
+pub mod ground;
+pub mod interaction;
+pub mod party;
+
 use crate::{
     character::Character,
     memory::{Field, Object, entry},
@@ -79,6 +84,11 @@ impl<'a> Hunter<'a> {
         unsafe { Self::from_raw(local()?) }
     }
 
+    /// Resolve the live quest roster identity without assuming a slot number.
+    pub fn member(self) -> Option<party::Member> {
+        party::member(self.actor_address())
+    }
+
     pub fn character(self) -> Character<'a> {
         self.0
     }
@@ -141,6 +151,13 @@ impl<'a> Hunter<'a> {
         Some(equipment.get(Field::at(1236)))
     }
 
+    /// Current primary attack including active modifiers. GU 169548 reads
+    /// the same signed field as E173C(equipment + 4, 0) for melee hits.
+    pub fn attack_power(self) -> Option<i16> {
+        let equipment = unsafe { Object::at(self.0.object().get(EQUIPMENT_PTR)) }?;
+        Some(equipment.get(Field::at(800)))
+    }
+
     pub fn is_female(self) -> bool {
         unsafe { Object::at(self.0.object().get(EQUIPMENT_PTR)) }
             .is_some_and(|equipment| equipment.get::<u8>(Field::at(1240)) == 1)
@@ -179,6 +196,12 @@ impl<'a> Hunter<'a> {
             self.0.object().get(ACTION_GROUP),
             self.0.object().get(ACTION_SLOT),
         )
+    }
+
+    /// The active jump flag used by GU 2F4EE0. Unlike the action ID
+    /// this survives changes between airborne animations.
+    pub fn airborne(self) -> bool {
+        self.0.object().get::<u8>(Field::at(10057)) & 0x40 != 0
     }
 
     /// Remaining evade invulnerability timer (`actor + 11072`) on a quest hunter.
@@ -282,6 +305,29 @@ impl<'a> Hunter<'a> {
     /// Requires a live, equipped `uPlayerQuest`.
     pub unsafe fn has_heat_surge(self) -> bool {
         unsafe { self.has_skill(17) }
+    }
+
+    /// Advance GU's shared environmental heat clock (2A49C0). The owner
+    /// supplies the interval and only calls while actually exposed.
+    ///
+    /// # Safety
+    /// Requires the local quest hunter during active simulation.
+    pub unsafe fn tick_environment_heat(self, dt: f32, interval: f32) -> bool {
+        if !(dt.is_finite() && dt > 0. && interval.is_finite() && interval > 0.) {
+            return false;
+        }
+        let blocked: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x27c9d8)) };
+        if unsafe { blocked(self.actor_address()) } != 0 {
+            return false;
+        }
+        let actor = self.0.object();
+        let flags = Field::<u32>::at(10320);
+        actor.set(flags, actor.get(flags) | 0x1000);
+        let clock = Field::<f32>::at(10376);
+        let time = actor.get(clock) - dt;
+        actor.set(clock, if time > 0. { time } else { interval });
+        time <= 0.
     }
 
     /// Apply environmental/heat health loss (`0x2F4930(hunter, -amount)`) without triggering a hit reaction.

@@ -54,10 +54,10 @@ unsafe fn write<T>(address: u32, offset: u32, value: T) {
 mod entry {
     use super::*;
     use mhgu_sdk::weapon::controller::HunterController;
-    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules, world_contact};
+    use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules};
     static RULES: rules::Rules = rules::Rules {
         ground_motion: Some(finish_ground),
-        ..mhfz_sdk::weapon::RULES
+        ..rules::Rules::EMPTY
     };
     extern "C" fn finish_ground(slot: u16, phase: u8, motion: u32) -> bool {
         mhfz_sdk::weapon::draw_sheathe_roll(slot, phase, motion)
@@ -101,13 +101,23 @@ mod entry {
             return;
         }
         let components = mhfz_sdk::weapon::Components {
+            strike_weights: super::program::strike_weights,
             rules: &RULES,
             preload: motion::preload,
             playback: &battle::PLAYBACK,
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&STYLE) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &STYLE,
+                mhgu_sdk::combat::hit::HitHooks {
+                    expand: Some(collision::expand),
+                    enqueue: Some(collision::submit_waves),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 STYLE.id
@@ -117,12 +127,5 @@ mod entry {
         motion::install();
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_sns", c"arc\\frontier\\sns");
         trail::install();
-        unsafe {
-            if !world_contact::bind(STYLE_ID, collision::expand)
-                || !world_contact::bind_pass(STYLE_ID, collision::submit_waves)
-            {
-                forge::log::prelude::warn!("Extreme SnS wave service unavailable");
-            }
-        }
     }
 }

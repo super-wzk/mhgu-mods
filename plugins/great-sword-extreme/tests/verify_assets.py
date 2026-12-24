@@ -66,7 +66,7 @@ class Machine:
 
 def draw_inputs(states):
     """Resolve w00's sheathed inputs through the Vita extreme-style callback."""
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     player = MEM + 0x20000
     m.put(0x823D43DC, 0x823D43E0)
     m.c.mem_write(player + 3394, b"\x03")
@@ -97,11 +97,11 @@ def draw_inputs(states):
 
 
 def source(states):
-    assert states[:8] == b"FGSA\x02\0\x4a\0"
+    assert states[:8] == b"FGSA\x03\0\x4a\0"
     assert states[-84:-80] == b"FX08" and struct.unpack_from(
         "<3H", states, len(states) - 80
     ) == (0, 12, 27)
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
 
     def pointer(address):
         return int.from_bytes(m.c.mem_read(address, 4), "little")
@@ -168,14 +168,13 @@ def source(states):
     # native hit registration itself and the monster are outside this test.
     event_callback = 0x811D4328
     m.put(0x823D43DC, 0x823D43E0)
-    # For immediate callbacks unrelated to registering attacks, use a forwarding
-    # shim: real events 16/17 call the GS handler; stop at the attack allocator.
+    # Forward the invulnerability write and hit registrations to the GS handler.
     hits = []
     calls = []
 
     def event(actor, kind, param, _):
         calls.append((kind, param))
-        if kind in (16, 17):
+        if kind in (7, 16, 17):
             m.c.reg_write(arm.UC_ARM_REG_PC, event_callback | 1)
         else:
             m.c.reg_write(arm.UC_ARM_REG_PC, m.c.reg_read(arm.UC_ARM_REG_LR))
@@ -195,6 +194,15 @@ def source(states):
     m.c.mem_write(player + 3990, struct.pack("<H", 1))
     m.call(0x81816422, player, cb | 1)
     assert result[0][0] == 1406 and hits == [2]
+    # Opening a new guard replaces any remaining protection before event 10.
+    m.c.mem_write(player, bytes(4176))
+    m.c.mem_write(player + 20, b"\x41\x01")  # w00 state 65
+    m.c.mem_write(player + 3990, struct.pack("<H", 1))
+    m.c.mem_write(player + 1262, struct.pack("<H", 7))
+    calls.clear()
+    m.call(0x81816422, player, cb | 1)
+    assert calls.index((7, 0)) < calls.index((10, 3))
+    assert m.c.mem_read(player + 1262, 2) == bytes(2)
     # The common idle handler chooses 1001/1101 for an unsheathed great sword.
     m.c.mem_write(player, bytes(4176))
     m.c.mem_write(player + 18, b"\x01")
@@ -313,7 +321,7 @@ def source(states):
 
 
 def target(archive, sex, requests):
-    m = Machine(REPO / "mhgu/main.elf")
+    m = Machine(REPO / "research/mhgu/main.elf")
     obj, stream, vt, heap, buf = (
         MEM + x for x in (0x1000, 0x2000, 0x3000, 0x4000, 0x10000)
     )
@@ -368,6 +376,9 @@ def target(archive, sex, requests):
             assert (8, 0) in ids and (12, 0) in ids, (group, slot)
             motion = 1000 + 100 * group + (slot & 127)
             (loop,) = struct.unpack("<i", m.c.mem_read(clip + 12, 4))
+            if motion in (1474, 1475, 1476):
+                # GP success and both counters have no loop to wrap through.
+                assert (frames - 1, loop) == ({1474: 144, 1475: 152, 1476: 226}[motion], -1)
             if motion == 1465:
                 # FZ wraps past 136 on the next two-frame tick, back to 108.
                 assert (frames - 1, loop) == (138, 108), (sex, frames, loop)
@@ -458,7 +469,7 @@ def target(archive, sex, requests):
 
 
 def guard_effects():
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     player, effect, aux, extension, params = (MEM + n * 0x2000 for n in range(1, 6))
     waves = []
     m.trap(0x817BCD54, lambda _, selector, *__: waves.append(selector))
@@ -509,7 +520,7 @@ def guard_effects():
 def radiance(program):
     shape = program[-40:]
     radius, *ends = struct.unpack_from("<7f", shape, 12)
-    m = Machine(REPO / "mhgu/main.elf")
+    m = Machine(REPO / "research/mhgu/main.elf")
     obj, raw = MEM + 0x1000, MEM + 0x2000
     storage = iter(range(MEM + 0x3000, MEM + 0x4000, 64))
     for addr in (0x7AF3A0, 0x7AF37C):

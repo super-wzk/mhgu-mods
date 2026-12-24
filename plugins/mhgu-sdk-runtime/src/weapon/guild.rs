@@ -74,7 +74,28 @@ unsafe fn snapshot_equipment(owner: u32, card: u32, equipment: u32) {
     if guild == 0 || card != guild + 32 || !save::character_loaded() {
         return;
     }
-    let item = unsafe { crate::weapon::records::display(equipment) }.map(|weapon| OwnedWeapon {
+    let display = unsafe { crate::weapon::records::display(equipment) };
+    if let Some(w) = display
+        && let Some(n) = w.definition.native
+    {
+        // 1623B4 and 166344 copy the three jewel IDs at +8 and the
+        // 24-byte parameter union at +16. Never stamp the backing item.
+        unsafe {
+            set(card, 24, n.kind);
+            set(card, CARD_WEAPON, [0u8; 44]);
+            set(card, CARD_WEAPON, n.kind + 7);
+            set(card, CARD_WEAPON + 2, 1u16);
+            let mut record = [0u32; 11];
+            w.write_payload(record.as_mut_ptr() as u32, w.carrier());
+            set(card, CARD_WEAPON + 8, w.jewels);
+            set(
+                card,
+                CARD_WEAPON + 16,
+                read::<[u32; 6]>(record.as_ptr() as u32, 16),
+            );
+        }
+    }
+    let item = display.map(|weapon| OwnedWeapon {
         equipment: weapon.definition.equipment.id.get(),
         upgrade: weapon.upgrade,
     });
@@ -91,7 +112,22 @@ unsafe fn card_equipment(card: u32) -> Option<DisplayEquipment> {
         return None;
     }
     if let Some(weapon) = unsafe { stamped_weapon(card + CARD_WEAPON) } {
-        return DisplayEquipment::registered(weapon.equipment, weapon.upgrade);
+        let mut display = DisplayEquipment::registered(weapon.equipment, weapon.upgrade)?;
+        if let Some(n) = display.definition.native {
+            let row = card + CARD_WEAPON;
+            if unsafe { read::<u8>(row, 0) } != n.kind + 7 {
+                return None;
+            }
+            let jewels = unsafe { read(row, 8) };
+            if super::decorations::fits(display, jewels) {
+                display.jewels = jewels;
+            }
+            let raw = unsafe { read::<[u8; 24]>(row, 16) };
+            if raw != [0; 24] {
+                display.parameters = crate::equipment::inventory::WeaponParameters::decode(n.kind, raw);
+            }
+        }
+        return Some(display);
     }
     if !unsafe { own(card) } {
         return None;
@@ -103,7 +139,7 @@ unsafe fn card_equipment(card: u32) -> Option<DisplayEquipment> {
         return DisplayEquipment::registered(snapshot.weapon.equipment, snapshot.weapon.upgrade);
     }
     unsafe {
-        let (item, _) = inventory::selected()?;
+        let (item, _) = inventory::selected_item()?;
         let native = inventory::current_equipment();
         if native == 0 {
             return None;
@@ -120,7 +156,7 @@ unsafe fn card_equipment(card: u32) -> Option<DisplayEquipment> {
                 return None;
             }
         }
-        DisplayEquipment::registered(item.equipment.get(), item.upgrade)
+        DisplayEquipment::owned(item)
     }
 }
 
@@ -197,8 +233,8 @@ unsafe fn usage_source() -> Option<(u32, u16, u32, u16)> {
     if !save::character_loaded() {
         return None;
     }
-    let (item, entry) = inventory::selected()?;
-    let kind = entry.kind?.id.get();
+    let (item, entry) = inventory::selected_item()?;
+    let kind = entry.entry?.kind?.id.get();
     let guild = manager();
     let base = forge::mem::text_addr();
     let quest: u32 = unsafe { read(base, 0x188ad90) };
@@ -333,7 +369,7 @@ unsafe fn draw_diary(view: u32) -> u32 {
             let key = fingerprint(event, EVENT_BYTES as usize);
             let saved = CHARACTER.with(|data| data.guild_card.diary.get(&key).copied());
             if let Some(saved) = saved
-                && let Some((style, _)) = inventory::definition(saved.equipment)
+                && let Some(style) = inventory::definition(saved.equipment).and_then(|w| w.entry)
                 && let Some(name) = style.weapon_name
             {
                 let row_data: u32 = read(view, 192 + index * 4);

@@ -11,7 +11,7 @@
 3. 用私有路径加载资源，例如 `player/mot/frontier_db`。通过 mhfz-sdk 的 [MotionBanks](../../crates/mhfz-sdk/src/motion.rs) 或武器自己的编码器，将源片段映射到 GU 空闲的运行时 bank 和槽。GU 的资源载入和绑定由 mhgu-sdk 提供。播放通过 `action::play_motion` 进入 GU 的层播放函数。
 4. 分别标记动作播放帧、逻辑刻和实际经过时间。一刻 FZ 30 Hz 逻辑时间对应两个 GU 60 Hz 时钟单位。表内片段通过 `mhfz_sdk::motion::play_step` 播放。FZ 的非零混合多计最后一个插值刻，混合期间猎人停在起播姿势，最后一刻开始推进。动作游标按 FZ 逻辑刻读取混合倒计时。当前循环的事件和派生帧门槛在混合结束后检查。半速动作要分别验证片段事件帧和独立计时，例如大剑纵斩的蓄力升段。表驱动的特效使用 `MotionClock`，按 FZ `817BD900` 在混合结束后扫描 `[当前姿势帧, 下一播放帧)`。跳入新片段时按起播帧重置游标，循环在取到回绕后的姿势时重新扫描，重复采样跳过已处理的区间。见[动作特效游标](../../crates/mhfz-sdk/src/effects.rs)。
 
-5. 调整动作衔接时，从起手状态追到最终状态，查清每段的武器表回调、接收窗口、起播帧、末帧和混合参数。共用状态的派生门槛还需要对应武器的回调存在。空回调沿用原版退出流程，例如铳枪持刀冲刺经刹停回待机，待机时按普通防御规则举盾。用成品在 30 和 60 Hz 回放按住、松开与竞争组合键，记录实际片段顺序、切换前最后一次采样和下一段的混合时长。见[铳枪衔接案例](../troubleshooting.md#动作方向和地形)。
+5. 调整动作衔接时，从起手状态追到最终状态，查清每段的武器表回调、接收窗口、起播帧、末帧和混合参数。共用状态的派生门槛还需要对应武器的回调存在。空回调沿用原版退出流程，例如铳枪持刀冲刺经刹停回待机，待机时按普通防御规则举盾。用成品在 30 和 60 Hz 回放按住、松开与竞争组合键，记录实际片段顺序、切换前最后一次采样和下一段的混合时长。见[铳枪排查](../../plugins/gunlance-extreme/docs/troubleshooting.md)。
 
 6. 分别追踪镜头和手柄事件、动作表以外的条件分支，以及调用 GU 原生招式时已有的反馈。镜头使用 [mhfz-sdk 的预设映射](../../crates/mhfz-sdk/src/feedback.rs)，手柄事件提交给 GU 的 `PadBank`。用成品资源回放正常的控制器更新直到请求到期。核对本地与队友归属、重复采样和游戏关闭手柄震动时的镜头表现。
 
@@ -31,7 +31,7 @@
 | 9 铳枪 | 82 | 122 | 406 | 299 | `81207560` 状态 28，点火两段 1.5 倍 |
 | 13 磁斩锤 | 165 | 244 | 1784 | 598 | 事件 13，磁冲击 110%／100% |
 
-FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前循环的插值结束后才检查动作帧。移植的动作游标应用同一门槛，同时保留即时记录和混合倒计时记录。斩斧 103／148 在起跑混合结束时才扣首笔 6 点槽。[动作游标](../../crates/mhfz-sdk/src/action.rs) · [斩斧回放](../../plugins/switch-axe-extreme/tests/verify_routes.py)
+上表的混合结束门槛（FZ `81815F30` / `81816422` 经 `817332B0` 检查当前循环插值结束）由[动作游标](../../crates/mhfz-sdk/src/action.rs)统一实现，例如斩斧 103／148 在起跑混合结束时才扣首笔 6 点槽，见[斩斧回放](../../plugins/switch-axe-extreme/tests/verify_routes.py)。
 
 ## 注册与动作交接
 
@@ -65,21 +65,21 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 
 | 功能 | 接入方式 |
 | --- | --- |
-| 武器判定 | 用 [`Attack::submit`](../../crates/mhgu-sdk/src/weapon/style/action/attack.rs) 传命中模板、动作值、延迟、持续时间和形状，默认沿用 GU 模板的命中停顿。明确指定 FZ 时长时，由 `mhfz_sdk::combat::attacker_hitstop` 换算 SDT 第 29 字节，再交给 `submit_with_hitstop`。需要按有效肉质决定停顿类型时，由武器登记 `hitstop::bind` 规则。GU 负责碰撞及结算。双手同帧判定可用 `Attack::SECONDARY` 分开接触槽。 |
+| 武器判定 | 用 [`HitPolicy::submit`](../../crates/mhgu-sdk/src/combat/hit.rs) 提交装备模板，独立近战用 `strike`。由 `mhfz_sdk::combat::attacker_hitstop` 换算 SDT 第 29 字节，再传入 `HitPolicy::hitstop`。按有效肉质决定停顿类型时使用 `HitHooks::hitstop`。双手同帧的模板攻击用 `Attack::SECONDARY` 分开接触槽。见[结算链](../../crates/mhgu-sdk/docs/combat.md#猎人攻击结算) |
 | 模板属性 | HDP 行提供命中属性和形状索引，HTS 提供几何。按招式选择模板与属性。需要沿用空中斩击形状且关闭骑乘时，提交 `Attack::NO_MOUNT` 让注册器在构造前处理本次 HDP 行。 |
 | 独立弹波或光波 | 按原版生成帧对齐特效和独立判定。两者采用同一位置及朝向，分清扫过挂点的判定、取样后固定在世界坐标的判定，以及每波的命中编号和斩味处理。 |
 | 粒子 | 转换到 GU 原生 EFL/PEL 及配套 MOD/MRL/TEX。统一使用 `effect/frontier_<tag>/` 下的模型路径，`tag` 使用小写字母和数字，共用渲染器自动匹配该目录。FZ 粒子模型的局部旋转按 X、Y、Z 依次应用。以世界坐标发射时，使用 `world_pose_angles` 将取样姿势分解为 GU 发射器的旋转角。随刀移动和旋转的挂点效果在 PEL 中启用关节旋转，左右手使用各自的关节和局部角。风格在动作退出、收刀、换区或远端槽回收时停止仍由该动作负责的持续效果。注册器统一转接 GU 绘制及释放回调。 |
 | 音效 | 挥刀随当前动作时间线触发，蓄力、格挡等事件按动作程序触发。命中和弹刀用 GU 的碰撞结果播公共音效。逐个核对发射方向、阶段及同时和逐发模式的请求次数。沿成品 SRQR、SBKR 解码 ADPCM 验证有效信号，并检查循环重复触发和动作打断后的清理。 |
 | HUD | 原版狩技继续使用 GU 的槽位和结算。扩展武器可用 [`hud::bind_meter`](../../crates/mhgu-sdk/src/weapon/style/hud.rs) 为 GU 任务 HUD 提供分段槽和距离提示，SDK 负责图元和任务状态显示条件。原作有专属图稿时，使用 `MeterSprite` 提供图集帧、锚点和缩放。复用武器专用 HUD 时，新资源放在独立路径，从当前猎人的风格状态取得进度。可参考[双剑 HUD](../../plugins/dual-blades-extreme/src/hud.rs)的火焰槽与刃打层数。 |
 
-独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `combat::melee::bind_part_impact` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
+独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `HitHooks::on_part` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
 
 ## 动作特效与材质
 
 - 动作事件用 `MotionClock` 在混合结束后扫描 `[当前姿势帧, 下一播放帧)`，按源记录顺序发射。检查非零起播帧、半速播放、停顿、回绕及同一姿势重复取样。蓄力、耐力等逻辑计时另按其实际经过量更新。见[动作特效游标](../../crates/mhfz-sdk/src/effects.rs)。
 - 转换器按 FZ 局部 X、Y、Z 顺序生成可旋转的模型粒子。世界粒子用 `world_pose_angles` 将取样姿势拆成 GU 所需的角度，随武器移动的效果启用 PEL 的关节旋转。测试时至少对比两个猎人朝向，分别看发射位置、刀身是否移动、角度是否跟随和当前关节是否可用。见[斩斧挥斩和挂点](../../plugins/switch-axe-extreme/src/fx.rs)和[双剑刀光](../../plugins/dual-blades-extreme/src/fx.rs)。
 - 模型切换对照 [Vita 与 GU 逐帧回放](../../tools/tests/verify_frontier_mesh_tracks.py)。先构建大剑、穿龙棍与斩斧。核对源表时要区分倍率、末帧、延迟和运动原点。同一条换模轨在每个可见帧只能有一个有效模型。
-- [边境粒子材质](../../tools/mhfz-resource/README.md#粒子转换与换模验证)按源网格的顶点色或材质色直接生成。核对亮度时逐层检查源颜色、Alpha、MRL 技法、自发光、混合及叠加次数。第 5 号字选择无光照、单光源或三光源，第 9 号字决定共享 RGBA 是否固定为白色。用[光照与染色回放](../../tools/tests/verify_frontier_lighting.py)核对换向、材质分槽和场景光源。大剑蓄力和升段闪光的 m66 层使用 t3 图集的原始 Alpha 和源 Alpha 加法混合。FZ HD 的 `113CEC2B` 和 `113D3354` 读取短、宽定义的淡化阈值。主通道中，GU `C90B50` 从绘制上下文 +480 指向的目标表 +640 取得深度图。将阈值乘以 `5000 − 7` 后取最近整数作为第八个参数，绑定 `tDepthMap`、`FPrimitiveTransparencyVolume` 和 `CBMaterial.fTransparencyVolume`。场景没有深度图时，普通软粒子以两次深度测试近似，按混合方式拆分 Alpha。Vita `81F4E4C2` 与 `81F4FF30` 根据粒子定义的标志 `0x20` 禁止写深度。雾另取网格 FMOD 第 8 号字。GU 在主通道按层设置 `0x1000`，令 `BD3C2C` 关闭雾。对无体积淡化、禁止写深度且 Alpha 为 255 的粒子，若当前分类会触发 `DSZTestWrite`，仅在该次提交临时切换至透明分类 17，返回时恢复。检查淡化时也要逐层对比颜色和混合。注册器在模型粒子绘制结束时恢复 GU 绘制状态。见[大剑材质回放](../../plugins/great-sword-extreme/tests/verify_native_material.py)、[FZ 模型适配](../../crates/mhfz-sdk/src/effects/model.rs)和[GU 绘制转接](../../plugins/mhgu-sdk-runtime/src/weapon/style/effect.rs)。
+- 边境粒子材质的 FMOD 光照（第 5 号字）、关雾（第 8 号字）、固定白色染色（第 9 号字）与光源组掩码编码统一维护在[粒子转换与换模验证](../../tools/mhfz-resource/README.md#粒子转换与换模验证)。武器侧另有两处渲染细节：大剑蓄力与升段闪光的 `m66` 层使用 `t3` 图集的原始 Alpha 与源 Alpha 加法混合；场景深度淡化（FZ HD `113CEC2B` / `113D3354`）在主通道从 `C90B50` 取得 `tDepthMap`，以 `round(threshold × (5000 − 7))` 绑定 `FPrimitiveTransparencyVolume`（无深度图时以两次深度测试近似），无体积淡化且禁写深度（`0x20`）、Alpha 为 255 的粒子临时切至透明分类 17 并在返回时恢复。注册器在模型粒子绘制结束时恢复 GU 绘制状态。见[大剑材质回放](../../plugins/great-sword-extreme/tests/verify_native_material.py)、[FZ 模型适配](../../crates/mhfz-sdk/src/effects/model.rs)和[GU 绘制转接](../../plugins/mhgu-sdk-runtime/src/weapon/style/effect.rs)。
 - 持续效果按动作和猎人槽跟踪，取样型世界效果保留发射时姿势。收刀、受击、换区和名册更换时分别核对退出回调。粒子由 GU 先释放时，通过释放回调移除保存的句柄。见[粒子接口](../../crates/mhgu-sdk/src/particle.rs)。
 
 ## 公共动作
@@ -92,9 +92,9 @@ GU 墙面受击槽 `64:64/65` 由 `2BB808` 更新，墙面吼叫槽 `64:86–90`
 
 ### 专用回避与回避距离
 
-私有回避通过 `movement::record_drawn_evade` 或 `movement::record_airborne_evade` 一次接入 GU 的火属性异常、爆破异常恢复和刃鳞研磨。穿龙棍的跳步、侧移及空中 EX 回避 145–148 使用 `Step`。片手剑的后跳步使用 `Step`，回避斩使用 `Roll`。双剑的鬼人回避使用 `DemonStep`。无敌在各自的动作事件中重设或延长，穿龙棍的擦过攻击加成仍由其接触判定处理。[回避效果回放](../../plugins/mhgu-sdk-runtime/tests/verify_bladescale.py) · [穿龙棍回放](../../plugins/tonfa/tests/verify_port.py)
+私有回避通过 `movement::record_drawn_evade` 或 `movement::record_airborne_evade` 一次接入 GU 的火属性异常、爆破异常恢复和刃鳞研磨。穿龙棍的跳步、侧移、空中大回避和 EX 回避攻击使用 `Step`。片手剑的后跳步使用 `Step`，回避斩使用 `Roll`。双剑的鬼人回避使用 `DemonStep`。无敌在各自的动作事件中重设或延长，穿龙棍的擦过攻击加成仍由其接触判定处理。[回避效果回放](../../plugins/mhgu-sdk-runtime/tests/verify_bladescale.py) · [穿龙棍回放](../../plugins/tonfa/tests/verify_port.py)
 
-太刀回避斩、双剑真／极鬼人的地面回避斩、片手小后跳及回避斩、铳枪普通及排热跳步在 GU 中使用 18 个场景帧的基础无敌。回避性能 +1／+2 分别追加 6／10 帧。无敌仍在各招式的入场或原定事件起算。
+太刀回避斩、双剑真／极鬼人的地面回避斩、片手小后跳及回避斩、铳枪普通及排热跳步、穿龙棍的跳步、侧移、跳跃回避、普通空中回避及地空 EX 回避攻击在 GU 中使用 18 个场景帧的基础无敌。回避性能 +1／+2 分别追加 6／10 帧。无敌仍在各招式的入场或原定事件起算。穿龙棍的[空中大回避](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)保留 28 帧基础无敌。
 
 斩斧的专用侧跳及方向袈裟斩、磁斩锤的专用地面回避也使用 18 个场景帧的基础无敌。斩斧回避性能 +1／+2 追加 6／10 帧，磁斩锤按 w13 参数追加 10／20 帧。磁界脱离的基础无敌为 28 帧，打击形态强化磁冲击的接触窗口为 14 帧。
 
