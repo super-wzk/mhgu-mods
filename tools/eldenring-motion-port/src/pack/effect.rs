@@ -1,5 +1,5 @@
 //! Bake FXR v5 renderers (600 point sprite, 603 billboard, 604 oriented quad,
-//! 605 3D effect FLVER mesh, 606 beam/lightning pillar) to GU model particles.
+//! 605 3D effect FLVER mesh, 606 beam/lightning pillar, 10015 lit mesh) to GU model particles.
 //! The index retains the emission schedule separately from the per-particle curves.
 use super::{Error, Files, Output, Result, gu, material::Textures};
 use crate::retarget::vector;
@@ -53,15 +53,19 @@ pub struct Layer {
     pub max_concurrent: i32,
 }
 
-fn quad(uv: Vec2, name: &str) -> Result<Vec<u8>> {
+fn quad(uv: Vec2, name: &str, horizontal: bool) -> Result<Vec<u8>> {
     let vertices = [Vec2::ZERO, Vec2::Y, Vec2::X, Vec2::ONE]
         .into_iter()
         .map(|v| Vertex {
-            position: Vec3::new(v.x - 0.5, 0.5 - v.y, 0.),
-            normal: Vec3::Z,
+            position: if horizontal {
+                Vec3::new(v.x - 0.5, 0., 0.5 - v.y)
+            } else {
+                Vec3::new(v.x - 0.5, 0.5 - v.y, 0.)
+            },
+            normal: if horizontal { Vec3::NEG_Y } else { Vec3::Z },
             uv: v * uv,
             tangent: Vec3::X,
-            bitangent: Vec3::NEG_Y,
+            bitangent: if horizontal { Vec3::NEG_Z } else { Vec3::NEG_Y },
             bones: [0; 4],
             weights: [1., 0., 0., 0.],
         })
@@ -74,7 +78,7 @@ fn quad(uv: Vec2, name: &str) -> Result<Vec<u8>> {
 }
 
 /// Vertical crossed-quad anchored at Y=0..1 for FXR 606 lightning/beam pillars.
-fn cross_pillar(uv: Vec2, name: &str) -> Result<Vec<u8>> {
+fn cross_pillar(rows: u32, name: &str) -> Result<Vec<u8>> {
     let mut vertices = Vec::with_capacity(8);
     let mut indices = Vec::with_capacity(9);
     for (plane, (dx, dz)) in [(0.5f32, 0.0f32), (0.0, 0.5)].into_iter().enumerate() {
@@ -88,7 +92,12 @@ fn cross_pillar(uv: Vec2, name: &str) -> Result<Vec<u8>> {
             vertices.push(Vertex {
                 position: Vec3::new(x, y, z),
                 normal: Vec3::new(-dz * 2., 0., dx * 2.),
-                uv: Vec2::new(u, v) * uv,
+                // A horizontal strip runs along the beam, not across it.
+                uv: if rows > 1 {
+                    Vec2::new(v, u / rows as f32)
+                } else {
+                    Vec2::new(u, v)
+                },
                 tangent: Vec3::new(dx * 2., 0., dz * 2.),
                 bitangent: Vec3::NEG_Y,
                 bones: [0; 4],
@@ -129,7 +138,9 @@ fn flver_particle_mesh(bytes: &[u8], name: &str) -> Result<(Vec<u8>, Option<Stri
         let base = vertices.len();
         let src_verts = f.vertices(mesh)?;
         if base + src_verts.len() > 65535 {
-            return Err(Error::Invalid("FXR FLVER exceeds GU particle vertex limit".into()));
+            return Err(Error::Invalid(
+                "FXR FLVER exceeds GU particle vertex limit".into(),
+            ));
         }
         for v in &src_verts {
             let n = vector(v.normal).normalize_or_zero();
@@ -482,11 +493,12 @@ impl<'a> OrientedQuad<'a> {
     }
 }
 
-/// FXR 605 3D effect FLVER mesh (e.g. Starscourge shockwave dome s83041).
+/// FXR 605 effect mesh or 10015 lit FLVER, baked into GU's unlit model pass.
 struct MeshEffect<'a> {
     p: Vec<Curve<'a>>,
     secondary: usize,
     model_id: u32,
+    lit: bool,
 }
 
 impl<'a> MeshEffect<'a> {
@@ -497,35 +509,42 @@ impl<'a> MeshEffect<'a> {
             p,
             secondary: action.property_count as usize,
             model_id,
+            lit: action.kind == 10015,
         })
     }
 
     fn keys(&self, frames: u32, origin: Vec3, scale: f32) -> Vec<Key> {
         let steps = frames.min(254);
         let p = &self.p;
-        let init_rot = [
-            p[4].sample(0.)[0].to_radians(),
-            p[5].sample(0.)[0].to_radians(),
-            p[6].sample(0.)[0].to_radians(),
-        ];
+        // Lit meshes store independent XYZ dimensions and omit the blend property.
+        let tint = if self.lit { 13 } else { 14 };
+        let mut rotation = std::array::from_fn(|i| p[4 + i].sample(0.)[0].to_radians());
+        let mut previous = 0.;
         (0..=steps)
             .map(|step| {
                 let frame = (u64::from(step) * u64::from(frames) / u64::from(steps)) as u32;
                 let t = frame as f32 / 60.;
                 let sx = (p[1].sample(t)[0] * scale).max(0.01);
-                let sy = (p[2].sample(t)[0] * p[1].sample(t)[0] * scale).max(0.01);
-                let sz = (p[3].sample(t)[0] * p[1].sample(t)[0] * scale).max(0.01);
+                let unit = if self.lit { scale } else { sx };
+                let sy = (p[2].sample(t)[0] * unit).max(0.01);
+                let sz = (p[3].sample(t)[0] * unit).max(0.01);
+                for (axis, angle) in rotation.iter_mut().enumerate() {
+                    let speed = 7 + axis * 2;
+                    *angle += (p[speed].sample(t)[0] * p[speed + 1].sample(t)[0]).to_radians()
+                        * (t - previous);
+                }
+                previous = t;
                 let multiplier =
                     |i: usize| p.get(self.secondary + i).map_or(1., |c| c.sample(t)[0]);
                 let rgb = multiplier(0);
-                let color = Vec4::from(p[14].sample(t))
-                    * Vec4::from(p[15].sample(0.))
-                    * Vec4::from(p[16].sample(t))
+                let color = Vec4::from(p[tint].sample(t))
+                    * Vec4::from(p[tint + 1].sample(0.))
+                    * Vec4::from(p[tint + 2].sample(t))
                     * Vec4::new(rgb, rgb, rgb, multiplier(1));
                 Key {
                     frame,
                     position: (vector(origin) * scale).to_array(),
-                    rotation: init_rot,
+                    rotation,
                     scale: [sx, sy, sz],
                     color: hdr_rgba8(color),
                     uv: [0.; 2],
@@ -537,6 +556,7 @@ impl<'a> MeshEffect<'a> {
 
 /// FXR 606 lightning/beam strip baked as a vertical crossed-quad pillar.
 struct BeamPillar<'a> {
+    rows: u32,
     p: Vec<Curve<'a>>,
     secondary: usize,
     texture: u32,
@@ -550,6 +570,13 @@ impl<'a> BeamPillar<'a> {
             p,
             secondary: action.property_count as usize,
             texture,
+            rows: fx
+                .action_fields(action)?
+                .0
+                .get(9)
+                .copied()
+                .unwrap_or(1)
+                .max(1),
         })
     }
 
@@ -583,7 +610,12 @@ impl<'a> BeamPillar<'a> {
                         width_base * scale * (0.8 + 0.4 * grow),
                     ],
                     color: hdr_rgba8(color),
-                    uv: [0., (life * 2.).fract()],
+                    uv: if self.rows > 1 && self.secondary >= 12 {
+                        let tile = (p[10].sample(t)[0] + p[11].sample(t)[0]).floor().max(0.) as u32;
+                        [0., (tile % self.rows) as f32 / self.rows as f32]
+                    } else {
+                        [0., (life * 2.).fract()]
+                    },
                 }
             })
             .collect()
@@ -596,6 +628,7 @@ pub(super) fn build(
     textures: &mut Textures<'_>,
     template: &Template,
     out: &mut Output,
+    adapt: impl Fn(&Layer, &mut Vec<Key>),
 ) -> Result<()> {
     let mut paths = vec![];
     for effect in effects {
@@ -614,9 +647,12 @@ pub(super) fn build(
             }
             let actions = fx.config_actions(c)?;
             let emitter = Emitter::read(&fx, actions)?;
-            for action in actions.iter().filter(|a| (600..700).contains(&a.kind)) {
+            for action in actions
+                .iter()
+                .filter(|a| (600..700).contains(&a.kind) || a.kind == 10015)
+            {
                 let renderer = action.kind;
-                if !matches!(renderer, 600 | 603 | 604 | 605 | 606) {
+                if !matches!(renderer, 600 | 603 | 604 | 605 | 606 | 10015) {
                     out.index.notes.push(format!(
                         "FXR {id} config {config} skipped renderer {renderer}"
                     ));
@@ -637,7 +673,8 @@ pub(super) fn build(
                     .map_err(|_| Error::Invalid("too many particle layers".into()))?;
                 let name = format!("fx{selector}");
 
-                let (texture, blend, orientation, mesh_bytes, keys, wrap) = match renderer {
+                let mut fallback_tex = None;
+                let (texture, blend, orientation, mesh_bytes, mut keys, wrap) = match renderer {
                     600 | 603 => {
                         let sprite = Sprite::read(&fx, action)?;
                         if sprite.p.iter().any(|c| c.mode == 6) {
@@ -657,7 +694,7 @@ pub(super) fn build(
                             tex_id,
                             blend,
                             Orientation::Camera,
-                            quad(sprite.tile_size(), &name)?,
+                            quad(sprite.tile_size(), &name, false)?,
                             keys,
                             false,
                         )
@@ -670,75 +707,47 @@ pub(super) fn build(
                             config,
                             &mut out.index.notes,
                         );
-                        let keys = oriented.keys(frames, emitter.origin, unit_scale);
+                        let mut keys = oriented.keys(frames, emitter.origin, unit_scale);
+                        // Bake a flat sheet directly on XZ. In-plane spin must never
+                        // tip its rim upright through GU's Euler rotation order.
+                        let horizontal = keys.iter().all(|k| {
+                            (k.rotation[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5
+                                && k.rotation[1] == 0.
+                        });
+                        if horizontal {
+                            for k in &mut keys {
+                                k.rotation = [0., -k.rotation[2], 0.];
+                                k.scale.swap(1, 2);
+                            }
+                        }
                         (
                             oriented.texture,
                             blend,
                             oriented.orientation(),
-                            quad(oriented.tile_size(), &name)?,
+                            quad(oriented.tile_size(), &name, horizontal)?,
                             keys,
                             false,
                         )
                     }
-                    605 => {
+                    605 | 10015 => {
                         let me = MeshEffect::read(&fx, action)?;
-                        let flver_name = format!("s{:05}.flver", me.model_id);
-                        let (mesh_bytes, fallback_tex) =
-                            flver_particle_mesh(files.get(&flver_name)?, &name)?;
-                        let blend = decode_blend(
-                            me.p[13].sample(0.)[0] as i32,
-                            id,
-                            config,
-                            &mut out.index.notes,
-                        );
-                        let keys = me.keys(frames, emitter.origin, unit_scale);
-                        let source = resolve_texture(
-                            effect,
-                            textures,
-                            me.model_id,
-                            fallback_tex
-                                .as_deref()
-                                .filter(|name| textures.lookup(name).is_some())
-                                .or(Some("s10011_a")),
-                        );
-                        let atlas = textures.atlas_capped(&source, max_dim, out)?;
-                        let material = mrl::EffectMaterial {
-                            name: &name,
-                            atlas: atlas.clone(),
-                            wrap: true,
-                            cull: mrl::EffectCull::None,
-                            color: [1.; 4],
-                            emission: [0.; 3],
+                        let short = format!("s{:05}.flver", me.model_id);
+                        let long = format!("s{:08}.flver", me.model_id);
+                        let file = files.get(&short).or_else(|_| files.get(&long))?;
+                        let (mesh, sampler) = flver_particle_mesh(file, &name)?;
+                        fallback_tex = sampler.filter(|name| textures.lookup(name).is_some());
+                        let blend = if me.lit {
+                            Blend::Alpha
+                        } else {
+                            decode_blend(
+                                me.p[13].sample(0.)[0] as i32,
+                                id,
+                                config,
+                                &mut out.index.notes,
+                            )
                         };
-                        out.push(&name, arc::MATERIAL, gu(mrl::encode_effects(&[material]))?);
-                        let mesh = out.push(&name, arc::MODEL, mesh_bytes);
-                        let efl = template.emit_oriented(
-                            &mesh,
-                            blend,
-                            Orientation::World,
-                            emitter.count,
-                            emitter.delay,
-                            &keys,
-                        )?;
-                        let path = out.push(&format!("e{selector}"), particle::EFL, efl);
-                        paths.push(path.clone());
-                        out.index.effects.push(Layer {
-                            id,
-                            config,
-                            renderer,
-                            texture: me.model_id,
-                            selector,
-                            path,
-                            mesh,
-                            atlas,
-                            frames,
-                            delay: emitter.delay,
-                            count: emitter.count,
-                            interval: emitter.interval,
-                            emissions: emitter.emissions,
-                            max_concurrent: emitter.max_concurrent,
-                        });
-                        continue;
+                        let keys = me.keys(frames, emitter.origin, unit_scale);
+                        (me.model_id, blend, Orientation::World, mesh, keys, true)
                     }
                     606 => {
                         let beam = BeamPillar::read(&fx, action)?;
@@ -753,7 +762,7 @@ pub(super) fn build(
                             beam.texture,
                             blend,
                             Orientation::World,
-                            cross_pillar(Vec2::ONE, &name)?,
+                            cross_pillar(beam.rows, &name)?,
                             keys,
                             true,
                         )
@@ -761,7 +770,10 @@ pub(super) fn build(
                     _ => unreachable!(),
                 };
 
-                let source = resolve_texture(effect, textures, texture, None);
+                let fallback = fallback_tex
+                    .as_deref()
+                    .or((renderer == 605).then_some("s10011_a"));
+                let source = resolve_texture(effect, textures, texture, fallback);
                 let atlas = textures.atlas_capped(&source, max_dim, out)?;
                 let material = mrl::EffectMaterial {
                     name: &name,
@@ -773,32 +785,36 @@ pub(super) fn build(
                 };
                 out.push(&name, arc::MATERIAL, gu(mrl::encode_effects(&[material]))?);
                 let mesh = out.push(&name, arc::MODEL, mesh_bytes);
-                let efl = template.emit_oriented(
-                    &mesh,
-                    blend,
-                    orientation,
-                    emitter.count,
-                    emitter.delay,
-                    &keys,
-                )?;
-                let path = out.push(&format!("e{selector}"), particle::EFL, efl);
-                paths.push(path.clone());
-                out.index.effects.push(Layer {
+                let suffix = format!("e{selector}");
+                let mut layer = Layer {
                     id,
                     config,
                     renderer,
                     texture,
                     selector,
-                    path,
+                    path: format!(r"{}\{suffix}", out.prefix),
                     mesh,
                     atlas,
                     frames,
                     delay: emitter.delay,
-                    count: emitter.count,
+                    // Without spawn modifiers, coincident opaque meshes only overdraw.
+                    count: if renderer == 10015 { 1 } else { emitter.count },
                     interval: emitter.interval,
                     emissions: emitter.emissions,
                     max_concurrent: emitter.max_concurrent,
-                });
+                };
+                adapt(&layer, &mut keys);
+                layer.frames = keys.last().map_or(0, |k| k.frame);
+                let efl = template.emit_oriented(
+                    &layer.mesh,
+                    blend,
+                    orientation,
+                    layer.count,
+                    layer.delay,
+                    &keys,
+                )?;
+                paths.push(out.push(&suffix, particle::EFL, efl));
+                out.index.effects.push(layer);
             }
         }
     }

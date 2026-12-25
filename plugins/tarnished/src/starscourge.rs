@@ -210,7 +210,6 @@ pub static SET: Set = Set {
             cr"effect\pel\tarnished\starscourge",
             include_bytes!("../target/assets/starscourge_routes.bin"),
         ),
-        routes: include_bytes!("../target/assets/starscourge_routes.bin"),
         sounds: sound::Bank::new(cr"sound\se\pl\tarnished\starscourge"),
         edges: &EDGES,
     },

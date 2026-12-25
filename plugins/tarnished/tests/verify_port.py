@@ -102,6 +102,71 @@ def check_super_armor(g, actor, frames, *, impact=0.):
     assert g.get(actor + 11072) == 0
 
 
+def verify_fx_assets(arc):
+    def word(data, offset):
+        return struct.unpack_from("<I", data, offset)[0]
+
+    def check_bank(pel_path, prefix, rings, blade_end):
+        pel = arc[pel_path, KINDS[".pel"]]
+        for i in range(19):
+            efl_name = rf"{prefix}\e{i}"
+            name = rf"{prefix}\fx{i}"
+            assert efl_name.encode() in pel
+            efl = arc[efl_name, KINDS[".efl"]]
+            model = 48 + (word(efl, 52) >> 8)
+            joint = 48 + word(efl, 64)
+            mod = arc[name, KINDS[".mod"]]
+            assert mod.startswith(b"MOD\0")
+            count, vb = word(mod, 12), word(mod, 52)
+            maps = list(material_refs(arc[name, KINDS[".mrl"]]))
+            assert maps and all((key, KINDS[".tex"]) in arc for key in maps)
+            dims = word(arc[maps[0], KINDS[".tex"]], 8)
+            size = (dims >> 6) & 8191, dims >> 19
+
+            def track(field):
+                return model + struct.unpack_from("<H", efl, model + field)[0]
+
+            if i < 3:
+                assert word(efl, 48 + (word(efl, 56) >> 8) + 4) == blade_end
+                if i == 2:  # Additive violet pass over the dark blade layer.
+                    assert efl[model + 3] == 0 and size == (1024, 1024)
+                    color = track(66) + 8 + 18 * 12
+                    r, g, b, a = efl[color:color + 4]
+                    assert b > r > g and a > 0
+            if i in rings:
+                assert word(efl, model + 256) == 0x60 and count == 4
+                assert struct.unpack_from("<f", efl, joint + 36)[0] == 0.
+                assert all(struct.unpack_from("<f", mod, vb + 24*j + 4)[0] == 0. for j in range(4))
+                rot, scale = track(304), track(306)
+                widths = []
+                for j in range(word(efl, scale)):
+                    x, _, z = struct.unpack_from("<f4xf4xf", efl, rot + 8 + j * 28)
+                    assert x == z == 0.
+                    sx, _, sz = struct.unpack_from("<f4xf4xf", efl, scale + 8 + j * 28)
+                    assert sx > 0. and sz > 0.
+                    widths.append(sx)
+                if pel_path == PEL and i in (6, 8, 14):
+                    radius = SHOCK_RADIUS if i == 14 else PULL_RADIUS
+                    assert abs(max(widths) - 2 * radius) < .01
+                    assert (widths[-1] > widths[0]) == (i == 14)
+            if pel_path == PEL and i in (15, 16):
+                assert count == 1287 and size == (1024, 512)  # s83041 uses s34031_a.
+            if pel_path == RUINS_PEL:
+                if i in (3, 10):
+                    assert count == 8 and size == (256, 1024)
+                    uv = [struct.unpack_from("<ee", mod, vb + 24*j + 16) for j in range(8)]
+                    assert set(uv) == {(u, v) for u in (0., 1.) for v in (0., 1/16)}
+                if i in (6, 7, 13, 14):
+                    assert count in (70, 34) and word(efl, 60) & 255 == 1  # Moving rubble.
+                if i in (8, 9, 15, 16):
+                    assert count == 336 and size == (256, 256)
+                    assert struct.unpack_from("<f", efl, track(306) + 16 + 28*12)[0] > 50.
+
+    check_bank(PEL, r"er\tarnished_fx_sc", (3, 4, 6, 8, 14), 64)
+    check_bank(RUINS_PEL, r"er\tarnished_fx_ruins", (4, 11, 17), 46)
+    assert sum(k == KINDS[".efl"] for _, k in arc) == 38
+
+
 def verify_assets():
     assert MANIFEST.read_bytes() == (ROOT / "equipment.json").read_bytes()
     assert CATALOG["weapon"] == 100 and ITEM["id"] == 40000 and RUINS["id"] == 40001
@@ -198,33 +263,7 @@ def verify_assets():
         radius, = struct.unpack_from("<f", ruins_shapes, rgroups[group][1] + 12)
         assert abs(radius - expected) < .001
 
-    # Retail FXR banks: 13 layers (4 routes) for Starscourge, 10 layers (3 routes) for Ruins.
-    def check_fx_bank(pel_path, prefix, count):
-        pel = arc[pel_path, KINDS[".pel"]]
-        world_oriented = 0
-        max_verts = 0
-        for i in range(count):
-            efl_name = rf"{prefix}\e{i}"
-            mod_name = rf"{prefix}\fx{i}"
-            assert efl_name.encode() in pel
-            efl = arc[efl_name, KINDS[".efl"]]
-            model_off = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
-            orient = struct.unpack_from("<H", efl, model_off + 256)[0]
-            if (orient & 0x100) == 0:
-                world_oriented += 1
-            mod = arc[mod_name, KINDS[".mod"]]
-            assert mod.startswith(b"MOD\0")
-            verts, _ = struct.unpack_from("<II", mod, 12)
-            max_verts = max(max_verts, verts)
-            fx_maps = material_refs(arc[mod_name, KINDS[".mrl"]])
-            assert fx_maps and all((key, KINDS[".tex"]) in arc for key in fx_maps)
-        return world_oriented, max_verts
-
-    sc_world, sc_max_verts = check_fx_bank(PEL, r"er\tarnished_fx_sc", 13)
-    ruins_world, ruins_max_verts = check_fx_bank(RUINS_PEL, r"er\tarnished_fx_ruins", 10)
-    assert sc_world >= 3 and sc_max_verts > 16  # Horizontal rings + s83041 3D shockwave mesh.
-    assert ruins_world >= 4 and ruins_max_verts >= 8  # Crossed-quad lightning pillars (606) + ground rings (604).
-    assert sum(k == KINDS[".efl"] for _, k in arc) == 23
+    verify_fx_assets(arc)
 
     def check_sound_bank(bank_path, expected_waves, expected_cues):
         requests = sound_requests(arc[bank_path, KINDS[".srqr"]])
@@ -244,7 +283,7 @@ def verify_assets():
     check_sound_bank(RUINS_SOUND, RUINS_CS_MAIN, set(range(20)))
     assert (r"sound\se\pl\tarnished\556509778", KINDS[".adpcm"]) not in arc
     assert sum(k == KINDS[".adpcm"] for _, k in arc) == len({m for m, _ in (*CS_MAIN, *RUINS_CS_MAIN)})
-    print("Verified Starscourge & Ruins meshes, HTS groups, 36+34 LMT slots, 23 retail FXR layers and 24 cs_main waves")
+    print("Verified Starscourge & Ruins meshes, HTS groups, 36+34 LMT slots, 38 retail FXR layers and 24 cs_main waves")
     return arc
 
 
@@ -329,7 +368,7 @@ def setup_hunt(g, arc, callbacks, *, equipment=None):
     clock = g.alloc(128)
     g.put(0x2126764, clock)
     g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
-    events = dict(hits=[], sounds=[], costs=[], fx=[], anchors=[], stopped=[], changes=[], paths=[], owners=[])
+    events = dict(hits=[], sounds=[], costs=[], fx=[], world=[], anchors=[], stopped=[], changes=[], paths=[], owners=[])
 
     def change(_, group, slot, flags):
         events["changes"].append((group, slot, flags))
@@ -418,6 +457,9 @@ def setup_hunt(g, arc, callbacks, *, equipment=None):
         events["fx"].append(g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP)))
         if g.get(unit + 140) == 2:
             events["anchors"].append((g.get(unit + 320), g.half(unit + 194)))
+        else:
+            assert g.get(unit + 140) == 1
+            events["world"].append(struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12)))
         return 1
 
     handle = g.alloc(8)
@@ -514,7 +556,7 @@ def verify_combat(g, arc, callbacks):
         g.put(actor + 10296, 0)
         g.cpu.mem_write(actor + 5088, struct.pack("<f", stamina))
         tick(0)
-        for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
+        for key in ("changes", "costs", "hits", "sounds", "fx", "world", "anchors", "stopped", "owners"):
             events[key].clear()
         for offset in (12320, 12504):
             g.run(0x1687A8, actor + offset)
@@ -613,7 +655,8 @@ def verify_combat(g, arc, callbacks):
     assert not hits
     check_gravity_hit(g, actor, 3, 15)
     verify_cry(sounds)
-    assert events["fx"] == [2, 3, 4, 5, 6, 7, 8, 0, 1, 0, 1], events
+    assert events["fx"] == list(range(3, 12)) + [0, 1, 2] * 2, events
+    assert events["world"] == [(0., 1., 0.)] * 9
     tick(114)
     tick(115, R)
     start(9, previous=8, blend=3)
@@ -623,7 +666,8 @@ def verify_combat(g, arc, callbacks):
         tick(frame)
     assert hits == [(0, 43, 7.), (1, 43, 7.)], hits
     check_gravity_hit(g, actor, 4, 60)
-    assert events["fx"][-8:] == [0, 1, 0, 1, 9, 10, 11, 12]
+    assert events["fx"][-13:] == [0, 1, 2] * 2 + list(range(12, 19))
+    assert events["world"][-7:] == [(0., 1., 0.)] * 7
     ids = [cue - 4096 for cue in sounds[8:]]
     assert len(ids) == 9 and ids[0] == 6 and ids[4] == 12, ids
     assert sorted(ids[1:4]) in ([0, 2, 7], [1, 2, 7])
@@ -634,7 +678,7 @@ def verify_combat(g, arc, callbacks):
     tick(37)
     assert not events["anchors"]
     tick(72)
-    assert events["anchors"] == [(actor + 4048, joint) for joint in (12, 12, 8, 8)]
+    assert events["anchors"] == [(actor + 4048, joint) for joint in (12, 12, 12, 8, 8, 8)]
     tick(88, X)
     tick(99)
     start(4)
@@ -657,11 +701,11 @@ def verify_combat(g, arc, callbacks):
     tick(0, R)
     start(8)
     tick(72)
-    assert len(events["fx"]) == 11
+    assert len(events["fx"]) == 15
     g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
     set_action(64, 0)
     assert tick(74, R) == (64, 0) and not g.cpu.mem_read(actor + 12325, 1)[0]
-    assert len(events["stopped"]) == 11
+    assert len(events["stopped"]) == 15
     reset()
     tick(0, X)
     start(2)
@@ -675,7 +719,7 @@ def verify_combat(g, arc, callbacks):
     verify_charge(tick, start, reset, events)
     verify_opening_guard(g, actor, tick, start, reset, events)
     verify_turns(g, actor, tick, start, reset)
-    verify_gravity(g, actor, callbacks["observe_hurt"], tick, start, reset)
+    verify_gravity(g, actor, callbacks["observe_hurt"], tick, start, reset, events)
     verify_contacts(g, actor, callbacks, tick, start, reset)
 
 
@@ -1279,8 +1323,22 @@ def gravity_targets(g, actor):
     return scene, small, large, far, others, obstruct
 
 
-def verify_gravity(g, actor, hurt, tick, start, reset):
+def verify_gravity(g, actor, hurt, tick, start, reset, events):
     scene, small, large, far, others, obstruct = gravity_targets(g, actor)
+    for height, expected in ((12., 13.), (-12., -11.), (None, 1.), (-150., 1.)):
+        reset()
+        obstruct(False, height)
+        tick(0, R)
+        start(8)
+        tick(72)
+        assert events["world"] == [(0., expected, 0.)] * 9
+        tick(98, R)
+        tick(99)
+        start(9)
+        tick(64)
+        assert events["world"][9:] == [(0., expected, 0.)] * 7
+        assert len(events["anchors"]) == 12 and len(events["stopped"]) == 15
+    obstruct(False, 0.)
     reset()
     tick(0, R)
     start(8)
@@ -1468,7 +1526,7 @@ def verify_peer(elf, arc):
         g.run(WEAPON_DISPATCH, peer)
     verify_cry(events["sounds"])
     assert events["costs"] == []
-    assert events["anchors"] == [(peer + 4048, joint) for joint in (12, 12, 8, 8)]
+    assert events["anchors"] == [(peer + 4048, joint) for joint in (12, 12, 12, 8, 8, 8)]
     serial = check_gravity_hit(g, peer, 3, 54)
     assert g.half(local + 1204) not in (8, DRAW_CRY)
     scene, small, large, _, others, _ = gravity_targets(g, local)
@@ -1486,13 +1544,14 @@ def verify_peer(elf, arc):
     assert check_gravity_hit(g, peer, 3, 54) == serial
     action(g, peer, 64, 1)
     g.run(observe, scene, 0)
-    assert len(events["stopped"]) == 11 and not g.cpu.mem_read(peer + 12325, 1)[0]
+    assert len(events["stopped"]) == 15 and not g.cpu.mem_read(peer + 12325, 1)[0]
     action(g, peer, 16, 0x8009)
     g.run(WEAPON_DISPATCH, peer)
     for frame in (59, 64):
         g.cpu.mem_write(peer + 1280, struct.pack("<f", frame))
         g.run(WEAPON_DISPATCH, peer)
     assert events["hits"] == [(0, 43, 7.), (1, 43, 7.)] and events["owners"] == [peer, peer]
+    assert events["world"][-7:] == [(430., 1., 0.)] * 7
     check_gravity_hit(g, peer, 4, 216)
     wave = g.gravity_hits[peer, 4]
     manager = g.alloc(10400)
@@ -1768,7 +1827,7 @@ def verify_ash_of_war(elf, arc):
         g.put(actor + 10296, 0)
         g.cpu.mem_write(actor + 5088, struct.pack("<f", stamina))
         tick(0)
-        for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
+        for key in ("changes", "costs", "hits", "sounds", "fx", "world", "anchors", "stopped", "owners"):
             events[key].clear()
         for offset in (12320, 12504):
             g.run(0x1687A8, actor + offset)
@@ -1944,7 +2003,7 @@ def verify_ruins(elf, arc):
         g.put(actor + 5280, 0)
         g.run(callbacks["begin_hunt"])
         tick(0)
-        for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
+        for key in ("changes", "costs", "hits", "sounds", "fx", "world", "anchors", "stopped", "owners"):
             events[key].clear()
         g.gravity_hits.clear()
         for offset in (12320, 12504):
@@ -2058,7 +2117,8 @@ def verify_ruins(elf, arc):
                 seen_z.append(cz)
             g.run(0x16919C, wave)
     assert [round(z) for z in seen_z] == [120, 225, 330], seen_z
-    assert events["fx"] == [2, 3, 4] * 3, events["fx"]
+    assert events["fx"] == list(range(3, 10)) * 3, events["fx"]
+    assert all(abs(y - z * .05 - 1.) < .01 for x, y, z in events["world"])
     assert len([s for s in sounds if s in (4096 + 11, 4096 + 12)]) == 3, sounds
 
     # Wave of Destruction: R, 150 stamina, NO heavy armor (+10296==0), NO opening guard.
@@ -2074,7 +2134,7 @@ def verify_ruins(elf, arc):
     assert costs == [(actor, -150.)]
     check_super_armor(g, actor, 4., impact=0.)  # Super armor only, no heavy armor.
     tick(24)
-    assert events["fx"] == [0, 1] and events["anchors"] == [(actor + 4048, 12)] * 2
+    assert events["fx"] == [0, 1, 2] and events["anchors"] == [(actor + 4048, 12)] * 3
     tick(70)
     check_super_armor(g, actor, 4., impact=0.)
     assert hits == [(0, 41, 5.)], hits
@@ -2084,7 +2144,7 @@ def verify_ruins(elf, arc):
     g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
     set_action(64, 0)
     tick(72)
-    assert len(events["stopped"]) == 2
+    assert len(events["stopped"]) == 3
     assert g.cpu.mem_read(wave + 5, 1)[0] == 1
     events["fx"].clear()
     events["sounds"].clear()
@@ -2129,7 +2189,8 @@ def verify_ruins(elf, arc):
     assert [round(z) for z in seen_steps] == [158 + 193 * k for k in range(7)], seen_steps
     assert hits_landed == 1, hits_landed
     assert g.run(0x16BA4C, status, status + 1096, wave_serial) == 1
-    assert events["fx"] == [5, 6, 7, 8, 9] * 7, len(events["fx"])
+    assert events["fx"] == list(range(10, 19)) * 7, len(events["fx"])
+    assert all(abs(y - z * .04 - 1.) < .01 for x, y, z in events["world"])
     assert len([s for s in events["sounds"] if s in (4096 + 13, 4096 + 14, 4096 + 15)]) == 7
 
     # Wall obstruction stops wave cleanly at step 2.
@@ -2144,7 +2205,7 @@ def verify_ruins(elf, arc):
     for _ in range(10):
         g.run(callbacks["observe_hurt"], scene, 1)
     assert not g.cpu.mem_read(wave + 5, 1)[0]
-    assert len(events["fx"]) == 5 * 2  # Steps at 158 and 351 only; 544 blocked by wall at 450.
+    assert len(events["fx"]) == 9 * 2  # Steps at 158 and 351 only; 544 blocked by wall at 450.
 
     # Cliff drop (>80 height change) stops wave cleanly at step 1.
     reset()
@@ -2158,7 +2219,7 @@ def verify_ruins(elf, arc):
     for _ in range(10):
         g.run(callbacks["observe_hurt"], scene, 1)
     assert not g.cpu.mem_read(wave + 5, 1)[0]
-    assert len(events["fx"]) == 5 * 1  # Step 0 at 158 only; step 1 at 351 drops -120.
+    assert len(events["fx"]) == 9  # Step 0 at 158 only; step 1 at 351 drops -120.
 
     # All 8 attack levels scale Charged Heavy wave (20%) and Wave of Destruction (60%).
     wall_at = None
@@ -2246,7 +2307,7 @@ def replay():
     first, _ = load(elf, (PLUGIN, PROVIDER))
     models = [(4, name.encode()) for name, kind in arc
               if kind == KINDS[".mod"] and ("_fx_" in name or name.startswith("effect\\tarnished\\"))]
-    assert len(models) == 23
+    assert len(models) == 38
     binding_stack(first, models)
     verify_manual(first)
     g, callbacks = load(elf, (PROVIDER, PLUGIN))

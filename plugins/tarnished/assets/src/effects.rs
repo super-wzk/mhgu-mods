@@ -1,14 +1,14 @@
 //! Extract retail Elden Ring FXR effects (textures, curves, 3D FLVER meshes, and
 //! lightning pillars) for both Starscourge Greatsword and Ruins Greatsword.
-use crate::{asset, source::Player, template};
+use crate::{asset, motion::BakedMotions, source::Player, template};
 use anyhow::{Context, Result};
 use eldenring_motion_port::{
     Profile,
-    pack::{Effect, Files, Plan, Target, Templates},
+    pack::{Effect, Files, Layer, Plan, Target, Templates},
 };
 use mhgu_resource::{
     arc::{self, Asset},
-    particle::{self, Template},
+    particle::{self, Key, Template},
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -27,10 +27,81 @@ struct BankSpec<'a> {
     specs: &'a [RouteSpec],
 }
 
+// GU supplies the floor at the world anchor, while the source also applies
+// emitter transforms and random motion. Bake deterministic representatives.
+fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
+    // The two blade FXRs use indefinite action 300 emitters. One 12/36-frame
+    // pass expires before the slam. Repeat their UV and tint keys through impact.
+    if matches!(layer.id, 450552 | 450115) && layer.emissions < 0 {
+        let end = if layer.id == 450552 { 64 } else { 70 - 24 };
+        let period = layer.frames as usize;
+        if period > 0 && keys.len() == period + 1 {
+            for i in period + 1..=end {
+                let mut k = keys[(i - 1) % period + 1];
+                k.frame = i as u32;
+                keys.push(k);
+            }
+        }
+        return;
+    }
+
+    // Fit only horizontal rings to the baked hit radii. The core sprites
+    // retain their own scale and do not fill the camera at close range.
+    let radius = match (layer.id, layer.config) {
+        (450551, 3 | 7) => Some(motion.gravity.pull),
+        (450553, 5) => Some(motion.gravity.shock),
+        _ => None,
+    };
+    if let Some(radius) = radius {
+        let span = keys.iter().map(|k| k.scale[0]).fold(0., f32::max);
+        for k in keys {
+            let size = k.scale[0] * (2. * radius / span);
+            k.scale = [size, 1., size];
+        }
+        return;
+    }
+
+    let scale = motion.scale;
+    for k in keys {
+        let life = k.frame as f32 / layer.frames as f32;
+        match (layer.id, layer.config) {
+            // The 450116 emitter at y=-0.75 would bury the entire dust sheet.
+            (450116, 4) => k.position[1] = 0.,
+            // Action 55 launches the two rubble sizes at 7.5 m/s. Split them
+            // across the wave and return them to the floor before expiry.
+            (450111 | 450116, 8 | 9) => {
+                let side = if layer.config == 8 { -1. } else { 1. };
+                let speed = if layer.config == 8 { 7.5 } else { 6. };
+                let t = k.frame as f32 / 60.;
+                let flight = (2. * speed / 9.81_f32).min(layer.frames as f32 / 60.);
+                let u = (t / flight).min(1.);
+                k.position = [side * scale * u, scale * speed * t * (1. - u), 0.];
+                // The lit shader's 0.15 gain would black out the unlit GU diffuse.
+                k.color = [255, 255, 255, (255. * ((1. - u) * 5.).min(1.)) as u8];
+            }
+            // s84060 grows along local Y. Retain the FXR growth keys and fan
+            // the side spires out instead of laying their long axes on the floor.
+            (450111 | 450116, 10 | 11) => {
+                let side = k.position[0].signum();
+                let tilt = if layer.id == 450116 {
+                    -side * 22.5_f32.to_radians()
+                } else if layer.config == 10 {
+                    22.5_f32.to_radians()
+                } else {
+                    0.
+                };
+                k.rotation = [0., 0., tilt];
+                k.scale[1] *= ((1. - life) * 4.).min(1.);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn bake_bank(
     source: &Player,
     particle_template: Template,
-    scale: f32,
+    motion: &BakedMotions,
     bank: &BankSpec<'_>,
     assets: &mut Vec<Asset>,
 ) -> Result<()> {
@@ -44,7 +115,7 @@ fn bake_bank(
         .map(|spec| Effect {
             file: spec.file.into(),
             duration: spec.duration,
-            max_texture_dim: Some(256),
+            max_texture_dim: Some(1024),
             scale: spec.scale,
             textures: BTreeMap::new(),
             configs: spec.configs.to_vec(),
@@ -52,7 +123,7 @@ fn bake_bank(
         .collect();
     let plan = Plan {
         name: bank.namespace.into(),
-        scale: Some(scale),
+        scale: Some(motion.scale),
         model: None,
         effects,
         sounds: vec![],
@@ -64,7 +135,7 @@ fn bake_bank(
         normal: vec![],
         particles: Some(particle_template),
     };
-    let (bytes, index) = plan.build(
+    let (bytes, index) = plan.build_with_particles(
         &files,
         Target {
             hunter: None,
@@ -72,6 +143,7 @@ fn bake_bank(
             templates: &templates,
             motion: None,
         },
+        |layer, keys| gravity_curves(layer, keys, motion),
     )?;
     let pel_source = index
         .particles
@@ -96,8 +168,8 @@ fn bake_bank(
             .take_while(|layer| layer.id == spec.fxr_id)
             .count();
         anyhow::ensure!(
-            count > 0,
-            "FXR {} produced zero layers in {}",
+            count == spec.configs.len(),
+            "FXR {} produced an unexpected layer count in {}",
             spec.fxr_id,
             bank.namespace
         );
@@ -125,7 +197,7 @@ pub fn bake(
     source: &Player,
     root: &Path,
     output: &Path,
-    scale: f32,
+    motion: &BakedMotions,
     assets: &mut Vec<Asset>,
 ) -> Result<()> {
     let name = r"effect\pl\w00\w00_000";
@@ -148,7 +220,7 @@ pub fn bake(
         RouteSpec {
             fxr_id: 450552,
             file: "f000450552.fxr",
-            configs: &[3, 5],
+            configs: &[3, 5, 6],
             scale: Some(0.55),
             duration: Some(0.5),
         },
@@ -162,14 +234,14 @@ pub fn bake(
         RouteSpec {
             fxr_id: 450551,
             file: "f000450551.fxr",
-            configs: &[2, 3, 4, 12],
+            configs: &[3, 4, 7, 12, 13, 18],
             scale: Some(2.6),
             duration: Some(0.6),
         },
         RouteSpec {
             fxr_id: 450553,
             file: "f000450553.fxr",
-            configs: &[4, 5, 6, 9],
+            configs: &[3, 4, 5, 6, 7, 8, 9],
             scale: Some(1.5),
             duration: Some(0.8),
         },
@@ -177,7 +249,7 @@ pub fn bake(
     bake_bank(
         source,
         base_sc,
-        scale,
+        motion,
         &BankSpec {
             namespace: "tarnished_fx_sc",
             pel_path: r"effect\pel\tarnished\starscourge",
@@ -189,27 +261,27 @@ pub fn bake(
 
     // Ruins Greatsword retail FXRs:
     // Route 0: 450115 (Wave of Destruction sword gravity charge)
-    // Route 1: 450111 (Charged Heavy Attack gravity burst: lightning pillar + ground ring + smoke)
-    // Route 2: 450116 (Wave of Destruction ground eruption node: tall lightning pillar + ring + flash + arcs)
+    // Route 1: 450111 (Charged Heavy: lightning, ground dust and erupting stones)
+    // Route 2: 450116 (Wave of Destruction: paired spires, debris, lightning and dust)
     let ruins_specs = [
         RouteSpec {
             fxr_id: 450115,
             file: "f000450115.fxr",
-            configs: &[2, 4],
+            configs: &[2, 4, 5],
             scale: Some(0.7),
             duration: Some(0.6),
         },
         RouteSpec {
             fxr_id: 450111,
             file: "f000450111.fxr",
-            configs: &[2, 3, 4],
+            configs: &[2, 3, 4, 8, 9, 10, 11],
             scale: Some(0.85),
             duration: Some(0.6),
         },
         RouteSpec {
             fxr_id: 450116,
             file: "f000450116.fxr",
-            configs: &[2, 4, 5, 12, 16],
+            configs: &[2, 4, 5, 8, 9, 10, 11, 12, 16],
             scale: Some(1.15),
             duration: Some(0.75),
         },
@@ -217,7 +289,7 @@ pub fn bake(
     bake_bank(
         source,
         base_ruins,
-        scale,
+        motion,
         &BankSpec {
             namespace: "tarnished_fx_ruins",
             pel_path: r"effect\pel\tarnished\ruins",

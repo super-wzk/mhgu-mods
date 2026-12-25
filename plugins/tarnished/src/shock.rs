@@ -214,13 +214,13 @@ pub fn step_terrain_for(scene: &HurtScene<'_>, actor: u32) {
                 }
                 *current_pos = [nx, floor, nz];
                 unsafe {
-                    media::emit_detached_route(
+                    media::emit_ground(
                         &set.media.effects,
-                        set.media.routes,
                         wave.owner.index(),
                         *effect_route,
-                        [nx, floor + 8., nz],
+                        *current_pos,
                         *yaw,
+                        true,
                     );
                 }
                 if *sound_takes > 0 {

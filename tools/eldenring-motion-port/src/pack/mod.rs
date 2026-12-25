@@ -151,6 +151,16 @@ pub struct Target<'a> {
 
 impl Plan {
     pub fn build(&self, files: &Files<'_>, target: Target<'_>) -> Result<(Vec<u8>, Manifest)> {
+        self.build_with_particles(files, target, |_, _| {})
+    }
+
+    /// Adapt sampled curves to the caller's anchors before encoding each GU emitter.
+    pub fn build_with_particles(
+        &self,
+        files: &Files<'_>,
+        target: Target<'_>,
+        adapt: impl Fn(&Layer, &mut Vec<mhgu_resource::particle::Key>),
+    ) -> Result<(Vec<u8>, Manifest)> {
         if self.name.is_empty()
             || self.name.len() > 32
             || !self
@@ -188,7 +198,14 @@ impl Plan {
                 .particles
                 .as_ref()
                 .ok_or_else(|| Error::Missing("GU particle template".into()))?;
-            effect::build(&self.effects, files, &mut textures, template, &mut out)?;
+            effect::build(
+                &self.effects,
+                files,
+                &mut textures,
+                template,
+                &mut out,
+                adapt,
+            )?;
         }
         combat::build(
             &self.timelines,

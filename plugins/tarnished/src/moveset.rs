@@ -22,7 +22,7 @@ pub fn next(links: Links, key: Key) -> Option<u8> {
 pub enum Cue {
     Sound { first: u8, takes: u8 },
     Blades,
-    World { route: usize, offset: [f32; 3] },
+    Ground { route: usize, detached: bool },
 }
 
 pub struct Timeline {

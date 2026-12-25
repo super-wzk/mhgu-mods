@@ -228,7 +228,10 @@ fn selected(plan: &pack::Plan, name: &str) -> bool {
     match name.rsplit('.').next() {
         Some("dds" | "tpf") => surfaces || !plan.effects.is_empty(),
         Some("matbin") => surfaces,
-        Some("flver") => plan.model.as_ref().is_some_and(|m| named(&m.file)),
+        Some("flver") => {
+            plan.model.as_ref().is_some_and(|m| named(&m.file))
+                || (!plan.effects.is_empty() && name.starts_with('s'))
+        }
         Some("fxr") => plan.effects.iter().any(|e| named(&e.file)),
         Some("tae") => plan.timelines.iter().any(|t| named(&t.file)),
         Some("param") => plan

@@ -19,18 +19,9 @@ use mhgu_sdk::{
 pub struct Media {
     pub shapes: CachedHitShape,
     pub effects: particle::Bank,
-    pub routes: &'static [u8],
     pub sounds: sound::Bank,
     /// Blade-attached effect offsets in wrist local space (1 for single sword, 2 for paired).
     pub edges: &'static [[f32; 3]],
-}
-
-fn route_len(routes: &[u8], route: usize) -> usize {
-    let off = route * 4;
-    if off + 4 > routes.len() {
-        return 0;
-    }
-    usize::from(u16::from_le_bytes([routes[off + 2], routes[off + 3]]))
 }
 
 #[derive(Default)]
@@ -76,14 +67,11 @@ impl Blades {
     }
 }
 
-// 28 tracked particle slots per hunter:
-// - 0..4: blade-attached layers
-// - 4..12: action-owned world layers (stopped if the action is interrupted)
-// - 12..28: detached wave/shockwave burst ring buffer (survives post-release roll/cancel)
-const BLADE_SLOTS: usize = 4;
-const ACTION_WORLD_SLOTS: usize = 8;
+// Keep every layer of both hands, the gather + pull, and one full seven-node wave.
+const BLADE_SLOTS: usize = 2 * 3;
+const ACTION_WORLD_SLOTS: usize = 3 + 6;
 const ACTION_SLOTS: usize = BLADE_SLOTS + ACTION_WORLD_SLOTS;
-const DETACHED_SLOTS: usize = 16;
+const DETACHED_SLOTS: usize = 7 * 9;
 const PER_HUNTER: usize = ACTION_SLOTS + DETACHED_SLOTS;
 static UNITS: TrackedUnits<{ PER_HUNTER * PLAYER_COUNT }> = TrackedUnits::new();
 static ACTION_CURSOR: Shared<[usize; PLAYER_COUNT]> = Shared::new([0; PLAYER_COUNT]);
@@ -128,77 +116,35 @@ pub unsafe fn stop_all(index: usize) {
     DETACHED_CURSOR.with(|cursors| cursors[index] = 0);
 }
 
-unsafe fn emit_ring(
-    cursors: &Shared<[usize; PLAYER_COUNT]>,
-    ring_offset: usize,
-    ring_size: usize,
+pub unsafe fn emit_ground(
     fx: &particle::Bank,
-    routes: &[u8],
     index: usize,
     route: usize,
-    position: [f32; 3],
+    mut position: [f32; 3],
     yaw: u16,
+    detached: bool,
 ) {
-    let layers = route_len(routes, route).min(ring_size);
-    if layers == 0 {
+    let (cursors, offset, capacity) = if detached {
+        (&DETACHED_CURSOR, ACTION_SLOTS, DETACHED_SLOTS)
+    } else {
+        (&ACTION_CURSOR, BLADE_SLOTS, ACTION_WORLD_SLOTS)
+    };
+    let layers = usize::from(fx.layer_count(route).unwrap_or(0));
+    if layers == 0 || layers > capacity {
         return;
     }
     let slot = cursors.with(|state| {
         let cur = &mut state[index];
-        if *cur + layers > ring_size {
+        if *cur + layers > capacity {
             *cur = 0;
         }
         let start = *cur;
-        *cur = (*cur + layers) % ring_size;
-        index * PER_HUNTER + ring_offset + start
+        *cur += layers;
+        index * PER_HUNTER + offset + start
     });
+    // A small bias keeps coplanar sheets above the floor's depth buffer.
+    position[1] += 1.;
     unsafe { UNITS.emit_layers(fx, route, Anchor::World(position, yaw), u32::MAX, slot) };
-}
-
-pub unsafe fn emit_world_route(
-    fx: &particle::Bank,
-    routes: &[u8],
-    index: usize,
-    route: usize,
-    position: [f32; 3],
-    yaw: u16,
-) {
-    unsafe {
-        emit_ring(
-            &ACTION_CURSOR,
-            BLADE_SLOTS,
-            ACTION_WORLD_SLOTS,
-            fx,
-            routes,
-            index,
-            route,
-            position,
-            yaw,
-        )
-    };
-}
-
-pub unsafe fn emit_detached_route(
-    fx: &particle::Bank,
-    routes: &[u8],
-    index: usize,
-    route: usize,
-    position: [f32; 3],
-    yaw: u16,
-) {
-    unsafe {
-        emit_ring(
-            &DETACHED_CURSOR,
-            ACTION_SLOTS,
-            DETACHED_SLOTS,
-            fx,
-            routes,
-            index,
-            route,
-            position,
-            yaw,
-        )
-    };
 }
 
 impl Set {
@@ -217,10 +163,10 @@ impl Set {
                 let Some(parent) = hunter.character().particle_parent() else {
                     return;
                 };
-                let stride = route_len(self.media.routes, 0).max(1);
+                let stride = usize::from(fx.layer_count(0).unwrap_or(0));
                 for (i, &edge) in self.media.edges.iter().enumerate() {
                     let offset = i * stride;
-                    if offset >= BLADE_SLOTS {
+                    if stride == 0 || offset + stride > BLADE_SLOTS {
                         break;
                     }
                     let anchor = Anchor::JointPose {
@@ -231,9 +177,15 @@ impl Set {
                     unsafe { UNITS.emit_layers(fx, 0, anchor, u32::MAX, base + offset) };
                 }
             }
-            Cue::World { route, offset } => {
-                let (position, yaw) = hunter.world_offset(offset);
-                unsafe { emit_world_route(fx, self.media.routes, index, route, position, yaw) };
+            Cue::Ground { route, detached } => {
+                let actor = hunter.character();
+                let mut position = actor.position();
+                if let Some(floor) = actor.floor_at(position)
+                    && (position[1] - floor).abs() <= 80.
+                {
+                    position[1] = floor;
+                }
+                unsafe { emit_ground(fx, index, route, position, actor.model_yaw(), detached) };
             }
         }
     }

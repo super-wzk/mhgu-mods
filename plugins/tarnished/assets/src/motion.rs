@@ -444,7 +444,7 @@ fn events(
                     let pull_end = attack_frame(start + PULL_FRAMES);
                     writeln!(generated, "pub const PULL_END: u16 = {pull_end};")?;
                 } else if matches!(kind, WeaponKind::Starscourge) && judge == 3915 {
-                    cues.push((start, "World { route: 3, offset: [0., 18., 0.] }".into()));
+                    cues.push((start, "Ground { route: 3, detached: true }".into()));
                 }
             }
             Some(Fields::OneShotEffect {
@@ -455,10 +455,10 @@ fn events(
                 let cue = match (kind, effect_id, dummy_poly_id) {
                     // Starscourge: route 0 = blades (450552), 1 = gather (450550), 2 = pull (450551), 3 = shock (450553)
                     (WeaponKind::Starscourge, 450550, 280) => {
-                        "World { route: 1, offset: [0., 100., 0.] }"
+                        "Ground { route: 1, detached: false }"
                     }
                     (WeaponKind::Starscourge, 450551, 232) => {
-                        "World { route: 2, offset: [0., 76., 0.] }"
+                        "Ground { route: 2, detached: false }"
                     }
                     (WeaponKind::Starscourge, 450552, 10110) => "Blades",
                     // Ruins Greatsword: route 0 = sword gravity charge (450115)
@@ -591,7 +591,7 @@ fn make_retargeters<'a>(
 
 pub struct BakedMotions {
     pub scale: f32,
-    pub _gravity: Gravity,
+    pub gravity: Gravity,
 }
 
 pub fn bake_all(
@@ -735,6 +735,6 @@ pub fn bake_all(
 
     Ok(BakedMotions {
         scale,
-        _gravity: sc_blades.gravity,
+        gravity: sc_blades.gravity,
     })
 }

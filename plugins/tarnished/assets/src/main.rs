@@ -51,7 +51,7 @@ fn main() -> Result<()> {
     let mut starscourge_gen = String::new();
     let mut ruins_gen = String::new();
     let baked = motion::bake_all(&source, &root, &mut assets, &mut starscourge_gen, &mut ruins_gen)?;
-    effects::bake(&source, &root, output, baked.scale, &mut assets)?;
+    effects::bake(&source, &root, output, &baked, &mut assets)?;
     sound::bake(&dat, &mut assets)?;
     fs::write(output.join("icon.tex"), presentation::icon()?)?;
     let bytes = arc::encode(&assets)?;

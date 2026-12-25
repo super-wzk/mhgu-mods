@@ -66,8 +66,14 @@ const SFX_MEMBERS: &[&str] = &[
     "s33015_a.tpf",
     "s33025_a.tpf",
     "s43011_a.tpf",
-    // Retail 3D effect model for Starcaller Cry shockwave
+    // FLVER diffuse samplers for the shockwave shell, rubble and rising stone.
+    "s34031_a.tpf",
+    "s84004_a.tpf",
+    "s84005_a.tpf",
     "s83041.flver",
+    "s84005.flver",
+    "s84006.flver",
+    "s84060.flver",
 ];
 
 pub fn game_files(root: VfsPath) -> Result<VfsPath> {
