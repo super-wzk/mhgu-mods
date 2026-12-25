@@ -7,6 +7,7 @@
 - [褪色者](plugins/tarnished/README.md)新增[尸山血海](plugins/tarnished/README.md#尸山血海)（双手共持刀、战技「尸横遍野」三段血刃与出血爆发，接入[实用插件](plugins/mhgu-utilities/README.md)伤害数字）和[遗迹大剑](plugins/tarnished/README.md#遗迹大剑)（双手特大剑、蓄力重力爆发与战技「崩坏波」贴地重力波）。
 - [褪色者](plugins/tarnished/README.md#武器类型与战灰)新增武器类型与战灰系统，可在工房强化页按武器类型绑定或卸下战灰并按特殊攻击键发动；首批移植战灰「狮子斩」（空翻下劈期间附带强霸体），三把武器均可绑定。
 - [碎星大剑](plugins/tarnished/README.md#碎星大剑)攻击提速至 1.25 倍，增加普通抗硬直与镜头相对全向翻滚，移除收剑声，「唤星」可吸引大型怪物；碎星与遗迹的重力特效统一改用原版 FXR，修复重力环悬空并补齐紫电、岩刺与飞石表现。
+- 修复[极之型太刀](plugins/long-sword-extreme/README.md)纵斩与前刺循环时，摇杆回中仍会转向的问题。
 
 ## 2026-12-24
 

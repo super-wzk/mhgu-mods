@@ -376,6 +376,10 @@ impl Battle {
             if !program::ACTIONS.contains(state) {
                 return false;
             }
+            // 283090 leaves the old turn target intact. Even a straight slash or
+            // thrust must commit its facing before GU runs 2807A0.
+            let facing =
+                facing.or_else(|| matches!(state, 0 | 1 | 47..=53).then(|| movement::yaw(actor)));
             let discharge_yaw = if (54..=65).contains(&state) {
                 let facing = read::<u16>(actor, 4076);
                 let direction = movement::attack_turn_yaw(actor).unwrap_or(0) as i16;
@@ -667,7 +671,13 @@ impl Battle {
     unsafe fn branch(&mut self, actor: u32, input: &Input, id: u16) -> bool {
         unsafe {
             let gauge = spirit(actor);
-            let yaw = relative(actor, input);
+            // 811F2206 samples slash and thrust turns against the body at execution.
+            let slash_or_thrust = matches!(id, 87..=90);
+            let yaw = if slash_or_thrust {
+                movement::attack_turn_yaw(actor).unwrap_or(0) as i16
+            } else {
+                relative(actor, input)
+            };
 
             let to = match id {
                 0..=84 => id as u8,
@@ -715,7 +725,8 @@ impl Battle {
                 81 | 87..=102 | 113 => (side(yaw) * -4096) as u16,
                 _ => 0,
             };
-            let facing = (offset != 0).then(|| read::<u16>(actor, 4076).wrapping_add(offset));
+            let facing =
+                (slash_or_thrust || offset != 0).then(|| movement::yaw(actor).wrapping_add(offset));
             self.begin_facing(actor, to, facing)
         }
     }
@@ -1113,7 +1124,7 @@ impl Battle {
                 self.thrust_released |=
                     !a_held(actor) || gauge < 100 || self.charge >= self.charge_limit;
                 if self.thrust_released && frame >= 30. {
-                    let direction = side(relative(actor, input)) + 1;
+                    let direction = side(movement::attack_turn_yaw(actor).unwrap_or(0) as i16) + 1;
                     let base = if self.charge >= self.charge_limit {
                         51
                     } else {

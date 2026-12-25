@@ -299,6 +299,63 @@ def replay(g, actor, descriptor, set_action, allow_transition):
             yaw,
             g.half(actor + 4076),
         )
+    # GU 29B8E8 runs the hunter's turn update after the action dispatcher.
+    # 283090 resets the turn speed and mode but leaves the previous target.
+    turn = g.get(g.get(actor) + 844)
+    assert turn == 0x2807A0
+
+    def check_facing(state, expected):
+        g.put(actor + 5284, 22)
+        g.put(actor + 5288, 0)
+        g.run(turn, actor)
+        body, target = g.get(actor + 4076), g.get(actor + 5280)
+        assert body == target == expected, (state, hex(body), hex(target), hex(expected))
+
+    for fixed, strength in ((0, 0), (1, 0), (0, 49), (1, 49)):
+        begin(0)
+        g.put(actor + 9536, fixed)
+        facing = 0x7310
+        g.put(actor + 4076, facing)
+        for source in (0, 24, 24):
+            assert tick(44, weapon=4, strength=0) == source
+            for frame, state in ((80, 47), (30, 49)):
+                g.put(actor + 5280, 0x1250)
+                assert tick(frame, 0x4000, strength=strength) == state
+                check_facing(state, facing)
+            assert tick(10, weapon=1, strength=0) == 49
+            g.put(actor + 5280, 0x1250)
+            assert tick(70, -0x4000, strength=strength) == 20
+            check_facing(20, facing)
+            put_float(actor + 1284, 24)
+            assert tick(24, strength=0) == 20 and motions[-1][0] == 1407
+            put_float(actor + 1284, 138)
+            assert tick(32, weapon=1, strength=0) == 20
+            g.put(actor + 5280, 0x1250)
+            assert tick(42, 0x4000, strength=strength) == 24
+            check_facing(24, facing)
+            put_float(actor + 1284, 30)
+            assert tick(30, strength=0) == 24 and motions[-1][0] == 1402
+            put_float(actor + 1284, 162)
+    # A directed press selects the quick thrust. A rejected change must not
+    # touch either yaw. On retry, use the live stick and body, not the old target.
+    for fixed, strength, expected in ((0, 0, 0x8000), (0, 120, 0x9000), (1, 120, 0x7000)):
+        begin(0)
+        g.put(actor + 9536, fixed)
+        g.put(actor + 4076, 0x8000)
+        assert tick(44, 0x4000, weapon=4) == 0
+        allow_transition(False)
+        assert tick(80, 0x4000) == 0
+        assert (g.get(actor + 4076), g.get(actor + 5280)) == (0x8000, 0)
+        allow_transition(True)
+        assert tick(82, 0x4000, strength=strength) == 4
+        check_facing(4, expected)
+        assert tick(28, weapon=1, strength=0) == 4
+        g.put(actor + 5280, 0)
+        assert tick(38, strength=0) == 20
+        check_facing(20, expected)
+    g.put(actor + 9536, 0)
+    print("GU LS: neutral slash/thrust loops, directed turns and rejected transitions passed")
+
     begin(47)
     for frame in range(2, 32, 2):
         state = tick(frame, held=0 if frame == 10 else 0x100)
