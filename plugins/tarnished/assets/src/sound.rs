@@ -62,6 +62,32 @@ const RUINS_WAVES: &[Wave] = &[
     (19, (1, 999996100), 734_404_455, 537_939_328, 13_692, 102),
 ];
 
+// Rivers of Blood bank: 2H katana swings (10296xxxx), Corpse Piler blood slashes
+// (450860/450861, 999999970), Hemorrhage proc burst (4080), and Lion's Claw.
+const RIVERS_WAVES: &[Wave] = &[
+    (0, (1, 102960000), 438_616_690, 519_374_048, 8_171, 108),
+    (1, (1, 102960000), 459_798_257, 520_437_136, 8_171, 108),
+    (2, (1, 102960000), 795_079_689, 541_800_656, 8_171, 108),
+    (3, (1, 102960100), 703_634_606, 536_328_352, 7_941, 104),
+    (4, (1, 102960100), 822_301_750, 543_711_136, 7_686, 104),
+    (5, (1, 102960100), 1_020_796_187, 556_523_904, 9_793, 104),
+    (6, (1, 102960200), 961_144_889, 553_523_056, 15_562, 106),
+    (7, (1, 102960300), 54_686_143, 492_735_440, 13_369, 106),
+    (8, (1, 102962000), 964_533_699, 553_802_928, 22_953, 108),
+    (9, (1, 102963100), 422_034_569, 518_128_064, 26_652, 106),
+    (10, (1, 102965000), 526_556_379, 524_793_360, 21_082, 103),
+    (11, (1, 999999970), 628_327_532, 531_829_216, 51_316, 112),
+    (12, (5, 450860), 10_618_033, 489_812_384, 26_754, 112),
+    (13, (5, 450860), 197_165_142, 503_581_136, 30_581, 112),
+    (14, (5, 450861), 318_151_573, 511_919_536, 27_060, 112),
+    (15, (5, 4080), 65_935_255, 493_437_584, 32_646, 120),
+    (16, (1, 6800), 940_890_873, 551_798_592, 15_227, 95),
+    (17, (1, 102667000), 52_829_672, 492_355_360, 13_668, 88),
+    (18, (1, 102667000), 709_866_910, 536_430_064, 14_399, 88),
+    (19, (1, 999996100), 481_993_628, 521_583_792, 14_172, 102),
+    (20, (1, 999996100), 734_404_455, 537_939_328, 13_692, 102),
+];
+
 fn lookup(waves: &[Wave], kind: i32, id: i32) -> Option<(u8, u8)> {
     // Share identical embedded media across weapon-offset and ash-of-war sound IDs.
     let key = match (kind, id) {
@@ -71,8 +97,20 @@ fn lookup(waves: &[Wave], kind: i32, id: i32) -> Option<(u8, u8)> {
         (1, 999996105) => (1, 999996100),
         key => key,
     };
-    let first = waves.iter().position(|w| w.1 == key)?;
-    let takes = waves[first..].iter().take_while(|w| w.1 == key).count();
+    if let Some(first) = waves.iter().position(|w| w.1 == key) {
+        let takes = waves[first..].iter().take_while(|w| w.1 == key).count();
+        return Some((waves[first].0, takes as u8));
+    }
+    // Map Lion's Claw shared colossal-sword cues onto katana equivalents when absent.
+    let fallback = match key {
+        (1, 102660000) => (1, 102960000),
+        (1, 102660200) => (1, 102960200),
+        (1, 102665000) => (1, 102965000),
+        (1, 102563100) => (1, 102963100),
+        _ => return None,
+    };
+    let first = waves.iter().position(|w| w.1 == fallback)?;
+    let takes = waves[first..].iter().take_while(|w| w.1 == fallback).count();
     Some((waves[first].0, takes as u8))
 }
 
@@ -82,6 +120,10 @@ pub fn starscourge_request(kind: i32, id: i32) -> Option<(u8, u8)> {
 
 pub fn ruins_request(kind: i32, id: i32) -> Option<(u8, u8)> {
     lookup(RUINS_WAVES, kind, id)
+}
+
+pub fn rivers_request(kind: i32, id: i32) -> Option<(u8, u8)> {
+    lookup(RIVERS_WAVES, kind, id)
 }
 
 fn bake_bank(
@@ -156,6 +198,13 @@ pub fn bake(dat: &VfsPath, assets: &mut Vec<Asset>) -> Result<()> {
         &mut sd,
         r"sound\se\pl\tarnished\ruins",
         RUINS_WAVES,
+        &mut encoded,
+        assets,
+    )?;
+    bake_bank(
+        &mut sd,
+        r"sound\se\pl\tarnished\rivers",
+        RIVERS_WAVES,
         &mut encoded,
         assets,
     )?;

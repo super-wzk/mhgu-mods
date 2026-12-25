@@ -10,7 +10,7 @@ use mhgu_resource::{
     arc::{self, Asset},
     particle::{self, Key, Template},
 };
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 struct RouteSpec {
     fxr_id: u32,
@@ -18,6 +18,7 @@ struct RouteSpec {
     configs: &'static [usize],
     scale: Option<f32>,
     duration: Option<f32>,
+    textures: &'static [(&'static str, &'static str)],
 }
 
 struct BankSpec<'a> {
@@ -93,6 +94,53 @@ fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
                 k.rotation = [0., 0., tilt];
                 k.scale[1] *= ((1. - life) * 4.).min(1.);
             }
+            // Corpse Piler blood arc spray (450861): fan across the forward sweep arc.
+            (450861, cfg) => {
+                let (x, y, z) = match cfg {
+                    2 => (-85., 72., 165.),
+                    3 => (0., 78., 225.),
+                    _ => (85., 72., 165.),
+                };
+                let advance = 1. + 0.35 * life;
+                k.position = [x * advance, y, z * advance];
+                let grow = 0.75 + 0.75 * life;
+                k.scale = [k.scale[0].max(95.) * grow, k.scale[1].max(95.) * grow, 1.];
+                let alpha = (255. * ((1. - life) * 2.5).min(1.)) as u8;
+                k.color = if cfg == 3 {
+                    [255, 38, 48, alpha]
+                } else {
+                    [210, 18, 30, alpha]
+                };
+            }
+            // Corpse Piler blood splatter finisher (450862).
+            (450862, cfg) => {
+                let spread = if cfg == 1 { -55. } else { 55. };
+                k.position = [spread * (0.5 + life), 75. + 25. * life, 195. + 55. * life];
+                let grow = 0.8 + 0.8 * life;
+                k.scale = [k.scale[0].max(105.) * grow, k.scale[1].max(105.) * grow, 1.];
+                let alpha = (255. * ((1. - life) * 2.5).min(1.)) as u8;
+                k.color = [235, 22, 34, alpha];
+            }
+            // Hemorrhage proc blood burst (4080): dramatic radial crimson explosion at wound.
+            (4080, cfg) => {
+                let slot = match cfg {
+                    1..=4 => cfg - 1,
+                    18..=21 => cfg - 14,
+                    _ => 0,
+                };
+                let angle = (slot as f32) * std::f32::consts::TAU / 8.;
+                let radius = (45. + 115. * life) * if cfg >= 18 { 1.15 } else { 0.85 };
+                let lift = (if slot % 2 == 0 { 55. } else { -20. }) * life;
+                k.position = [radius * angle.cos(), lift, radius * angle.sin()];
+                let grow = if cfg >= 18 { 0.7 + 0.9 * life } else { 0.9 + 1.1 * life };
+                k.scale = [k.scale[0].max(115.) * grow, k.scale[1].max(115.) * grow, 1.];
+                let alpha = (255. * ((1. - life) * 2.2).min(1.)) as u8;
+                k.color = if cfg >= 18 {
+                    [255, 42, 52, alpha]
+                } else {
+                    [195, 14, 24, alpha]
+                };
+            }
             _ => {}
         }
     }
@@ -117,7 +165,11 @@ fn bake_bank(
             duration: spec.duration,
             max_texture_dim: Some(1024),
             scale: spec.scale,
-            textures: BTreeMap::new(),
+            textures: spec
+                .textures
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
             configs: spec.configs.to_vec(),
         })
         .collect();
@@ -210,6 +262,7 @@ pub fn bake(
     let efl = template(root, "player/quest/w00.arc", particle::EFL, name)?;
     let base_sc = Template::read(&pel, name, &efl)?;
     let base_ruins = Template::read(&pel, name, &efl)?;
+    let base_rivers = Template::read(&pel, name, &efl)?;
 
     // Starscourge Greatsword retail FXRs:
     // Route 0: 450552 (blade purple gravity lightning attachment)
@@ -223,6 +276,7 @@ pub fn bake(
             configs: &[3, 5, 6],
             scale: Some(0.55),
             duration: Some(0.5),
+            textures: &[],
         },
         RouteSpec {
             fxr_id: 450550,
@@ -230,6 +284,7 @@ pub fn bake(
             configs: &[4, 5, 8],
             scale: Some(1.0),
             duration: Some(0.6),
+            textures: &[],
         },
         RouteSpec {
             fxr_id: 450551,
@@ -237,6 +292,7 @@ pub fn bake(
             configs: &[3, 4, 7, 12, 13, 18],
             scale: Some(2.6),
             duration: Some(0.6),
+            textures: &[],
         },
         RouteSpec {
             fxr_id: 450553,
@@ -244,6 +300,7 @@ pub fn bake(
             configs: &[3, 4, 5, 6, 7, 8, 9],
             scale: Some(1.5),
             duration: Some(0.8),
+            textures: &[],
         },
     ];
     bake_bank(
@@ -270,6 +327,7 @@ pub fn bake(
             configs: &[2, 4, 5],
             scale: Some(0.7),
             duration: Some(0.6),
+            textures: &[],
         },
         RouteSpec {
             fxr_id: 450111,
@@ -277,6 +335,7 @@ pub fn bake(
             configs: &[2, 3, 4, 8, 9, 10, 11],
             scale: Some(0.85),
             duration: Some(0.6),
+            textures: &[],
         },
         RouteSpec {
             fxr_id: 450116,
@@ -284,6 +343,7 @@ pub fn bake(
             configs: &[2, 4, 5, 8, 9, 10, 11, 12, 16],
             scale: Some(1.15),
             duration: Some(0.75),
+            textures: &[],
         },
     ];
     bake_bank(
@@ -295,6 +355,49 @@ pub fn bake(
             pel_path: r"effect\pel\tarnished\ruins",
             routes_file: &output.join("ruins_routes.bin"),
             specs: &ruins_specs,
+        },
+        assets,
+    )?;
+
+    // Rivers of Blood retail FXRs:
+    // Route 0: 450861 (Corpse Piler blood slash wave)
+    // Route 1: 450862 (Corpse Piler blood burst finisher)
+    // Route 2: 4080   (Hemorrhage / blood loss proc burst on monster)
+    let rivers_specs = [
+        RouteSpec {
+            fxr_id: 450861,
+            file: "f000450861.fxr",
+            configs: &[2, 3, 5],
+            scale: Some(1.2),
+            duration: Some(0.45),
+            textures: &[("51002", "s51001_a")],
+        },
+        RouteSpec {
+            fxr_id: 450862,
+            file: "f000450862.fxr",
+            configs: &[1, 2],
+            scale: Some(1.2),
+            duration: Some(0.45),
+            textures: &[("51002", "s51001_a")],
+        },
+        RouteSpec {
+            fxr_id: 4080,
+            file: "f000004080.fxr",
+            configs: &[1, 2, 3, 4, 18, 19, 20, 21],
+            scale: Some(1.5),
+            duration: Some(0.7),
+            textures: &[("51012", "s51011_a")],
+        },
+    ];
+    bake_bank(
+        source,
+        base_rivers,
+        motion,
+        &BankSpec {
+            namespace: "tarnished_fx_rivers",
+            pel_path: r"effect\pel\tarnished\rivers",
+            routes_file: &output.join("rivers_routes.bin"),
+            specs: &rivers_specs,
         },
         assets,
     )?;

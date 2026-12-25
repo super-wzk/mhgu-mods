@@ -1,5 +1,5 @@
 //! Tarnished weapon categories and bindable Ashes of War.
-use crate::equipment;
+use crate::{bleed, equipment};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::{
     sync::Shared,
@@ -189,9 +189,27 @@ pub unsafe fn bound_slot_for_actor(actor: u32, binding: equipment::Binding) -> O
     binding.set.graph.ash_slot(ash.id)
 }
 
-static DETAILS_BUF: Shared<[u8; 256]> = Shared::new([0; 256]);
+static DETAILS_BUF: Shared<[u8; 384]> = Shared::new([0; 384]);
 
-fn format_details_suffix(category: WeaponCategory, ash: Option<&'static AshOfWar>) -> *const c_char {
+fn push_u16(mut value: u16, push: &mut impl FnMut(&[u8])) {
+    let mut digits = [0u8; 5];
+    let mut i = digits.len();
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    push(&digits[i..]);
+}
+
+fn format_details_suffix(
+    category: WeaponCategory,
+    ash: Option<&'static AshOfWar>,
+    bleed_base: Option<u16>,
+) -> *const c_char {
     DETAILS_BUF.with(|buf| {
         let mut len = 0usize;
         let mut push = |bytes: &[u8]| {
@@ -202,6 +220,11 @@ fn format_details_suffix(category: WeaponCategory, ash: Option<&'static AshOfWar
         };
         push("武器类型：".as_bytes());
         push(category.label().to_bytes());
+        if let Some(base) = bleed_base {
+            push("\n出血基础值：".as_bytes());
+            push_u16(base, &mut push);
+            push("（随攻击力成长，吃特攻/特会）".as_bytes());
+        }
         push("\n战灰：".as_bytes());
         if let Some(ash) = ash {
             push(ash.name.to_bytes());
@@ -216,7 +239,7 @@ fn format_details_suffix(category: WeaponCategory, ash: Option<&'static AshOfWar
 
 unsafe extern "C" fn panel(
     equipment_id: u16,
-    _upgrade: u16,
+    upgrade: u16,
     params: *const CustomParams,
     out: *mut PanelInfo,
 ) -> bool {
@@ -229,12 +252,17 @@ unsafe extern "C" fn panel(
     let params = unsafe { *params };
     let ash = resolve_for_category(binding.category, params);
     let secondary = ash.map_or(c"战灰：无", |a| a.panel_label);
+    let bleed_base = binding
+        .set
+        .bleed
+        .then(|| bleed::level_bleed_base(equipment_id, upgrade))
+        .flatten();
     unsafe {
         out.write(PanelInfo {
             primary: binding.category.panel_label().as_ptr(),
             secondary_label: secondary.as_ptr(),
             secondary_value: -1,
-            details_suffix: format_details_suffix(binding.category, ash),
+            details_suffix: format_details_suffix(binding.category, ash, bleed_base),
         });
     }
     true

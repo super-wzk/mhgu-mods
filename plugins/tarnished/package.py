@@ -27,6 +27,8 @@ def package(dat: Path, romfs: Path) -> Path:
             "starscourge_routes.bin",
             "ruins.rs",
             "ruins_routes.bin",
+            "rivers.rs",
+            "rivers_routes.bin",
         ):
             shutil.copy2(stage / name, assets)
         build_forge(ROOT)

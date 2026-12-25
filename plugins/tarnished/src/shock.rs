@@ -5,7 +5,8 @@ use crate::{equipment::Set, media, moveset::WorldArea};
 use mhgu_sdk::{
     combat::{
         collision::{ContactPool, FixedDamage, HitShape, hurt::HurtScene, scene_frames},
-        hit::HitPolicy,
+        hit::{HitPolicy, PartPriority},
+        melee::Strike,
     },
     geometry::Angle,
     hunter::{
@@ -140,6 +141,43 @@ pub unsafe fn spawn(
                 area: hunter.area(),
                 radius,
                 kind,
+            });
+        }
+    });
+}
+
+/// Spawn a detached slashing wave (e.g. Corpse Piler blood arc) via GU's `world_strike`
+/// path so cut hitzone, sharpness, affinity, and Critical Status all apply natively.
+pub unsafe fn spawn_strike(
+    hunter: Hunter<'_>,
+    group: u8,
+    bleed: u16,
+    strike: &Strike,
+    radius: f32,
+    forward: f32,
+    shape: &HitShape,
+) {
+    let Some(owner) = hunter.member() else { return };
+    let Some(loadout) = owner.loadout() else {
+        return;
+    };
+    let (center, _) = hunter.world_offset([0., 85., forward]);
+    WAVES.with(|waves| {
+        let waves = waves.get_or_insert_with(|| Waves {
+            pool: unsafe { ContactPool::new(PLAYER_COUNT) },
+            active: [const { None }; PLAYER_COUNT],
+        });
+        let hit = waves.pool.iter().nth(owner.index()).unwrap();
+        let policy = HitPolicy::DEFAULT
+            .group(group, bleed)
+            .prioritize(PartPriority::BestCut);
+        if unsafe { policy.world_strike(owner.actor, hit, strike, shape) } {
+            waves.active[owner.index()] = Some(Wave {
+                owner,
+                equipment: loadout.equipment,
+                area: hunter.area(),
+                radius,
+                kind: WaveKind::Static { center },
             });
         }
     });

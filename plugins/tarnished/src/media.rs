@@ -203,6 +203,35 @@ impl Set {
         };
         let (motion, stop) = match hit.damage {
             Damage::Cut { motion, stop } => (motion, stop),
+            Damage::BloodArc {
+                motion,
+                stop,
+                radius,
+                forward,
+            } => {
+                let strike = Strike {
+                    delay: 0.,
+                    duration,
+                    power: StrikePower { motion, bonus: 0 },
+                    damage: DamageKind::Slash,
+                    stun: 0,
+                    hitstop: stop,
+                    deflectable: false,
+                    reaction: MonsterReaction::Native,
+                };
+                unsafe {
+                    crate::shock::spawn_strike(
+                        hunter,
+                        hit.group,
+                        hit.bleed,
+                        &strike,
+                        radius,
+                        forward,
+                        &shape,
+                    );
+                }
+                return;
+            }
             Damage::Fixed {
                 percent,
                 stun,
@@ -245,7 +274,7 @@ impl Set {
             reaction: MonsterReaction::Native,
         };
         if HitPolicy::DEFAULT
-            .group(hit.group, hit.frames.0)
+            .group(hit.group, hit.bleed)
             .strike(actor, &strike, &shape)
         {
             for (i, serial) in serials().into_iter().enumerate() {

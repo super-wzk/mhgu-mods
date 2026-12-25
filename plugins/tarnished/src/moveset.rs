@@ -39,6 +39,8 @@ pub struct Timeline {
 pub struct Hit {
     pub frames: (u16, u16),
     pub group: u8,
+    /// Hemorrhage buildup MV in percent of `floor(level_base_attack / 10)` (`0` = no bleed).
+    pub bleed: u16,
     pub damage: Damage,
 }
 
@@ -68,6 +70,13 @@ pub enum Damage {
     Cut {
         motion: u16,
         stop: u8,
+    },
+    /// Extended slashing wave using GU's world_strike path (cut hitzone, sharpness, affinity).
+    BloodArc {
+        motion: u16,
+        stop: u8,
+        radius: f32,
+        forward: f32,
     },
     Fixed {
         percent: u8,

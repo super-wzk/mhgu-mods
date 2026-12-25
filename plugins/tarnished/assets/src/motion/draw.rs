@@ -1,5 +1,5 @@
 //! Compose player equipment-change layers and fit them to GU back sockets
-//! for both paired (Starscourge) and two-handed single (Ruins) weapons.
+//! for paired (Starscourge) and two-handed single (Ruins, Rivers of Blood) weapons.
 use super::ease;
 use crate::blades::{Blades, SingleBlade};
 use anyhow::{Result, ensure};
@@ -46,12 +46,29 @@ fn ruins_attacks(slot: u8) -> impl Iterator<Item = (u8, u8, &'static str)> {
     })
 }
 
+fn rivers_attacks(slot: u8) -> impl Iterator<Item = (u8, u8, &'static str)> {
+    super::RIVERS_CLIPS.iter().filter_map(move |clip| {
+        let variant = match clip.name {
+            "CROUCH_POKE" => slot + 2,
+            "DASH" => slot + 3,
+            "CORPSE_1" => slot + 4,
+            "LIONS_CLAW" => slot + 6,
+            _ => return None,
+        };
+        Some((clip.slot, variant, clip.name))
+    })
+}
+
 pub(super) fn starscourge_constants(out: &mut String, slot: u8) -> Result<()> {
     write_constants(out, slot, starscourge_attacks(slot))
 }
 
 pub(super) fn ruins_constants(out: &mut String, slot: u8) -> Result<()> {
     write_constants(out, slot, ruins_attacks(slot))
+}
+
+pub(super) fn rivers_constants(out: &mut String, slot: u8) -> Result<()> {
+    write_constants(out, slot, rivers_attacks(slot))
 }
 
 fn write_constants(
@@ -210,6 +227,27 @@ pub(super) fn bake_ruins(
     blade: &SingleBlade,
     slot: u8,
 ) -> Result<()> {
+    bake_single(body, bank, layer, blade, slot, ruins_attacks(slot))
+}
+
+pub(super) fn bake_rivers(
+    body: &Hunter,
+    bank: &mut Bank<'_>,
+    layer: &(Sampler, Binding<'_>),
+    blade: &SingleBlade,
+    slot: u8,
+) -> Result<()> {
+    bake_single(body, bank, layer, blade, slot, rivers_attacks(slot))
+}
+
+fn bake_single(
+    body: &Hunter,
+    bank: &mut Bank<'_>,
+    layer: &(Sampler, Binding<'_>),
+    blade: &SingleBlade,
+    slot: u8,
+    attacks: impl Iterator<Item = (u8, u8, &'static str)>,
+) -> Result<()> {
     let mut clip = super::ground_clip(RUINS_SOURCE, slot);
     clip.root_scale = 0.;
     let mut draw = bank.sample(&clip, &layer.0, &layer.1, &Timing::default())?;
@@ -219,7 +257,7 @@ pub(super) fn bake_ruins(
         draw.len()
     );
     fit_single(body, blade, &mut draw)?;
-    for (source, variant, name) in ruins_attacks(slot) {
+    for (source, variant, name) in attacks {
         let poses = attack_overlay(body, &blade.clearance, &draw, bank.poses(source)?)?;
         bank.add_poses(variant, &format!("draw into {name}"), poses)?;
     }

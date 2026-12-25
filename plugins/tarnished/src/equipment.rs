@@ -1,4 +1,4 @@
-use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, ruins, starscourge};
+use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, rivers, ruins, starscourge};
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
@@ -21,6 +21,7 @@ use mhgu_sdk::{
 pub struct Set {
     pub name: &'static CStr,
     pub category: WeaponCategory,
+    pub bleed: bool,
     pub graph: Graph,
     pub motions: MotionBanks<1>,
     pub hands: [Socket; 2],
@@ -28,7 +29,7 @@ pub struct Set {
     pub media: Media,
 }
 
-static SETS: &[&Set] = &[&starscourge::SET, &ruins::SET];
+static SETS: &[&Set] = &[&starscourge::SET, &ruins::SET, &rivers::SET];
 
 pub static ACTIONS: Actions = {
     let mut actions = Actions::new(0);

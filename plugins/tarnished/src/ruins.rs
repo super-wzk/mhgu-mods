@@ -23,6 +23,7 @@ const fn cut(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
     Hit {
         frames,
         group,
+        bleed: 0,
         damage: Damage::Cut { motion, stop },
     }
 }
@@ -30,6 +31,7 @@ const fn cut(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
 pub static SET: Set = Set {
     name: c"ruins",
     category: WeaponCategory::ColossalSword,
+    bleed: false,
     graph: Graph {
         idle: IDLE,
         walk: WALK,
@@ -118,6 +120,7 @@ pub static SET: Set = Set {
                     Hit {
                         frames: HIT_5,
                         group: 1,
+                        bleed: 0,
                         damage: Damage::Fixed {
                             percent: 20,
                             stun: 15,
@@ -176,6 +179,7 @@ pub static SET: Set = Set {
                     Hit {
                         frames: HIT_3905,
                         group: 2,
+                        bleed: 0,
                         damage: Damage::Fixed {
                             percent: 60,
                             stun: 25,

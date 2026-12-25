@@ -22,6 +22,7 @@ const fn cut(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
     Hit {
         frames,
         group,
+        bleed: 0,
         damage: Damage::Cut { motion, stop },
     }
 }
@@ -37,6 +38,7 @@ const fn gravity(
     Hit {
         frames,
         group,
+        bleed: 0,
         damage: Damage::Fixed {
             percent,
             stun,
@@ -49,6 +51,7 @@ const fn gravity(
 pub static SET: Set = Set {
     name: c"starscourge",
     category: WeaponCategory::ColossalSword,
+    bleed: false,
     graph: Graph {
         idle: IDLE,
         walk: WALK,

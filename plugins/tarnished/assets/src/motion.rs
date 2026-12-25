@@ -1,5 +1,6 @@
 //! Player motion selection and GU timelines baked from the same TAE clock
-//! for Starscourge Greatsword (paired) and Ruins Greatsword (two-handed).
+//! for Starscourge Greatsword (paired), Ruins Greatsword (two-handed),
+//! and Rivers of Blood (two-handed katana, 1.0x speed).
 use crate::{Gravity, asset, blades, sound, source::Player};
 use anyhow::{Context, Result, ensure};
 use eldenring_motion_port::{Bank, Clip, Hunter, Joint, Pose, Profile, Retargeter, Timing};
@@ -242,10 +243,133 @@ pub(super) const RUINS_CLIPS: &[Selection] = &[
     },
 ];
 
+// Rivers of Blood: two-handed katana at original 1.0x speed (a003 idle/walk/draw,
+// a029 2H katana normals/charged heavy, a777 Corpse Piler 3-stage, a600 Lion's Claw).
+pub(super) const RIVERS_CLIPS: &[Selection] = &[
+    Selection {
+        slot: 0,
+        name: "IDLE",
+        hkx: "a003_000000.hkx",
+        tae: "a029.tae",
+        event: 0,
+        judges: &[],
+        cancel: 0,
+    },
+    Selection {
+        slot: 1,
+        name: "WALK",
+        hkx: "a003_020100.hkx",
+        tae: "a029.tae",
+        event: 0,
+        judges: &[],
+        cancel: 0,
+    },
+    Selection {
+        slot: 2,
+        name: "LIGHT_1",
+        hkx: "a029_032000.hkx",
+        tae: "a029.tae",
+        event: 32000,
+        judges: &[200],
+        cancel: 115,
+    },
+    Selection {
+        slot: 3,
+        name: "LIGHT_2",
+        hkx: "a029_032010.hkx",
+        tae: "a029.tae",
+        event: 32010,
+        judges: &[210],
+        cancel: 115,
+    },
+    Selection {
+        slot: 4,
+        name: "LIGHT_3",
+        hkx: "a029_032020.hkx",
+        tae: "a029.tae",
+        event: 32020,
+        judges: &[220],
+        cancel: 103,
+    },
+    Selection {
+        slot: 5,
+        name: "HEAVY",
+        hkx: "a029_032505.hkx",
+        tae: "a029.tae",
+        event: 32505,
+        judges: &[300],
+        cancel: 103,
+    },
+    Selection {
+        slot: 6,
+        name: "CROUCH_POKE",
+        hkx: "a029_032300.hkx",
+        tae: "a029.tae",
+        event: 32300,
+        judges: &[330],
+        cancel: 103,
+    },
+    Selection {
+        slot: 7,
+        name: "DASH",
+        hkx: "a029_032200.hkx",
+        tae: "a029.tae",
+        event: 32200,
+        judges: &[320],
+        cancel: 103,
+    },
+    Selection {
+        slot: 8,
+        name: "CORPSE_1",
+        hkx: "a612_040000.hkx",
+        tae: "a777.tae",
+        event: 40000,
+        judges: &[3900, 3901, 3920, 3921],
+        cancel: 103,
+    },
+    Selection {
+        slot: 9,
+        name: "CORPSE_2",
+        hkx: "a612_040010.hkx",
+        tae: "a777.tae",
+        event: 40010,
+        judges: &[3902, 3903, 3904, 3922, 3923, 3924],
+        cancel: 103,
+    },
+    Selection {
+        slot: 10,
+        name: "CORPSE_3",
+        hkx: "a612_040020.hkx",
+        tae: "a777.tae",
+        event: 40020,
+        judges: &[3905, 3925],
+        cancel: 103,
+    },
+    Selection {
+        slot: 11,
+        name: "CHARGED_HEAVY",
+        hkx: "a029_032500.hkx",
+        tae: "a029.tae",
+        event: 32500,
+        judges: &[305],
+        cancel: 103,
+    },
+    Selection {
+        slot: 17,
+        name: "LIONS_CLAW",
+        hkx: "a600_040000.hkx",
+        tae: "a600.tae",
+        event: 40000,
+        judges: &[3000],
+        cancel: 103,
+    },
+];
+
 pub fn motion_files() -> impl Iterator<Item = &'static str> {
     STARSCOURGE_CLIPS
         .iter()
         .chain(RUINS_CLIPS)
+        .chain(RIVERS_CLIPS)
         .map(|clip| clip.hkx)
         .chain(draw::STARSCOURGE_SOURCES)
         .chain(std::iter::once(draw::RUINS_SOURCE))
@@ -300,26 +424,40 @@ fn action<'a>(tae: &'a Tae<'_>, id: i64) -> Result<&'a Animation<'a>> {
         .with_context(|| format!("missing player TAE {} action {id}", tae.header.id))
 }
 
-// Apply after the source TAE clock, only to attacks and their draw variants.
+// Apply after the source TAE clock, only to colossal-sword attacks and their draw variants.
 const ATTACK_RATE: f32 = 1.25;
 pub const PULL_FRAMES: u16 = 20;
 
-pub fn attack_frame(frame: u16) -> u16 {
-    (f32::from(frame) / ATTACK_RATE).round() as u16
+fn scaled_frame(frame: u16, rate: f32) -> u16 {
+    if rate == 1. {
+        frame
+    } else {
+        (f32::from(frame) / rate).round() as u16
+    }
 }
 
 /// Keep the extra 1/8 reduction between the last active frame and the
-/// cancel point. Measure it in whole 30 Hz ticks before speeding up the clip.
+/// cancel point for 1.25x colossal weapons; preserve 1.0x verbatim for katanas.
 struct AttackClock {
+    rate: f32,
     start: f32,
     lockout: f32,
     saved: f32,
 }
 
 impl AttackClock {
-    fn new(start: u16, chain: u16) -> Self {
+    fn new(start: u16, chain: u16, rate: f32) -> Self {
+        if rate == 1. {
+            return Self {
+                rate: 1.,
+                start: 0.,
+                lockout: 0.,
+                saved: 0.,
+            };
+        }
         let lockout = chain.saturating_sub(start);
         Self {
+            rate,
             start: f32::from(start),
             lockout: f32::from(lockout),
             saved: f32::from(((lockout + 8) / 16) * 2),
@@ -331,17 +469,23 @@ impl AttackClock {
     }
 
     fn frame(&self, frame: u16) -> u16 {
+        if self.rate == 1. && self.saved == 0. {
+            return frame;
+        }
         let frame = f32::from(frame);
-        ((frame - self.reduction(frame, self.lockout)) / ATTACK_RATE).round() as u16
+        ((frame - self.reduction(frame, self.lockout)) / self.rate).round() as u16
     }
 
     fn resample(&self, poses: &mut Vec<Pose>) {
+        if self.rate == 1. && self.saved == 0. {
+            return;
+        }
         // Invert the event clock in one pass. Preserve both endpoints so
         // rounding the clip length never changes the total root displacement.
         let end = poses.len() - 1;
         let last = usize::from(self.frame(end as u16));
         for i in 1..last {
-            let frame = i as f32 * ATTACK_RATE;
+            let frame = i as f32 * self.rate;
             let source = frame + self.reduction(frame, self.lockout - self.saved);
             let j = source as usize;
             poses[i] = poses[j].interpolate(&poses[j + 1], source.fract());
@@ -355,6 +499,16 @@ impl AttackClock {
 enum WeaponKind {
     Starscourge,
     Ruins,
+    Rivers,
+}
+
+impl WeaponKind {
+    fn rate(self) -> f32 {
+        match self {
+            Self::Starscourge | Self::Ruins => ATTACK_RATE,
+            Self::Rivers => 1.,
+        }
+    }
 }
 
 fn events(
@@ -377,6 +531,7 @@ fn events(
         }
         _ => (unique, weapon),
     };
+    let rate = kind.rate();
     let timing = Timing::from_animation(animation, attack.header.event_bank)?;
     let frame = |seconds: f32| (timing.elapsed(f64::from(seconds)) * 60.).round() as u16;
     let mut chain = None;
@@ -402,7 +557,7 @@ fn events(
                 writeln!(
                     generated,
                     "pub const HEAVY_CHARGE_END: u16 = {};",
-                    attack_frame(frame(event.end_seconds))
+                    scaled_frame(frame(event.end_seconds), rate)
                 )?;
             }
             Some(Fields::ActionFlag { flag_type: 24, .. }) => {
@@ -429,11 +584,11 @@ fn events(
                 let end = frame(event.end_seconds);
                 active_end = active_end.max(end);
                 hits.push(judge);
-                let first = attack_frame(start);
+                let first = scaled_frame(start, rate);
                 let last = match (kind, judge) {
                     (WeaponKind::Starscourge, 3900 | 3915) => first + (end - start),
                     (WeaponKind::Ruins, 5 | 3905) => first + (end - start).max(4),
-                    _ => attack_frame(end),
+                    _ => scaled_frame(end, rate),
                 };
                 writeln!(
                     generated,
@@ -441,7 +596,7 @@ fn events(
                 )?;
                 if matches!(kind, WeaponKind::Starscourge) && judge == 3900 {
                     active_end = active_end.max(start + PULL_FRAMES);
-                    let pull_end = attack_frame(start + PULL_FRAMES);
+                    let pull_end = scaled_frame(start + PULL_FRAMES, rate);
                     writeln!(generated, "pub const PULL_END: u16 = {pull_end};")?;
                 } else if matches!(kind, WeaponKind::Starscourge) && judge == 3915 {
                     cues.push((start, "Ground { route: 3, detached: true }".into()));
@@ -463,6 +618,9 @@ fn events(
                     (WeaponKind::Starscourge, 450552, 10110) => "Blades",
                     // Ruins Greatsword: route 0 = sword gravity charge (450115)
                     (WeaponKind::Ruins, 450115, 10300) => "Blades",
+                    // Rivers of Blood Corpse Piler: route 0 = blood slash (450861), 1 = splatter (450862)
+                    (WeaponKind::Rivers, 450861, 20) => "Ground { route: 0, detached: true }",
+                    (WeaponKind::Rivers, 450862, 20) => "Ground { route: 1, detached: true }",
                     _ => continue,
                 };
                 cues.push((start, cue.into()));
@@ -477,6 +635,7 @@ fn events(
     let sound_fn = match kind {
         WeaponKind::Starscourge => sound::starscourge_request,
         WeaponKind::Ruins => sound::ruins_request,
+        WeaponKind::Rivers => sound::rivers_request,
     };
     for event in &weapon.events {
         if let Some(Fields::SlotSound {
@@ -501,9 +660,9 @@ fn events(
             .first()
             .copied()
             .with_context(|| format!("missing recovery in {id}"))?,
-        WeaponKind::Ruins => {
-            // Some 2H TAE entries (e.g. 32020, 32310) emit the first 605 slightly before
-            // the cancel point. Keep its short return blend while ensuring recover > chain.
+        WeaponKind::Ruins | WeaponKind::Rivers => {
+            // Some 2H TAE entries (e.g. a026 32020/32310, a029 32500/32505, a777 40020) emit
+            // the first 605 before the cancel point. Keep its return blend while ensuring recover > chain.
             let first = recoveries
                 .first()
                 .copied()
@@ -511,11 +670,11 @@ fn events(
             (first.0.max(chain_src + 8), first.1.clamp(12, 40))
         }
     };
-    let clock = AttackClock::new(active_end, chain_src);
+    let clock = AttackClock::new(active_end, chain_src, rate);
     let chain = clock.frame(chain_src);
     let recover = clock.frame(recover_src).max(chain + 4);
-    let blend_in = attack_frame(blend_in);
-    let blend_out = attack_frame(blend_out_src);
+    let blend_in = scaled_frame(blend_in, rate);
+    let blend_out = scaled_frame(blend_out_src, rate);
     let heavy_armor = match heavy_armor {
         Some((start, end)) => format!("Some(({}, {}))", clock.frame(start), clock.frame(end)),
         None => "None".into(),
@@ -600,6 +759,7 @@ pub fn bake_all(
     assets: &mut Vec<Asset>,
     starscourge_gen: &mut String,
     ruins_gen: &mut String,
+    rivers_gen: &mut String,
 ) -> Result<BakedMotions> {
     let tables = source.compendia()?;
     let container = source.hkx("skeleton.hkx", &tables)?.animation_container()?;
@@ -610,8 +770,10 @@ pub fn bake_all(
     let bodies = [hunter(root, "m")?, hunter(root, "f")?];
 
     let shared = source.tae("a026.tae")?;
+    let a029 = source.tae("a029.tae")?;
     let a138 = source.tae("a138.tae")?;
     let a600 = source.tae("a600.tae")?;
+    let a777 = source.tae("a777.tae")?;
     let a832 = source.tae("a832.tae")?;
     let a833 = source.tae("a833.tae")?;
 
@@ -732,6 +894,62 @@ pub fn bake_all(
         reports.len()
     );
     assets.push(asset(r"player\mot\tarnished\ruins", arc::MOTION, lmt));
+
+    // --- 3. Rivers of Blood (two-handed single katana, 1.0x speed) ---
+    let (mut male, mut female) = make_retargeters(skeleton, &bodies)?;
+    let (rb_idle, rb_binding) = decode_hkx(source, &tables, RIVERS_CLIPS[0].hkx)?;
+    let rb_drawn = rb_idle.sample_pose(skeleton, &rb_binding, 0.)?;
+    let hands = single_grip(&mut male, &rb_drawn)?;
+    let alt_hands = single_grip(&mut female, &rb_drawn)?;
+    ensure!(
+        hands[0].position.abs_diff_eq(alt_hands[0].position, 1e-4)
+            && hands[0].rotation.abs_diff_eq(alt_hands[0].rotation, 1e-5),
+        "Rivers hunter body variants need separate hand sockets"
+    );
+    let rb_rig = Rig { scale, hands };
+    let rb_blade = blades::bake_rivers(source, root, &rb_rig, assets, rivers_gen)?;
+    let mut standard = Bank::new(&male).with_hand_clearance(&rb_blade.clearance);
+    let mut alternate = Bank::new(&female).with_hand_clearance(&rb_blade.clearance);
+    let rb_motions = std::iter::once(Ok((rb_idle, rb_binding)))
+        .chain(RIVERS_CLIPS[1..].iter().map(|c| decode_hkx(source, &tables, c.hkx)));
+    for (selection, motion) in RIVERS_CLIPS.iter().zip(rb_motions) {
+        let slot = selection.slot;
+        let name = selection.hkx;
+        let (sampler, binding) = motion?;
+        let clip = Clip {
+            loop_frame: (selection.event == 0).then_some(0),
+            root_scale: if slot == 0 { 0. } else { 1. },
+            ..ground_clip(name, slot)
+        };
+        writeln!(rivers_gen, "pub const {}: u8 = {slot};", selection.name)?;
+        let tae = match selection.tae {
+            "a777.tae" => &a777,
+            "a600.tae" => &a600,
+            _ => &a029,
+        };
+        let (timing, clock) = events(WeaponKind::Rivers, selection, &a029, tae, rivers_gen)?;
+        for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
+            if let Some(clock) = &clock {
+                let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
+                rb_blade.clearance.apply(body, &mut poses);
+                clock.resample(&mut poses);
+                bank.add_poses(clip.slot, name, poses)?;
+            } else {
+                bank.add_timed(&clip, &sampler, &binding, &timing)?;
+            }
+        }
+    }
+    let rb_draw_slot = 12;
+    draw::bake_rivers(&bodies[0], &mut standard, &rg_draw_layer, &rb_blade, rb_draw_slot)?;
+    draw::bake_rivers(&bodies[1], &mut alternate, &rg_draw_layer, &rb_blade, rb_draw_slot)?;
+    draw::rivers_constants(rivers_gen, rb_draw_slot)?;
+    let (lmt, reports) = standard.finish_variants(alternate)?;
+    let wrist = reports.iter().map(|r| r.max_wrist_error).fold(0f32, f32::max);
+    println!(
+        "rivers · {} hunter clips · max wrist error {wrist:.4}",
+        reports.len()
+    );
+    assets.push(asset(r"player\mot\tarnished\rivers", arc::MOTION, lmt));
 
     Ok(BakedMotions {
         scale,

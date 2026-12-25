@@ -5,11 +5,13 @@ extern crate alloc;
 
 mod ash;
 mod battle;
+mod bleed;
 mod controls;
 mod equipment;
 mod media;
 mod motion;
 mod moveset;
+mod rivers;
 mod ruins;
 mod shock;
 mod starscourge;
@@ -38,9 +40,23 @@ static CONTROLS: HunterController = HunterController {
     ..HunterController::new(&GROUP, STYLE_ID, battle::update, battle::exit)
 };
 
+extern "C" fn skill_applicable(skill: u32) -> i8 {
+    match skill {
+        // Status Atk +2 / +1 / -1, Critical Status, and compound Status+2 skills.
+        78 | 79 | 80 | 148 | 270 | 288 => 1,
+        _ => -1,
+    }
+}
+
+extern "C" fn begin_hunt() {
+    shock::begin_hunt();
+    bleed::reset();
+}
+
 static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::ground_motion),
     guard_half_angle: 0x4000,
+    skill_applicable: Some(skill_applicable),
     ..rules::Rules::EMPTY
 };
 
@@ -63,6 +79,7 @@ mod entry {
     #[forge::entry]
     fn main() {
         super::registry::when_ready(register);
+        mhgu_utilities_api::damage_numbers::when_ready(super::bleed::register_damage_style);
     }
 
     extern "C" fn register() {
@@ -96,15 +113,18 @@ fn register() -> Result<(), RegisterError> {
         || !manual::bind(STYLE_ID, include_str!("manual.txt"))
         || !unsafe { preload::bind(STYLE_ID, motion::preload) }
         || !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) }
+        || !remote::bind_monster_state(STYLE_ID, bleed::receive)
         || !part_motion::bind(STYLE_ID, &motion::PRIMARY)
         || !part_motion::bind_offhand_template(TYPE, &motion::OFFHAND)
         || !hit::bind(
             STYLE_ID,
             &hit::HitHooks {
-                begin_hunt: Some(shock::begin_hunt),
+                begin_hunt: Some(begin_hunt),
                 enqueue: Some(shock::enqueue),
                 expand: Some(shock::expand),
                 observe_hurt: Some(battle::gravity),
+                on_part: Some(bleed::on_part),
+                finish_pass: Some(bleed::finish_pass),
                 ..Default::default()
             },
         )

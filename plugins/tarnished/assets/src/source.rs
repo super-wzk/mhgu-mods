@@ -13,9 +13,10 @@ use std::collections::BTreeMap;
 const LIMIT: usize = 512 << 20;
 const STARSCOURGE_PART: &str = "parts/wp_a_0454.partsbnd.dcx";
 const RUINS_PART: &str = "parts/wp_a_0623.partsbnd.dcx";
+const RIVERS_PART: &str = "parts/wp_a_0554.partsbnd.dcx";
 const COMMON_SFX: &str = "sfx/sfxbnd_commoneffects.ffxbnd.dcx";
 
-const DATA0_PATHS: &[&str] = &[STARSCOURGE_PART, RUINS_PART, COMMON_SFX];
+const DATA0_PATHS: &[&str] = &[STARSCOURGE_PART, RUINS_PART, RIVERS_PART, COMMON_SFX];
 
 // Data3 stores path IDs. Select the actual clips by their names inside each
 // binder, independently of how this release grouped the animation classes.
@@ -36,8 +37,10 @@ const ANIBNDS: &[&str] = &[
 
 const REQUIRED_TAES: &[&str] = &[
     "a026.tae",
+    "a029.tae",
     "a138.tae",
     "a600.tae",
+    "a777.tae",
     "a832.tae",
     "a833.tae",
 ];
@@ -52,6 +55,10 @@ const SFX_MEMBERS: &[&str] = &[
     "f000450111.fxr",
     "f000450115.fxr",
     "f000450116.fxr",
+    // Rivers of Blood (Corpse Piler + Hemorrhage proc) FXRs
+    "f000450861.fxr",
+    "f000450862.fxr",
+    "f000004080.fxr",
     // Retail textures referenced by selected configs
     "s10011_a.tpf",
     "s10020_a.tpf",
@@ -66,6 +73,9 @@ const SFX_MEMBERS: &[&str] = &[
     "s33015_a.tpf",
     "s33025_a.tpf",
     "s43011_a.tpf",
+    "s50001_a.tpf",
+    "s51001_a.tpf",
+    "s51011_a.tpf",
     // FLVER diffuse samplers for the shockwave shell, rubble and rising stone.
     "s34031_a.tpf",
     "s84004_a.tpf",
@@ -128,6 +138,7 @@ fn read_binder(
 pub struct Player {
     pub starscourge_parts: BTreeMap<String, Vec<u8>>,
     pub ruins_parts: BTreeMap<String, Vec<u8>>,
+    pub rivers_parts: BTreeMap<String, Vec<u8>>,
     pub sfx: BTreeMap<String, Vec<u8>>,
     files: BTreeMap<String, Vec<u8>>,
     tables: Vec<Vec<u8>>,
@@ -136,7 +147,7 @@ pub struct Player {
 fn selected(name: &str) -> bool {
     name == "skeleton.hkx"
         || name.ends_with(".compendium")
-        || name == "a26.tae"
+        || matches!(name, "a26.tae" | "a29.tae")
         || REQUIRED_TAES.contains(&name)
         || motion_files().any(|file| file == name)
 }
@@ -161,7 +172,11 @@ impl Player {
                 if name.ends_with(".compendium") {
                     player.tables.push(data);
                 } else {
-                    let name = if name == "a26.tae" { "a026.tae" } else { name };
+                    let name = match name {
+                        "a26.tae" => "a026.tae",
+                        "a29.tae" => "a029.tae",
+                        other => other,
+                    };
                     player.files.insert(name.to_owned(), data);
                 }
             })
@@ -176,6 +191,7 @@ impl Player {
         for (part_path, target) in [
             (STARSCOURGE_PART, &mut player.starscourge_parts),
             (RUINS_PART, &mut player.ruins_parts),
+            (RIVERS_PART, &mut player.rivers_parts),
         ] {
             let part = dat.join(part_path)?;
             read_binder(
@@ -254,7 +270,11 @@ mod tests {
             let mut found = std::collections::BTreeSet::new();
             for path in ANIBNDS {
                 read_binder(&live.join(path)?, selected, |name, _| {
-                    let name = if name == "a26.tae" { "a026.tae" } else { name };
+                    let name = match name {
+                        "a26.tae" => "a026.tae",
+                        "a29.tae" => "a029.tae",
+                        other => other,
+                    };
                     found.insert(name.to_owned());
                 })?;
             }
@@ -273,8 +293,11 @@ mod tests {
             let player = Player::read(&game)?;
             assert!(player.starscourge_parts.keys().any(|k| k.ends_with(".flver")));
             assert!(player.ruins_parts.keys().any(|k| k.ends_with(".flver")));
+            assert!(player.rivers_parts.keys().any(|k| k.ends_with(".flver")));
             assert!(player.sfx.contains_key("f000450550.fxr"));
             assert!(player.sfx.contains_key("f000450116.fxr"));
+            assert!(player.sfx.contains_key("f000450861.fxr"));
+            assert!(player.sfx.contains_key("f000004080.fxr"));
         }
         Ok(())
     }
@@ -307,6 +330,7 @@ mod tests {
         assert_eq!(game.join(ANIBNDS[0])?.read_to_string()?, "player");
         assert_eq!(game.join(STARSCOURGE_PART)?.read_to_string()?, "asset");
         assert_eq!(game.join(RUINS_PART)?.read_to_string()?, "asset");
+        assert_eq!(game.join(RIVERS_PART)?.read_to_string()?, "asset");
         assert_eq!(game.join(COMMON_SFX)?.read_to_string()?, "asset");
         Ok(())
     }
@@ -316,8 +340,10 @@ mod tests {
         for file in [
             "skeleton.hkx",
             "a26.tae",
+            "a29.tae",
             "a138.tae",
             "a600.tae",
+            "a777.tae",
             "a832.tae",
             "a833.tae",
             "a002_020100.hkx",
@@ -329,7 +355,12 @@ mod tests {
             "a026_032500.hkx",
             "a026_032505.hkx",
             "a026_034000.hkx",
+            "a029_032000.hkx",
+            "a029_032500.hkx",
             "a600_040000.hkx",
+            "a612_040000.hkx",
+            "a612_040010.hkx",
+            "a612_040020.hkx",
             "a668_040000.hkx",
             "a832_040000.hkx",
             "a832_040010.hkx",
