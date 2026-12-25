@@ -402,8 +402,12 @@ def verify_smithy(image):
     g.select(0)
     smith.open_upgrades()
     assert g.half(owner + 8386) == 11 and native[-1] == record(57)
+    # The previous GU record had four pages and was displaying its last one.
+    g.run(0x54EDEC, owner + 8072, 4, 7, 0)
+    g.cpu.mem_write(owner + 8085, b"\x03")
     smith.press(RIGHT)
     assert cursor() == 1 and g.get(owner + 11808) == 9
+    assert g.half(owner + 8092) == 2 and g.cpu.mem_read(owner + 8085, 1) == b"\0"
     smith.press(RIGHT)
     assert cursor() == 2 and g.get(owner + 11808) == 0x8000
     g.run(0x5B91E0, panel)
@@ -418,11 +422,14 @@ def verify_smithy(image):
     assert g.half(owner + 4) == 0x107 and cursor() == 4
     for _ in range(3):
         smith.press(LEFT)
+    smith.press(0x20000)
+    assert cursor() == 1 and g.cpu.mem_read(owner + 8085, 1) == b"\x01"
     smith.press(0x200)
     g.run(0x5B91E0, panel)
     assert names[-1] == "Custom weapon", names
     assert masks[-1] == bytes([0, 1, 0, 0, 0, 0]), masks
     assert cursor() == 1001, cursor()
+    assert g.half(owner + 8092) == 2 and g.cpu.mem_read(owner + 8085, 1) == b"\0"
     assert g.get(owner + 11808) == 9
     smith.press(A)
     assert g.half(owner + 4) == 0x1907 and g.half(owner + 10472) == 100

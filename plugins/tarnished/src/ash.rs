@@ -1,11 +1,12 @@
-//! Tarnished weapon categories and bindable Ashes of War.
-use crate::{bleed, equipment};
+//! Tarnished weapon categories, bindable Ashes of War, and infusion customization provider.
+use crate::{bleed, equipment, infusion};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::{
     sync::Shared,
     weapon::{
         customization::{
-            self, CustomParams, CustomizationOption, CustomizationProvider, PanelInfo,
+            self, CustomParams, CustomizationOption, CustomizationProvider,
+            EffectiveWeaponStats, PanelInfo,
         },
         trade::Material,
     },
@@ -165,9 +166,11 @@ pub const fn decode_id(params: CustomParams) -> u16 {
     u16::from_le_bytes([params[0], params[1]])
 }
 
-pub const fn encode_id(id: u16) -> CustomParams {
+pub const fn with_ash(mut params: CustomParams, id: u16) -> CustomParams {
     let [lo, hi] = id.to_le_bytes();
-    [lo, hi, 0, 0, 0, 0, 0, 0]
+    params[0] = lo;
+    params[1] = hi;
+    params
 }
 
 pub fn resolve_for_category(
@@ -189,9 +192,41 @@ pub unsafe fn bound_slot_for_actor(actor: u32, binding: equipment::Binding) -> O
     binding.set.graph.ash_slot(ash.id)
 }
 
-static DETAILS_BUF: Shared<[u8; 384]> = Shared::new([0; 384]);
+// Ring buffers keep consecutive panel() queries (main + comparison candidate) from aliasing.
+struct RingBuf<const SLOTS: usize, const CAP: usize> {
+    next: usize,
+    bufs: [[u8; CAP]; SLOTS],
+}
 
-fn push_u16(mut value: u16, push: &mut impl FnMut(&[u8])) {
+impl<const SLOTS: usize, const CAP: usize> RingBuf<SLOTS, CAP> {
+    const fn new() -> Self {
+        Self {
+            next: 0,
+            bufs: [[0; CAP]; SLOTS],
+        }
+    }
+
+    fn write(&mut self, fill: impl FnOnce(&mut dyn FnMut(&[u8]))) -> *const c_char {
+        let slot = self.next;
+        self.next = (self.next + 1) % SLOTS;
+        let buf = &mut self.bufs[slot];
+        let mut len = 0usize;
+        let mut push = |bytes: &[u8]| {
+            let room = buf.len().saturating_sub(1 + len);
+            let n = bytes.len().min(room);
+            buf[len..len + n].copy_from_slice(&bytes[..n]);
+            len += n;
+        };
+        fill(&mut push);
+        buf[len] = 0;
+        buf.as_ptr().cast::<c_char>()
+    }
+}
+
+static PRIMARY_BUF: Shared<RingBuf<4, 96>> = Shared::new(RingBuf::new());
+static DETAILS_BUF: Shared<RingBuf<4, 512>> = Shared::new(RingBuf::new());
+
+fn push_u16(mut value: u16, push: &mut dyn FnMut(&[u8])) {
     let mut digits = [0u8; 5];
     let mut i = digits.len();
     loop {
@@ -205,35 +240,41 @@ fn push_u16(mut value: u16, push: &mut impl FnMut(&[u8])) {
     push(&digits[i..]);
 }
 
+fn format_primary(category: WeaponCategory, inf: &'static infusion::Infusion) -> *const c_char {
+    if inf.id == infusion::STANDARD_ID {
+        return category.panel_label().as_ptr();
+    }
+    PRIMARY_BUF.with(|ring| {
+        ring.write(|push| {
+            push(category.label().to_bytes());
+            push("｜质变：".as_bytes());
+            push(inf.name.to_bytes());
+        })
+    })
+}
+
 fn format_details_suffix(
     category: WeaponCategory,
+    inf: &'static infusion::Infusion,
     ash: Option<&'static AshOfWar>,
     bleed_base: Option<u16>,
 ) -> *const c_char {
-    DETAILS_BUF.with(|buf| {
-        let mut len = 0usize;
-        let mut push = |bytes: &[u8]| {
-            let room = buf.len().saturating_sub(1 + len);
-            let n = bytes.len().min(room);
-            buf[len..len + n].copy_from_slice(&bytes[..n]);
-            len += n;
-        };
-        push("武器类型：".as_bytes());
-        push(category.label().to_bytes());
-        if let Some(base) = bleed_base {
-            push("\n出血基础值：".as_bytes());
-            push_u16(base, &mut push);
-            push("（随攻击力成长，吃特攻/特会）".as_bytes());
-        }
-        push("\n战灰：".as_bytes());
-        if let Some(ash) = ash {
-            push(ash.name.to_bytes());
-            push("（按特殊攻击键发动）".as_bytes());
-        } else {
-            push("无（可在工房强化页面绑定）".as_bytes());
-        }
-        buf[len] = 0;
-        buf.as_ptr().cast::<c_char>()
+    DETAILS_BUF.with(|ring| {
+        ring.write(|push| {
+            push("武器类型：".as_bytes());
+            push(category.label().to_bytes());
+            push("\n质变：".as_bytes());
+            push(inf.name.to_bytes());
+            if inf.art_gauge_bonus {
+                push("（狩技积攒×1.2）".as_bytes());
+            }
+            if let Some(base) = bleed_base {
+                push("\n出血基础值：".as_bytes());
+                push_u16(base, push);
+            }
+            push("\n战灰：".as_bytes());
+            push(ash.map_or("无".as_bytes(), |a| a.name.to_bytes()));
+        })
     })
 }
 
@@ -251,6 +292,7 @@ unsafe extern "C" fn panel(
     };
     let params = unsafe { *params };
     let ash = resolve_for_category(binding.category, params);
+    let inf = infusion::resolve(params);
     let secondary = ash.map_or(c"战灰：无", |a| a.panel_label);
     let bleed_base = binding
         .set
@@ -259,10 +301,10 @@ unsafe extern "C" fn panel(
         .flatten();
     unsafe {
         out.write(PanelInfo {
-            primary: binding.category.panel_label().as_ptr(),
+            primary: format_primary(binding.category, inf),
             secondary_label: secondary.as_ptr(),
             secondary_value: -1,
-            details_suffix: format_details_suffix(binding.category, ash, bleed_base),
+            details_suffix: format_details_suffix(binding.category, inf, ash, bleed_base),
         });
     }
     true
@@ -281,8 +323,12 @@ unsafe extern "C" fn list_options(
     let Some(binding) = equipment::resolve_id(equipment_id) else {
         return 0;
     };
-    let current = resolve_for_category(binding.category, unsafe { *params }).map_or(0, |a| a.id);
-    let mut count = 0usize;
+    let params = unsafe { *params };
+    let current_ash = resolve_for_category(binding.category, params).map_or(0, |a| a.id);
+    let current_inf = infusion::resolve(params).id;
+    unsafe { out.write(CustomizationOption::section(c"战灰")) };
+    let mut count = 1usize;
+
     for ash in ASHES {
         if !ash.compatible.contains(binding.category)
             || binding.set.graph.ash_slot(ash.id).is_none()
@@ -297,19 +343,52 @@ unsafe extern "C" fn list_options(
                 label: ash.bind_label.as_ptr(),
                 zenny: 0,
                 materials: [Material::EMPTY; 4],
-                next_params: encode_id(ash.id),
-                active: current == ash.id,
+                next_params: with_ash(params, ash.id),
+                active: current_ash == ash.id,
             });
         }
         count += 1;
     }
-    if current != 0 && count < capacity {
+    if current_ash != 0 && count < capacity {
         unsafe {
             out.add(count).write(CustomizationOption {
                 label: c"卸下战灰".as_ptr(),
                 zenny: 0,
                 materials: [Material::EMPTY; 4],
-                next_params: [0; 8],
+                next_params: with_ash(params, 0),
+                active: false,
+            });
+        }
+        count += 1;
+    }
+
+    if count >= capacity {
+        return count;
+    }
+    unsafe { out.add(count).write(CustomizationOption::section(c"质变")) };
+    count += 1;
+    for inf in infusion::INFUSIONS {
+        if count >= capacity {
+            break;
+        }
+        unsafe {
+            out.add(count).write(CustomizationOption {
+                label: inf.option_label.as_ptr(),
+                zenny: 0,
+                materials: [Material::EMPTY; 4],
+                next_params: infusion::with_infusion(params, inf.id),
+                active: current_inf == inf.id,
+            });
+        }
+        count += 1;
+    }
+    if current_inf != infusion::STANDARD_ID && count < capacity {
+        unsafe {
+            out.add(count).write(CustomizationOption {
+                label: infusion::STANDARD.option_label.as_ptr(),
+                zenny: 0,
+                materials: [Material::EMPTY; 4],
+                next_params: infusion::with_infusion(params, infusion::STANDARD_ID),
                 active: false,
             });
         }
@@ -318,7 +397,24 @@ unsafe extern "C" fn list_options(
     count
 }
 
+unsafe extern "C" fn resolve_stats(
+    equipment_id: u16,
+    _upgrade: u16,
+    params: *const CustomParams,
+    stats: *mut EffectiveWeaponStats,
+) {
+    if params.is_null() || stats.is_null() {
+        return;
+    }
+    let Some(binding) = equipment::resolve_id(equipment_id) else {
+        return;
+    };
+    let inf = infusion::resolve(unsafe { *params });
+    infusion::apply(binding.category, inf, unsafe { &mut *stats });
+}
+
 pub static PROVIDER: CustomizationProvider = CustomizationProvider {
     panel: Some(panel),
     list_options: Some(list_options),
+    resolve_stats: Some(resolve_stats),
 };

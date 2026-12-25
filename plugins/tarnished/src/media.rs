@@ -18,6 +18,8 @@ use mhgu_sdk::{
 
 pub struct Media {
     pub shapes: CachedHitShape,
+    /// Indexed by HTS group. GU may allocate either contact slot to either hand.
+    pub blades: &'static [crate::sweep::Blade],
     pub effects: particle::Bank,
     pub sounds: sound::Bank,
     /// Blade-attached effect offsets in wrist local space (1 for single sword, 2 for paired).
@@ -25,7 +27,10 @@ pub struct Media {
 }
 
 #[derive(Default)]
-pub struct Blades([Option<u16>; 2]);
+pub struct Blades {
+    serials: [Option<u16>; 2],
+    pub sweeps: [Option<crate::sweep::Sweep>; 2],
+}
 
 impl Blades {
     // The opening pull follows the hunter's root for its full window.
@@ -47,7 +52,8 @@ impl Blades {
             let policy = HitPolicy::DEFAULT.group(group, 0);
             if unsafe { policy.fixed(actor, contact, damage, shape) } {
                 contact.set_art_gain(art_gain);
-                self.0[index] = Some(contact.hit_serial());
+                self.serials[index] = Some(contact.hit_serial());
+                self.sweeps[index] = None;
             }
             return;
         }
@@ -55,7 +61,7 @@ impl Blades {
 
     /// Only the contact constructed by this action may be closed on interruption.
     pub unsafe fn cancel(&self, actor: u32) {
-        for (offset, blade) in BLADE_CONTACT_OFFSETS.into_iter().zip(self.0) {
+        for (offset, blade) in BLADE_CONTACT_OFFSETS.into_iter().zip(self.serials) {
             if let Some(blade) = blade
                 && let Some(hit) = unsafe { Contact::from_raw(actor + offset) }
                 && hit.owner_address() == actor
@@ -71,7 +77,8 @@ impl Blades {
 const BLADE_SLOTS: usize = 2 * 3;
 const ACTION_WORLD_SLOTS: usize = 3 + 6;
 const ACTION_SLOTS: usize = BLADE_SLOTS + ACTION_WORLD_SLOTS;
-const DETACHED_SLOTS: usize = 7 * 9;
+const STEP_SLOTS: usize = 10;
+const DETACHED_SLOTS: usize = 7 * STEP_SLOTS;
 const PER_HUNTER: usize = ACTION_SLOTS + DETACHED_SLOTS;
 static UNITS: TrackedUnits<{ PER_HUNTER * PLAYER_COUNT }> = TrackedUnits::new();
 static ACTION_CURSOR: Shared<[usize; PLAYER_COUNT]> = Shared::new([0; PLAYER_COUNT]);
@@ -123,6 +130,7 @@ pub unsafe fn emit_ground(
     mut position: [f32; 3],
     yaw: u16,
     detached: bool,
+    rings: Option<(u32, [u16; 3])>,
 ) {
     let (cursors, offset, capacity) = if detached {
         (&DETACHED_CURSOR, ACTION_SLOTS, DETACHED_SLOTS)
@@ -133,18 +141,34 @@ pub unsafe fn emit_ground(
     if layers == 0 || layers > capacity {
         return;
     }
+    // Keep detached slots aligned even after a seven-layer charged burst.
+    // Otherwise the last step can wrap over the first step of the same wave.
+    let stride = if detached { STEP_SLOTS } else { layers };
+    if layers > stride {
+        return;
+    }
     let slot = cursors.with(|state| {
         let cur = &mut state[index];
-        if *cur + layers > capacity {
+        if *cur + stride > capacity {
             *cur = 0;
         }
         let start = *cur;
-        *cur += layers;
+        *cur += stride;
         index * PER_HUNTER + offset + start
     });
     // A small bias keeps coplanar sheets above the floor's depth buffer.
     position[1] += 1.;
-    unsafe { UNITS.emit_layers(fx, route, Anchor::World(position, yaw), u32::MAX, slot) };
+    let mut upright = u32::MAX;
+    if let Some((mask, angles)) = rings {
+        let tilted = Anchor::ScaledWorld {
+            position,
+            angles,
+            scale: 1.,
+        };
+        unsafe { UNITS.emit_layers(fx, route, tilted, mask, slot) };
+        upright &= !mask;
+    }
+    unsafe { UNITS.emit_layers(fx, route, Anchor::World(position, yaw), upright, slot) };
 }
 
 impl Set {
@@ -177,15 +201,57 @@ impl Set {
                     unsafe { UNITS.emit_layers(fx, 0, anchor, u32::MAX, base + offset) };
                 }
             }
-            Cue::Ground { route, detached } => {
+            Cue::Spray(route) => {
+                let Some(parent) = hunter.character().particle_parent() else {
+                    return;
+                };
+                let anchor = Anchor::JointPose {
+                    parent,
+                    joint: self.hands[0].joint as i16,
+                    offset: Some(self.media.edges[0]),
+                };
+                // Two spray layers and a separate end-of-combo splash.
+                let slot = base + 2 * route;
+                unsafe {
+                    UNITS.stop_slots(slot..slot + 2);
+                    UNITS.emit_layers(fx, route, anchor, u32::MAX, slot);
+                }
+            }
+            Cue::Trail(route) => {
+                let actor = hunter.character();
+                let anchor = Anchor::World(actor.position(), actor.model_yaw());
+                let slot = base + BLADE_SLOTS;
+                unsafe {
+                    UNITS.stop_slots(slot..slot + ACTION_WORLD_SLOTS);
+                    UNITS.emit_layers(fx, route, anchor, u32::MAX, slot);
+                }
+            }
+            Cue::Ground {
+                route,
+                detached,
+                rings,
+            } => {
                 let actor = hunter.character();
                 let mut position = actor.position();
-                if let Some(floor) = actor.floor_at(position)
-                    && (position[1] - floor).abs() <= 80.
-                {
-                    position[1] = floor;
-                }
-                unsafe { emit_ground(fx, index, route, position, actor.model_yaw(), detached) };
+                let yaw = actor.model_yaw();
+                let tilt = actor
+                    .floor_at(position)
+                    .filter(|floor| (position[1] - floor).abs() <= 80.)
+                    .and_then(|floor| {
+                        position[1] = floor;
+                        crate::terrain::ring_angles(actor, position, yaw)
+                    });
+                unsafe {
+                    emit_ground(
+                        fx,
+                        index,
+                        route,
+                        position,
+                        yaw,
+                        detached,
+                        tilt.map(|a| (rings, a)),
+                    )
+                };
             }
         }
     }
@@ -221,13 +287,7 @@ impl Set {
                 };
                 unsafe {
                     crate::shock::spawn_strike(
-                        hunter,
-                        hit.group,
-                        hit.bleed,
-                        &strike,
-                        radius,
-                        forward,
-                        &shape,
+                        hunter, hit.group, hit.bleed, &strike, radius, forward, &shape,
                     );
                 }
                 return;
@@ -279,7 +339,16 @@ impl Set {
         {
             for (i, serial) in serials().into_iter().enumerate() {
                 if serial != before[i] {
-                    blades.0[i] = serial;
+                    blades.serials[i] = serial;
+                    blades.sweeps[i] = serial.and_then(|serial| {
+                        let blade = self.media.blades.get(usize::from(hit.group))?;
+                        shape.rows_in_first_group(crate::sweep::COUNT as u32)?;
+                        Some(crate::sweep::Sweep::new(
+                            blade,
+                            actor + BLADE_CONTACT_OFFSETS[i],
+                            serial,
+                        ))
+                    });
                 }
             }
         }

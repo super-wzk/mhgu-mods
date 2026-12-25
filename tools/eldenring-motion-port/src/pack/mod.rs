@@ -154,12 +154,12 @@ impl Plan {
         self.build_with_particles(files, target, |_, _| {})
     }
 
-    /// Adapt sampled curves to the caller's anchors before encoding each GU emitter.
+    /// Adjust the emitter delay and sampled curves before encoding each GU emitter.
     pub fn build_with_particles(
         &self,
         files: &Files<'_>,
         target: Target<'_>,
-        adapt: impl Fn(&Layer, &mut Vec<mhgu_resource::particle::Key>),
+        adapt: impl Fn(&mut Layer, &mut Vec<mhgu_resource::particle::Key>),
     ) -> Result<(Vec<u8>, Manifest)> {
         if self.name.is_empty()
             || self.name.len() > 32

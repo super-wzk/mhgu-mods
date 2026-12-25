@@ -23,7 +23,7 @@ pub unsafe extern "C" fn preload(actor: u32) {
 pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     let private = request >> 16 == 1;
     let fallback = if private { NO_MOTION } else { PASS };
-    if !private && !(5001..=5004).contains(&request) {
+    if !private && !matches!(request, 5001..=5004 | 5009) {
         return PASS;
     }
     let Some(binding) = (unsafe { equipment::resolve(actor) }) else {
@@ -35,6 +35,7 @@ pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
         5002 => set.graph.transfer.draw,
         5003 => set.graph.transfer.sheathe,
         5004 => set.graph.walk,
+        5009 => set.graph.transfer.moving_sheathe,
         _ if request & 0xffff < 128
             && set
                 .graph
@@ -66,6 +67,8 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
         5002
     } else if slot == set.graph.transfer.sheathe {
         5003
+    } else if slot == set.graph.transfer.moving_sheathe {
+        5009
     } else if slot == set.graph.walk {
         5004
     } else if set.graph.find(set.graph.transfer.base(slot)).is_some() {
@@ -101,9 +104,17 @@ fn socket(pose: Pose, hand: usize, frame: f32) -> Socket {
     let transfer = &set.graph.transfer;
     let back = set.back[hand];
     let mut held = set.hands[hand];
+    if matches!(pose.motion, 5003 | 5009) {
+        let [start, end, dock] = transfer.stow[hand].map(f32::from);
+        if frame >= dock {
+            return back;
+        }
+        let t = ((frame - start) / (end - start)).clamp(0., 1.);
+        held.scale += (back.scale - held.scale) * t * t * (3. - 2. * t);
+        return held;
+    }
     let time = match pose.motion {
         5002 => frame,
-        5003 => (transfer.sheathe_end - frame) * transfer.draw_end / transfer.sheathe_end,
         n if n >> 16 == 1 && transfer.base(n as u8) != n as u8 => {
             transfer.attack_start + transfer.attack_rate * frame
         }
@@ -112,8 +123,8 @@ fn socket(pose: Pose, hand: usize, frame: f32) -> Socket {
     if time < transfer.grab {
         return back;
     }
-    // At contact the wrist and back transforms coincide. Change the parent
-    // once, then expand around the grip while the blade clears the shoulder.
+    // The stored grip and wrist coincide at contact. Expand about the grip
+    // as the weapon clears its mount.
     let start = transfer.grab + 1.;
     let t = ((time - start) / (transfer.full_size - start)).clamp(0., 1.);
     held.scale = back.scale + (held.scale - back.scale) * t * t * (3. - 2. * t);
@@ -135,7 +146,7 @@ pub static PRIMARY: Motions = Motions {
 
 pub static OFFHAND: OffhandTemplate = OffhandTemplate {
     motions: &Motions {
-        banks: &[starscourge::BANK],
+        banks: &[starscourge::BANK, rivers::BANK],
         select: rigid,
         socket: Some(off_hand),
     },

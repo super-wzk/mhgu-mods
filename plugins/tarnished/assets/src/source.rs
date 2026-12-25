@@ -14,6 +14,7 @@ const LIMIT: usize = 512 << 20;
 const STARSCOURGE_PART: &str = "parts/wp_a_0454.partsbnd.dcx";
 const RUINS_PART: &str = "parts/wp_a_0623.partsbnd.dcx";
 const RIVERS_PART: &str = "parts/wp_a_0554.partsbnd.dcx";
+const PLAYER_MODEL: &str = "chr/c0000.chrbnd.dcx";
 const COMMON_SFX: &str = "sfx/sfxbnd_commoneffects.ffxbnd.dcx";
 
 const DATA0_PATHS: &[&str] = &[STARSCOURGE_PART, RUINS_PART, RIVERS_PART, COMMON_SFX];
@@ -36,13 +37,7 @@ const ANIBNDS: &[&str] = &[
 ];
 
 const REQUIRED_TAES: &[&str] = &[
-    "a026.tae",
-    "a029.tae",
-    "a138.tae",
-    "a600.tae",
-    "a777.tae",
-    "a832.tae",
-    "a833.tae",
+    "a026.tae", "a029.tae", "a138.tae", "a600.tae", "a777.tae", "a832.tae", "a833.tae",
 ];
 
 const SFX_MEMBERS: &[&str] = &[
@@ -66,6 +61,9 @@ const SFX_MEMBERS: &[&str] = &[
     "s10041_a.tpf",
     "s10101_a.tpf",
     "s21021_a.tpf",
+    "s26001_a.tpf",
+    "s26021_a.tpf",
+    "s26051_a.tpf",
     "s31251_a.tpf",
     "s31261_a.tpf",
     "s31271_a.tpf",
@@ -88,8 +86,14 @@ const SFX_MEMBERS: &[&str] = &[
 
 pub fn game_files(root: VfsPath) -> Result<VfsPath> {
     let mut layers = vec![root.clone()];
+    let player_paths = [ANIBNDS, &[PLAYER_MODEL]].concat();
     let sources = [
-        ("Data3", &["chr"][..], "chr/c0000*.anibnd.dcx", ANIBNDS),
+        (
+            "Data3",
+            &["chr"][..],
+            "chr/c0000* binders",
+            player_paths.as_slice(),
+        ),
         ("Data0", DATA0_PATHS, "parts & common SFX", DATA0_PATHS),
     ];
     for (name, loose, pattern, paths) in sources {
@@ -101,7 +105,9 @@ pub fn game_files(root: VfsPath) -> Result<VfsPath> {
         match vfs::readable_archive(&index, &data, paths, LIMIT) {
             Ok(tree) => layers.push(tree),
             Err(FileError::Index(Bhd5Error::NotPlain | Bhd5Error::Protected(_)))
-                if loose.iter().all(|p| root.join(p).is_ok_and(|f| f.exists().unwrap_or(false))) =>
+                if loose
+                    .iter()
+                    .all(|p| root.join(p).is_ok_and(|f| f.exists().unwrap_or(false))) =>
             {
                 continue;
             }
@@ -138,6 +144,7 @@ fn read_binder(
 pub struct Player {
     pub starscourge_parts: BTreeMap<String, Vec<u8>>,
     pub ruins_parts: BTreeMap<String, Vec<u8>>,
+    pub player_model: Option<Vec<u8>>,
     pub rivers_parts: BTreeMap<String, Vec<u8>>,
     pub sfx: BTreeMap<String, Vec<u8>>,
     files: BTreeMap<String, Vec<u8>>,
@@ -187,6 +194,18 @@ impl Player {
             {
                 break;
             }
+        }
+        let model = dat.join(PLAYER_MODEL)?;
+        if model.exists()? {
+            read_binder(
+                &model,
+                |name| name == "c0000.flver",
+                |_, data| player.player_model = Some(data),
+            )?;
+            anyhow::ensure!(
+                player.player_model.is_some(),
+                "missing c0000.flver in {PLAYER_MODEL}"
+            );
         }
         for (part_path, target) in [
             (STARSCOURGE_PART, &mut player.starscourge_parts),
@@ -259,7 +278,7 @@ mod tests {
             assert!(tree.join(path)?.metadata()?.len > 0, "{path}");
         }
         let mut game = game_files(root.clone())?;
-        assert_eq!(game.join("chr")?.read_dir()?.count(), ANIBNDS.len());
+        assert_eq!(game.join("chr")?.read_dir()?.count(), ANIBNDS.len() + 1);
         root.join("chr")?.create_dir()?;
         root.join(ANIBNDS[0])?.create_file()?.write_all(b"player")?;
         game = game_files(root)?;
@@ -291,11 +310,28 @@ mod tests {
         if bdt.exists()? && dat.join("Data0.bhd")?.exists()? && dat.join("Data0.bdt")?.exists()? {
             let game = game_files(dat)?;
             let player = Player::read(&game)?;
-            assert!(player.starscourge_parts.keys().any(|k| k.ends_with(".flver")));
+            assert!(
+                player
+                    .starscourge_parts
+                    .keys()
+                    .any(|k| k.ends_with(".flver"))
+            );
             assert!(player.ruins_parts.keys().any(|k| k.ends_with(".flver")));
-            assert!(player.rivers_parts.keys().any(|k| k.ends_with(".flver")));
+            assert!(player.player_model.is_some());
+            assert!(player.rivers_parts.contains_key("wp_a_0554_1.flver"));
             assert!(player.sfx.contains_key("f000450550.fxr"));
-            assert!(player.sfx.contains_key("f000450116.fxr"));
+            for id in ["f000450111.fxr", "f000450116.fxr"] {
+                let fx = eldenring_resource::fxr::Fxr::parse(&player.sfx[id])?;
+                for config in &fx.configs[8..=9] {
+                    let launch = fx
+                        .config_actions(config)?
+                        .iter()
+                        .find(|action| action.kind == 55)
+                        .context("missing rubble launch")?;
+                    let (props, _) = fx.action_properties(launch)?;
+                    assert_eq!(fx.curve(&props[0].value)?.sample(0.)[0], 7.5, "{id}");
+                }
+            }
             assert!(player.sfx.contains_key("f000450861.fxr"));
             assert!(player.sfx.contains_key("f000004080.fxr"));
         }
@@ -347,9 +383,12 @@ mod tests {
             "a832.tae",
             "a833.tae",
             "a002_020100.hkx",
-            "a003_000000.hkx",
-            "a003_020100.hkx",
-            "a003_029106.hkx",
+            "a012_000000.hkx",
+            "a012_020100.hkx",
+            "a002_029106.hkx",
+            "a003_029105.hkx",
+            "a010_000000.hkx",
+            "a010_020100.hkx",
             "a026_032000.hkx",
             "a026_032300.hkx",
             "a026_032500.hkx",

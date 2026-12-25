@@ -18,7 +18,17 @@ const TAG: u32 = 0x4d70_0000;
 const TAG_MASK: u32 = 0xfff0_0000;
 const EQUIPMENT_TAG: u32 = 0x9800_0000;
 const EQUIPMENT_MASK: u32 = 0xfe00_0000;
+const CUSTOM_PARAMS_MAGIC: u32 = u32::from_le_bytes(*b"WCM2");
 const PLAYERS: usize = 4;
+
+fn custom_params_checksum(id: u16, upgrade: u16, params: [u8; 8]) -> u32 {
+    let mut hash = crate::equipment::wide::mix(CUSTOM_PARAMS_MAGIC, u32::from(id));
+    hash = crate::equipment::wide::mix(hash, u32::from(upgrade));
+    for byte in params {
+        hash = crate::equipment::wide::mix(hash, u32::from(byte));
+    }
+    hash
+}
 
 #[derive(Clone, Copy)]
 struct PeerProfile {
@@ -47,11 +57,26 @@ impl PeerProfile {
         // transport bytes before GU copies the armor into the room.
         let mut display = unsafe { native::decode(packet, sender)? };
         if independent {
-            display =
-                DisplayEquipment::registered((flags >> 1) as u16, u16::from((flags >> 17) as u8))
-                    .filter(|w| w.definition.native.is_none());
+            let id = (flags >> 1) as u16;
+            let upgrade = u16::from((flags >> 17) as u8);
+            let mut custom_params = None;
+            if unsafe { read::<u32>(packet + 48) } == CUSTOM_PARAMS_MAGIC {
+                let raw = unsafe { read::<[u8; 8]>(packet + 52) };
+                let checksum = unsafe { read::<u32>(packet + 60) };
+                // Strip the SDK payload from the weapon's native union before GU reads it.
+                unsafe { super::set(packet, 48, [0u32; 6]) };
+                if raw != [0; 8] && checksum == custom_params_checksum(id, upgrade, raw) {
+                    custom_params = Some(crate::equipment::inventory::WeaponParameters::Custom(raw));
+                }
+            }
+            display = DisplayEquipment::registered(id, upgrade)
+                .filter(|w| w.definition.native.is_none());
             if let Some(w) = &mut display {
-                w.jewels = unsafe { read(packet + 42) };
+                w.parameters = custom_params;
+                let jewels = unsafe { read(packet + 42) };
+                if super::decorations::fits(*w, jewels) {
+                    w.jewels = jewels;
+                }
             }
         }
         // Keep an unresolved tag distinct from an untagged GU loadout.
@@ -223,7 +248,14 @@ pub(super) unsafe fn quest_display(manager: u32, slot: u32, equipment: u32) -> O
         return None;
     }
     let mut weapon = unsafe { peer_display_in_slot(slot as usize, equipment) }?;
-    if weapon.definition.native.is_none() { weapon.jewels = unsafe { read(equipment + 34) }; }
+    if weapon.definition.native.is_none() {
+        let jewels = unsafe { read(equipment + 34) };
+        weapon.jewels = if super::decorations::fits(weapon, jewels) {
+            jewels
+        } else {
+            [0; 3]
+        };
+    }
     Some(weapon)
 }
 
@@ -280,7 +312,18 @@ unsafe fn send_equipment(equipment: u32, flags: u32, send: impl FnOnce(u32, u32)
     let custom =
         shown.filter(|w| w.definition.native.is_none() && flags & EQUIPMENT_MASK == EQUIPMENT_TAG);
     let stamp = wide.is_some() || native::active();
-    if !stamp && custom.is_none_or(|w| w.jewels == unsafe { read::<[u16; 3]>(equipment + 34) }) {
+    let custom_bytes = custom.map_or([0; 8], DisplayEquipment::custom_bytes);
+    let custom_jewels = custom.map(|w| {
+        if super::decorations::fits(w, w.jewels) {
+            w.jewels
+        } else {
+            [0; 3]
+        }
+    });
+    if !stamp
+        && custom_bytes == [0; 8]
+        && custom_jewels.is_none_or(|jewels| jewels == unsafe { read::<[u16; 3]>(equipment + 34) })
+    {
         return send(equipment, flags);
     }
     let mut copy = unsafe { read::<[u32; 344]>(equipment) };
@@ -289,7 +332,20 @@ unsafe fn send_equipment(equipment: u32, flags: u32, send: impl FnOnce(u32, u32)
         unsafe { native::prepare(at, wide, flags) };
     }
     if let Some(w) = custom {
-        unsafe { super::set(at, 34, w.jewels) };
+        unsafe { super::set(at, 34, custom_jewels.unwrap_or([0; 3])) };
+        if custom_bytes != [0; 8] {
+            let checksum = custom_params_checksum(
+                w.definition.equipment.id.get(),
+                w.upgrade,
+                custom_bytes,
+            );
+            unsafe {
+                super::set(at, 40, CUSTOM_PARAMS_MAGIC);
+                super::set(at, 44, custom_bytes);
+                super::set(at, 52, checksum);
+                super::set(at, 56, [0u32; 2]);
+            }
+        }
     }
     if let Some(w) = shown {
         records::with_record(at + 24, w, || send(at, flags))

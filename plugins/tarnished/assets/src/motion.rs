@@ -16,6 +16,11 @@ use mhgu_resource::arc::{self, Asset};
 use std::{fmt::Write, fs, path::Path};
 
 mod draw;
+mod ruins;
+mod sheathe;
+pub(crate) use ruins::WAVE_HIT;
+
+pub const FIRST_TRAIL: usize = 3;
 
 pub(super) struct Selection {
     pub slot: u8,
@@ -139,13 +144,13 @@ pub(super) const STARSCOURGE_CLIPS: &[Selection] = &[
     },
 ];
 
-// Ruins Greatsword: pure two-handed colossal sword (a003 idle/walk/draw, a026 2H light/dash/crouch poke,
+// Ruins Greatsword: pure two-handed colossal sword (a012 idle/walk, a002 shoulder draw, a026 2H light/dash/crouch poke,
 // a138 unique heavy/charged heavy, a833 Wave of Destruction, a600 Lion's Claw).
 pub(super) const RUINS_CLIPS: &[Selection] = &[
     Selection {
         slot: 0,
         name: "IDLE",
-        hkx: "a003_000000.hkx",
+        hkx: "a012_000000.hkx",
         tae: "a026.tae",
         event: 0,
         judges: &[],
@@ -154,7 +159,7 @@ pub(super) const RUINS_CLIPS: &[Selection] = &[
     Selection {
         slot: 1,
         name: "WALK",
-        hkx: "a003_020100.hkx",
+        hkx: "a012_020100.hkx",
         tae: "a026.tae",
         event: 0,
         judges: &[],
@@ -243,13 +248,13 @@ pub(super) const RUINS_CLIPS: &[Selection] = &[
     },
 ];
 
-// Rivers of Blood: two-handed katana at original 1.0x speed (a003 idle/walk/draw,
+// Rivers of Blood: two-handed katana at original 1.0x attack speed (a010 idle/walk,
 // a029 2H katana normals/charged heavy, a777 Corpse Piler 3-stage, a600 Lion's Claw).
 pub(super) const RIVERS_CLIPS: &[Selection] = &[
     Selection {
         slot: 0,
         name: "IDLE",
-        hkx: "a003_000000.hkx",
+        hkx: "a010_000000.hkx",
         tae: "a029.tae",
         event: 0,
         judges: &[],
@@ -258,7 +263,7 @@ pub(super) const RIVERS_CLIPS: &[Selection] = &[
     Selection {
         slot: 1,
         name: "WALK",
-        hkx: "a003_020100.hkx",
+        hkx: "a010_020100.hkx",
         tae: "a029.tae",
         event: 0,
         judges: &[],
@@ -372,7 +377,7 @@ pub fn motion_files() -> impl Iterator<Item = &'static str> {
         .chain(RIVERS_CLIPS)
         .map(|clip| clip.hkx)
         .chain(draw::STARSCOURGE_SOURCES)
-        .chain(std::iter::once(draw::RUINS_SOURCE))
+        .chain([draw::RIVERS_SOURCE])
 }
 
 pub struct Grip {
@@ -539,6 +544,7 @@ fn events(
     let mut recoveries: Vec<(u16, u16)> = vec![];
     let mut heavy_armor: Option<(u16, u16)> = None;
     let mut cues = vec![];
+    let mut wave_impact = None;
     let mut hits = vec![];
     let mut active_end = 0;
     for event in &animation.events {
@@ -594,12 +600,26 @@ fn events(
                     generated,
                     "pub const HIT_{judge}: (u16, u16) = ({first}, {last});"
                 )?;
+                if matches!(kind, WeaponKind::Ruins) && matches!(judge, 3900 | 3905) {
+                    wave_impact = Some(start);
+                    ensure!(
+                        usize::from(first) == WAVE_HIT,
+                        "unexpected Wave of Destruction hit frame"
+                    );
+                }
+                if matches!(kind, WeaponKind::Rivers) && (3920..=3925).contains(&judge) {
+                    let route = FIRST_TRAIL + (judge - 3920) as usize;
+                    cues.push((start, format!("Trail({route})")));
+                }
                 if matches!(kind, WeaponKind::Starscourge) && judge == 3900 {
                     active_end = active_end.max(start + PULL_FRAMES);
                     let pull_end = scaled_frame(start + PULL_FRAMES, rate);
                     writeln!(generated, "pub const PULL_END: u16 = {pull_end};")?;
                 } else if matches!(kind, WeaponKind::Starscourge) && judge == 3915 {
-                    cues.push((start, "Ground { route: 3, detached: true }".into()));
+                    cues.push((
+                        start,
+                        "Ground { route: 3, detached: true, rings: 0b0000100 }".into(),
+                    ));
                 }
             }
             Some(Fields::OneShotEffect {
@@ -608,19 +628,20 @@ fn events(
                 ..
             }) => {
                 let cue = match (kind, effect_id, dummy_poly_id) {
+                    // Ground ring masks use route-relative layer indices in effects.rs.
                     // Starscourge: route 0 = blades (450552), 1 = gather (450550), 2 = pull (450551), 3 = shock (450553)
                     (WeaponKind::Starscourge, 450550, 280) => {
-                        "Ground { route: 1, detached: false }"
+                        "Ground { route: 1, detached: false, rings: 0b011 }"
                     }
                     (WeaponKind::Starscourge, 450551, 232) => {
-                        "Ground { route: 2, detached: false }"
+                        "Ground { route: 2, detached: false, rings: 0b000101 }"
                     }
                     (WeaponKind::Starscourge, 450552, 10110) => "Blades",
                     // Ruins Greatsword: route 0 = sword gravity charge (450115)
                     (WeaponKind::Ruins, 450115, 10300) => "Blades",
-                    // Rivers of Blood Corpse Piler: route 0 = blood slash (450861), 1 = splatter (450862)
-                    (WeaponKind::Rivers, 450861, 20) => "Ground { route: 0, detached: true }",
-                    (WeaponKind::Rivers, 450862, 20) => "Ground { route: 1, detached: true }",
+                    // Dummy 20 follows the right weapon. Its trail uses the matching extended attack window.
+                    (WeaponKind::Rivers, 450861, 20) => "Spray(0)",
+                    (WeaponKind::Rivers, 450862, 20) => "Spray(1)",
                     _ => continue,
                 };
                 cues.push((start, cue.into()));
@@ -645,8 +666,13 @@ fn events(
         }) = event.decode(unique.header.event_bank)?.fields
             && let Some((first, takes)) = sound_fn(sound_type, sound_id)
         {
+            // Keep the impact sample with the corrected blade contact.
+            let sound_frame = match (wave_impact, sound_type, sound_id) {
+                (Some(impact), 1, 102665000) => impact,
+                _ => frame(event.start_seconds),
+            };
             cues.push((
-                frame(event.start_seconds),
+                sound_frame,
                 format!("Sound {{ first: {first}, takes: {takes} }}"),
             ));
         }
@@ -751,6 +777,8 @@ fn make_retargeters<'a>(
 pub struct BakedMotions {
     pub scale: f32,
     pub gravity: Gravity,
+    pub trails: Vec<Vec<[Vec3; 2]>>,
+    pub ruins_arc: Vec3,
 }
 
 pub fn bake_all(
@@ -794,8 +822,11 @@ pub fn bake_all(
     let sc_blades = blades::bake_starscourge(source, root, &sc_rig, assets, starscourge_gen)?;
     let mut standard = Bank::new(&male).with_hand_clearance(&sc_blades.clearance);
     let mut alternate = Bank::new(&female).with_hand_clearance(&sc_blades.clearance);
-    let sc_motions = std::iter::once(Ok((sc_idle, sc_binding)))
-        .chain(STARSCOURGE_CLIPS[1..].iter().map(|c| decode_hkx(source, &tables, c.hkx)));
+    let sc_motions = std::iter::once(Ok((sc_idle, sc_binding))).chain(
+        STARSCOURGE_CLIPS[1..]
+            .iter()
+            .map(|c| decode_hkx(source, &tables, c.hkx)),
+    );
     for (selection, motion) in STARSCOURGE_CLIPS.iter().zip(sc_motions) {
         let slot = selection.slot;
         let name = selection.hkx;
@@ -805,13 +836,23 @@ pub fn bake_all(
             root_scale: if slot == 0 { 0. } else { 1. },
             ..ground_clip(name, slot)
         };
-        writeln!(starscourge_gen, "pub const {}: u8 = {slot};", selection.name)?;
+        writeln!(
+            starscourge_gen,
+            "pub const {}: u8 = {slot};",
+            selection.name
+        )?;
         let tae = if selection.tae == "a600.tae" {
             &a600
         } else {
             &a832
         };
-        let (timing, clock) = events(WeaponKind::Starscourge, selection, &shared, tae, starscourge_gen)?;
+        let (timing, clock) = events(
+            WeaponKind::Starscourge,
+            selection,
+            &shared,
+            tae,
+            starscourge_gen,
+        )?;
         for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
             if let Some(clock) = &clock {
                 let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
@@ -826,11 +867,26 @@ pub fn bake_all(
     let [right, left] = draw::STARSCOURGE_SOURCES.map(|s| decode_hkx(source, &tables, s));
     let sc_draw_layers = [right?, left?];
     let sc_draw_slot = 13;
-    draw::bake_starscourge(&bodies[0], &mut standard, &sc_draw_layers, &sc_blades, sc_draw_slot)?;
-    draw::bake_starscourge(&bodies[1], &mut alternate, &sc_draw_layers, &sc_blades, sc_draw_slot)?;
+    draw::bake_starscourge(
+        &bodies[0],
+        &mut standard,
+        &sc_draw_layers,
+        &sc_blades,
+        sc_draw_slot,
+    )?;
+    draw::bake_starscourge(
+        &bodies[1],
+        &mut alternate,
+        &sc_draw_layers,
+        &sc_blades,
+        sc_draw_slot,
+    )?;
     draw::starscourge_constants(starscourge_gen, sc_draw_slot)?;
     let (lmt, reports) = standard.finish_variants(alternate)?;
-    let wrist = reports.iter().map(|r| r.max_wrist_error).fold(0f32, f32::max);
+    let wrist = reports
+        .iter()
+        .map(|r| r.max_wrist_error)
+        .fold(0f32, f32::max);
     println!(
         "starscourge · {} hunter clips · max wrist error {wrist:.4}",
         reports.len()
@@ -849,11 +905,14 @@ pub fn bake_all(
         "Ruins hunter body variants need separate hand sockets"
     );
     let rg_rig = Rig { scale, hands };
-    let rg_blade = blades::bake_ruins(source, root, &rg_rig, assets, ruins_gen)?;
-    let mut standard = Bank::new(&male).with_hand_clearance(&rg_blade.clearance);
-    let mut alternate = Bank::new(&female).with_hand_clearance(&rg_blade.clearance);
-    let rg_motions = std::iter::once(Ok((rg_idle, rg_binding)))
-        .chain(RUINS_CLIPS[1..].iter().map(|c| decode_hkx(source, &tables, c.hkx)));
+    let (rg_blade, ruins_arc) = blades::bake_ruins(source, root, &rg_rig, assets, ruins_gen)?;
+    let mut standard = Bank::new(&male);
+    let mut alternate = Bank::new(&female);
+    let rg_motions = std::iter::once(Ok((rg_idle, rg_binding))).chain(
+        RUINS_CLIPS[1..]
+            .iter()
+            .map(|c| decode_hkx(source, &tables, c.hkx)),
+    );
     for (selection, motion) in RUINS_CLIPS.iter().zip(rg_motions) {
         let slot = selection.slot;
         let name = selection.hkx;
@@ -872,23 +931,51 @@ pub fn bake_all(
         };
         let (timing, clock) = events(WeaponKind::Ruins, selection, &shared, tae, ruins_gen)?;
         for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
-            if let Some(clock) = &clock {
-                let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
-                rg_blade.clearance.apply(body, &mut poses);
-                clock.resample(&mut poses);
-                bank.add_poses(clip.slot, name, poses)?;
+            let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
+            let idle = if selection.name == "WAVE" {
+                Some(bank.poses(0)?[0])
             } else {
-                bank.add_timed(&clip, &sampler, &binding, &timing)?;
-            }
+                None
+            };
+            ruins::fit(
+                body,
+                &rg_blade,
+                &rg_rig.hands[0],
+                &mut poses,
+                selection,
+                clock.as_ref(),
+                idle,
+            )?;
+            bank.add_poses_with_loop(slot, name, poses, clip.loop_frame)?;
         }
     }
     let rg_draw_layer = decode_hkx(source, &tables, draw::RUINS_SOURCE)?;
     let rg_draw_slot = 10;
-    draw::bake_ruins(&bodies[0], &mut standard, &rg_draw_layer, &rg_blade, rg_draw_slot)?;
-    draw::bake_ruins(&bodies[1], &mut alternate, &rg_draw_layer, &rg_blade, rg_draw_slot)?;
+    draw::bake_ruins(
+        &bodies[0],
+        &mut standard,
+        &rg_draw_layer,
+        &rg_blade,
+        &rg_rig.hands[0],
+        rg_draw_slot,
+    )?;
+    draw::bake_ruins(
+        &bodies[1],
+        &mut alternate,
+        &rg_draw_layer,
+        &rg_blade,
+        &rg_rig.hands[0],
+        rg_draw_slot,
+    )?;
+    for (body, bank) in bodies.iter().zip([&standard, &alternate]) {
+        ruins::check(body, bank, &rg_rig.hands[0])?;
+    }
     draw::ruins_constants(ruins_gen, rg_draw_slot)?;
     let (lmt, reports) = standard.finish_variants(alternate)?;
-    let wrist = reports.iter().map(|r| r.max_wrist_error).fold(0f32, f32::max);
+    let wrist = reports
+        .iter()
+        .map(|r| r.max_wrist_error)
+        .fold(0f32, f32::max);
     println!(
         "ruins · {} hunter clips · max wrist error {wrist:.4}",
         reports.len()
@@ -907,11 +994,14 @@ pub fn bake_all(
         "Rivers hunter body variants need separate hand sockets"
     );
     let rb_rig = Rig { scale, hands };
-    let rb_blade = blades::bake_rivers(source, root, &rb_rig, assets, rivers_gen)?;
+    let (rb_blade, tip) = blades::bake_rivers(source, root, &rb_rig, assets, rivers_gen)?;
     let mut standard = Bank::new(&male).with_hand_clearance(&rb_blade.clearance);
     let mut alternate = Bank::new(&female).with_hand_clearance(&rb_blade.clearance);
-    let rb_motions = std::iter::once(Ok((rb_idle, rb_binding)))
-        .chain(RIVERS_CLIPS[1..].iter().map(|c| decode_hkx(source, &tables, c.hkx)));
+    let rb_motions = std::iter::once(Ok((rb_idle, rb_binding))).chain(
+        RIVERS_CLIPS[1..]
+            .iter()
+            .map(|c| decode_hkx(source, &tables, c.hkx)),
+    );
     for (selection, motion) in RIVERS_CLIPS.iter().zip(rb_motions) {
         let slot = selection.slot;
         let name = selection.hkx;
@@ -928,6 +1018,12 @@ pub fn bake_all(
             _ => &a029,
         };
         let (timing, clock) = events(WeaponKind::Rivers, selection, &a029, tae, rivers_gen)?;
+        // Shorten the walk cycle from 44 to 40 intervals without changing stride length.
+        let timing = if selection.name == "WALK" {
+            Timing::new(&[(0., sampler.duration(), 1.1, 1.1)])?
+        } else {
+            timing
+        };
         for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
             if let Some(clock) = &clock {
                 let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
@@ -939,12 +1035,81 @@ pub fn bake_all(
             }
         }
     }
+    let mut trails = Vec::new();
+    for clip in RIVERS_CLIPS.iter().filter(|c| c.tae == "a777.tae") {
+        let anim = action(&a777, clip.event)?;
+        let timing = Timing::from_animation(anim, a777.header.event_bank)?;
+        let poses = standard.poses(clip.slot)?;
+        let mut cuts = Vec::new();
+        for event in &anim.events {
+            if let Some(Fields::Attack {
+                behavior_judge_id: judge @ 3920..=3925,
+                ..
+            }) = event.decode(a777.header.event_bank)?.fields
+            {
+                let frame = |t| (timing.elapsed(f64::from(t)) * 60.).round() as usize;
+                cuts.push((judge, frame(event.start_seconds), frame(event.end_seconds)));
+            }
+        }
+        cuts.sort_unstable();
+        for (judge, start, end) in cuts {
+            ensure!(
+                judge == 3920 + trails.len() as i32,
+                "unexpected blood slash order"
+            );
+            // The GU world anchor is sampled at contact. Include the moving root
+            // and two frames of follow-through, especially for the vertical cut.
+            let sweep = poses[start..=end + 2]
+                .iter()
+                .map(|pose| {
+                    let (p, q) = bodies[0].transforms(pose);
+                    let wrist = pose.root - poses[start].root + p[Joint::RightHand];
+                    [rb_blade.target.grip, tip].map(|v| wrist + q[Joint::RightHand] * v)
+                })
+                .collect();
+            trails.push(sweep);
+        }
+    }
+    ensure!(trails.len() == 6, "incomplete Corpse Piler trail set");
+    let rb_draw_layer = decode_hkx(source, &tables, draw::RIVERS_SOURCE)?;
     let rb_draw_slot = 12;
-    draw::bake_rivers(&bodies[0], &mut standard, &rg_draw_layer, &rb_blade, rb_draw_slot)?;
-    draw::bake_rivers(&bodies[1], &mut alternate, &rg_draw_layer, &rb_blade, rb_draw_slot)?;
+    draw::bake_rivers(
+        &bodies[0],
+        &mut standard,
+        &rb_draw_layer,
+        &rb_blade,
+        rb_draw_slot,
+    )?;
+    draw::bake_rivers(
+        &bodies[1],
+        &mut alternate,
+        &rb_draw_layer,
+        &rb_blade,
+        rb_draw_slot,
+    )?;
+    for (body, bank) in bodies.iter().zip([&standard, &alternate]) {
+        // a010 and a029 agree on the two-handed grip. The left wrist sits
+        // just outside the handle, between the right palm and the pommel.
+        for pose in bank.poses(0)?.iter().chain(bank.poses(1)?) {
+            let (p, q) = body.transforms(pose);
+            let hand = &rb_rig.hands[0];
+            let grip = p[hand.hand] + q[hand.hand] * hand.position;
+            let axis = q[hand.hand] * hand.rotation * Vec3::Y;
+            let left = p[Joint::LeftHand] - grip;
+            ensure!(
+                axis.y > 0.7
+                    && (-22. ..-9.).contains(&left.dot(axis))
+                    && left.cross(axis).length() < 11.,
+                "invalid two-handed katana grip"
+            );
+        }
+    }
     draw::rivers_constants(rivers_gen, rb_draw_slot)?;
     let (lmt, reports) = standard.finish_variants(alternate)?;
-    let wrist = reports.iter().map(|r| r.max_wrist_error).fold(0f32, f32::max);
+    let wrist = reports
+        .iter()
+        .map(|r| r.max_wrist_error)
+        .fold(0f32, f32::max);
     println!(
         "rivers · {} hunter clips · max wrist error {wrist:.4}",
         reports.len()
@@ -954,5 +1119,7 @@ pub fn bake_all(
     Ok(BakedMotions {
         scale,
         gravity: sc_blades.gravity,
+        ruins_arc,
+        trails,
     })
 }

@@ -234,23 +234,12 @@ pub fn step_terrain_for(scene: &HurtScene<'_>, actor: u32) {
                 } else {
                     *current_pos
                 };
-                // Stop if a wall blocks the line or the floor disappears / drops sharply.
-                if scene
-                    .terrain([prev[0], prev[1] + 32., prev[2]], [nx, prev[1] + 32., nz])
-                    .is_some()
-                {
-                    blocked = true;
-                    break;
-                }
-                let Some(floor) = scene.surface_height([nx, prev[1], nz]) else {
+                // Even a 193-unit eruption interval has probes less than 50 units apart.
+                let Some(next) = crate::terrain::trace(scene, prev, [nx, nz], 4, 80.) else {
                     blocked = true;
                     break;
                 };
-                if (floor - prev[1]).abs() > 80. {
-                    blocked = true;
-                    break;
-                }
-                *current_pos = [nx, floor, nz];
+                *current_pos = next;
                 unsafe {
                     media::emit_ground(
                         &set.media.effects,
@@ -259,6 +248,7 @@ pub fn step_terrain_for(scene: &HurtScene<'_>, actor: u32) {
                         *current_pos,
                         *yaw,
                         true,
+                        None,
                     );
                 }
                 if *sound_takes > 0 {

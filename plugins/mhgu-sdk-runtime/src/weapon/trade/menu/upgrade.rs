@@ -1,8 +1,9 @@
 //! Project SDK-owned instances into GU's phase 7 equipment upgrade controller.
 use super::super::{
     Blocked, CANDIDATES, CONTRIBUTIONS, Derivation, MAX_CANDIDATES, MAX_CONTRIBUTIONS, Offer,
-    available, balance, decoration_overflow, derivation_offer, derivation_zenny, derivations,
-    item_record, spend_checked, upgrade_offer, valid_recipe, wallet,
+    available, balance, decoration_overflow, decoration_overflow_for_slots, derivation_offer,
+    derivation_zenny, derivations, item_box_can_receive, item_record, spend_checked, upgrade_offer,
+    valid_recipe, wallet,
 };
 use super::{ACCEPT, BACK, global, inventory, native, put, read};
 use crate::equipment::{grid, inventory::WeaponParameters};
@@ -18,6 +19,9 @@ use mhgu_sdk::{
     },
 };
 
+mod sections;
+pub(crate) use sections::grouped_input;
+
 // Snapshot the actual rows supplied to GU, not the current rows at debit.
 struct Preview {
     owner: u32,
@@ -26,6 +30,11 @@ struct Preview {
     start: usize,
 }
 static PREVIEW: Shared<Option<Preview>> = Shared::new(None);
+
+// GU 6FF02C uses mode 7 while the grid owns the D-pad. The section
+// picker and recipe list use mode 5 (6F7220 / 6FFD40).
+const BOX_PAGING: u32 = 7;
+const LIST_PAGING: u32 = 5;
 
 pub(super) fn selection(owner: u32) -> Option<WeaponInstance> {
     let item = grid::smith_instance(owner, None)?;
@@ -60,16 +69,23 @@ struct CustomPart {
     materials: [Material; 4],
     before: [u8; 8],
     after: [u8; 8],
+    target_slots: u8,
     active: bool,
 }
 
 impl CustomPart {
-    fn offers(w: DisplayEquipment) -> Vec<Self> {
+    fn offers(w: DisplayEquipment, group: Option<usize>) -> Vec<Self> {
         let before = w.custom_bytes();
+        let mut section = 0;
         customization::options(w)
             .into_iter()
             .filter_map(|opt| {
-                if opt.label.is_null()
+                if opt.is_section() {
+                    section += 1;
+                    return None;
+                }
+                if group.is_some_and(|g| g != section)
+                    || opt.label.is_null()
                     || opt.zenny > MAX_ZENNY
                     || !valid_recipe(&Recipe {
                         materials: opt.materials,
@@ -77,21 +93,32 @@ impl CustomPart {
                 {
                     return None;
                 }
+                let next_display = DisplayEquipment {
+                    parameters: (opt.next_params != [0; 8])
+                        .then_some(WeaponParameters::Custom(opt.next_params)),
+                    ..w
+                };
                 Some(Self {
                     label: opt.label as u32,
                     zenny: opt.zenny,
                     materials: opt.materials,
                     before,
                     after: opt.next_params,
+                    target_slots: next_display.level().slots,
                     active: opt.active,
                 })
             })
             .collect()
     }
 
-    fn check(self) -> Result<(), Blocked> {
+    fn check(self, jewels: crate::weapon::decorations::Jewels) -> Result<(), Blocked> {
         if self.active {
             return Err(Blocked::Changed);
+        }
+        if let Some(overflow) = decoration_overflow_for_slots(jewels, self.target_slots)
+            && !item_box_can_receive(overflow)
+        {
+            return Err(Blocked::Space);
         }
         if self.zenny != 0 && (wallet() == 0 || balance() < self.zenny) {
             return Err(Blocked::Money);
@@ -108,13 +135,13 @@ impl CustomPart {
     }
 
     fn apply(self, item: WeaponInstance, debit: impl FnOnce()) -> Option<u32> {
-        self.check().ok()?;
         let mats: Vec<_> = self
             .materials
             .into_iter()
             .filter(|m| m.item != 0)
             .collect();
         let next = (self.after != [0; 8]).then_some(WeaponParameters::Custom(self.after));
+        let mut returned_jewels = None;
         let id = CHARACTER.with(|data| {
             let weapon = data.equipment_box.weapon_mut(item.id)?;
             if weapon.equipment != item.equipment.get()
@@ -127,13 +154,28 @@ impl CustomPart {
             {
                 return None;
             }
+            let jewels = weapon.decorations;
+            self.check(jewels).ok()?;
+            let overflow = decoration_overflow_for_slots(jewels, self.target_slots);
             if (self.zenny != 0 || !mats.is_empty()) && !spend_checked(self.zenny, &mats, debit) {
                 return None;
             }
             weapon.parameters = next;
+            if overflow.is_some() {
+                weapon.decorations = [0; 3];
+                returned_jewels = overflow;
+            }
             Some(item.id)
         })?;
-        inventory::notify_equipped_upgrade(id, false);
+        if let Some(jewels) = returned_jewels {
+            let item_box = global(0x1858438);
+            if item_box != 0 {
+                for j in jewels.into_iter().filter(|&j| j != 0) {
+                    unsafe { gu!(0x1990dc, item_box, u32::from(j), 1, 0) };
+                }
+            }
+        }
+        inventory::notify_equipped_upgrade(id, true);
         Some(id)
     }
 }
@@ -207,7 +249,17 @@ impl GunPart {
     }
 }
 
-fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
+fn upgrade_rows(owner: u32, item: WeaponInstance) -> Vec<UpgradeRow> {
+    let group = sections::current(owner, item);
+    if group.is_some_and(|g| g != 0) {
+        let Some(w) = DisplayEquipment::owned(item) else {
+            return Vec::new();
+        };
+        return CustomPart::offers(w, group)
+            .into_iter()
+            .map(UpgradeRow::Custom)
+            .collect();
+    }
     let mut rows = Vec::new();
     if let Some(offer) = upgrade_offer(item) {
         rows.push(UpgradeRow::LevelUp(offer));
@@ -230,8 +282,8 @@ fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
     if let Some(w) = DisplayEquipment::owned(item) {
         if let Some(parts) = GunPart::offers(w) {
             rows.extend(parts.map(UpgradeRow::GunPart));
-        } else {
-            rows.extend(CustomPart::offers(w).into_iter().map(UpgradeRow::Custom));
+        } else if group.is_none() {
+            rows.extend(CustomPart::offers(w, None).into_iter().map(UpgradeRow::Custom));
         }
     }
     for &d in &valid {
@@ -399,10 +451,14 @@ unsafe fn box_details(
             flags = 0x400;
         }
         put(owner + 11808, flags);
-        if init != 0 {
-            gu!(0x54edec, owner + 8072, 2, 2, 0);
-        }
         if let Some(shown) = DisplayEquipment::owned(item) {
+            // Both a cell move and an in-place page turn call 6FF02C with
+            // init=0. 5530B8 clears the grid movement bits before each poll.
+            // Native weapons rebuild their own counts via 552988 in display().
+            let moved = read::<u32>(owner + 8360 + 8) != 0;
+            if init != 0 || (shown.definition.native.is_none() && moved) {
+                gu!(0x54edec, owner + 8072, 2, BOX_PAGING, 0);
+            }
             show(owner, 5, shown);
         }
     }
@@ -410,19 +466,27 @@ unsafe fn box_details(
 }
 
 fn candidate(
+    owner: u32,
     item: WeaponInstance,
     current: DisplayEquipment,
     index: usize,
 ) -> Option<DisplayEquipment> {
-    match upgrade_rows(item).get(index).copied() {
+    match upgrade_rows(owner, item).get(index).copied() {
         Some(UpgradeRow::GunPart(part)) => Some(DisplayEquipment {
             parameters: part.after,
             ..current
         }),
-        Some(UpgradeRow::Custom(part)) => Some(DisplayEquipment {
-            parameters: (part.after != [0; 8]).then_some(WeaponParameters::Custom(part.after)),
-            ..current
-        }),
+        Some(UpgradeRow::Custom(part)) => {
+            let mut next = DisplayEquipment {
+                parameters: (part.after != [0; 8])
+                    .then_some(WeaponParameters::Custom(part.after)),
+                ..current
+            };
+            if decoration_overflow_for_slots(current.jewels, next.level().slots).is_some() {
+                next.jewels = [0; 3];
+            }
+            Some(next)
+        }
         Some(UpgradeRow::LevelUp(_)) => DisplayEquipment::owned(WeaponInstance {
             upgrade: item.upgrade + 1,
             ..item
@@ -464,7 +528,7 @@ pub(super) unsafe fn details(owner: u32, item: WeaponInstance) -> u32 {
         return 0;
     };
     unsafe {
-        let proposed = candidate(item, current, cursor_index(owner)).unwrap_or(current);
+        let proposed = candidate(owner, item, current, cursor_index(owner)).unwrap_or(current);
         if read::<u8>(owner + 57) == 0 {
             show(owner, 5, proposed);
         } else {
@@ -484,7 +548,7 @@ pub(super) unsafe fn preview(owner: u32, item: WeaponInstance) -> u32 {
         return 0;
     };
     let shown = if unsafe { read::<u8>(owner + 5) } == 25 {
-        let Some(next) = candidate(item, current, unsafe { cursor_index(owner) }) else {
+        let Some(next) = candidate(owner, item, current, unsafe { cursor_index(owner) }) else {
             model::clear_preview();
             unsafe {
                 put(owner + 59, 0u8);
@@ -527,7 +591,7 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
         core::ptr::write_bytes(row as *mut u8, 0, 24 * 8);
         core::ptr::write_bytes((owner + 9810) as *mut u8, 0, 0x280);
 
-        let rows = upgrade_rows(item);
+        let rows = upgrade_rows(owner, item);
         let total = rows.len().max(1);
         let start = (page as usize).saturating_mul(8);
         let messages = global(0x1899220);
@@ -564,8 +628,10 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                             icon::equipment_color(w), u32::from(part.before), part.price);
                     }
                     UpgradeRow::Custom(part) => {
-                        let status = match part.check() {
+                        let jewels = crate::weapon::decorations::installed(item.id);
+                        let status = match part.check(jewels) {
                             Ok(()) => 0u16,
+                            Err(Blocked::Space) => 2,
                             Err(Blocked::Money) => 4,
                             Err(Blocked::Material) => 8,
                             Err(_) => 0x200,
@@ -703,7 +769,7 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
         if init != 0 {
             gu!(0x54edec, owner + 8036, 8, 1, 0);
             gu!(0x54ee34, owner + 8036, total as u32, 3);
-            gu!(0x54edec, owner + 8072, 2, 2, 0);
+            gu!(0x54edec, owner + 8072, 2, LIST_PAGING, 0);
             gu!(0x54ecc0, owner + 8072, 0);
             gu!(0x54edec, owner + 8108, 10, 1, 0);
             gu!(0x54edec, owner + 8144, 1, 3, 0);
@@ -739,7 +805,7 @@ unsafe fn finish(owner: u32) -> u32 {
         let checked = preview
             .filter(|p| p.owner == owner && p.item == item && p.start == start && row_idx < 8)
             .and_then(|p| p.rows.get(start + row_idx).copied())
-            .filter(|row| upgrade_rows(item).get(start + row_idx) == Some(row));
+            .filter(|row| upgrade_rows(owner, item).get(start + row_idx) == Some(row));
         let debit = || {
             gu!(0x6fbcfc, owner);
         };

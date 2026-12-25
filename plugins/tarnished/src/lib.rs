@@ -8,6 +8,7 @@ mod battle;
 mod bleed;
 mod controls;
 mod equipment;
+mod infusion;
 mod media;
 mod motion;
 mod moveset;
@@ -15,6 +16,8 @@ mod rivers;
 mod ruins;
 mod shock;
 mod starscourge;
+mod sweep;
+mod terrain;
 
 use mhgu_sdk::{
     archive,
@@ -102,7 +105,7 @@ fn register() -> Result<(), RegisterError> {
         &STYLE,
         c"褪色者",
         c"褪色者",
-        c"招式与派生随装备改变，可在工房强化页面绑定战灰，按特殊攻击键发动战技。",
+        c"招式与派生随装备改变。可在工房强化页面绑定战灰与质变，按 ZR 发动战灰。",
     )?;
     customization::bind(TYPE, &ash::PROVIDER)?;
     if !archive::bind(archive::Route {
@@ -121,7 +124,7 @@ fn register() -> Result<(), RegisterError> {
             &hit::HitHooks {
                 begin_hunt: Some(begin_hunt),
                 enqueue: Some(shock::enqueue),
-                expand: Some(shock::expand),
+                expand: Some(battle::expand),
                 observe_hurt: Some(battle::gravity),
                 on_part: Some(bleed::on_part),
                 finish_pass: Some(bleed::finish_pass),

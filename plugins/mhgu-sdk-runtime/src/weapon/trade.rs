@@ -25,6 +25,7 @@ macro_rules! gu {
 }
 
 mod menu;
+pub(crate) use menu::grouped_input;
 pub(crate) use menu::catalogue_preview;
 
 fn global(offset: u32) -> u32 {
@@ -358,23 +359,29 @@ pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Of
     })
 }
 
-pub(super) fn decoration_overflow_for(
+pub(super) fn decoration_overflow_for_slots(
     jewels: super::decorations::Jewels,
-    target: u16,
-    target_upgrade: u16,
+    target_slots: u8,
 ) -> Option<super::decorations::Jewels> {
     if jewels == [0; 3] {
         return None;
     }
-    let target_slots = inventory::definition(target)
-        .and_then(|d| d.levels.get(usize::from(target_upgrade)))
-        .map_or(0, |lvl| lvl.slots);
     let used: u16 = jewels
         .iter()
         .filter(|&&j| j != 0)
         .map(|&j| u16::from(super::decorations::cost(j).unwrap_or(3)))
         .sum();
     (used > u16::from(target_slots)).then_some(jewels)
+}
+
+pub(super) fn decoration_overflow_for(
+    jewels: super::decorations::Jewels,
+    target: u16,
+    target_upgrade: u16,
+) -> Option<super::decorations::Jewels> {
+    let target_slots = super::records::DisplayEquipment::registered(target, target_upgrade)
+        .map_or(0, |w| w.level().slots);
+    decoration_overflow_for_slots(jewels, target_slots)
 }
 
 pub(super) fn decoration_overflow(
@@ -389,7 +396,7 @@ pub(super) fn decoration_overflow(
     )
 }
 
-fn item_box_can_receive(jewels: super::decorations::Jewels) -> bool {
+pub(super) fn item_box_can_receive(jewels: super::decorations::Jewels) -> bool {
     let item_box = global(0x1858438);
     if item_box == 0 || wallet() == 0 {
         return false;

@@ -226,7 +226,7 @@ unsafe fn stat_page(panel: u32, weapon: records::DisplayEquipment, stats: Detail
                 gu!(0x586398, panel, record, compared, 4, 12, 14, 13);
             } else {
                 gu!(0x586398, panel, record, compared, 2, 30, 32, 31);
-                if e.equipment.elements.iter().any(|element| element.id() != 0) {
+                if weapon.elements().iter().any(|element| element.id() != 0) {
                     let first = [2u32, 38 | (5 << 16), 6];
                     let second = [2u32, 42 | (43 << 16), 44];
                     gu!(
@@ -452,7 +452,7 @@ unsafe fn equipment_overview(ui: u32) -> u32 {
                 let entry = weapon.definition;
                 gu!(0x56e808, ui, 5, 3, entry.name.as_ptr() as u32);
                 icon::equipment(ui, 5, 1, entry);
-                let slots = entry.levels[usize::from(weapon.upgrade)].slots;
+                let slots = weapon.level().slots;
                 crate::weapon::decorations::draw(ui, 5, 4, slots, weapon.jewels);
             }
         }

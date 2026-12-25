@@ -206,6 +206,7 @@ pub static SET: Set = Set {
     hands: GRIPS,
     back: BACK,
     media: Media {
+        blades: &[BLADE],
         shapes: CachedHitShape::new(cr"er\tarnished\rivers"),
         effects: particle::Bank::new(
             cr"effect\pel\tarnished\rivers",

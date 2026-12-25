@@ -17,13 +17,13 @@
       "forge_recipe": { "materials": [[9, 1]] },
       "levels": [
         { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+        { "attack": 115, "sharpness_type": 17, "sharpness_level": 4, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 145, "sharpness_type": 13, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 180, "sharpness_type": 16, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 220, "sharpness_type": 18, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 260, "sharpness_type": 68, "sharpness_level": 8, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 300, "sharpness_type": 14, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 340, "sharpness_type": 129, "sharpness_level": 9, "slots": 2 }
       ]
     },
     {
@@ -40,13 +40,13 @@
       "forge_recipe": { "materials": [[9, 1]] },
       "levels": [
         { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+        { "attack": 115, "sharpness_type": 17, "sharpness_level": 4, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 145, "sharpness_type": 13, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 180, "sharpness_type": 16, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 220, "sharpness_type": 18, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 260, "sharpness_type": 68, "sharpness_level": 8, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 300, "sharpness_type": 14, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 340, "sharpness_type": 129, "sharpness_level": 9, "slots": 2 }
       ]
     },
     {
@@ -55,6 +55,7 @@
       "name": "尸山血海",
       "details": "沾染诅咒之血的赤红打刀。所有斩击都会累积出血异常，战技「尸横遍野」可连续斩出三段延伸血刃。",
       "model": "er\\tarnished_rivers\\model",
+      "offhand_model": "er\\tarnished_rivers\\scabbard",
       "traits": [
         { "template": "tarnished:moveset", "params": { "set": "rivers", "category": "katana" } }
       ],
@@ -63,13 +64,13 @@
       "forge_recipe": { "materials": [[9, 1]] },
       "levels": [
         { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
-        { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+        { "attack": 115, "sharpness_type": 17, "sharpness_level": 4, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 145, "sharpness_type": 13, "sharpness_level": 6, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 180, "sharpness_type": 16, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 220, "sharpness_type": 18, "sharpness_level": 8, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 260, "sharpness_type": 68, "sharpness_level": 8, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 300, "sharpness_type": 14, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 340, "sharpness_type": 129, "sharpness_level": 9, "slots": 2 }
       ]
     }
   ]

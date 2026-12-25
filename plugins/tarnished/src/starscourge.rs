@@ -208,6 +208,7 @@ pub static SET: Set = Set {
     hands: GRIPS,
     back: BACK,
     media: Media {
+        blades: &[BLADE, OFFHAND_BLADE],
         shapes: CachedHitShape::new(cr"er\tarnished\starscourge"),
         effects: particle::Bank::new(
             cr"effect\pel\tarnished\starscourge",

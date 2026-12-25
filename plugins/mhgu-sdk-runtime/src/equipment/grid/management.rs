@@ -198,7 +198,10 @@ unsafe fn socket_count(save: u32, slot: u32) -> u32 {
     }
     if for_save(save).is_some() {
         return row(slot, |r| {
-            u32::from(r.equipment.levels[usize::from(r.instance.upgrade)].slots)
+            records::DisplayEquipment::owned(r.instance).map_or_else(
+                || u32::from(r.equipment.levels[usize::from(r.instance.upgrade)].slots),
+                |w| u32::from(w.level().slots),
+            )
         })
         .unwrap_or(0);
     }
@@ -213,13 +216,16 @@ unsafe fn smith_sockets(owner: u32) -> u32 {
         return original!(owner);
     }
     let slot = smith_slot(owner);
-    let Some((record, entry, level)) = row(slot, |r| {
-        (r.record.as_ptr() as u32, r.equipment, r.instance.upgrade)
+    let Some((record, entry, instance)) = row(slot, |r| {
+        (r.record.as_ptr() as u32, r.equipment, r.instance)
     }) else {
         return original!(owner);
     };
     unsafe {
-        let slots = entry.levels[usize::from(level)].slots;
+        let slots = records::DisplayEquipment::owned(instance).map_or_else(
+            || entry.levels[usize::from(instance.upgrade)].slots,
+            |w| w.level().slots,
+        );
         set(owner, 12480, u16::from(entry.equipment.rarity) - 1);
         set(owner, 12482, u16::from(entry.kind.icon));
         set(owner, 12484, icon::equipment_color(entry));

@@ -399,7 +399,9 @@ unsafe fn smith_input(owner: u32) -> u32 {
     let result = if physical {
         original!(owner)
     } else {
-        with_scope(owner, Phase::Facility, || original!(owner))
+        with_scope(owner, Phase::Facility, || {
+            crate::weapon::trade::grouped_input(owner, || original!(owner))
+        })
     };
     let state = unsafe { read::<u8>(owner, 5) };
     if result == 2 {

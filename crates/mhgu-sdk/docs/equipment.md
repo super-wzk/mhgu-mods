@@ -72,11 +72,14 @@ GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能
 
 ### 独立武器实例定制与面板扩展（`weapon::customization`）
 
-[customization](../src/weapon/customization.rs) 模块发布独立的可选服务 `mhgu::WeaponCustomizationV1`（`WCM1`），在不破坏既有 `WPN9`/`EQM1` ABI 的前提下，为独立自定义武器提供三项通用扩展能力：
+[customization](../src/weapon/customization.rs) 模块发布可选服务 `mhgu::WeaponCustomizationV2`（`WCM2`），在不破坏既有 `WPN9`/`EQM1` ABI 的前提下，为独立自定义武器提供四项通用扩展能力：
 
-- **逐实例 8 字节自定义参数**：通过 `params_for_actor(actor)` 读取活体猎人当前装备的自定义参数，或通过 `params_for_instance(instance_id)` 读取角色装备箱中指定实例（`0` 表示当前穿戴）的参数。全零视为未设置（保持 V2 存档），非零值随角色存档 V3 持久化。
+- **逐实例 8 字节自定义参数**：通过 `params_for_actor(actor)` 读取活体猎人当前装备的自定义参数，或通过 `params_for_instance(instance_id)` 读取角色装备箱中指定实例（`0` 表示当前穿戴）的参数。全零视为未设置（保持 V2 存档），非零值随角色存档 V3 持久化，并在联机房间装备包中携带 `WCM2` 校验载荷同步给队友。
+- **逐实例有效数值解析**：通过 `CustomizationProvider::resolve_stats` 接收预填好当前等级基础值的 `EffectiveWeaponStats`，可按实例参数调整攻击、会心、防御、属性/异常类型与数值、孔数（`0..=3`）、斩味表行/等级（`0..=12`）或自定义七段斩味曲线。运行时对返回值进行范围校验与钳位，供战斗结算、详情/对比面板、孔位镶嵌与联机同步统一消费；未设置回调时直接回退静态等级表。
 - **武器详情面板行**：通过 `CustomizationProvider::panel` 填充 `PanelInfo`，复用 GU 原生近战详情页（第 1 页组 2 的 39/40 瓶/炮击类型槽、50/51/52 炮击等级槽，以及第 5 页说明后缀）展示该武器类型的专有信息，并在对比面板中对变更项高亮染色。
-- **工房「装备强化」定制行**：通过 `CustomizationProvider::list_options` 返回 `CustomizationOption` 列表（标签、费用、最多 4 种材料、目标参数和当前生效标记），在工房强化界面与升级/派生一同展示、实时预览并按实例提交。未绑定提供者的武器保持原有默认路径。
+- **工房「装备强化」定制行**：通过 `CustomizationProvider::list_options` 返回最多 `MAX_OPTIONS`（32）项 `CustomizationOption`（标签、费用、最多 4 种材料、目标参数和当前生效标记），在工房强化界面分页展示、实时预览并按实例提交。若切换后孔数减少导致已镶嵌装饰珠超槽，预览会隐藏超槽珠子，确认前检查道具箱空位并在成功后自动退回道具箱。未绑定提供者的武器保持原有默认路径。
+
+在 `list_options` 返回的首项及后续各组的开头插入 `CustomizationOption::section(c"分组名")`，即可在「装备强化」选中武器后先列出「强化武器」和最多三个自定义分组。标题计入 32 项上限，不参与预览或交易。空组置灰，组内每页 8 项。标题使用超出合法价格范围的保留记录，旧版 WCM2 运行时会过滤标题并保留普通选项。未声明分组时仍按单列表展示。
 
 ### 商店、生产与派生
 

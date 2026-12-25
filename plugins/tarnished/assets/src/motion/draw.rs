@@ -1,22 +1,28 @@
-//! Compose player equipment-change layers and fit them to GU back sockets
+//! Compose player equipment-change layers and fit them to GU equipment sockets
 //! for paired (Starscourge) and two-handed single (Ruins, Rivers of Blood) weapons.
-use super::ease;
+use super::{
+    Grip, ease,
+    ruins::support_grip,
+    sheathe::{self, Plan},
+};
 use crate::blades::{Blades, SingleBlade};
 use anyhow::{Result, ensure};
-use eldenring_motion_port::{Bank, Hunter, Joint::*, Pose, Timing};
+use eldenring_motion_port::{Bank, Hunter, Joint, Joint::*, Pose, Timing};
 use eldenring_resource::hkx::{animation::Binding, sample::Sampler};
 use glam::{Quat, Vec3};
 use std::fmt::Write;
 
 pub(super) const STARSCOURGE_SOURCES: [&str; 2] = ["a002_029106.hkx", "a002_029102.hkx"];
-pub(super) const RUINS_SOURCE: &str = "a003_029106.hkx";
+pub(super) const RUINS_SOURCE: &str = STARSCOURGE_SOURCES[0];
+
+pub(super) const RIVERS_SOURCE: &str = "a003_029105.hkx";
 
 const GRAB: usize = 10;
 const DRAW_END: usize = 44;
-const SHEATHE_END: usize = 60;
 const FULL_SIZE: usize = 23;
 const ATTACK_START: usize = 6;
 const ATTACK_RATE: usize = 2;
+const ATTACK_GRAB: usize = (GRAB - ATTACK_START) / ATTACK_RATE;
 const MERGE_START: usize = 7;
 const MERGE_END: usize = 21;
 
@@ -60,29 +66,32 @@ fn rivers_attacks(slot: u8) -> impl Iterator<Item = (u8, u8, &'static str)> {
 }
 
 pub(super) fn starscourge_constants(out: &mut String, slot: u8) -> Result<()> {
-    write_constants(out, slot, starscourge_attacks(slot))
+    write_constants(out, slot, sheathe::STARSCOURGE, starscourge_attacks(slot))
 }
 
 pub(super) fn ruins_constants(out: &mut String, slot: u8) -> Result<()> {
-    write_constants(out, slot, ruins_attacks(slot))
+    write_constants(out, slot, sheathe::RUINS, ruins_attacks(slot))
 }
 
 pub(super) fn rivers_constants(out: &mut String, slot: u8) -> Result<()> {
-    write_constants(out, slot, rivers_attacks(slot))
+    write_constants(out, slot, sheathe::RIVERS, rivers_attacks(slot))
 }
 
 fn write_constants(
     out: &mut String,
     slot: u8,
+    plan: Plan,
     attacks: impl Iterator<Item = (u8, u8, &'static str)>,
 ) -> Result<()> {
     writeln!(
         out,
         "pub const TRANSFER: Transfer = Transfer {{\n\
          draw: {slot}, sheathe: {}, grab: {GRAB}., full_size: {FULL_SIZE}.,\n\
-         draw_end: {DRAW_END}., sheathe_end: {SHEATHE_END}.,\n\
+         moving_sheathe: {}, stow: {:?},\n\
          attack_start: {ATTACK_START}., attack_rate: {ATTACK_RATE}., attacks: &[",
-        slot + 1
+        slot + 1,
+        plan.moving,
+        plan.stow
     )?;
     for (_, variant, name) in attacks {
         writeln!(out, "({name}, {variant}),")?;
@@ -96,6 +105,7 @@ fn attack_overlay(
     clearance: &eldenring_motion_port::HandClearance,
     draw: &[Pose],
     source: &[Pose],
+    hip_draw: bool,
 ) -> Result<Vec<Pose>> {
     let mut poses = source.to_vec();
     for (i, pose) in poses.iter_mut().take(MERGE_END).enumerate() {
@@ -116,6 +126,22 @@ fn attack_overlay(
             pose.local[joint] = sample.local[joint]
                 .slerp(pose.local[joint], weight)
                 .normalize();
+        }
+        if hip_draw && i < MERGE_START {
+            // Dash, poke, Corpse Piler and Lion's Claw turn the pelvis
+            // differently. Preserve the draw wrist relative to that pelvis.
+            let (p, q) = body.transforms(pose);
+            let (draw_p, draw_q) = body.transforms(sample);
+            let align = q[Pelvis] * draw_q[Pelvis].conjugate();
+            let wrist = p[Pelvis] + align * (draw_p[RightHand] - draw_p[Pelvis]);
+            let release =
+                ease((i as f32 - ATTACK_GRAB as f32) / (MERGE_START - ATTACK_GRAB) as f32);
+            body.place_limb(
+                pose,
+                RightHand,
+                wrist.lerp(p[RightHand], release),
+                (align * draw_q[RightHand]).slerp(q[RightHand], release),
+            )?;
         }
         if i > MERGE_START {
             // Arc the sword around the helmet as the torso turns.
@@ -156,7 +182,7 @@ fn fit_paired(body: &Hunter, blades: &Blades, poses: &mut [Pose]) -> Result<()> 
     Ok(())
 }
 
-fn fit_single(body: &Hunter, blade: &SingleBlade, poses: &mut [Pose]) -> Result<()> {
+fn fit_single(body: &Hunter, blade: &SingleBlade, poses: &mut [Pose], mount: Joint) -> Result<()> {
     blade.clearance.apply(body, &mut poses[GRAB..]);
     let target = &blade.target;
     for (i, pose) in poses.iter_mut().enumerate().take(30).skip(4) {
@@ -167,24 +193,25 @@ fn fit_single(body: &Hunter, blade: &SingleBlade, poses: &mut [Pose]) -> Result<
         let (p, q) = body.transforms(pose);
         let hand = target.hand;
         let grip = p[hand] + q[hand] * target.grip;
-        let back = p[Chest] + q[Chest] * target.back;
-        let rotation = q[hand].slerp(q[Chest] * target.wrist, grab);
-        let arc = Vec3::new(-12., 4., 0.);
-        let position = grip.lerp(back, grab) + q[Chest] * arc * spread;
+        let back = p[mount] + q[mount] * target.back;
+        let rotation = q[hand].slerp(q[mount] * target.wrist, grab);
+        let arc = if mount == Pelvis {
+            Vec3::new(-10., 6., 24.)
+        } else {
+            Vec3::new(-12., 4., 0.)
+        };
+        let position = grip.lerp(back, grab) + q[mount] * arc * spread;
         body.place_limb(pose, hand, position - rotation * target.grip, rotation)?;
     }
+    let (p, q) = body.transforms(&poses[GRAB]);
+    let hand = p[target.hand] + q[target.hand] * target.grip;
+    let stored = p[mount] + q[mount] * target.back;
+    ensure!(
+        hand.distance(stored) < 1.,
+        "draw handoff gap {}",
+        hand.distance(stored)
+    );
     Ok(())
-}
-
-fn reverse_sheathe(draw: &[Pose]) -> Vec<Pose> {
-    (0..=SHEATHE_END)
-        .rev()
-        .map(|frame| {
-            let time = (frame * DRAW_END) as f32 / SHEATHE_END as f32;
-            let i = (time as usize).min(DRAW_END - 1);
-            draw[i].interpolate(&draw[i + 1], time - i as f32)
-        })
-        .collect()
 }
 
 pub(super) fn bake_starscourge(
@@ -211,12 +238,20 @@ pub(super) fn bake_starscourge(
     }
     fit_paired(body, blades, &mut draw)?;
     for (source, variant, name) in starscourge_attacks(slot) {
-        let poses = attack_overlay(body, &blades.clearance, &draw, bank.poses(source)?)?;
+        let poses = attack_overlay(body, &blades.clearance, &draw, bank.poses(source)?, false)?;
         bank.add_poses(variant, &format!("draw into {name}"), poses)?;
     }
-    let sheathe = reverse_sheathe(&draw);
+    sheathe::bake(
+        body,
+        bank,
+        slot + 1,
+        sheathe::STARSCOURGE,
+        &blades.targets,
+        &blades.clearance,
+        draw[GRAB],
+        draw[0],
+    )?;
     bank.add_poses(slot, "paired draw", draw)?;
-    bank.add_poses(slot + 1, "paired sheathe", sheathe)?;
     Ok(())
 }
 
@@ -225,9 +260,18 @@ pub(super) fn bake_ruins(
     bank: &mut Bank<'_>,
     layer: &(Sampler, Binding<'_>),
     blade: &SingleBlade,
+    grip: &Grip,
     slot: u8,
 ) -> Result<()> {
-    bake_single(body, bank, layer, blade, slot, ruins_attacks(slot))
+    bake_single(
+        body,
+        bank,
+        layer,
+        blade,
+        slot,
+        Some(grip),
+        ruins_attacks(slot),
+    )
 }
 
 pub(super) fn bake_rivers(
@@ -237,7 +281,7 @@ pub(super) fn bake_rivers(
     blade: &SingleBlade,
     slot: u8,
 ) -> Result<()> {
-    bake_single(body, bank, layer, blade, slot, rivers_attacks(slot))
+    bake_single(body, bank, layer, blade, slot, None, rivers_attacks(slot))
 }
 
 fn bake_single(
@@ -246,9 +290,15 @@ fn bake_single(
     layer: &(Sampler, Binding<'_>),
     blade: &SingleBlade,
     slot: u8,
+    shoulder_grip: Option<&Grip>,
     attacks: impl Iterator<Item = (u8, u8, &'static str)>,
 ) -> Result<()> {
-    let mut clip = super::ground_clip(RUINS_SOURCE, slot);
+    let source = if shoulder_grip.is_some() {
+        RUINS_SOURCE
+    } else {
+        RIVERS_SOURCE
+    };
+    let mut clip = super::ground_clip(source, slot);
     clip.root_scale = 0.;
     let mut draw = bank.sample(&clip, &layer.0, &layer.1, &Timing::default())?;
     ensure!(
@@ -256,13 +306,60 @@ fn bake_single(
         "unexpected 2H weapon change duration {}",
         draw.len()
     );
-    fit_single(body, blade, &mut draw)?;
+    let hip_draw = shoulder_grip.is_none();
+    // Both equipment-change clips return to one hand. Finish at each
+    // weapon's own two-handed idle.
+    let idle = bank.poses(0)?[0];
+    for (i, pose) in draw.iter_mut().enumerate().skip(20) {
+        *pose = pose.interpolate(&idle, ease((i - 20) as f32 / (DRAW_END - 20) as f32));
+    }
+    fit_single(
+        body,
+        blade,
+        &mut draw,
+        if hip_draw { Pelvis } else { Chest },
+    )?;
+    if let Some(grip) = shoulder_grip {
+        for (i, pose) in draw.iter_mut().enumerate().skip(24) {
+            support_grip(body, pose, grip, ease((i - 24) as f32 / 16.))?;
+        }
+    }
     for (source, variant, name) in attacks {
-        let poses = attack_overlay(body, &blade.clearance, &draw, bank.poses(source)?)?;
+        let mut poses =
+            attack_overlay(body, &blade.clearance, &draw, bank.poses(source)?, hip_draw)?;
+        if let Some(grip) = shoulder_grip {
+            for (i, pose) in poses.iter_mut().enumerate().take(MERGE_END).skip(10) {
+                support_grip(body, pose, grip, ease((i - 10) as f32 / 9.))?;
+            }
+        }
+        {
+            let (p, q) = body.transforms(&poses[ATTACK_GRAB]);
+            let hand = p[RightHand] + q[RightHand] * blade.target.grip;
+            let joint = if hip_draw { Pelvis } else { Chest };
+            let mount = p[joint] + q[joint] * blade.target.back;
+            ensure!(
+                hand.distance(mount) < 1.,
+                "{name} handoff gap {}",
+                hand.distance(mount)
+            );
+        }
         bank.add_poses(variant, &format!("draw into {name}"), poses)?;
     }
-    let sheathe = reverse_sheathe(&draw);
+    let plan = if hip_draw {
+        sheathe::RIVERS
+    } else {
+        sheathe::RUINS
+    };
+    sheathe::bake(
+        body,
+        bank,
+        slot + 1,
+        plan,
+        std::slice::from_ref(&blade.target),
+        &blade.clearance,
+        draw[GRAB],
+        draw[0],
+    )?;
     bank.add_poses(slot, "two-handed draw", draw)?;
-    bank.add_poses(slot + 1, "two-handed sheathe", sheathe)?;
     Ok(())
 }

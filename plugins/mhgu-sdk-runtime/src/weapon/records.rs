@@ -45,12 +45,18 @@ impl DisplayEquipment {
     }
 
     pub fn level(self) -> mhgu_sdk::weapon::EquipmentLevel {
-        self.definition.levels[usize::from(self.upgrade)]
+        super::customization::resolve_stats(self).level
+    }
+
+    pub fn elements(self) -> [mhgu_sdk::weapon::Element; 2] {
+        super::customization::resolve_stats(self).elements
     }
 
     pub fn sharpness(self) -> Option<[u16; 7]> {
-        self.definition.sharpness.get(usize::from(self.upgrade)).copied().flatten()
-            .or_else(|| super::stats::sharpness_curve(self.level().sharpness_type))
+        let resolved = super::customization::resolve_stats(self);
+        resolved
+            .sharpness
+            .or_else(|| super::stats::sharpness_curve(resolved.level.sharpness_type))
     }
 
     /// GU can always interpret this carrier even without SDK metadata.

@@ -20,9 +20,18 @@ pub fn next(links: Links, key: Key) -> Option<u8> {
 
 #[derive(Clone, Copy)]
 pub enum Cue {
-    Sound { first: u8, takes: u8 },
+    Sound {
+        first: u8,
+        takes: u8,
+    },
     Blades,
-    Ground { route: usize, detached: bool },
+    Spray(usize),
+    Trail(usize),
+    Ground {
+        route: usize,
+        detached: bool,
+        rings: u32,
+    },
 }
 
 pub struct Timeline {
@@ -148,8 +157,9 @@ pub struct Transfer {
     pub sheathe: u8,
     pub grab: f32,
     pub full_size: f32,
-    pub draw_end: f32,
-    pub sheathe_end: f32,
+    pub moving_sheathe: u8,
+    /// Per hand: start shrinking, reach stored size, transfer to mount.
+    pub stow: [[u8; 3]; 2],
     pub attack_start: f32,
     pub attack_rate: f32,
     /// (ordinary attack, version starting from the back)

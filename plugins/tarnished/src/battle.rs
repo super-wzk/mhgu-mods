@@ -455,6 +455,9 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
             let (group, slot) = hunter.current_action();
             let graph = &binding.set.graph;
             if let Some(m) = action::custom_id(group, slot).and_then(|id| graph.find(id)) {
+                if m.cost != 0 {
+                    movement::defer_stamina_recovery(actor);
+                }
                 let armor = f32::from(graph.super_armor_frames);
                 hunter.grant_super_armor(armor);
                 if let Some((start, end)) = m.timeline.heavy_armor {
@@ -495,6 +498,35 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
         state.select(actor, binding);
         unsafe { dispatch(hunter, binding, id, state, false, None) };
     });
+}
+
+pub unsafe extern "C" fn expand(actor: u32, address: u32) -> u32 {
+    use mhgu_sdk::combat::{collision::Contact, melee::BLADE_CONTACT_OFFSETS};
+    let Some(index) = BLADE_CONTACT_OFFSETS
+        .iter()
+        .position(|&offset| offset == address.wrapping_sub(actor))
+    else {
+        return unsafe { crate::shock::expand(actor, address) };
+    };
+    STATES.with(actor, |state| {
+        let Some(play) = state.playing.as_mut() else {
+            return 0;
+        };
+        let Some(sweep) = play.blades.sweeps[index].as_mut() else {
+            return 0;
+        };
+        let Some(hunter) = (unsafe { Hunter::from_raw(actor) }) else {
+            return 0;
+        };
+        let Some(hit) = (unsafe { Contact::from_raw(address) }) else {
+            return 0;
+        };
+        let character = hunter.character();
+        if character.packed_motion() != play.packed {
+            return 0;
+        }
+        unsafe { sweep.expand(character, hit) }
+    })
 }
 
 pub extern "C" fn gravity(scene: &HurtScene<'_>, active: bool) {
@@ -547,7 +579,7 @@ fn pull_from(scene: &HurtScene<'_>, hunter: Hunter<'_>) {
         return;
     };
     let [x, y, z] = hunter.character().position();
-    'targets: for target in scene.monsters().filter(|monster| monster.locally_owned()) {
+    for target in scene.monsters().filter(|monster| monster.locally_owned()) {
         // The scene supplies live same-area uEnemy instances for this pass.
         let Some(mut enemy) = (unsafe { MonsterContext::from_raw(target.actor_address()) }) else {
             continue;
@@ -556,28 +588,15 @@ fn pull_from(scene: &HurtScene<'_>, hunter: Hunter<'_>) {
         let (dx, dz) = (x - mx, z - mz);
         let distance = libm::sqrtf(dx * dx + dz * dz);
         let travel = step.travel(distance);
-        if travel <= 0.
-            || (my - y).abs() > 80.
-            || (my - enemy.ground_height()).abs() > 18.
-            || scene.terrain([mx, my + 32., mz], [x, y + 32., z]).is_some()
-        {
+        let ground = enemy.ground_height();
+        if travel <= 0. || (my - ground).abs() > 18. {
             continue;
         }
-        // Preserve the old two-frame ground probe spacing even on a late tick.
-        let mut destination = [mx, my, mz];
-        let segments = libm::ceilf(travel / 20.) as u32;
-        for i in 1..=segments {
-            let ratio = travel / distance * (i as f32 / segments as f32);
-            destination[0] = mx + dx * ratio;
-            destination[2] = mz + dz * ratio;
-            let Some(floor) = scene.surface_height(destination) else {
-                continue 'targets;
-            };
-            if (floor - destination[1]).abs() > 24. || (floor - y).abs() > 80. {
-                continue 'targets;
-            }
-            destination[1] = floor;
-        }
+        let Some(destination) =
+            crate::terrain::pull(scene, [mx, ground, mz], [x, y, z], distance, travel)
+        else {
+            continue;
+        };
         enemy.set_simulation_position(destination);
     }
 }

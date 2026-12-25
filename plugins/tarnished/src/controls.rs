@@ -10,7 +10,7 @@ const R: u16 = PadButton::R as u16;
 const B: u16 = PadButton::B as u16;
 const Y: u16 = PadButton::Y as u16;
 const ZL: u16 = PadButton::Zl as u16;
-pub const SPECIAL: u16 = 0x1000;
+const ZR: u16 = PadButton::Zr as u16;
 
 pub fn free(current: (u16, u16), drawn: bool) -> bool {
     movement::ground_idle(current)
@@ -45,16 +45,9 @@ impl Pad {
             *self = Self::default();
             return false;
         }
-        let special = if has_ash {
-            SPECIAL | unsafe { input::special_attack_mask() }
-        } else {
-            0
-        };
+        let ash = if has_ash { ZR } else { 0 };
         self.held = held;
-        self.pressed |= buttons.pressed & !special;
-        if special != 0 && buttons.pressed & special != 0 {
-            self.pressed |= SPECIAL;
-        }
+        self.pressed |= buttons.pressed & (X | A | R | B | Y | ash);
         if active && buttons.pressed & B != 0 {
             // Lock the world direction on the press, even if the camera or
             // the hunter turns before this buffered roll can start.
@@ -63,7 +56,7 @@ impl Pad {
             self.roll_world_yaw = facing.wrapping_sub(relative);
         }
         // Keep free roll/sheathe and sheathed item, gathering and sprint commands in GU.
-        let mask = special
+        let mask = ash
             | if active {
                 X | A | R | B | Y
             } else if drawn {
@@ -93,7 +86,7 @@ impl Pad {
         if drawn && pressed & Y != 0 {
             return Some(Key::Sheathe);
         }
-        if pressed & SPECIAL != 0 {
+        if pressed & ZR != 0 {
             return Some(Key::Ash);
         }
         if down & (X | A) == (X | A) && pressed & (X | A) != 0 {

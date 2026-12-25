@@ -437,6 +437,12 @@ fn composed_wrist_targets_and_reversed_samples_survive_encoding() {
     assert_eq!(before[Joint::RightHand], after[Joint::RightHand]);
     let half = samples[0].interpolate(&samples[1], 0.5);
     let reverse = vec![samples[1], half, samples[0]];
+    assert!(
+        bank.add_poses_with_loop(2, "bad loop", reverse.clone(), Some(2))
+            .is_err()
+    );
+    bank.add_poses_with_loop(2, "loop", reverse.clone(), Some(1))
+        .unwrap();
     bank.add_poses(0, "draw", samples).unwrap();
     bank.add_poses(1, "return", reverse).unwrap();
     assert_eq!(
@@ -444,6 +450,7 @@ fn composed_wrist_targets_and_reversed_samples_survive_encoding() {
         bank.poses(0).unwrap()[1].root
     );
     let (bytes, _) = bank.finish().unwrap();
+    assert_eq!(slot(&bytes, 2).header.loop_frame, 1);
     let translation = channel(&bytes, &slot(&bytes, 1), 255, 4);
     assert!((translation[1].z - 0.5).abs() < 1e-4);
     assert_eq!(translation[2].z, 0.);

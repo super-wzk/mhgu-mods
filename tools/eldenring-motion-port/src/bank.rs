@@ -149,13 +149,27 @@ impl<'a> Bank<'a> {
     /// Store an already composed, non-looping sequence at 60 Hz. Any contact
     /// constraints have been applied by the caller to the relevant frames.
     pub fn add_poses(&mut self, slot: u8, name: &str, poses: Vec<Pose>) -> Result<()> {
+        self.add_poses_with_loop(slot, name, poses, None)
+    }
+
+    /// Store prepared poses with the same loop-frame semantics as a sampled clip.
+    pub fn add_poses_with_loop(
+        &mut self,
+        slot: u8,
+        name: &str,
+        poses: Vec<Pose>,
+        loop_frame: Option<u32>,
+    ) -> Result<()> {
         if self.motions.contains_key(&slot) {
             return Err(Error::Slot(slot));
         }
         if poses.is_empty() || poses.len() > self.remaining {
             return Err(Error::Setting("invalid prepared clip length"));
         }
-        self.insert(slot, name, poses, None, Vec::new());
+        if loop_frame.is_some_and(|frame| frame as usize >= poses.len() - 1) {
+            return Err(Error::Setting("loop must start before the final GU sample"));
+        }
+        self.insert(slot, name, poses, loop_frame, Vec::new());
         Ok(())
     }
 

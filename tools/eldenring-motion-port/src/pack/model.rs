@@ -373,8 +373,9 @@ impl Model {
             let mut indices = vec![];
             for face in faces {
                 for [a, b, c] in f.triangles(face, vertices.len())? {
-                    // Reflecting Z reverses the winding. Restart between independent triangles.
-                    indices.extend([a as u16, c as u16, b as u16, u16::MAX]);
+                    // FLVER faces wind opposite to GU MOD faces. Reflecting Z
+                    // already reverses them relative to the vertex normals.
+                    indices.extend([a as u16, b as u16, c as u16, u16::MAX]);
                     triangles += 1;
                 }
             }

@@ -1,4 +1,4 @@
-//! Generic per-instance customization and detail-panel hooks for independent weapons.
+//! Generic per-instance customization, stat resolution, and detail-panel hooks for independent weapons.
 use super::{inventory, records};
 use crate::save::CHARACTER;
 use alloc::{collections::BTreeMap, vec::Vec};
@@ -6,10 +6,10 @@ use mhgu_sdk::{
     service::on_game_thread,
     sync::Shared,
     weapon::{
-        WeaponId,
+        Element, EquipmentLevel, WeaponId,
         customization::{
-            CustomParams, CustomizationOption, CustomizationProvider, MAX_OPTIONS, PanelInfo,
-            Service, publish,
+            CustomParams, CustomizationOption, CustomizationProvider, EffectiveWeaponStats,
+            MAX_OPTIONS, PanelInfo, Service, publish,
         },
     },
 };
@@ -86,6 +86,91 @@ fn provider_for(w: records::DisplayEquipment) -> Option<&'static CustomizationPr
     }
     let weapon_id = w.definition.equipment.weapon.get();
     PROVIDERS.with(|map| map.get(&weapon_id).copied())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvedStats {
+    pub level: EquipmentLevel,
+    pub elements: [Element; 2],
+    pub sharpness: Option<[u16; 7]>,
+}
+
+fn valid_sharpness_curve(curve: &[u16; 7]) -> bool {
+    curve[6] == 450 && curve.windows(2).all(|w| w[0] <= w[1])
+}
+
+pub(crate) fn resolve_stats(w: records::DisplayEquipment) -> ResolvedStats {
+    let base_level = w.definition.levels[usize::from(w.upgrade)];
+    let base_elements = w.definition.equipment.elements;
+    let base_sharpness = w
+        .definition
+        .sharpness
+        .get(usize::from(w.upgrade))
+        .copied()
+        .flatten();
+    let Some(f) = provider_for(w).and_then(|p| p.resolve_stats) else {
+        return ResolvedStats {
+            level: base_level,
+            elements: base_elements,
+            sharpness: base_sharpness,
+        };
+    };
+    let mut stats = EffectiveWeaponStats {
+        attack: base_level.attack,
+        element_values: base_level.element_values,
+        elements: base_elements,
+        defense: base_level.defense,
+        affinity: base_level.affinity,
+        slots: base_level.slots,
+        sharpness_type: base_level.sharpness_type,
+        sharpness_level: base_level.sharpness_level,
+        use_custom_sharpness: base_sharpness.is_some(),
+        sharpness: base_sharpness.unwrap_or([0; 7]),
+    };
+    let params = w.custom_bytes();
+    unsafe {
+        f(
+            w.definition.equipment.id.get(),
+            w.upgrade,
+            &params,
+            &mut stats,
+        );
+    }
+    let elements = stats
+        .elements
+        .map(|el| if el.id() <= 9 { el } else { Element::NONE });
+    let element_values = [0, 1].map(|i| {
+        if elements[i].id() == 0 {
+            0
+        } else {
+            stats.element_values[i].max(0)
+        }
+    });
+    let sharpness_type = if stats.sharpness_type < 164 {
+        stats.sharpness_type
+    } else {
+        base_level.sharpness_type
+    };
+    let sharpness = if stats.use_custom_sharpness && valid_sharpness_curve(&stats.sharpness) {
+        Some(stats.sharpness)
+    } else if sharpness_type != base_level.sharpness_type {
+        None
+    } else {
+        base_sharpness
+    };
+    ResolvedStats {
+        level: EquipmentLevel {
+            attack: stats.attack.max(0),
+            element_values,
+            defense: stats.defense,
+            affinity: stats.affinity.clamp(-100, 100),
+            slots: stats.slots.min(3),
+            sharpness_type,
+            sharpness_level: stats.sharpness_level.min(12),
+        },
+        elements,
+        sharpness,
+    }
 }
 
 pub(crate) fn panel_info(w: records::DisplayEquipment) -> Option<PanelInfo> {

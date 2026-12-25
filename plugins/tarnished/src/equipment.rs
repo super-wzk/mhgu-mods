@@ -1,4 +1,6 @@
-use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, rivers, ruins, starscourge};
+use crate::{
+    TYPE, ash::WeaponCategory, infusion, media::Media, moveset::Graph, rivers, ruins, starscourge,
+};
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
@@ -6,10 +8,11 @@ use core::{
 use mhgu_sdk::{
     equipment::{
         EquipmentManager, EquipmentSlot, EquipmentTarget, EquipmentTargetKind, EquipmentView,
-        InstanceHandle, ParamField, ParamType, ParamView, TemplateId, traits::TraitTemplate,
+        InstanceHandle, ParamField, ParamType, ParamView, TemplateId,
+        traits::{ArtGaugeSource, TraitArtGaugeContext, TraitTemplate},
     },
     weapon::{
-        EquipmentId,
+        EquipmentId, customization,
         style::{
             RegisterError,
             action::{Actions, MotionBanks},
@@ -46,15 +49,35 @@ pub static ACTIONS: Actions = {
     actions
 };
 
-static TEMPLATE: TraitTemplate = TraitTemplate::new(
-    c"tarnished:moveset",
-    &[
-        ParamField::required(c"set", ParamType::Str),
-        ParamField::optional(c"category", ParamType::Str),
-    ],
-    instantiate,
-);
+static TEMPLATE: TraitTemplate = TraitTemplate {
+    on_art_gauge: Some(on_art_gauge),
+    ..TraitTemplate::new(
+        c"tarnished:moveset",
+        &[
+            ParamField::required(c"set", ParamType::Str),
+            ParamField::optional(c"category", ParamType::Str),
+        ],
+        instantiate,
+    )
+};
 static TEMPLATE_ID: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "C" fn on_art_gauge(_handle: InstanceHandle, raw_ctx: *mut TraitArtGaugeContext) {
+    let Some(ctx) = (unsafe { raw_ctx.as_mut() }) else {
+        return;
+    };
+    let eligible = ctx.source == ArtGaugeSource::Hit as u8
+        || (ctx.source == ArtGaugeSource::Alchemy as u8 && ctx.alchemy_kind < 6);
+    if !eligible || ctx.player == 0 {
+        return;
+    }
+    let Some(params) = (unsafe { customization::params_for_actor(ctx.player) }) else {
+        return;
+    };
+    if infusion::resolve(params).art_gauge_bonus {
+        ctx.multiplier *= 1.2;
+    }
+}
 
 unsafe extern "C" fn instantiate(
     target: EquipmentTarget,

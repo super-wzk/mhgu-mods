@@ -41,7 +41,7 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
 
 ### 模型和材质
 
-`[pack.model]` 选择一份 FLVER。`meshes` 省略或为空时处理所有网格的主面组。转换器翻转 Z 和三角形绕序，烘焙第一套 UV，保留切线手性。单个 GU 绘制组最多 65535 个顶点。材质名与目标槽、贴图、网格、顶点及三角形数记录在索引的 `geometry`。
+`[pack.model]` 选择一份 FLVER。`meshes` 省略或为空时处理所有网格的主面组。转换器翻转位置与法线的 Z 轴，保留 FLVER 解出的三角形顶点顺序，烘焙第一套 UV 并保留切线手性。Z 轴反射已将绕序转换为 GU 的正面约定，再交换两个顶点会导致外表面被剔除。单个 GU 绘制组最多 65535 个顶点。材质名与目标槽、贴图、网格、顶点及三角形数记录在索引的 `geometry`。
 
 - `hunter = true` 沿用 [骨骼映射](#骨骼映射) 和校准方向。辅助骨权重合并到最近的映射祖先，同关节权重合并后归一化。未映射的布料、头发等附属骨随祖先运动。
 - 默认刚性模式生成单根骨的武器模型。可用 `pivot = "R_Hand"` 选择 FLVER 中的握持节点，按该节点的参考位置与朝向变换顶点和挂点。省略时保留模型自身原点。通过 `inspect --sample` 查询节点名和网格序号。
@@ -52,7 +52,7 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
 ### 特效和音效
 
 - 每个 `[[pack.effects]]` 读取一份 FXR v5。按需用 `configs = [0, 2]` 选择配置，省略时转换所有配置中的 600 点精灵、603 广告板、604 水平/定向世界面片、605 特效网格、606 竖直交叉电柱和 10015 带光照的网格。605 与 10015 自动查找 `s{id:05}.flver` / `s{id:08}.flver`，可从 FLVER 取漫反射贴图名。纹理按 `textures` 的十进制 ID 映射，或查找 `s{id:05}`、`s{id:05}_a`、`s{id:08}`；可用 `max_texture_dim` 限制贴图最大边长、`scale` 为单条 FXR 乘以额外尺寸倍率。粒子寿命来自动作 129，非正或缺失时填写 `duration` 秒。
-- 604 的水平面片直接使用 XZ 顶点和 Y 轴旋转。606 的多行电弧按字段 9 分行，沿柱长映射纹理 U 轴。10015 按独立 XYZ 缩放和角速度烘焙，无光照材质近似原版着色，同位置重叠发射合为单个模型。Rust 调用方可用 `Plan::build_with_particles` 在 EFL 编码前调整每层的采样键，索引寿命取调整后的末帧。
+- 604 的水平面片直接使用 XZ 顶点和 Y 轴旋转。605 和 10015 的 FLVER 特效网格在翻转 Z 轴后保留三角形顶点顺序，合并网格时只加顶点偏移。特效材质保留双面绘制。606 的多行电弧按字段 9 分行，沿柱长映射纹理 U 轴。10015 按独立 XYZ 缩放和角速度烘焙，无光照材质近似原版着色，同位置重叠发射合为单个模型。Rust 调用方可用 `Plan::build_with_particles` 在 EFL 编码前调整每层的发射延迟（`layer.delay`）和采样键，默认保留源延迟，索引寿命取调整后的末帧。
 - 每层按渲染器类型生成面向相机（600/603）或世界空间定向（604/605/606/10015）的 MOD、MRL、TEX 与 EFL，共用一份 PEL。HDR 颜色按保色相方式压限到 `[0, 255]`。烘焙位移、尺寸、旋转、颜色和分格 UV，长曲线上限为 255 键，保留首尾帧。TAE 96 按 FXR ID 关联 `selectors`。EFL 表示单次发射，周期、次数及并发上限另存到索引供调用方调度。只取基础属性，不执行状态切换、随机修饰器和完整粒子物理。其他渲染动作及近似处理见 `notes`。
 - 每个 `[[pack.sounds]]` 用 `sound_type` 和 `sound_id` 关联 TAE 129，`request` 从 4096 起分配。单独的 WEM 只填文件名。读取 BNK 时加 `media`，读取音频数据包内的明文 RIFF 时加 `offset`，命令行直接传入该数据包路径。相同媒体只生成一份单声道 DSP ADPCM，保留采样率并写入 SBKR 和 SRQR。
 - 可用 `event = { file = "character.moaei", id = 1234 }` 另行关联音频事件设置。索引保留键值对和 TAE 的基础播放事件名。媒体 ID、事件 ID 和 TAE 编号分别指定。未求值运行时的编号偏移、随机分支和混音状态。
@@ -100,7 +100,7 @@ right_hand = [0, 15, 0]
 
 将男女猎人分别加入两个 `Bank`，再用 `finish_variants` 一次编码。两个库须含相同的 0–127 槽号，第二套身体写入对应槽号加 128。每段按自身骨架回读验证。见[成对烘焙](../../plugins/tarnished/assets/src/motion.rs)。
 
-组合多个片段时用 `Bank::sample` 得到重定向后的 `Pose`，或用 `Bank::poses` 读取已处理的槽。前者尚未执行锁脚和手持武器避让。`Pose::local` 按 `Joint` 索引局部旋转。`Hunter::transforms` 给出不含根位移的角色空间位置和旋转，`Hunter::place_limb` 按同一空间的目标放置手腕或脚踝，保持骨长和原有弯曲方向。用 `Pose::interpolate` 插值，按实际持刀区间调用 `HandClearance::apply`。最后用 `Bank::add_poses` 写入准备好的 60 Hz 非循环片段，编码时保留四元数连续性和回读检查。见[双手取剑和反向收刀](../../plugins/tarnished/assets/src/motion/draw.rs)。
+组合多个片段时用 `Bank::sample` 得到重定向后的 `Pose`，或用 `Bank::poses` 读取已处理的槽。前者尚未执行锁脚和手持武器避让。`Pose::local` 按 `Joint` 索引局部旋转。`Hunter::transforms` 给出不含根位移的角色空间位置和旋转，`Hunter::place_limb` 按同一空间的目标放置手腕或脚踝，保持骨长和原有弯曲方向。用 `Pose::interpolate` 插值，按实际持刀区间调用 `HandClearance::apply`。最后用 `Bank::add_poses` 写入准备好的 60 Hz 非循环片段。需要循环时用 `Bank::add_poses_with_loop` 指定循环起点，起点必须早于末帧。编码时保留四元数连续性和回读检查。见[双手取剑和反向收刀](../../plugins/tarnished/assets/src/motion/draw.rs)。
 
 ## 动作参数
 

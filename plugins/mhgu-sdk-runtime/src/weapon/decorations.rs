@@ -65,7 +65,7 @@ unsafe fn draw_slots(panel: u32, group: u32, parts: [u32; 3], slots: u8, jewels:
         let mut i = 0;
         for id in jewels {
             let n = u32::from(cost(id).unwrap_or(0));
-            for _ in 0..n.min(u32::from(slots) - i) {
+            for _ in 0..n.min(u32::from(slots).saturating_sub(i)) {
                 gu!(0x56eed0, panel, group, parts[i as usize], 1, u32::from(id));
                 i += 1;
             }
@@ -94,13 +94,7 @@ unsafe fn draw_slots(panel: u32, group: u32, parts: [u32; 3], slots: u8, jewels:
 unsafe fn record_slots(panel: u32, record: u32, group: u32, a: u32, b: u32, c: u32) -> u32 {
     if let Some(w) = unsafe { crate::weapon::records::for_record(record) } {
         unsafe {
-            draw_slots(
-                panel,
-                group,
-                [a, b, c],
-                w.definition.levels[usize::from(w.upgrade)].slots,
-                w.jewels,
-            );
+            draw_slots(panel, group, [a, b, c], w.level().slots, w.jewels);
         }
         return 0;
     }
@@ -132,10 +126,7 @@ unsafe fn free_slots(record: u32) -> u32 {
                 .filter(|&id| id != 0)
                 .map(|id| cost(id).unwrap_or(3))
                 .sum();
-            w.definition.levels[usize::from(w.upgrade)]
-                .slots
-                .saturating_sub(used)
-                .into()
+            w.level().slots.saturating_sub(used).into()
         },
     )
 }

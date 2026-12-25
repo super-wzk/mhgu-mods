@@ -116,7 +116,7 @@ fn cross_pillar(rows: u32, name: &str) -> Result<Vec<u8>> {
     gu(model::particle_mesh(&mesh, &[name.to_owned()], None))
 }
 
-/// Convert a static FXR 605 FLVER model into a GU particle MOD mesh (in source units).
+/// Convert a static FXR 605/10015 FLVER model into a GU particle MOD mesh (in source units).
 fn flver_particle_mesh(bytes: &[u8], name: &str) -> Result<(Vec<u8>, Option<String>)> {
     let f = Flver::parse(bytes)?;
     let mut vertices = Vec::new();
@@ -160,15 +160,12 @@ fn flver_particle_mesh(bytes: &[u8], name: &str) -> Result<(Vec<u8>, Option<Stri
             .into_iter()
             .filter(|s| s.is_primary() && s.index_count != 0)
         {
-            for [a, b, c] in f.triangles(face, src_verts.len())? {
+            for triangle in f.triangles(face, src_verts.len())? {
                 if !indices.is_empty() {
                     indices.push(u16::MAX);
                 }
-                indices.extend([
-                    (base + a as usize) as u16,
-                    (base + c as usize) as u16,
-                    (base + b as usize) as u16,
-                ]);
+                // As in pack::model, reflecting Z already converts FLVER winding to GU.
+                indices.extend(triangle.map(|i| (base + i as usize) as u16));
             }
         }
     }
@@ -628,7 +625,7 @@ pub(super) fn build(
     textures: &mut Textures<'_>,
     template: &Template,
     out: &mut Output,
-    adapt: impl Fn(&Layer, &mut Vec<Key>),
+    adapt: impl Fn(&mut Layer, &mut Vec<Key>),
 ) -> Result<()> {
     let mut paths = vec![];
     for effect in effects {
@@ -803,7 +800,7 @@ pub(super) fn build(
                     emissions: emitter.emissions,
                     max_concurrent: emitter.max_concurrent,
                 };
-                adapt(&layer, &mut keys);
+                adapt(&mut layer, &mut keys);
                 layer.frames = keys.last().map_or(0, |k| k.frame);
                 let efl = template.emit_oriented(
                     &layer.mesh,

@@ -1,16 +1,31 @@
 //! Extract retail Elden Ring FXR effects (textures, curves, 3D FLVER meshes, and
-//! lightning pillars) for both Starscourge Greatsword and Ruins Greatsword.
+//! lightning pillars) and fit them to the three weapon movesets.
+mod ruins;
+mod trail;
 use crate::{asset, motion::BakedMotions, source::Player, template};
 use anyhow::{Context, Result};
 use eldenring_motion_port::{
     Profile,
     pack::{Effect, Files, Layer, Plan, Target, Templates},
 };
+use eldenring_resource::fxr::Fxr;
 use mhgu_resource::{
     arc::{self, Asset},
     particle::{self, Key, Template},
 };
 use std::{fs, path::Path};
+
+fn trail_texture(fx: &Fxr<'_>, config: usize) -> Result<u32> {
+    let actions = fx.config_actions(fx.configs.get(config).context("missing trail config")?)?;
+    let action = actions
+        .iter()
+        .find(|a| a.kind == 10012)
+        .context("missing FXR trail renderer")?;
+    let (props, _) = fx.action_properties(action)?;
+    Ok(fx
+        .curve(&props.first().context("missing trail texture")?.value)?
+        .sample(0.)[0] as u32)
+}
 
 struct RouteSpec {
     fxr_id: u32,
@@ -30,11 +45,20 @@ struct BankSpec<'a> {
 
 // GU supplies the floor at the world anchor, while the source also applies
 // emitter transforms and random motion. Bake deterministic representatives.
-fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
+fn gravity_curves(layer: &mut Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
+    // Launch the flash with the other six layers of Starcaller Cry.
+    if (layer.id, layer.config) == (450553, 3) {
+        layer.delay = 0;
+    }
+
     // The two blade FXRs use indefinite action 300 emitters. One 12/36-frame
     // pass expires before the slam. Repeat their UV and tint keys through impact.
     if matches!(layer.id, 450552 | 450115) && layer.emissions < 0 {
-        let end = if layer.id == 450552 { 64 } else { 70 - 24 };
+        let end = if layer.id == 450552 {
+            64
+        } else {
+            ruins::CHARGE as usize
+        };
         let period = layer.frames as usize;
         if period > 0 && keys.len() == period + 1 {
             for i in period + 1..=end {
@@ -43,6 +67,36 @@ fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
                 keys.push(k);
             }
         }
+        if layer.id == 450115 {
+            // Keep the glow compact at the guard. The long electric strips
+            // carry the charge to the tip, away from the hunter's face.
+            for k in keys {
+                let gain = (k.frame as f32 / 12.).min(1.);
+                let size = k.scale[0].min(105.) * (0.48 + 0.28 * gain);
+                k.scale = [size, size, 1.];
+                k.color[3] = (k.color[3] as f32 * gain * 0.8) as u8;
+            }
+        }
+        return;
+    }
+
+    if matches!(layer.id, 450861 | 450862) {
+        // A short 8x8 splatter at the moving blade. Never inflate the round
+        // s50001 drop into a substitute for a missing 10012 trail.
+        let end = keys.len() - 1;
+        let side = if layer.config == 5 { -1. } else { 1. };
+        *keys = (0..=8)
+            .map(|frame| {
+                let mut k = keys[end * frame / 8];
+                let life = frame as f32 / 8.;
+                k.frame = frame as u32;
+                k.position = [side * life * 16., 0., if side < 0. { 35. } else { 0. }];
+                let size = 24. + 20. * life;
+                k.scale = [size, size, 1.];
+                k.color = [190, 12, 22, (210. * (1. - life)) as u8];
+                k
+            })
+            .collect();
         return;
     }
 
@@ -66,13 +120,49 @@ fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
     for k in keys {
         let life = k.frame as f32 / layer.frames as f32;
         match (layer.id, layer.config) {
+            // One vertical bolt and one low arc reaching back toward the
+            // preceding eruption. Change tiles on the source 2/4-frame clocks.
+            (450116, cfg @ (2 | 3)) => {
+                let ground = cfg == 3;
+                let period = if ground { 4 } else { 2 };
+                k.uv = [
+                    0.,
+                    ((k.frame / period + if ground { 8 } else { 0 }) % 16) as f32 / 16.,
+                ];
+                if ground {
+                    k.rotation = [-std::f32::consts::FRAC_PI_2, 0., 0.];
+                    k.position[1] = 12.;
+                    k.scale = [36., 158. * (life * 9.).min(1.), 36.];
+                }
+                k.color = [190, 140, 255, k.color[3]];
+            }
+            (450116, 5) => {
+                // Lift dust and dissolve it instead of leaving a stationary
+                // half-buried billboard across all seven nodes.
+                k.position[1] = 9. + 48. * life;
+                let size = 66. + 84. * life;
+                k.scale = [size, size * 0.7, 1.];
+                k.color[3] = (165. * (1. - life).powi(2)) as u8;
+            }
+            (450116, 12) => {
+                // Align the ground flash with the propagation direction.
+                k.rotation = [0.; 3];
+                k.scale[2] = 205. * (life * 6.).clamp(0.05, 1.);
+            }
+            (450116, 16) => {
+                // Fast impact bloom. Avoid overlapping full-bright sprites.
+                let size = 75. + life * 85.;
+                k.scale = [size, size, 1.];
+                k.position[1] = 32.;
+                k.color[3] = (210. * (1. - life).powi(2)) as u8;
+            }
             // The 450116 emitter at y=-0.75 would bury the entire dust sheet.
             (450116, 4) => k.position[1] = 0.,
             // Action 55 launches the two rubble sizes at 7.5 m/s. Split them
             // across the wave and return them to the floor before expiry.
             (450111 | 450116, 8 | 9) => {
                 let side = if layer.config == 8 { -1. } else { 1. };
-                let speed = if layer.config == 8 { 7.5 } else { 6. };
+                let speed = 7.5;
                 let t = k.frame as f32 / 60.;
                 let flight = (2. * speed / 9.81_f32).min(layer.frames as f32 / 60.);
                 let u = (t / flight).min(1.);
@@ -94,33 +184,6 @@ fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
                 k.rotation = [0., 0., tilt];
                 k.scale[1] *= ((1. - life) * 4.).min(1.);
             }
-            // Corpse Piler blood arc spray (450861): fan across the forward sweep arc.
-            (450861, cfg) => {
-                let (x, y, z) = match cfg {
-                    2 => (-85., 72., 165.),
-                    3 => (0., 78., 225.),
-                    _ => (85., 72., 165.),
-                };
-                let advance = 1. + 0.35 * life;
-                k.position = [x * advance, y, z * advance];
-                let grow = 0.75 + 0.75 * life;
-                k.scale = [k.scale[0].max(95.) * grow, k.scale[1].max(95.) * grow, 1.];
-                let alpha = (255. * ((1. - life) * 2.5).min(1.)) as u8;
-                k.color = if cfg == 3 {
-                    [255, 38, 48, alpha]
-                } else {
-                    [210, 18, 30, alpha]
-                };
-            }
-            // Corpse Piler blood splatter finisher (450862).
-            (450862, cfg) => {
-                let spread = if cfg == 1 { -55. } else { 55. };
-                k.position = [spread * (0.5 + life), 75. + 25. * life, 195. + 55. * life];
-                let grow = 0.8 + 0.8 * life;
-                k.scale = [k.scale[0].max(105.) * grow, k.scale[1].max(105.) * grow, 1.];
-                let alpha = (255. * ((1. - life) * 2.5).min(1.)) as u8;
-                k.color = [235, 22, 34, alpha];
-            }
             // Hemorrhage proc blood burst (4080): dramatic radial crimson explosion at wound.
             (4080, cfg) => {
                 let slot = match cfg {
@@ -132,7 +195,11 @@ fn gravity_curves(layer: &Layer, keys: &mut Vec<Key>, motion: &BakedMotions) {
                 let radius = (45. + 115. * life) * if cfg >= 18 { 1.15 } else { 0.85 };
                 let lift = (if slot % 2 == 0 { 55. } else { -20. }) * life;
                 k.position = [radius * angle.cos(), lift, radius * angle.sin()];
-                let grow = if cfg >= 18 { 0.7 + 0.9 * life } else { 0.9 + 1.1 * life };
+                let grow = if cfg >= 18 {
+                    0.7 + 0.9 * life
+                } else {
+                    0.9 + 1.1 * life
+                };
                 k.scale = [k.scale[0].max(115.) * grow, k.scale[1].max(115.) * grow, 1.];
                 let alpha = (255. * ((1. - life) * 2.2).min(1.)) as u8;
                 k.color = if cfg >= 18 {
@@ -197,19 +264,16 @@ fn bake_bank(
         },
         |layer, keys| gravity_curves(layer, keys, motion),
     )?;
-    let pel_source = index
-        .particles
-        .as_deref()
-        .context("FXR plan produced no PEL")?;
     for entry in arc::entries(&bytes)? {
-        let data = entry.unpack()?;
-        let name = if entry.kind == particle::PEL && entry.name == pel_source {
-            bank.pel_path
-        } else {
-            entry.name
-        };
-        assets.push(asset(name, entry.kind, data));
+        if entry.kind != particle::PEL {
+            assets.push(asset(entry.name, entry.kind, entry.unpack()?));
+        }
     }
+    let template = templates
+        .particles
+        .as_ref()
+        .context("missing PEL template")?;
+    let mut paths = Vec::new();
 
     // Build contiguous (first_selector, layer_count) route table in spec order.
     let mut routes = Vec::new();
@@ -225,9 +289,26 @@ fn bake_bank(
             spec.fxr_id,
             bank.namespace
         );
-        let first = index.effects[cursor].selector;
-        routes.extend(first.to_le_bytes());
-        routes.extend((count as u16).to_le_bytes());
+        let first = paths.len();
+        paths.extend(
+            index.effects[cursor..cursor + count]
+                .iter()
+                .map(|layer| layer.path.clone()),
+        );
+        if spec.fxr_id == 450115 {
+            // The blade and the ground lightning use the same s33025_a atlas.
+            let fx = Fxr::parse(&source.sfx[spec.file])?;
+            let texture = trail_texture(&fx, 3)?;
+            let atlas = &index
+                .effects
+                .iter()
+                .find(|fx| fx.id == 450116 && fx.texture == texture)
+                .context("missing Ruins lightning atlas")?
+                .atlas;
+            paths.push(ruins::blade_arc(motion.ruins_arc, atlas, template, assets)?);
+        }
+        routes.extend((first as u16).to_le_bytes());
+        routes.extend(((paths.len() - first) as u16).to_le_bytes());
         cursor += count;
     }
     anyhow::ensure!(
@@ -235,11 +316,15 @@ fn bake_bank(
         "unassigned FXR layers in {}",
         bank.namespace
     );
+    if bank.namespace == "tarnished_fx_rivers" {
+        trail::append(source, motion, template, assets, &mut paths, &mut routes)?;
+    }
+    assets.push(asset(bank.pel_path, particle::PEL, template.list(&paths)?));
     println!(
-        "{} · {} retail FXR layers across {} routes",
+        "{} · {} GU layers across {} routes",
         bank.pel_path,
-        index.effects.len(),
-        bank.specs.len()
+        paths.len(),
+        routes.len() / 4
     );
     fs::write(bank.routes_file, routes)?;
     Ok(())
@@ -340,7 +425,7 @@ pub fn bake(
         RouteSpec {
             fxr_id: 450116,
             file: "f000450116.fxr",
-            configs: &[2, 4, 5, 8, 9, 10, 11, 12, 16],
+            configs: &[2, 3, 4, 5, 8, 9, 10, 11, 12, 16],
             scale: Some(1.15),
             duration: Some(0.75),
             textures: &[],
@@ -360,14 +445,14 @@ pub fn bake(
     )?;
 
     // Rivers of Blood retail FXRs:
-    // Route 0: 450861 (Corpse Piler blood slash wave)
+    // Route 0: 450861 (blade spray); routes 3..8 carry the six blade sweeps.
     // Route 1: 450862 (Corpse Piler blood burst finisher)
     // Route 2: 4080   (Hemorrhage / blood loss proc burst on monster)
     let rivers_specs = [
         RouteSpec {
             fxr_id: 450861,
             file: "f000450861.fxr",
-            configs: &[2, 3, 5],
+            configs: &[2, 5],
             scale: Some(1.2),
             duration: Some(0.45),
             textures: &[("51002", "s51001_a")],
@@ -375,7 +460,7 @@ pub fn bake(
         RouteSpec {
             fxr_id: 450862,
             file: "f000450862.fxr",
-            configs: &[1, 2],
+            configs: &[1],
             scale: Some(1.2),
             duration: Some(0.45),
             textures: &[("51002", "s51001_a")],

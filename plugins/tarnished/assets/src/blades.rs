@@ -24,6 +24,8 @@ pub struct DrawTarget {
     pub grip: Vec3,
     pub back: Vec3,
     pub wrist: Quat,
+    pub stored_axis: Vec3,
+    pub stored_ratio: f32,
 }
 
 pub struct Blades {
@@ -42,7 +44,6 @@ pub struct SingleBlade {
 struct Blade {
     to_weapon: Quat,
     scale: f32,
-    centers: [Vec3; 5],
     vertices: Vec<Vec3>,
 }
 
@@ -106,9 +107,66 @@ impl Blade {
         Ok(Self {
             to_weapon,
             scale: target_length / span[long],
-            centers,
             vertices,
         })
+    }
+    // All three rigid MODs use X across the blade and -Y toward the tip.
+    // Measure in GU units from the grip. The spine endpoints select the
+    // rails to follow during a sweep (middle rail for a wide straight blade).
+    fn hit_group(
+        &self,
+        generated: &mut String,
+        grip: &crate::motion::Grip,
+        rotation: Quat,
+        radius: f32,
+        spans: [[(f32, f32); 2]; 3],
+        spine: [usize; 2],
+    ) -> Result<Vec<hts::Shape>> {
+        let local = spans.map(|span| span.map(|(x, reach)| Vec3::new(x, -reach, 0.)));
+        for vertex in &self.vertices {
+            let point = *vertex * self.scale;
+            if -point.y < 10. {
+                continue;
+            }
+            anyhow::ensure!(
+                local.iter().any(|&[a, b]| {
+                    let span = b - a;
+                    let t = ((point - a).dot(span) / span.length_squared()).clamp(0., 1.);
+                    point.distance(a + span * t) <= radius
+                }),
+                "uncovered blade vertex at {point:?}"
+            );
+        }
+        let rails = local.map(|span| span.map(|v| (grip.position + rotation * v).to_array()));
+        let name = if grip.hand == Joint::RightHand {
+            "BLADE"
+        } else {
+            "OFFHAND_BLADE"
+        };
+        writeln!(
+            generated,
+            "pub const {name}: crate::sweep::Blade = crate::sweep::Blade {{ joint: {}, rails: {rails:?}, spine: {spine:?}, radius: {radius:?} }};",
+            grip.hand.id()
+        )?;
+        // Match the nine shapes submitted during world expansion. Each
+        // rail gets three sections for the ordinary bone-bound fallback.
+        let mut group = Vec::with_capacity(9);
+        for [a, b] in rails {
+            let point = |i| {
+                Vec3::from_array(a)
+                    .lerp(Vec3::from_array(b), i as f32 / 3.)
+                    .to_array()
+            };
+            for i in 0..3 {
+                group.push(hts::shape(
+                    grip.hand.id().into(),
+                    radius,
+                    point(i),
+                    Some(point(i + 1)),
+                ));
+            }
+        }
+        Ok(group)
     }
 }
 
@@ -167,7 +225,9 @@ pub fn bake_starscourge(
             motion: None,
         },
     )?;
-    let geometry = index.geometry.context("missing Starscourge blade geometry")?;
+    let geometry = index
+        .geometry
+        .context("missing Starscourge blade geometry")?;
     println!(
         "{} · {} vertices · {} triangles",
         geometry.file, geometry.vertices, geometry.triangles
@@ -199,6 +259,7 @@ pub fn bake_starscourge(
     let mut edges = vec![];
     let mut wrist_meshes = [Vec::new(), Vec::new()];
     let mut back = String::new();
+    let mut sweeps = String::new();
     // Both tips curl inward. At the crossing the blades occupy 6.46 units
     // of depth. Use the very same back sockets to position the hands.
     let tilt = Quat::from_rotation_x(4f32.to_radians());
@@ -223,13 +284,13 @@ pub fn bake_starscourge(
             blade.scale
         )?;
         edges.push(position(spark).to_array());
-        let centers = blade.centers.map(|p| position(p).to_array());
-        groups.push(
-            centers
-                .windows(2)
-                .map(|p| hts::shape(grip.hand.id().into(), STARSCOURGE_RADIUS, p[0], Some(p[1])))
-                .collect::<Vec<_>>(),
-        );
+        // Two overlapping spans cover the guard and inner edge. Follow
+        // the pronounced outward bend of wp_a_0454 with the last span.
+        groups.push(blade.hit_group(&mut sweeps, grip, rotation, STARSCOURGE_RADIUS, [
+            [(-5., 26.), (8., 125.)],
+            [(0., 26.), (26., 144.)],
+            [(15., 115.), (52., 154.)],
+        ], [0,2])?);
         let side = if i == 0 { 1f32 } else { -1. };
         let turn = Quat::from_rotation_z((-side * 143.).to_radians());
         let mirror = if i == 0 {
@@ -250,11 +311,14 @@ pub fn bake_starscourge(
             grip: grip.position,
             back: at.into(),
             wrist: (q * rotation.conjugate()).normalize(),
+            stored_ratio: 0.73,
+            stored_axis: q * blade.to_weapon.conjugate() * Vec3::Y,
         })
     });
     writeln!(generated, "];")?;
     writeln!(generated, "pub const EDGES: [[f32; 3]; 2] = {edges:?};")?;
     writeln!(generated, "pub const BACK: [Socket; 2] = [\n{back}];")?;
+    generated.push_str(&sweeps);
     groups.push(groups.concat());
     // AtkParam_PC 300405900–904 share a center (radii 2, 4, 6, 8, 10).
     // Bullet 2205 reaches 5. Both use player units, independent of blade size.
@@ -300,7 +364,7 @@ pub fn bake_ruins(
     rig: &Rig,
     assets: &mut Vec<Asset>,
     generated: &mut String,
-) -> Result<SingleBlade> {
+) -> Result<(SingleBlade, Vec3)> {
     let mut files = Files::default();
     for (name, data) in &source.ruins_parts {
         files.insert(name, data)?;
@@ -331,7 +395,9 @@ pub fn bake_ruins(
             motion: None,
         },
     )?;
-    let geometry = index.geometry.context("missing Ruins Greatsword geometry")?;
+    let geometry = index
+        .geometry
+        .context("missing Ruins Greatsword geometry")?;
     println!(
         "{} · {} vertices · {} triangles",
         geometry.file, geometry.vertices, geometry.triangles
@@ -347,22 +413,36 @@ pub fn bake_ruins(
             .data,
         RUINS_LENGTH,
     )?;
-    let spark = index
-        .sockets
-        .iter()
-        .find(|s| s.id == 110)
-        .map(|s| Vec3::from_array(s.position))
-        .context("missing wp_a_0623 dummy 110")?;
+    let dummy = |id| {
+        index
+            .sockets
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| Vec3::from_array(s.position))
+            .with_context(|| format!("missing wp_a_0623 dummy {id}"))
+    };
     let grip = &rig.hands[0];
     let rotation = (grip.rotation * blade.to_weapon).normalize();
     let position = |v: Vec3| grip.position + rotation * (v * blade.scale);
     let right_mesh: Vec<Vec3> = blade.vertices.iter().copied().map(position).collect();
-    let edge = position(spark).to_array();
-    let centers = blade.centers.map(|p| position(p).to_array());
-    let blade_group = centers
-        .windows(2)
-        .map(|p| hts::shape(grip.hand.id().into(), RUINS_RADIUS, p[0], Some(p[1])))
-        .collect::<Vec<_>>();
+    let base = position(dummy(300)?);
+    let arc = position(dummy(301)?) - base;
+    let edge = base.to_array();
+    // wp_a_0623 flares from 48 to 71 units across. Fit two edges and a
+    // spine in the rigid MOD's X/-Y plane, measured from the grip in GU units.
+    // End caps stop within the old tip reach. Leave the pommel inactive.
+    let blade_group = blade.hit_group(
+        generated,
+        grip,
+        rotation,
+        RUINS_RADIUS,
+        [
+            [(-14., 30.), (-13., 166.)],
+            [(-1., 30.), (6., 166.)],
+            [(11., 30.), (24., 166.)],
+        ],
+        [1, 1],
+    )?;
 
     // Single colossal sword mounted diagonally across the back on chest joint 2.
     let tilt = Quat::from_rotation_x(4f32.to_radians());
@@ -424,20 +504,65 @@ pub fn bake_ruins(
         hts::KIND,
         ShapeGroups::new(groups).encode()?,
     ));
-    Ok(SingleBlade {
-        target: DrawTarget {
-            hand: grip.hand,
-            grip: grip.position,
-            back: back_pos.into(),
-            wrist: (back_rot * rotation.conjugate()).normalize(),
+    Ok((
+        SingleBlade {
+            target: DrawTarget {
+                hand: grip.hand,
+                grip: grip.position,
+                back: back_pos.into(),
+                wrist: (back_rot * rotation.conjugate()).normalize(),
+                stored_ratio: back_scale / blade.scale,
+                stored_axis: back_rot * blade.to_weapon.conjugate() * Vec3::Y,
+            },
+            clearance: HandClearance {
+                right: right_mesh,
+                left: Vec::new(),
+                wrist_height: 24.,
+                head_radius: 22.5,
+            },
         },
-        clearance: HandClearance {
-            right: right_mesh,
-            left: Vec::new(),
-            wrist_height: 24.,
-            head_radius: 22.5,
-        },
-    })
+        arc,
+    ))
+}
+
+// EquipParamWeapon 9040000 -> WepAbsorpPosParam 29 -> 2069 (Pelvis dummy 69).
+fn katana_socket(source: &Player, scale: f32) -> Result<(Vec3, Quat)> {
+    let (offset, up, forward) = if let Some(bytes) = &source.player_model {
+        let f = eldenring_resource::flver::Flver::parse(bytes)?;
+        let d = f
+            .dummies
+            .iter()
+            .find(|d| d.id == 69)
+            .context("missing c0000 dummy 69")?;
+        let world = f.world_matrices()?;
+        let parent = world
+            .get(d.parent as usize)
+            .context("invalid dummy 69 parent")?;
+        let pelvis = world
+            .get(d.attach as usize)
+            .context("invalid dummy 69 attachment")?;
+        anyhow::ensure!(
+            f.name(f.nodes[d.attach as usize].name_offset)? == "Pelvis",
+            "dummy 69 must follow Pelvis"
+        );
+        (
+            parent.transform_point3(d.position.into()) - pelvis.w_axis.truncate(),
+            parent.transform_vector3(d.up.into()),
+            parent.transform_vector3(d.forward.into()),
+        )
+    } else {
+        // Older loose exports only included the animation binders. Measured on c0000.
+        (
+            Vec3::new(0.209248, 0.053674, -0.123200),
+            Vec3::new(-0.002964, 0.033203, -0.055859),
+            Vec3::new(0.099231, 0.027300, 0.010961),
+        )
+    };
+    let reflect = |v: Vec3| Vec3::new(v.x, v.y, -v.z);
+    let y = reflect(up).normalize();
+    let x = y.cross(-reflect(forward)).normalize();
+    let rotation = Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize();
+    Ok((reflect(offset) * scale, rotation))
 }
 
 pub fn bake_rivers(
@@ -446,13 +571,13 @@ pub fn bake_rivers(
     rig: &Rig,
     assets: &mut Vec<Asset>,
     generated: &mut String,
-) -> Result<SingleBlade> {
+) -> Result<(SingleBlade, Vec3)> {
     let mut files = Files::default();
     for (name, data) in &source.rivers_parts {
         files.insert(name, data)?;
     }
     let templates = weapon_templates(root)?;
-    let plan = Plan {
+    let mut plan = Plan {
         name: "tarnished_rivers".into(),
         scale: Some(rig.scale),
         model: Some(Model {
@@ -485,6 +610,31 @@ pub fn bake_rivers(
     for entry in arc::entries(&bytes)? {
         assets.push(asset(entry.name, entry.kind, entry.unpack()?));
     }
+    // Both FLVER files use the same origin and TPF. Keep the shared textures once.
+    plan.model.as_mut().unwrap().file = "wp_a_0554_1.flver".into();
+    let (sheath, _) = plan.build(
+        &files,
+        Target {
+            hunter: None,
+            profile: &Profile::default(),
+            templates: &templates,
+            motion: None,
+        },
+    )?;
+    for entry in arc::entries(&sheath)? {
+        let data = entry.unpack()?;
+        if entry.kind == arc::TEXTURE {
+            anyhow::ensure!(
+                assets
+                    .iter()
+                    .any(|a| a.kind == entry.kind && a.name == entry.name && a.data == data),
+                "unexpected scabbard texture {}",
+                entry.name
+            );
+        } else {
+            assets.push(asset(r"er\tarnished_rivers\scabbard", entry.kind, data));
+        }
+    }
     let blade = Blade::read(
         &assets
             .iter()
@@ -493,57 +643,48 @@ pub fn bake_rivers(
             .data,
         RIVERS_LENGTH,
     )?;
-    let spark = index
-        .sockets
-        .iter()
-        .find(|s| s.id == 110)
-        .map(|s| Vec3::from_array(s.position))
-        .context("missing wp_a_0554 dummy 110")?;
+    let dummy = |id| {
+        index
+            .sockets
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| Vec3::from_array(s.position))
+            .with_context(|| format!("missing wp_a_0554 dummy {id}"))
+    };
     let grip = &rig.hands[0];
     let rotation = (grip.rotation * blade.to_weapon).normalize();
     let position = |v: Vec3| grip.position + rotation * (v * blade.scale);
     let right_mesh: Vec<Vec3> = blade.vertices.iter().copied().map(position).collect();
-    let edge = position(spark).to_array();
-    let centers = blade.centers.map(|p| position(p).to_array());
-    let blade_group = centers
-        .windows(2)
-        .map(|p| hts::shape(grip.hand.id().into(), RIVERS_RADIUS, p[0], Some(p[1])))
-        .collect::<Vec<_>>();
-
-    // Single katana mounted diagonally across the back on chest joint 2.
-    let tilt = Quat::from_rotation_x(4f32.to_radians());
-    let turn = Quat::from_rotation_z((-145f32).to_radians());
-    let mirror = Quat::from_rotation_y(std::f32::consts::PI);
-    let back_rot = (tilt * turn * mirror * blade.to_weapon).normalize();
-    let back_pos = [-24., 46., -22.];
-    let back_scale = blade.scale * 0.85;
-
-    writeln!(
+    let edge = position(dummy(302)?).to_array();
+    let tip = position(dummy(304)?);
+    // Retain the katana's original radius and follow the curved edge.
+    let blade_group = blade.hit_group(
         generated,
-        "pub const GRIPS: [Socket; 2] = [\n\
-         Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
-         Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
-         ];",
-        grip.hand.id(),
-        grip.position.to_array(),
-        rotation.to_array(),
-        blade.scale,
-        grip.hand.id(),
-        grip.position.to_array(),
-        rotation.to_array(),
-        blade.scale,
+        grip,
+        rotation,
+        RIVERS_RADIUS,
+        [
+            [(1., 25.), (5., 65.)],
+            [(5., 65.), (17., 102.)],
+            [(17., 102.), (28., 128.)],
+        ],
+        [0, 2],
     )?;
-    writeln!(generated, "pub const EDGES: [[f32; 3]; 1] = [{edge:?}];")?;
+
+    let (back_pos, back_rot) = katana_socket(source, rig.scale)?;
     writeln!(
         generated,
-        "pub const BACK: [Socket; 2] = [\n\
-         Socket {{ joint: 2, offset: {back_pos:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
-         Socket {{ joint: 2, offset: {back_pos:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
-         ];",
+        "const SHEATH: Socket = Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: 1., blend_motion: false }};\n\
+         pub const BACK: [Socket; 2] = [SHEATH, SHEATH];\n\
+         pub const GRIPS: [Socket; 2] = [Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: {:?}, blend_motion: false }}, SHEATH];\n\
+         pub const EDGES: [[f32; 3]; 1] = [{edge:?}];",
+        Joint::Pelvis.id(),
+        back_pos.to_array(),
         back_rot.to_array(),
-        back_scale,
-        back_rot.to_array(),
-        back_scale,
+        grip.hand.id(),
+        grip.position.to_array(),
+        rotation.to_array(),
+        blade.scale,
     )?;
 
     // Corpse Piler extended blood arc (group 1): swept forward from hunter root
@@ -563,18 +704,23 @@ pub fn bake_rivers(
         hts::KIND,
         ShapeGroups::new(groups).encode()?,
     ));
-    Ok(SingleBlade {
-        target: DrawTarget {
-            hand: grip.hand,
-            grip: grip.position,
-            back: back_pos.into(),
-            wrist: (back_rot * rotation.conjugate()).normalize(),
+    Ok((
+        SingleBlade {
+            target: DrawTarget {
+                hand: grip.hand,
+                grip: grip.position,
+                back: back_pos,
+                wrist: (back_rot * rotation.conjugate()).normalize(),
+                stored_ratio: 1. / blade.scale,
+                stored_axis: back_rot * blade.to_weapon.conjugate() * Vec3::Y,
+            },
+            clearance: HandClearance {
+                right: right_mesh,
+                left: Vec::new(),
+                wrist_height: 24.,
+                head_radius: 22.5,
+            },
         },
-        clearance: HandClearance {
-            right: right_mesh,
-            left: Vec::new(),
-            wrist_height: 24.,
-            head_radius: 22.5,
-        },
-    })
+        tip,
+    ))
 }
