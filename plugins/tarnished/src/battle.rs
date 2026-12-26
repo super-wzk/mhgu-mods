@@ -1,6 +1,6 @@
 use crate::{
     ash,
-    controls::{self, Pad},
+    controls::{self, Aim, Pad},
     equipment::{self, Binding},
     media,
     motion::PRIVATE,
@@ -164,8 +164,7 @@ unsafe fn affordable(actor: u32, m: &Move) -> bool {
 }
 
 enum Entry {
-    Draw,
-    Free,
+    Opening { drawn: bool, facing: u16 },
     Chain,
 }
 
@@ -176,20 +175,24 @@ unsafe fn enter(actor: u32, binding: Binding, id: u8, entry: Entry) -> bool {
     if !unsafe { affordable(actor, m) } {
         return false;
     }
-    let turn = unsafe { movement::attack_turn_yaw(actor) };
-    let ok = if matches!(entry, Entry::Draw) {
+    let facing = match entry {
+        Entry::Opening { facing, .. } => Some(facing),
+        // Sample on execution so a buffered follow-up can still be steered.
+        // Holding the original stick direction must not turn the hunter again.
+        Entry::Chain => unsafe {
+            movement::live_relative_stick_yaw(actor).map(|relative| {
+                let delta = (-i32::from(relative as i16)).clamp(-0x3000, 0x3000);
+                movement::yaw(actor).wrapping_add(delta as u16)
+            })
+        },
+    };
+    let ok = if matches!(entry, Entry::Opening { drawn: false, .. }) {
         unsafe { action::enter_draw_attack(actor, id) }
     } else {
         unsafe { action::enter(actor, id) }
     };
-    if ok && let Some(yaw) = turn {
-        // GU returns facing minus aim. Only follow-ups limit the correction to 67.5 degrees.
-        let delta = -i32::from(yaw as i16);
-        let turn = match entry {
-            Entry::Draw | Entry::Free => delta,
-            Entry::Chain => delta.clamp(-0x3000, 0x3000),
-        };
-        unsafe { movement::turn(actor, turn as u16) };
+    if ok && let Some(aim) = facing {
+        unsafe { movement::set_facing(actor, aim) };
     }
     ok
 }
@@ -200,32 +203,32 @@ unsafe fn neutral(
     binding: Binding,
     drawn: bool,
     key: Option<Key>,
+    opening: Option<Aim>,
 ) -> bool {
     if unsafe { action::activate_hunter_art(actor) } {
         return true;
     }
     let Some(key) = key else { return false };
+    let aim = opening.unwrap_or_else(|| unsafe { Aim::capture(actor) });
     if !drawn
         && key == Key::X
+        && !aim.directed
         && input.stick_strength < 48
         && matches!(unsafe { action::current(actor) }, (1, 0 | 46))
     {
         return unsafe { action::transition_to(actor, 1, 1) };
     }
-    if key == Key::Ash {
-        let Some(slot) = (unsafe { ash::bound_slot_for_actor(actor, binding) }) else {
-            return false;
-        };
-        let entry = if drawn { Entry::Free } else { Entry::Draw };
-        return unsafe { enter(actor, binding, slot, entry) };
-    }
     let graph = &binding.set.graph;
-    let (links, entry) = if drawn {
-        (graph.drawn, Entry::Free)
+    let slot = if key == Key::Ash {
+        unsafe { ash::bound_slot_for_actor(actor, binding) }
     } else {
-        (graph.draw, Entry::Draw)
+        moveset::next(if drawn { graph.drawn } else { graph.draw }, key)
     };
-    moveset::next(links, key).is_some_and(|id| unsafe { enter(actor, binding, id, entry) })
+    let entry = Entry::Opening {
+        drawn,
+        facing: aim.facing,
+    };
+    slot.is_some_and(|id| unsafe { enter(actor, binding, id, entry) })
 }
 
 unsafe fn start(
@@ -261,6 +264,9 @@ unsafe fn start(
             m.timeline.blend_in
         };
         action::start_weapon_state(actor);
+        if binding.set.graph.upright.contains(&m.slot) {
+            movement::keep_upright(actor);
+        }
         action::set_weapon_drawn(actor, true);
         let packed = action::play_motion(actor, PRIVATE | u32::from(slot), 0., f32::from(blend))?;
         if controlled && m.cost != 0 {
@@ -433,7 +439,7 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
         .try_with(actor, |state| unsafe {
             let replaced = state.select(actor, binding);
             let drawn = action::weapon_drawn(actor);
-            let key = state.pad.take(drawn);
+            let (key, opening) = state.pad.take(drawn);
             if let Some(id) = active {
                 if replaced {
                     action::abort_weapon_motion(actor);
@@ -445,7 +451,7 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
                 if !controls::free(current, drawn)
                     || !input::commands_enabled(actor)
                     || hunter.airborne()
-                    || !neutral(actor, input, binding, drawn, key)
+                    || !neutral(actor, input, binding, drawn, key, opening)
                 {
                     return PASS;
                 }

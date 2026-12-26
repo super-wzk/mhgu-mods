@@ -80,6 +80,12 @@ pub enum Damage {
         motion: u16,
         stop: u8,
     },
+    /// A cut that also covers the gap between the hunter and the blade root.
+    CloseCut {
+        motion: u16,
+        stop: u8,
+        near: crate::sweep::Near,
+    },
     /// Extended slashing wave using GU's world_strike path (cut hitzone, sharpness, affinity).
     BloodArc {
         motion: u16,
@@ -190,6 +196,8 @@ pub struct Graph {
     pub super_armor_frames: u16,
     /// Action and total guard duration, including the entry blend.
     pub opening_guard: Option<(u8, u16)>,
+    /// Base actions that retain root travel without GU's full-body slope tilt.
+    pub upright: &'static [u8],
     pub transfer: Transfer,
     pub draw: Links,
     pub drawn: Links,

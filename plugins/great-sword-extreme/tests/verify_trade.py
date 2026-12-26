@@ -753,7 +753,7 @@ def verify_facilities():
     shop.press(B)
     bag = saved()
     assert bag["equipped"] == 1 and set(bag["instances"]) == {"1", "4"}
-    assert "1" not in bag.get("positions", {}) and "4" not in bag.get("positions", {})
+    assert bag["positions"] == {"1": 1, "4": 2}
     assert g.get(bank + 32) == 7 | 1 << 16 and g.run(0x1418E0, bank, 0) == 1000
     print("Smithy sockets and weapon shop sales share pages, sort order and instance identity")
 

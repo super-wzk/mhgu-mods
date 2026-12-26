@@ -267,8 +267,9 @@ impl Set {
         let Some(shape) = (unsafe { self.media.shapes.load() }) else {
             return;
         };
-        let (motion, stop) = match hit.damage {
-            Damage::Cut { motion, stop } => (motion, stop),
+        let (motion, stop, near) = match hit.damage {
+            Damage::Cut { motion, stop } => (motion, stop, None),
+            Damage::CloseCut { motion, stop, near } => (motion, stop, Some(near)),
             Damage::BloodArc {
                 motion,
                 stop,
@@ -347,6 +348,7 @@ impl Set {
                             blade,
                             actor + BLADE_CONTACT_OFFSETS[i],
                             serial,
+                            near,
                         ))
                     });
                 }

@@ -910,7 +910,7 @@ def verify_combat(g, arc, callbacks):
     start(4, previous=3, blend=5)
     tick(51)
     tick(54)
-    assert hits[2:] == [(0, 19, 6.), (1, 19, 5.), (1, 34, 7.), (0, 34, 4.)], hits
+    assert hits[2:] == [(0, 19, 6.), (1, 19, 5.), (1, 34, 9.), (0, 34, 6.)], hits
     tick(59)
     assert sounds[-1] == 4099  # Landing still plays.
     before = len(sounds)
@@ -926,7 +926,7 @@ def verify_combat(g, arc, callbacks):
     tick(25)
     tick(25)
     tick(29)
-    assert hits == [(0, 60, 4.)] and sounds[1:] == [4111, 4099], events
+    assert hits == [(0, 60, 6.)] and sounds[1:] == [4111, 4099], events
     tick(56, X)
     assert tick(58) == (16, 0x8005)
     tick(59)
@@ -1122,7 +1122,7 @@ def verify_charge(tick, start, reset, events):
         assert not events["hits"] and not events["sounds"]
         start(5, previous=10, blend=max(4, 11 - release))
         tick(24, A)
-        assert events["hits"] == [(0, 60, 5.)]
+        assert events["hits"] == [(0, 60, 7.)]
     for held in (0, A):
         reset()
         tick(0, A)
@@ -1135,7 +1135,7 @@ def verify_charge(tick, start, reset, events):
         assert not events["hits"]
         for frame in (70, 70, 74, 75):
             tick(frame, held)
-        assert events["hits"] == [(0, 79, 5.)] and not events["costs"]
+        assert events["hits"] == [(0, 79, 7.)] and not events["costs"]
         assert events["sounds"][0] in (4096, 4097) and events["sounds"][1:] == [4098, 4099]
         tick(96, X)
         tick(107)
@@ -1159,7 +1159,7 @@ def verify_charge(tick, start, reset, events):
         start(10)
         tick(37, A)
         tick(72)
-        assert events["hits"] == [(0, 79, 3.)]
+        assert events["hits"] == [(0, 79, 5.)]
     print("Verified tap, release before full charge, automatic charged hit, original cues and all A entries")
 
 
@@ -1224,8 +1224,114 @@ def verify_opening_guard(g, actor, tick, start, reset, events):
     print("Verified opening guard [0,28) at 30/60 Hz, angle, Guard Up, settlement, pull, follow-up and interruption")
 
 
-def verify_turns(g, actor, tick, start, reset):
+def native_stick(g):
     from monster_replay import bind_atan2
+
+    # Exercise GU 27E608 and 27F5D0 against the physical stick and a moving camera.
+    for addr in (0x27E608, 0x27F5D0):
+        g.cpu.hook_del(g.traps.pop(addr))
+    bind_atan2(g)
+    prior = g.get(0x2126504)
+    manager, camera = g.alloc(120), g.alloc(120)
+    g.put(0x2126504, manager)
+    g.put(manager + 84, camera)
+    return prior, camera, g.get(0x188CA48) + 107
+
+
+def verify_attack_headings(elf, arc):
+    from verify_style import SAVE
+
+    for weapon, charge, ash, chain in (
+        (ITEM, 10, LIONS_CLAW, 66),
+        (RUINS, 9, RUINS_LIONS_CLAW, 49),
+        (RIVERS, 11, RIVERS_LIONS_CLAW, 34),
+    ):
+        g, callbacks = load(elf, (PROVIDER, PLUGIN), equipment=weapon["id"])
+        data = json.loads(character_save({}, equipment=weapon["id"]))
+        data["version"] = 3
+        data["data"]["equipment_box"]["instances"]["1"]["parameters"] = {"custom": [1]}
+        g.files[SAVE] = json.dumps(data).encode()
+        select_character(g, 0)
+        actor, pad, set_action, _ = setup_hunt(g, arc, callbacks, equipment=weapon["id"])
+        _, camera, setting = native_stick(g)
+
+        def view(x, z):
+            g.cpu.mem_write(camera + 96, struct.pack("<3f", x, 0., z))
+
+        def reset(drawn, facing):
+            view(0, 100)
+            set_action(1, 0)
+            g.put(actor + 10057, int(drawn))
+            g.cpu.mem_write(actor + 5088, struct.pack("<f", 900.))
+            pad.poll(0)
+            pad.dispatch()
+            g.put(actor + 4076, facing)
+            g.put(actor + 5280, facing)
+
+        def check(slot, expected):
+            actual = (g.half(actor + 9478), g.half(actor + 9482), g.half(actor + 4076), g.half(actor + 5280))
+            assert actual == (16, 0x8000 + slot, expected, expected), (weapon["name"], fixed, slot, actual)
+
+        for fixed in (0, 1):
+            g.cpu.mem_write(setting, bytes([fixed]))
+            for drawn, buttons, slot in (
+                (True, X, 2), (True, A, charge), (True, X | A, 6), (True, R, 8), (True, ZR, ash),
+                (False, X, 7), (False, X | A, 6), (False, R | X | A, 8), (False, ZR, ash),
+            ):
+                # Already facing back, release before dispatch, and a diagonal
+                # press under a rotated camera while the hunter is mid-turn.
+                for walking, release, facing, stick, expected in (
+                    (True, False, 0x8000, 0xc000, 0x8000),
+                    (False, True, 0, 0xc000, 0x8000),
+                    (True, True, 0x2000, 0xa000, 0xa000),
+                ):
+                    reset(drawn, facing)
+                    if walking:
+                        set_action(2, 30 if drawn else 0)
+                        pad.poll(0, stick=stick, strength=120)
+                    if stick == 0xa000:
+                        view(100, 0)
+                    pad.poll(buttons, stick=stick, strength=120)
+                    if release:
+                        view(-100, 0)
+                        pad.poll(0)
+                    pad.dispatch()
+                    check(slot, expected)
+                    g.run(WEAPON_DISPATCH, actor)
+                    check(5 if buttons == A and release else slot, expected)
+
+            # A second button completes the chord; a lower-priority one
+            # cannot retarget an already accepted ZR.
+            for first, second, slot, expected in ((X, A, 6, 0x8000), (ZR, X, ash, 0)):
+                reset(True, 0x2000)
+                pad.poll(first, stick=0x4000, strength=120)
+                pad.poll(first | second, stick=0xc000, strength=120)
+                pad.dispatch()
+                check(slot, expected)
+            reset(False, 0x2000)
+            pad.poll(X)
+            pad.dispatch()
+            assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 1)
+            reset(True, 0x2000)
+            pad.poll(X, strength=20, stick=0xc000)
+            pad.dispatch()
+            check(2, 0x2000)
+
+            # Constant input through Light 1 -> 2 must not cause a second turn.
+            reset(True, 0)
+            pad.poll(X, stick=0xc000, strength=120)
+            pad.dispatch()
+            check(2, 0x8000)
+            g.run(WEAPON_DISPATCH, actor)
+            for frame, held in ((chain - 4, 0), (chain, X)):
+                g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 300.))
+                pad.poll(held, stick=0xc000, strength=120)
+                pad.dispatch()
+            check(3, 0x8000)
+    print("Verified camera-relative openings, draw, ash, button priority and held chains on all three weapons")
+
+
+def verify_turns(g, actor, tick, start, reset):
     from verify_hunter_party import replace
 
     replace(g, 0x27E608, lambda *_: 1)
@@ -1252,15 +1358,7 @@ def verify_turns(g, actor, tick, start, reset):
         tick(66, 0, 96)
         start(3)
         assert (g.half(actor + 4076), g.half(actor + 5280)) == (expected, expected)
-    # Exercise GU 27E608 and 27F5D0 against the physical stick and a moving camera.
-    for addr in (0x27E608, 0x27F5D0):
-        g.cpu.hook_del(g.traps.pop(addr))
-    bind_atan2(g)
-    prior = g.get(0x2126504)
-    manager, camera = g.alloc(120), g.alloc(120)
-    g.put(0x2126504, manager)
-    g.put(manager + 84, camera)
-    setting = g.get(0x188CA48) + 107
+    prior, camera, setting = native_stick(g)
     for female, fixed in itertools.product((0, 1), repeat=2):
         g.cpu.mem_write(setting, bytes([fixed]))
         g.cpu.mem_write(g.get(actor + 5060) + 1240, bytes([female]))
@@ -1335,11 +1433,11 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         assert count == [9, 9, 18, 1, 1][g.get(hit + 136)], (count, g.get(hit + 136))
         return struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
 
-    def damage(hit, point, ko=0):
+    def damage(hit, point, ko=0, radius=5.):
         g.run(0x9D67C, monster)
         before = g.get(status + 880)
         expand(hit)
-        g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 5., *point))
+        g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, radius, *point))
         g.run(0x16C0C0, collision, hit, monster)
         assert g.half(status + 1234) == ko, (hit, ko, g.half(status + 1234))
         g.run(0x97DDC, monster)
@@ -1471,6 +1569,76 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         g.run(callbacks["begin_hunt"])
         assert not g.cpu.mem_read(wave + 5, 1)[0]
     print("Verified three distinct serials in both queue orders and no duplicate damage")
+
+    # Packaged Starscourge landing poses relative to the hunter. Start at
+    # the sampled frame to also cover a late first expansion without history.
+    landings = (
+        (4, 58, 34, (
+            (-.216,.976,.029,0, -.972,-.217,.094,0, .098,-.007,.995,0, 16,38,92,1),
+            (.484,-.798,.358,0, .848,.529,.032,0, -.214,.288,.933,0, 70,26,42,1))),
+        (5, 29, 60, (
+            (-.308,.950,.052,0, -.922,-.312,.230,0, .234,.023,.972,0, 15,27,95,1),)),
+        (9, 64, 43, (
+            (-.276,.956,-.102,0, -.951,-.287,-.114,0, -.139,.066,.988,0, -21,26,103,1),
+            (.081,-.939,.334,0, .980,.136,.145,0, -.181,.316,.931,0, 44,33,91,1))),
+        (10, 75, 79, (
+            (-.324,.946,.014,0, -.924,-.320,.207,0, .201,.054,.978,0, 15,32,96,1),)),
+        (18, 70, 115, (
+            (-.312,.783,-.538,0, -.947,-.209,.245,0, .079,.586,.807,0, 25,49,71,1),)),
+    )
+    for slot, frame, power, wrists in landings:
+        for yaw in (0, 0x4000):
+            def rotate(x, y, z):
+                return (z, y, -x) if yaw else (x, y, z)
+
+            reset()
+            g.run(callbacks["begin_hunt"])
+            g.put(status + 880, 5000)
+            g.put(actor + 4076, yaw)
+            g.put(actor + 5280, yaw)
+            for hand, wrist in enumerate(wrists, 1):
+                for i in range(0, 16, 4):
+                    g.cpu.mem_write(matrices + 16 + 160*hand + 4*i,
+                                    struct.pack("<4f", *rotate(*wrist[i:i+3]), wrist[i+3]))
+            if slot == 10:
+                tick(0, A)
+            else:
+                g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8000 + slot))
+                g.cpu.mem_write(actor + 5, b"\0")
+            start(slot)
+            tick(frame, A if slot == 10 else 0)
+            # Light 3 starts left first, unlike Starcaller Cry. GU assigns
+            # the first available contact irrespective of wrist.
+            active = {g.get(h + 136): h for h in (blade, other) if g.cpu.mem_read(h + 5, 1)[0]}
+            assert set(active) == set(range(len(wrists))), (slot, yaw, active)
+            for hand, hit in active.items():
+                for point in ((0, 35, -40), (120, 35, 45), (0, 35, 320)):
+                    assert damage(hit, rotate(*point), radius=10.) == 0
+                if slot == 9:
+                    # The far side of the other sword must stay isolated.
+                    assert damage(hit, rotate(35 if hand == 0 else -35, 35, 140), radius=10.) == 0
+                assert damage(hit, rotate(0, 35, 86), radius=10.) == power, (slot, yaw, hand)
+            if slot == 9:
+                assert damage(g.gravity_hits[actor, 4], rotate(0, 35, 86), radius=10.) == 60
+    g.put(actor + 4076, 0)
+    g.put(actor + 5280, 0)
+    # At 30 Hz the left blade rolls from frame 57 to 59. The inside of
+    # the curve at 58 passes below the straight wrist-to-tip segments.
+    reset()
+    g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8004))
+    g.cpu.mem_write(actor + 5, b"\0")
+    start(4)
+    for frame, z, wrist in (
+        (57, 139, (.457,-.636,.622,0, .810,.586,.004,0, -.367,.502,.783,0, 56,49,204,1)),
+        (59, 149, (.403,-.858,.318,0, .913,.398,-.083,0, -.055,.324,.944,0, 74,33,166,1)),
+    ):
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 0., z))
+        g.cpu.mem_write(matrices + 336, struct.pack("<16f", *wrist))
+        tick(frame, elapsed=2.)
+        left = next(h for h in (blade, other) if g.get(h + 136) == 1)
+        assert damage(left, (68.67, 39.18, 334.22), radius=10.) == (34 if frame == 59 else 0)
+    g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 0., 0.))
+    print("Verified five Starscourge slams, rotated near contacts, hand isolation and impact timing")
 
     # Restore GU's sharpness and affinity routines. Neither fixed contact
     # should depend on the crit roll, sharpness or physical zone.
@@ -2005,7 +2173,7 @@ def verify_peer(elf, arc):
             g.run(WEAPON_DISPATCH, peer)
         g.cpu.mem_write(peer + 1280, struct.pack("<f", frame))
         g.run(WEAPON_DISPATCH, peer)
-        assert events["hits"][-1] == (0, power, 5.) and events["owners"][-1] == peer
+        assert events["hits"][-1] == (0, power, 7.) and events["owners"][-1] == peer
     assert not events["costs"] and len(events["hits"]) == 4
     # Remote peer playback of Lion's Claw (drawn and sheathed draw-variant).
     for drawn_flag, expected_slot in ((1, LIONS_CLAW), (0, DRAW_LIONS_CLAW)):
@@ -2929,7 +3097,7 @@ def verify_blade_sweeps(elf, arc):
         (18,68,{0:115})), 10, BLADE_RADIUS)
     verify_sweeps(elf, arc, RUINS, (
         (2,26,{0:55}), (3,34,{0:56}), (4,35,{0:60}), (5,26,{0:61}),
-        (6,26,{0:50}), (7,30,{0:53}), (8,70,{0:41}), (9,76,{0:66}),
+        (6,26,{0:50}), (7,30,{0:53}), (8,65,{0:41}), (9,76,{0:66}),
         (15,68,{0:115})), 9, 22.)
     verify_sweeps(elf, arc, RIVERS, (
         (2,28,{0:32}), (3,30,{0:33}), (4,26,{0:36}), (5,26,{0:46}),
@@ -2946,6 +3114,17 @@ def verify_ruins(elf, arc):
     g, callbacks = load(elf, (PROVIDER, PLUGIN), equipment=RUINS["id"])
     actor, pad, set_action, events = setup_hunt(g, arc, callbacks, equipment=RUINS["id"])
     verify_ruins_sockets(g, actor, callbacks, arc)
+    # Run GU's ground movement setup and flag clear. Only the virtual reset
+    # needs a stand-in, since the replay owns the hunter's movement state.
+    g.cpu.hook_del(g.traps.pop(0x282FD8))
+    movement_reset = g.get(g.get(actor) + 768)
+    replace(g, movement_reset, lambda *_: 0)
+
+    def check_slope_flags(hunter, slot):
+        flags = g.get(hunter + 9488)
+        assert flags & 0x80000003 == 0x80000003, (slot, hex(flags))
+        assert bool(flags & 0x100000) == (slot != 8), (slot, hex(flags))
+
     hits, sounds, costs = events["hits"], events["sounds"], events["costs"]
 
     def current():
@@ -2966,6 +3145,7 @@ def verify_ruins(elf, arc):
         g.run(WEAPON_DISPATCH, actor)
         assert g.half(actor + 1204) == (slot if variant is None else variant)
         assert current() == (16, 0x8000 + slot)
+        check_slope_flags(actor, slot)
         if blend is not None:
             actual, = struct.unpack("<f", g.cpu.mem_read(actor + 4340, 4))
             assert actual == blend, (previous, slot, actual, blend)
@@ -3132,14 +3312,22 @@ def verify_ruins(elf, arc):
     tick(24)
     tick(24)  # Duplicate sample must not restart the charge.
     assert events["fx"] == [0, 1, 2, 3] and events["anchors"] == [(actor + 4048, 12)] * 4
+    tick(64)
+    assert not hits
+    tick(65)
+    assert hits == [(0, 41, 10.)], hits
+    blade = actor + 12320
+    blade_serial = g.half(blade + 52)
     tick(69)
-    assert not hits and not g.gravity_hits and 4101 not in sounds
+    assert not g.gravity_hits and 4101 not in sounds
     tick(70)
     assert sounds.count(4101) == 1
+    check_slope_flags(actor, 8)
     check_super_armor(g, actor, 4., impact=0.)
-    assert hits == [(0, 41, 5.)], hits
+    assert hits == [(0, 41, 10.)] and g.half(blade + 52) == blade_serial
     wave = g.gravity_hits[actor, 2]
     wave_serial = check_gravity_hit(g, actor, 2, 60, duration=31.)
+    assert wave_serial != blade_serial
     # Interrupt the hunter immediately after release: blade FX stops, detached wave keeps going!
     g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
     set_action(64, 0)
@@ -3196,6 +3384,142 @@ def verify_ruins(elf, arc):
     assert events["fx"] == list(range(11, 21)) * 7, len(events["fx"])
     assert all(abs(y - floor_fn(x, z) - 1.) < .01 for x, y, z in events["world"])
     assert len([s for s in events["sounds"] if s in (4096 + 13, 4096 + 14, 4096 + 15)]) == 7
+
+    # Losing the action during the downswing closes the sword without
+    # firing the wave or the impact sound.
+    reset()
+    tick(0, R)
+    start(8)
+    tick(67)
+    assert hits == [(0, 41, 8.)] and g.cpu.mem_read(blade + 5, 1)[0]
+    set_action(64, 0)
+    tick(70)
+    assert not g.cpu.mem_read(blade + 5, 1)[0]
+    assert not g.gravity_hits and 4101 not in sounds
+
+    # Wrist samples from the packaged downswing. At 30 Hz the target at
+    # the middle of the blade on frame 67 is between two sampled poses.
+    floor_fn = lambda x, z: 0.
+    g.cpu.mem_write(actor + 96, struct.pack("<3f", 1., 1., 1.))
+    g.cpu.mem_write(zone, bytes([100, 0, 0, 0, 0, 0, 0, 0, 100]))
+    g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., 6., 131., 228.))
+
+    def contact_damage(contact):
+        g.run(0x9D67C, monster)
+        before = g.get(status + 880)
+        g.put(collision + 8224, 0)
+        g.put(collision + 10288, 0)
+        if contact == blade:
+            g.run(0x1696E4, contact)
+        else:
+            g.run(callbacks["enqueue"], collision)
+        assert g.run(g.hooks[0x1696FC], contact) == (9 if contact == blade else 1)
+        g.run(0x16B15C, collision)
+        g.put(collision + 8224, 0)
+        g.run(0x97DDC, monster)
+        return before - g.get(status + 880)
+
+    for drawn in (True, False):
+        reset(drawn)
+        tick(0, R if drawn else R | X | A)
+        start(8, variant=8 if drawn else RUINS_DRAW_WAVE)
+        for frame, wrist, damage in (
+            (66, (-.397,-.092,-.913,0, -.916,.095,.389,0, .051,.991,-.122,0, -2,97,157,1), 0),
+            (68, (-.386,.890,-.242,0, -.918,-.345,.197,0, .092,.298,.950,0, 3,31,150,1), 41),
+        ):
+            g.cpu.mem_write(g.get(actor + 1172) + 16, struct.pack("<16f", *wrist))
+            tick(frame)
+            assert hits == [(0, 41, 9.)] and not g.gravity_hits
+            assert contact_damage(blade) == damage
+        assert contact_damage(blade) == 0
+        tick(70)
+        g.run(callbacks["observe_hurt"], scene, 1)
+        assert contact_damage(g.gravity_hits[actor, 2]) == 60
+        assert contact_damage(g.gravity_hits[actor, 2]) == 0
+        assert hits == [(0, 41, 9.)]
+
+    # Keep the hurt sphere stationary while the root advances. At impact
+    # the hilt is at z=152 and the old blade caps stopped around z=160.
+    downswing = {
+        65: (60, (-.393,-.670,-.630,0, -.919,.311,.242,0, .034,.674,-.738,0, 0,135,125,1)),
+        66: (66, (-.397,-.092,-.913,0, -.916,.095,.389,0, .051,.991,-.122,0, -2,97,157,1)),
+        67: (72, (-.420,.572,-.704,0, -.905,-.203,.375,0, .072,.795,.603,0, 1,56,166,1)),
+        68: (79, (-.386,.890,-.242,0, -.918,-.345,.197,0, .092,.298,.950,0, 3,31,150,1)),
+        69: (86, (-.331,.931,-.152,0, -.942,-.317,.111,0, .056,.180,.982,0, 0,27,147,1)),
+        70: (94, (-.312,.938,-.149,0, -.949,-.299,.103,0, .052,.173,.984,0, -1,26,152,1)),
+        71: (100, (-.313,.941,-.127,0, -.948,-.302,.100,0, .055,.152,.987,0, -1,27,160,1)),
+    }
+    g.put(status + 880, 10000)
+    for drawn, (first, dt) in itertools.product((True, False), ((65, 1), (65, 2), (66, 2))):
+        # Face +X for the draw variant, +Z for the drawn variant.
+        def rotate(x, y, z):
+            return (x, y, z) if drawn else (z, y, -x)
+
+        for point, expected in (
+            ((0, 35, 135), 41), ((0, 85, 137), 41), ((0, 28, 310), 41),
+            ((60, 45, 130), 0), ((0, 25, 65), 0), ((0, 40, 375), 0),
+        ):
+            reset(drawn)
+            g.put(actor + 4076, 0 if drawn else 0x4000)
+            g.put(actor + 5280, 0 if drawn else 0x4000)
+            tick(0, R if drawn else R | X | A, elapsed=dt)
+            start(8, variant=8 if drawn else RUINS_DRAW_WAVE)
+            g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., *rotate(*point)))
+            total = 0
+            for frame in range(first, 72, dt):
+                z, wrist = downswing[frame]
+                g.cpu.mem_write(actor + 64, struct.pack("<3f", *rotate(0, 0, z)))
+                for i in range(0, 16, 4):
+                    g.cpu.mem_write(g.get(actor + 1172) + 16 + 4*i,
+                                    struct.pack("<4f", *rotate(*wrist[i:i+3]), wrist[i+3]))
+                tick(frame, elapsed=dt)
+                total += contact_damage(blade)
+                if frame == 65:
+                    assert total == 0
+            assert total == expected, (drawn, first, dt, point, total)
+            assert contact_damage(blade) == 0
+            g.run(callbacks["observe_hurt"], scene, 1)
+            wave = g.gravity_hits[actor, 2]
+            assert contact_damage(wave) == (0 if point[2] == 65 else 60)
+            assert contact_damage(wave) == 0
+    print("Verified point-blank Ruins slam, root travel, facing, reach and independent wave at 30/60 Hz")
+
+    # Charged heavy travels farther than Wave. Use its own packaged wrist
+    # and root samples, with fixed targets measured from frame 79 (z=121).
+    charged_swing = {
+        76: (106, (-.164,-.823,-.544,0, -.975,.052,.215,0, -.149,.565,-.811,0, 11,158,159,1)),
+        77: (111, (-.272,-.415,-.868,0, -.945,-.055,.323,0, -.182,.908,-.377,0, 9,132,190,1)),
+        78: (116, (-.386,.262,-.884,0, -.912,-.252,.324,0, -.138,.932,.336,0, 12,95,213,1)),
+        79: (121, (-.328,.909,-.259,0, -.944,-.308,.115,0, .024,.282,.959,0, 14,54,222,1)),
+        80: (125, (-.268,.963,.027,0, -.959,-.270,.090,0, .094,-.002,.996,0, 16,37,224,1)),
+    }
+    for first, dt in ((76, 1), (76, 2), (77, 2)):
+        for point, cut, burst in (
+            ((0, 35, 141), 66, 0),  # Inside the sword but short of the first eruption.
+            *(((0, 35, 121 + d), 66, 20) for d in (40, 60, 80, 100, 120, 160)),
+            ((0, 35, 85), 0, 0), ((80, 35, 180), 0, 0), ((20, 35, 440), 0, 0),
+        ):
+            reset()
+            tick(0, A, elapsed=dt)
+            start(9)
+            tick(43, A, elapsed=dt)
+            g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., *point))
+            total = 0
+            for frame in range(first, 81, dt):
+                z, wrist = charged_swing[frame]
+                g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 0., z))
+                g.cpu.mem_write(g.get(actor + 1172) + 16, struct.pack("<16f", *wrist))
+                tick(frame, A, elapsed=dt)
+                total += contact_damage(blade)
+                if frame < 78:
+                    assert total == 0
+                if frame < 79:
+                    assert not g.gravity_hits
+            assert total == cut and contact_damage(blade) == 0, (first, dt, point, total)
+            g.run(callbacks["observe_hurt"], scene, 1)
+            wave = g.gravity_hits[actor, 1]
+            assert contact_damage(wave) == burst and contact_damage(wave) == 0, (first, dt, point)
+    print("Verified Ruins charged heavy at seven distances, side/back/tip limits and separate burst at 30/60 Hz")
 
     # Both entries hand back control on the same frames after the slam.
     for drawn in (True, False):
@@ -3310,6 +3634,65 @@ def verify_ruins(elf, arc):
     assert tick(0, ZR) == (16, 0x8000 + RUINS_LIONS_CLAW)
     start(RUINS_LIONS_CLAW, variant=RUINS_DRAW_LIONS_CLAW)
 
+    # Packaged right-wrist poses relative to the hunter. Lion's Claw
+    # lands to one side, while the poke stays well above ground level.
+    set_attack(g, actor, 100)
+    g.put(status + 880, 10000)
+    for slot, frame, power, height, distances, wrist in (
+        (5, 27, 61, 35, (20, 100),
+         (-.301,.944,-.133,0, -.951,-.289,.108,0, .063,.159,.985,0, 15,49,101,1)),
+        (6, 27, 50, 105, (20, 40, 60),
+         (.421,.902,-.096,0, -.907,.420,-.025,0, .018,.098,.995,0, -8,112,68,1)),
+        (RUINS_LIONS_CLAW, 71, 115, 35, (20, 86, 120, 160),
+         (-.538,.831,-.138,0, -.812,-.469,.347,0, .224,.299,.928,0, 32,25,55,1)),
+    ):
+        for drawn, distance in itertools.product((True,) if slot == 5 else (True, False), distances):
+            reset(drawn)
+            yaw = 0 if drawn else 0x4000
+            g.put(actor + 4076, yaw)
+            g.put(actor + 5280, yaw)
+            if slot == 5:
+                tick(0, A)
+                start(9)
+                tick(3)
+                start(5)
+            else:
+                tick(0, X | A if slot == 6 else ZR)
+                variant = RUINS_DRAW_POKE if slot == 6 else RUINS_DRAW_LIONS_CLAW
+                start(slot, variant=slot if drawn else variant)
+
+            def rotate(x, y, z):
+                return (z, y, -x) if yaw else (x, y, z)
+
+            for i in range(0, 16, 4):
+                g.cpu.mem_write(g.get(actor + 1172) + 16 + 4*i,
+                                struct.pack("<4f", *rotate(*wrist[i:i+3]), wrist[i+3]))
+            tick(frame)
+            assert not g.gravity_hits
+            for point in ((0, height, -45), (110, height, 35), (0, height, 330),
+                          (0, 35 if slot == 6 else 130, 40)):
+                g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., *rotate(*point)))
+                assert contact_damage(blade) == 0, (slot, drawn, point)
+            g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., *rotate(0, height, distance)))
+            assert contact_damage(blade) == power, (slot, drawn, distance)
+            assert contact_damage(blade) == 0
+    # At 30 Hz the outside corner of the female Lion's Claw blade passes
+    # this point on frame 69. The near rows must not displace the tip sweep.
+    reset()
+    tick(0, ZR)
+    start(RUINS_LIONS_CLAW)
+    g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 10., -22.22, 255.72, 460.30))
+    for frame, z, wrist in (
+        (68, 343.76, (-.2533,-.3752,-.8917,0, -.9465,-.0943,.3085,0, -.1998,.9221,-.3313,0, .62,137.93,383.30,1)),
+        (70, 351.64, (-.4558,.7156,-.5293,0, -.8863,-.3097,.3444,0, .0825,.626,.7754,0, 26.01,50.72,424.20,1)),
+    ):
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 0., z))
+        g.cpu.mem_write(g.get(actor + 1172) + 16, struct.pack("<16f", *wrist))
+        tick(frame, elapsed=2.)
+        assert contact_damage(blade) == (115 if frame == 70 else 0)
+    reset()
+    print("Verified Ruins tap heavy, poke and Lion's Claw close hits, height, rotation, tip and single damage")
+
     # Remote peer playback of Ruins Greatsword Wave of Destruction (slot 14, buffed attack 360 -> 216).
     h = Hunt(g)
     h.occupied.add(3)
@@ -3337,12 +3720,17 @@ def verify_ruins(elf, arc):
     events["hits"].clear()
     g.put(peer + 10057, 0)
     action(g, peer, 16, 0x8008)
+    replace(g, g.get(g.get(peer) + 768), lambda *_: 0)
     g.run(WEAPON_DISPATCH, peer)
     assert g.half(peer + 1204) == RUINS_DRAW_WAVE
+    check_slope_flags(peer, 8)
     events["anchors"].clear()
+    g.cpu.mem_write(peer + 1280, struct.pack("<ff", 66., 161.))
+    g.run(WEAPON_DISPATCH, peer)
+    assert events["hits"] == [(0, 41, 9.)] and (peer, 2) not in g.gravity_hits
     g.cpu.mem_write(peer + 1280, struct.pack("<ff", 70., 161.))
     g.run(WEAPON_DISPATCH, peer)
-    assert events["hits"] == [(0, 41, 5.)] and events["owners"][-1] == peer
+    assert events["hits"] == [(0, 41, 9.)] and events["owners"][-1] == peer
     assert not events["costs"]
     assert events["anchors"] == [(peer + 4048, 12)] * 4
     check_gravity_hit(g, peer, 2, 216, duration=31.)
@@ -3568,14 +3956,20 @@ def verify_rivers(elf, arc):
     assert [(g_, t_, m_) for _, _, g_, t_, m_ in g.world_strikes] == [(1, 50, 16), (1, 50, 16)], g.world_strikes
     # Verify blood arc world_strike expands at forward=145, y=85 with BLOOD_ARC_RADIUS.
     monster, status, _, part, collision, credit = damage_target(g, 0x174D838)
-    arc_hit = g.world_strikes[-1][1]
-    g.put(collision + 8224, 0)
-    g.run(callbacks["enqueue"], collision)
-    assert g.get(collision + 8224) == arc_hit
-    g.put(collision + 10288, 0)
-    assert g.run(g.hooks[0x1696FC], arc_hit) == 1
-    kind, radius, cx, cy, cz, *_ = struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
-    assert kind == 1 and abs(radius - BLOOD_ARC_RADIUS) < .01 and abs(cy - 85.) < .01 and abs(cz - 145.) < .01
+
+    def check_arc(yaw):
+        arc_hit = g.world_strikes[-1][1]
+        g.put(collision + 8224, 0)
+        g.run(callbacks["enqueue"], collision)
+        assert g.get(collision + 8224) == arc_hit
+        g.put(collision + 10288, 0)
+        assert g.run(g.hooks[0x1696FC], arc_hit) == 1
+        kind, radius, cx, cy, cz, *_ = struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
+        angle = yaw * math.tau / 65536
+        assert kind == 1 and abs(radius - BLOOD_ARC_RADIUS) < .01
+        assert math.dist((cx, cy, cz), (145 * math.sin(angle), 85., 145 * math.cos(angle))) < .01, (yaw, cx, cy, cz)
+
+    check_arc(0)
     # Two distinct world sweeps. Only the short splatter follows the weapon wrist.
     assert events["fx"] == [*range(11, 20), 0, 1, *range(20, 29), 0, 1, 2], events["fx"]
     assert events["anchors"] == [(actor + 4048, 12)] * 5
@@ -3605,6 +3999,55 @@ def verify_rivers(elf, arc):
     tick(48)
     assert [i for i in events["fx"] if i >= 11] == list(range(11, 65))
     assert events["anchors"] == [(actor + 4048, 12)] * 15
+
+    # Walking may already have turned the hunter around before R. A second
+    # poll can also recenter the stick before the dispatcher sees the press.
+    prior, camera, setting = native_stick(g)
+    for fixed, drawn, release in itertools.product((0, 1), (True, False), (False, True)):
+        g.cpu.mem_write(setting, bytes([fixed]))
+        for state, facing, strength, expected in (
+            ((1, 0), 0, 120, 0x8000),
+            ((2, 30 if drawn else 0), 0x8000, 120, 0x8000),
+            ((2, 1), 0x4000, 120, 0x8000),
+            ((1, 0), 0x4000, 0, 0x4000),
+        ):
+            reset(drawn)
+            set_action(*state)
+            g.put(actor + 4076, facing)
+            g.put(actor + 5280, facing)
+            g.cpu.mem_write(camera + 96, struct.pack("<3f", 0., 0., 100.))
+            pad.poll(R if drawn else R | X | A, stick=0xc000, strength=strength)
+            if release:
+                g.cpu.mem_write(camera + 96, struct.pack("<3f", 100., 0., 0.))
+                pad.poll(0)
+            pad.dispatch()
+            start(8, variant=None if drawn else RIVERS_DRAW_CORPSE)
+            assert g.half(actor + 4076) == g.half(actor + 5280) == expected, (fixed, drawn, release, state)
+            events["poses"].clear()
+            tick(38)
+            assert hits == [(0, 24, 8.)]
+            assert [angles[1] for _, angles, _ in events["poses"]] == [expected * 360 / 65536] * 9
+            check_arc(expected)
+    # A rotated camera changes the opening. A buffered follow-up still
+    # uses the stick at execution and the original 67.5-degree limit.
+    for fixed in (0, 1):
+        g.cpu.mem_write(setting, bytes([fixed]))
+        reset()
+        g.cpu.mem_write(camera + 96, struct.pack("<3f", 100., 0., 0.))
+        tick(0, R, 120, stick=0xc000)
+        start(8)
+        assert g.half(actor + 4076) == g.half(actor + 5280) == 0xc000
+        tick(38)
+        check_arc(0xc000)
+        tick(65, R, 120, stick=0xc000)
+        tick(74, 0, 120, stick=0x8000)
+        start(9)
+        assert g.half(actor + 4076) == g.half(actor + 5280) == 0x9000
+    g.cpu.mem_write(setting, bytes([0]))
+    g.put(0x2126504, prior)
+    replace(g, 0x27E608, lambda *_: 0)
+    replace(g, 0x27F5D0, lambda *_: 0)
+    print("Verified Corpse Piler free/draw headings, release before dispatch, frame 38 blade, trail and arc")
 
     # Bound Ash of War (Lion's Claw) on Rivers of Blood: slot 17/18, 95 MV, bleed 130, 1.0x heavy armor [0,97).
     data = json.loads(character_save({}, equipment=RIVERS["id"], upgrade=7))
@@ -3873,6 +4316,7 @@ def replay():
     }
     print("Verified w100 registration in both load orders and all eight equipment levels")
     verify_sheathe(elf, arc)
+    verify_attack_headings(elf, arc)
     verify_stamina_recovery(elf, arc)
     verify_combat(g, arc, callbacks)
     verify_blade_sweeps(elf, arc)

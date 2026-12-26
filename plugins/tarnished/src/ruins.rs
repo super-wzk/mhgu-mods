@@ -7,6 +7,7 @@ use crate::{
     moveset::{
         Charge, Cue, Damage, Graph, Hit, Key::*, Links, Move, Timeline, Transfer, WorldArea,
     },
+    sweep::Near,
 };
 use mhgu_sdk::{
     combat::{collision::CachedHitShape, hit::PartPriority},
@@ -28,6 +29,20 @@ const fn cut(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
     }
 }
 
+// The downward cuts share a near cap. Keep the thrust at blade height.
+const SLAM: Near = Near::Direct([0., 48., 32.]);
+const THRUST: Near = Near::Direct([0., 105., 32.]);
+const CLAW: Near = Near::Offset([0., 35., 32.]);
+
+const fn close_cut(frames: (u16, u16), motion: u16, stop: u8, near: Near) -> Hit {
+    Hit {
+        frames,
+        group: 0,
+        bleed: 0,
+        damage: Damage::CloseCut { motion, stop, near },
+    }
+}
+
 pub static SET: Set = Set {
     name: c"ruins",
     category: WeaponCategory::ColossalSword,
@@ -42,6 +57,7 @@ pub static SET: Set = Set {
         }),
         super_armor_frames: 4,
         opening_guard: None,
+        upright: &[WAVE],
         transfer: TRANSFER,
         draw: &[(X, DASH), (Pair, CROUCH_POKE), (Skill, WAVE)],
         drawn: &[
@@ -105,7 +121,7 @@ pub static SET: Set = Set {
                 timeline: HEAVY_TIME,
                 links: HEAVY_LINKS,
                 // AtkParam_PC 403300: 127 -> round(60 * 127 / 125) = 61
-                hits: &[cut(HIT_300, 0, 61, 6)],
+                hits: &[close_cut(HIT_300, 61, 6, SLAM)],
                 pull: None,
             },
             Move {
@@ -116,7 +132,7 @@ pub static SET: Set = Set {
                 // AtkParam_PC 403305: 137 -> round(60 * 137 / 125) = 66,
                 // plus Bullet 2275..2278 short gravity burst wave (20% fixed, 15 stun).
                 hits: &[
-                    cut(HIT_305, 0, 66, 7),
+                    close_cut(HIT_305, 66, 7, SLAM),
                     Hit {
                         frames: HIT_5,
                         group: 1,
@@ -145,12 +161,8 @@ pub static SET: Set = Set {
                 slot: CROUCH_POKE,
                 cost: 0,
                 timeline: CROUCH_POKE_TIME,
-                links: &[
-                    (X, LIGHT_2),
-                    (A, CHARGED_HEAVY),
-                    (Skill, WAVE),
-                ],
-                hits: &[cut(HIT_330, 0, 50, 3)],
+                links: &[(X, LIGHT_2), (A, CHARGED_HEAVY), (Skill, WAVE)],
+                hits: &[close_cut(HIT_330, 50, 3, THRUST)],
                 pull: None,
             },
             Move {
@@ -175,7 +187,7 @@ pub static SET: Set = Set {
                 // Ground wave: Bullet 3010..3009 (7 terrain-following gravity bursts,
                 // 60% fixed damage, 25 stun, shared hit serial -> max 1 hit per monster).
                 hits: &[
-                    cut(HIT_3900, 0, 41, 7),
+                    close_cut(HIT_3900, 41, 7, SLAM),
                     Hit {
                         frames: HIT_3905,
                         group: 2,
@@ -211,7 +223,7 @@ pub static SET: Set = Set {
                     (Skill, WAVE),
                 ],
                 // AtkParam_PC 300300820: 240 -> round(60 * 240 / 125) = 115
-                hits: &[cut(HIT_3000, 0, 115, 8)],
+                hits: &[close_cut(HIT_3000, 115, 8, CLAW)],
                 pull: None,
             },
         ],

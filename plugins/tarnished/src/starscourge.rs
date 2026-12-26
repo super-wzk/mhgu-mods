@@ -27,6 +27,19 @@ const fn cut(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
     }
 }
 
+const fn slam(frames: (u16, u16), group: u8, motion: u16, stop: u8) -> Hit {
+    Hit {
+        frames,
+        group,
+        bleed: 0,
+        damage: Damage::CloseCut {
+            motion,
+            stop,
+            near: crate::sweep::Near::Wide([0., 35., 21.]),
+        },
+    }
+}
+
 const fn gravity(
     frames: (u16, u16),
     group: u8,
@@ -62,6 +75,7 @@ pub static SET: Set = Set {
         }),
         super_armor_frames: 4,
         opening_guard: Some((CRY, 28)),
+        upright: &[],
         transfer: TRANSFER,
         draw: &[(X, DASH), (Pair, ADVANCING_CUTS), (Skill, CRY)],
         drawn: &[
@@ -112,7 +126,7 @@ pub static SET: Set = Set {
                 cost: 0,
                 timeline: LIGHT_3_TIME,
                 links: &[(Pair, ADVANCING_CUTS), (Skill, CRY)],
-                hits: &[cut(HIT_3941, 1, 34, 3), cut(HIT_3940, 0, 34, 4)],
+                hits: &[slam(HIT_3941, 1, 34, 3), slam(HIT_3940, 0, 34, 4)],
                 pull: None,
             },
             Move {
@@ -120,7 +134,7 @@ pub static SET: Set = Set {
                 cost: 0,
                 timeline: HEAVY_TIME,
                 links: HEAVY_LINKS,
-                hits: &[cut(HIT_100, 0, 60, 6)],
+                hits: &[slam(HIT_100, 0, 60, 6)],
                 pull: None,
             },
             Move {
@@ -129,7 +143,7 @@ pub static SET: Set = Set {
                 timeline: CHARGED_HEAVY_TIME,
                 links: HEAVY_LINKS,
                 // Shared colossal sword attacks 400100 / 400105 use 125 / 165.
-                hits: &[cut(HIT_105, 0, 79, 6)],
+                hits: &[slam(HIT_105, 0, 79, 6)],
                 pull: None,
             },
             Move {
@@ -172,8 +186,8 @@ pub static SET: Set = Set {
                 timeline: CRY_FOLLOWUP_TIME,
                 links: &[(Pair, ADVANCING_CUTS)],
                 hits: &[
-                    cut(HIT_3910, 0, 43, 8),
-                    cut(HIT_3911, 1, 43, 8),
+                    slam(HIT_3910, 0, 43, 8),
+                    slam(HIT_3911, 1, 43, 8),
                     gravity(
                         HIT_3915,
                         4,
@@ -199,7 +213,7 @@ pub static SET: Set = Set {
                     (Skill, CRY),
                 ],
                 // AtkParam_PC 300300820 uses 240 physical correction vs 125 for R2 (60 MV): round(60 * 240 / 125) = 115.
-                hits: &[cut(HIT_3000, 0, 115, 8)],
+                hits: &[slam(HIT_3000, 0, 115, 8)],
                 pull: None,
             },
         ],

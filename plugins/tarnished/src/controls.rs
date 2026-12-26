@@ -24,11 +24,29 @@ pub fn free(current: (u16, u16), drawn: bool) -> bool {
         }
 }
 
+#[derive(Clone, Copy)]
+pub struct Aim {
+    pub facing: u16,
+    pub directed: bool,
+}
+
+impl Aim {
+    pub unsafe fn capture(actor: u32) -> Self {
+        // Free movement may already have turned the hunter toward the stick.
+        let relative = unsafe { movement::live_relative_stick_yaw(actor) };
+        Self {
+            facing: unsafe { movement::yaw(actor) }.wrapping_sub(relative.unwrap_or(0)),
+            directed: relative.is_some(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Pad {
     held: u16,
     pressed: u16,
     roll_world_yaw: u16,
+    opening: Option<Aim>,
 }
 
 impl Pad {
@@ -46,14 +64,16 @@ impl Pad {
             return false;
         }
         let ash = if has_ash { ZR } else { 0 };
+        let previous = self.key(drawn);
         self.held = held;
         self.pressed |= buttons.pressed & (X | A | R | B | Y | ash);
         if active && buttons.pressed & B != 0 {
-            // Lock the world direction on the press, even if the camera or
-            // the hunter turns before this buffered roll can start.
-            let facing = unsafe { movement::yaw(actor) };
-            let relative = unsafe { movement::live_relative_stick_yaw(actor) }.unwrap_or(0);
-            self.roll_world_yaw = facing.wrapping_sub(relative);
+            self.roll_world_yaw = unsafe { Aim::capture(actor) }.facing;
+        } else if !active && buttons.pressed & (X | A | R | ash) != 0 && self.key(drawn) != previous
+        {
+            // A completed chord replaces the opening. A lower-priority
+            // press or a stick release must not change its heading.
+            self.opening = Some(unsafe { Aim::capture(actor) });
         }
         // Keep free roll/sheathe and sheathed item, gathering and sprint commands in GU.
         let mask = ash
@@ -77,8 +97,14 @@ impl Pad {
         self.held & A != 0
     }
 
-    pub fn take(&mut self, drawn: bool) -> Option<Key> {
-        let pressed = core::mem::take(&mut self.pressed);
+    pub fn take(&mut self, drawn: bool) -> (Option<Key>, Option<Aim>) {
+        let key = self.key(drawn);
+        self.pressed = 0;
+        (key, self.opening.take())
+    }
+
+    fn key(&self, drawn: bool) -> Option<Key> {
+        let pressed = self.pressed;
         let down = self.held | pressed;
         if drawn && pressed & B != 0 {
             return Some(Key::Roll(self.roll_world_yaw));

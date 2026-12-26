@@ -271,6 +271,53 @@ def verify_sort(image):
     print("Verified GU equipment order, sort IDs, upgrades, tie breaks and saved display positions")
 
 
+def verify_weapon_positions(image):
+    from verify_menu import register_weapon
+    from verify_style import api_for
+
+    g = EquipmentGame(image)
+    p = g.box
+    register_weapon(g)
+    register_weapon(g, ident=17, style=44)
+    # Old saves omit first-free positions. The earlier instance sorts last.
+    weapons = {"1": {"equipment": 0x1101}, "2": {"equipment": 0x1001},
+               "3": {"equipment": 0x1001, "upgrade": 2}}
+    g.files[FILE] = json.dumps({"version": 2, "slot": 0, "data": {
+        "equipment_box": {"next_id": 4, "instances": weapons, "equipped": 3}
+    }}).encode()
+    for i in range(102):
+        g.put(p + 32 + 44 * i, (7 if i < 98 else 1) | ((i + 1) << 16))
+    g.select(0)
+    query = g.get(api_for(g, b"mhgu::EquipmentManagerV1", b"EQM1") + 28)
+    info = g.alloc(16)
+
+    def check():
+        for i, ident in enumerate((0x1001, 0x1001, 0x1101), 98):
+            row = g.in_grid(0x143894, 0, i)
+            assert g.in_grid(query, info, first=row), i
+            assert g.half(info + 4) == ident, i
+            assert g.in_grid(g.hooks[0xDB028], first=row) == (3 if i == 98 else 1)
+        for i in range(98, 102):
+            assert g.in_grid(0x143894, 0, i + 3) == p + 28 + 44 * i
+
+    g.in_grid(0x14935C, 0)
+    g.in_grid(0x1424EC, 0)
+    check()
+    # GU adds records to physical slots whose logical cells contain armor.
+    # Save without reopening the grid, then rebuild it from both banks.
+    for i in range(102, 105):
+        assert g.run(0x1421B4, p, 0, 7, i + 1) == i
+    for _ in range(2):
+        bag = g.save()
+        assert bag["equipped"] == 3
+        assert all(bag["instances"][k] == v for k, v in weapons.items())
+        g.select(0)
+        check()
+        for i in range(102, 105):
+            assert g.in_grid(0x143894, 0, i + 3) == p + 28 + 44 * i
+    print("Verified cross-page sorted SDK weapons survive native acquisitions and reloads")
+
+
 def verify_smithy(image):
     from verify_trade import A, B, LEFT, RIGHT, Facility, setup_items
     from verify_menu import equip_id, register_weapon
@@ -859,7 +906,7 @@ def verify_migration(image):
     assert bag["equipped"] == 4 and bag["instances"]["4"] == {
         "equipment": 4097, "upgrade": 3, "decorations": [2639],
     }
-    assert "4" not in bag["positions"] and "slots" not in bag
+    assert bag["positions"]["4"] == 0 and "slots" not in bag
     assert bag["overflow"]["5"][1] == 2638 << 16 and bag["positions"]["5"] == 9
     sets = data["equipment_sets"]
     extra = sets["40"]
@@ -944,6 +991,7 @@ if __name__ == "__main__":
     verify_migration(image)
     verify(image)
     verify_sort(image)
+    verify_weapon_positions(image)
     verify_smithy(image)
     verify_missing_weapons(image)
     verify_missing_native(image)

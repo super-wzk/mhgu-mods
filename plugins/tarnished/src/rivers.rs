@@ -55,6 +55,7 @@ pub static SET: Set = Set {
         }),
         super_armor_frames: 4,
         opening_guard: None,
+        upright: &[],
         transfer: TRANSFER,
         draw: &[(X, DASH), (Pair, CROUCH_POKE), (Skill, CORPSE_1)],
         drawn: &[

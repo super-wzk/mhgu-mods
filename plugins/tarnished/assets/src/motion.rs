@@ -590,23 +590,35 @@ fn events(
                 let end = frame(event.end_seconds);
                 active_end = active_end.max(end);
                 hits.push(judge);
-                let first = scaled_frame(start, rate);
+                let mut first = scaled_frame(start, rate);
                 let last = match (kind, judge) {
                     (WeaponKind::Starscourge, 3900 | 3915) => first + (end - start),
+                    // Light 3 and both heavy cuts reach the floor just after
+                    // the scaled window. Cover both 30 Hz phases with the
+                    // same serial, without retiming recovery or effects.
+                    (WeaponKind::Starscourge, 3940 | 3941 | 100 | 105) => {
+                        scaled_frame(end, rate) + 2
+                    }
                     (WeaponKind::Ruins, 5 | 3905) => first + (end - start).max(4),
                     _ => scaled_frame(end, rate),
                 };
-                writeln!(
-                    generated,
-                    "pub const HIT_{judge}: (u16, u16) = ({first}, {last});"
-                )?;
                 if matches!(kind, WeaponKind::Ruins) && matches!(judge, 3900 | 3905) {
                     wave_impact = Some(start);
                     ensure!(
                         usize::from(first) == WAVE_HIT,
                         "unexpected Wave of Destruction hit frame"
                     );
+                    // After sync_impact the sword crosses the target on frames
+                    // 66–68. Start at 65 so either 30 Hz phase samples the arc.
+                    // Keep one blade serial through the original end at 75.
+                    if judge == 3900 {
+                        first -= 5;
+                    }
                 }
+                writeln!(
+                    generated,
+                    "pub const HIT_{judge}: (u16, u16) = ({first}, {last});"
+                )?;
                 if matches!(kind, WeaponKind::Rivers) && (3920..=3925).contains(&judge) {
                     let route = FIRST_TRAIL + (judge - 3920) as usize;
                     cues.push((start, format!("Trail({route})")));

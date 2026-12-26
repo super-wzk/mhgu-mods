@@ -54,12 +54,8 @@ def register_weapon(g, *, ident=16, ranged=False, limit=3, style=42, art_slots=0
     return tuple(g.get(api + i * 4) for i in range(1, 5))
 
 
-def setup_decorations(g):
-    # Two identical SDK weapons, the highlighted copy is Lv.4 with three slots.
-    box, pouch = (g.alloc(n) for n in (30000,256))
+def setup_jewel_tables(g):
     tables, gems, records = (g.alloc(n) for n in (56,112,24))
-    g.put(0x1858438, box)
-    g.put(0x18584B8, pouch)
     g.put(0x18583A8,tables)
     items, item_rows = g.alloc(112),g.alloc(56*2641)
     g.put(tables+28,items)
@@ -75,6 +71,14 @@ def setup_decorations(g):
     g.cpu.mem_write(records+4,bytes([1]))
     g.cpu.mem_write(records+16,bytes([2]))
     g.cpu.mem_write(records+28,bytes([3]))
+
+
+def setup_decorations(g):
+    # Two identical SDK weapons, the highlighted copy is Lv.4 with three slots.
+    box, pouch = (g.alloc(n) for n in (30000,256))
+    g.put(0x1858438, box)
+    g.put(0x18584B8, pouch)
+    setup_jewel_tables(g)
     g.put(pouch+26,(1<<16)|2639)
     g.put(box+26,(1<<16)|2638)
     for addr in (0x1943d4,0x3f8634,0x3f8678):
@@ -213,6 +217,8 @@ def verify_status(g):
     icons, numbers = {}, {}
     g.stub(g.originals[0x56E6A8], lambda _, group, part, atlas:
            icons.update({(group, part): (atlas, g.get(g.cpu.reg_read(UC_ARM_REG_SP)))}))
+    g.stub(0x56EED0, lambda _, group, part, kind:
+           icons.update({(group, part): (kind, g.get(g.cpu.reg_read(UC_ARM_REG_SP)))}))
     g.stub(0x56FE88, lambda _, group, part, value, *_rest:
            numbers.update({(group, part): value}))
     g.stub(0x560EF0, lambda *_: 0)
@@ -306,7 +312,9 @@ def verify_status(g):
     check(local, "GU text", player=0)
 
     # The packet identifies the specific equipment while preserving the native fallback.
-    equipped, grant, upgrade, instance = register_weapon(g)
+    # The sender validates the jewel cost against the selected level's slots.
+    setup_jewel_tables(g)
+    equipped, grant, upgrade, instance = register_weapon(g, limit=2, max_slots=1)
     g.files[SAVE] = character_save({0: 10}, equipment=0x1001, upgrade=2, jewels=[2638])
     select_character(g, 0)
     assert g.cpu.mem_read(local + 1236, 1) == b"\x01"
@@ -314,7 +322,8 @@ def verify_status(g):
     check(local, "Custom weapon", details="", player=0)
     assert labels[5, 3] == "Custom weapon"
     assert labels[0x27, 2] == "Custom weapon" and numbers[0x27, 8] == 3
-    assert icons[5, 1][0] == 0 and all(icons[5, part][0] == 7 for part in (4, 5, 6))
+    assert icons[5, 1][0] == 0 and icons[5, 4] == (1, 2638)
+    assert all(icons[5, part][0] == 7 for part in (5, 6))
     details, scratch = g.alloc(256), g.alloc(1376)
     g.stub(g.originals[0x57F468], lambda *_: 0)
     g.run(0x57F468, details, local + 24, 0, scratch, 0, 0x8000, 0, 0)
@@ -1309,7 +1318,7 @@ def verify():
     inventory = json.loads(g.files[SAVE])["data"]["equipment_box"]
     assert inventory == {"instances": {"1": {"equipment": 0x1001, "upgrade": 3},
                                        "2": {"equipment": 0x1001}},
-                         "next_id": 3, "equipped": 1}, inventory
+                         "positions": {"1": 0, "2": 1}, "next_id": 3, "equipped": 1}, inventory
     select_character(g, 1)
     assert g.run(instance, first, out) == 0 and g.run(equipped) == 0
     select_character(g, 0)
