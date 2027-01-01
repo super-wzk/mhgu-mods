@@ -21,6 +21,19 @@ impl MotionBanks {
         Self(action::MotionBanks::new(paths))
     }
 
+    /// Declare representative clips for hunt loading and pre-dispatch binding.
+    pub fn require(
+        &self,
+        resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+        clips: [u16; 3],
+    ) {
+        for clip in clips {
+            if let Some((group, slot)) = split(clip) {
+                resources.motion(&self.0, group, slot);
+            }
+        }
+    }
+
     /// # Safety
     /// Use the live quest hunter during GU motion encoding.
     pub unsafe fn encode(&self, actor: u32, clip: u16) -> Option<u16> {

@@ -117,7 +117,7 @@ fn register() -> Result<(), RegisterError> {
         dependency: None,
     }) || !rules::bind(STYLE_ID, &RULES)
         || !manual::bind(STYLE_ID, include_str!("manual.txt"))
-        || !unsafe { preload::bind(STYLE_ID, motion::preload) }
+        || !unsafe { preload::bind_with_resources(STYLE_ID, motion::required, motion::preload) }
         || !unsafe { remote::bind_playback(STYLE_ID, &battle::PLAYBACK) }
         || !remote::bind_monster_state(STYLE_ID, bleed::receive)
         || !part_motion::bind(STYLE_ID, &motion::PRIMARY)

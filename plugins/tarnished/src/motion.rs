@@ -7,13 +7,21 @@ use mhgu_sdk::weapon::style::{
 
 pub const PRIVATE: u32 = 1 << 16;
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    if let Some(binding) = unsafe { equipment::resolve(resources.actor()) } {
+        let set = binding.set;
+        resources.motion(&set.motions, 0, set.graph.idle);
+        resources.shape(&set.media.shapes);
+    }
+}
+
 pub unsafe extern "C" fn preload(actor: u32) {
     battle::clear(actor);
     if let Some(binding) = unsafe { equipment::resolve(actor) } {
         let set = binding.set;
         unsafe {
-            set.motions.preload(0, set.graph.idle);
-            set.media.shapes.preload();
             set.media.sounds.preload();
             set.media.effects.preload();
         }

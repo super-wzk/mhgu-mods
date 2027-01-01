@@ -27,12 +27,17 @@ const GROUND: &[(u32, u16)] = &[(5001, 1001), (5002, 1002), (5003, 1003), (5004,
 const RAISE_SHIELD: u16 = 1005;
 const GUARD_POSE: u16 = 1006;
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1002, 1211, 1405]);
+    resources.part_motion(&RELOAD, 0, 0);
+    crate::ballistics::require_shapes(resources);
+    resources.shape(&crate::battle::IGNITION_SHAPE);
+}
+
 pub unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
-        BANKS.preload_for_hunt(1405);
-        RELOAD.preload(0, 0);
-        crate::ballistics::preload();
-        crate::battle::IGNITION_SHAPE.preload();
         crate::sound::preload();
         crate::fx::preload();
     }

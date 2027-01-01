@@ -80,7 +80,10 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 [粒子接口](../src/particle.rs)与[猎人接口](../src/hunter.rs)提供 `hunter::weapon_parent` 获取已就绪的主手粒子父节点，`particle::model_path_starts_with` 在模型发生器回调内按调用者给出的路径前缀匹配。资源路径、绘制策略与颜色调整由内容方登记。
 
-[preload](../src/weapon/style/preload.rs) 登记本地风格在 GU 完成任务猎人初始化后执行的资源准备回调。[MotionBanks](../src/weapon/style/action/motion_bank.rs) 缓存男女模型共用的 LMT。首次播放时才绑定运行时 bank，按装备模型选择基础片段或槽号加 128 的专用片段。私有 HTS 可通过 [CachedHitShape](../src/combat/collision/shapes.rs) 复用已加载资源。
+[`preload::bind_with_resources(id, required, prepare)`](../src/weapon/style/preload.rs) 使用 `StylePreloadV2`。在风格注册成功后登记两个回调。升级时一并更新运行时与武器 NRO。旧版 `preload::bind` 的 V1 签名保持不变。
+
+- `required(&mut Resources)` 只枚举当前猎人需要的资源。用 `actor()` 解析实装动作集，`motion` 指定猎人动作库与代表片段，`part_motion` 指定部件库，`shape` 指定私有命中形状。等待期间可多次调用，保持无副作用。GU 初始化后再用同一回调绑定 [MotionBanks](../src/weapon/style/action/motion_bank.rs) 并准备 [CachedHitShape](../src/combat/collision/shapes.rs)。
+- `prepare(actor)` 每次任务猎人初始化执行一次，重置本场状态并异步提交音效、粒子、HUD 等表现资源。示例见[铳枪](../../../plugins/gunlance-extreme/src/motion.rs)和[褪色者](../../../plugins/tarnished/src/motion.rs)。
 
 [archive::bind](../src/archive.rs) 为内容登记私有归档及可选依赖，由 GU 在首次匹配路径时加载。[part_motion::begin_motion](../src/weapon/style/part_motion.rs) 重播关联部件并沿用 GU 的混合推进。需要保持起播姿势的内容可显式指定恢复推进时剩余的 GU 场景帧数。
 

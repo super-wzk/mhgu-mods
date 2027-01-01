@@ -19,6 +19,7 @@ pub const fn controller(id: u32, update: Update, suspend: Suspend, exit: Exit) -
 pub struct Components {
     pub archive: archive::Route,
     pub rules: &'static rules::Rules,
+    pub required: preload::Required,
     pub preload: preload::Prepare,
     pub playback: &'static remote::Playback,
     pub sheathe: Option<&'static remote::Sheathe>,
@@ -33,7 +34,7 @@ impl Components {
         archive::bind(self.archive)
             && rules::bind(id, self.rules)
             && manual::bind(id, self.manual)
-            && unsafe { preload::bind(id, self.preload) }
+            && unsafe { preload::bind_with_resources(id, self.required, self.preload) }
             && self
                 .sheathe
                 .is_none_or(|s| unsafe { remote::bind_sheathe(id, s) })

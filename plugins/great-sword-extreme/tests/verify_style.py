@@ -400,6 +400,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
     )
     if "registry" in order and "sword" in order:
         expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+    if "registry" in order and ("sword" in order or "content" in order):
+        expected.add(0x27C664)  # Selected style's required resources before quest setup.
     if "registry" in order and "content" in order:
         expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
         if content.name in ("tonfa.nro", "magnet_spike.nro"):

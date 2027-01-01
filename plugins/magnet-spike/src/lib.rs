@@ -17,6 +17,7 @@ mod program;
 mod shock;
 mod sound;
 
+use mhgu_sdk::archive;
 use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
@@ -113,6 +114,7 @@ fn register_weapon() -> Result<(), RegisterError> {
     let components = mhfz_sdk::weapon::Components {
         strike_weights: program::strike_weights,
         rules: &RULES,
+        required: motion::required,
         preload: motion::preload,
         playback: &peer::PLAYBACK,
         sheathe: None,
@@ -139,7 +141,11 @@ fn register_weapon() -> Result<(), RegisterError> {
     } {
         return Err(RegisterError::Invalid);
     }
-    if !part_motion::bind(STYLE.id, &motion::PARTS)
+    if !archive::bind(archive::Route {
+        namespace: c"frontier_ms",
+        archive: cr"arc\frontier\magnet_spike",
+        dependency: None,
+    }) || !part_motion::bind(STYLE.id, &motion::PARTS)
         || !remote::bind_position_state(STYLE.id, &peer::POSITION)
         || !remote::bind_position_events(STYLE.id, magnet::network::receive)
         || !remote::bind_target_events(STYLE.id, magnet::network::receive_target)

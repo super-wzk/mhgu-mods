@@ -11,11 +11,9 @@ static GUARD_COUNTER: CachedHitShape =
     CachedHitShape::new(c"player\\hit\\frontier_gs\\guard_counter");
 static RADIANCE: CachedHitShape = CachedHitShape::new(c"player\\hit\\frontier_gs\\radiance");
 
-pub(super) unsafe fn preload() {
-    unsafe {
-        GUARD_COUNTER.preload();
-        RADIANCE.preload();
-    }
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
+    resources.shape(&GUARD_COUNTER);
+    resources.shape(&RADIANCE);
 }
 
 /// Use GU's equipped sword shape, attributes, owner and collision serial.

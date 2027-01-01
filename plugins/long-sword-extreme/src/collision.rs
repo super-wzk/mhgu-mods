@@ -15,9 +15,9 @@ pub(super) static DISCHARGE: CachedHitShape =
 pub(super) static INSTANT: CachedHitShape = CachedHitShape::new(cr"player\hit\frontier_ls\instant");
 pub(super) static RELEASE: CachedHitShape = CachedHitShape::new(cr"player\hit\frontier_ls\release");
 
-pub(super) unsafe fn preload() {
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
     for shape in BLADES.iter().chain([&DISCHARGE, &INSTANT, &RELEASE]) {
-        unsafe { shape.preload() };
+        resources.shape(shape);
     }
 }
 

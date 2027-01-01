@@ -54,9 +54,9 @@ static BURSTS: [CachedHitShape; 4] = [
     CachedHitShape::new(cr"player\hit\frontier_sa\hit_107_3"),
 ];
 
-pub(super) unsafe fn preload_hit_shapes() {
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
     for shape in BLADES.iter().chain(&BURSTS) {
-        unsafe { shape.preload() };
+        resources.shape(shape);
     }
 }
 const DIRECTIONAL_SLASHES: u32 = (1 << 17) | (1 << 18) | (1 << 19);

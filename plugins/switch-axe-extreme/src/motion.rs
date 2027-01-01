@@ -146,10 +146,15 @@ pub unsafe fn play(actor: u32, clip: u16, start: u16, blend: u16) -> Option<u16>
     unsafe { mhfz_sdk::motion::play_step(actor, PRIVATE | u32::from(clip), start, blend) }
 }
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1002, 1211, 1412]);
+    crate::battle::require_shapes(resources);
+}
+
 pub(super) unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
-        BANKS.preload_for_hunt(1412);
-        crate::battle::preload_hit_shapes();
         sound::preload();
         fx::preload();
         crate::hud::preload();

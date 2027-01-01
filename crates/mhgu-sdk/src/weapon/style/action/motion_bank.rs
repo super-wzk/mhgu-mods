@@ -6,7 +6,7 @@ use core::{
 /// GU hunter LMT resources shared by both models. Slots 128–255 hold
 /// optional female-model variants of the corresponding slots 0–127.
 pub struct MotionBanks<const GROUPS: usize> {
-    paths: [&'static CStr; GROUPS],
+    pub(in crate::weapon::style) paths: [&'static CStr; GROUPS],
     resources: [AtomicU32; GROUPS],
 }
 

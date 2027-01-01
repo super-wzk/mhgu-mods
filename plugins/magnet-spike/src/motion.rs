@@ -267,12 +267,17 @@ extern "C" fn part_clip(pose: Pose) -> Clip {
     }
 }
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1002, 1201, 1440]);
+    crate::combat::require_shapes(resources);
+    crate::shock::require_shapes(resources);
+}
+
 pub unsafe extern "C" fn preload(actor: u32) {
     remove(actor);
     unsafe {
-        BANKS.bind_for_hunt(actor, [1002, 1201, 1440]);
-        crate::combat::preload();
-        crate::shock::preload();
         crate::fx::preload();
         crate::magnet::preload();
         sound::preload();

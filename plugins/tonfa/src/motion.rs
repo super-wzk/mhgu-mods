@@ -171,6 +171,13 @@ pub unsafe fn play(actor: u32, step: Step) -> Option<u16> {
         )
     }
 }
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1002, 1211, 1401]);
+    crate::media::require_shapes(resources);
+}
+
 pub unsafe extern "C" fn preload(actor: u32) {
     if mhgu_sdk::hunter::party::member(actor).is_some_and(|m| m.role.controlled())
         && unsafe { mhgu_sdk::hunter::is_quest(actor) }
@@ -178,7 +185,6 @@ pub unsafe extern "C" fn preload(actor: u32) {
         crate::battle::begin_hunt(actor);
     }
     unsafe {
-        BANKS.bind_for_hunt(actor, [1002, 1211, 1401]);
         crate::media::preload();
         crate::fx::preload();
         crate::gauge::ART.preload();

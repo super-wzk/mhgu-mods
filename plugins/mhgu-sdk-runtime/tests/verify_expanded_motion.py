@@ -17,12 +17,14 @@ from verify_climbing import create_expanded_hunter
 
 PRIVATE = 0x10000
 NO_MOTION = 0xFFFF
+READY = 0x27C664
 
 
 def verify(name, equipment, namespace, clips, action, carrier=None):
     save = character_save({}, equipment=equipment, upgrade=7 if carrier else 0,
                           jewels=[2638] if carrier else None, equipped=not carrier)
     g = boot((REPO / "research/mhgu/main.elf").read_bytes(), save, ("registry",))
+    assert READY not in g.hooks
     path = REPO / f"plugins/{name}/dist/{name}/romfs/nativeNX/plugins/{name.replace('-', '_')}.nro"
     exports = g.load(path, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
@@ -68,15 +70,18 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
         g.put(resource + 100, table)
         g.cpu.mem_write(table + 6, struct.pack("<H", 100))
         g.put(table + 8 + 4 * (clip % 100), g.alloc(64))
-    loads, binds, finishes, changes = [], [], [], []
+    queued, loads, binds, finishes, changes = [], [], [], [], []
 
     def load(_, kind, path, flags):
         if kind == 0x2124DF0:
             return archive
         if kind != 0x2125210:
             return 0
-        assert flags == 1
         name = g.string(path)
+        if flags == 2:
+            queued.append(name)
+            return banks[name]
+        assert flags == 1
         loads.append(name)
         return banks[name]
 
@@ -94,6 +99,32 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
     g.stub(0x2B6E5C, finish)
     g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
     g.stub(g.originals[CHANGE_ACTION], lambda _, group, slot, flags: changes.append((group, slot, flags)) or 1)
+
+    if not carrier:
+        # Native readiness is unchanged outside the controlled hunter's first
+        # quest update. Failed/cancelled archives must not keep the gate closed.
+        ready = g.hooks[READY]
+        g.put(actor + 5072, 3)
+        g.cpu.mem_write(actor + 5076, b"\x01")
+        g.put(actor + 9472, 0x200)
+        g.put(actor + 5064, 1)
+        assert g.run(ready, actor) == 1
+        g.put(actor + 5064, 0)
+        g.put(actor + 5060, g.alloc(1376))
+        assert g.run(ready, actor) == 1
+        g.put(actor + 5060, equip)
+        g.put(actor + 4, 1)
+        assert g.run(ready, actor) == 1
+        g.put(actor + 4, 0)
+        assert g.run(ready, actor) == 0
+        assert not queued and not binds
+        for flags in (0x10, 0x40):
+            g.put(archive + 80, flags)
+            assert g.run(ready, actor) == 1
+        assert queued == list(banks) and not binds
+        g.put(actor + 9472, 0)
+        assert g.run(ready, actor) == 0
+    g.put(archive + 80, 1)
 
     # Occupied native and optional upper slots must survive hunt preload.
     retail = g.alloc(176)

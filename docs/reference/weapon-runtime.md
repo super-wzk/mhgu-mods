@@ -53,11 +53,11 @@
 
 ### 扩展动作库预读
 
-在注册后通过 `style::preload::bind` 登记预加载回调。GU `29B7D4` 完成任务猎人初始化后，注册器为本地当前风格调用回调。各极型武器可用 `MotionBanks::preload_for_hunt` 预加载男女模型共用的移动、地形和攻击动作库。
+六种极之型、磁斩锤、穿龙棍、爆速斧和褪色者共用[任务预读接口](../../crates/mhgu-sdk/docs/style.md)。Classic 和 Newtype 都按当前受控猎人的实装风格选择资源。GU 先更新武器部件。随后 SDK 在[猎人就绪检查](../../plugins/mhgu-sdk-runtime/docs/network.md#资源与渲染)里等待对应归档、动作库与私有命中形状完成加载。音效、粒子和 HUD 贴图可稍后就绪。
 
-穿龙棍和磁斩锤在任务回调里直接绑定可用的 GU 运行时槽。其他风格仍可在首次播放时绑定。
+GU 的动作槽保存已加载的资源引用。风格提供私有文件路径，注册器在 `29B7D4` 之后、首次动作更新之前调用 GU `957400` 绑定猎人空闲槽 8–15，保留已占用的槽。边境与探险武器各绑定移动、地形、攻击三组。铳枪装填库由武器部件使用，不占猎人槽。褪色者按当前武器的动作集准备一组。见[按文件延迟加载回放](../../plugins/mhgu-sdk-runtime/tests/verify_hunt_preload.py)。
 
-扩展编码器识别到私有请求却无法播放时，返回 `action::NO_MOTION`，由武器退出招式。各插件按需在同一回调准备音库、粒子、私有 HTS 和 HUD。私有 HTS 可使用 `CachedHitShape` 持有缓存引用，攻击时取得独立引用，未预加载时仍可按路径加载。见[预加载接口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)和[形状缓存](../../crates/mhgu-sdk/src/combat/collision/shapes.rs)。
+扩展编码器识别到私有请求却无法播放时，返回 `action::NO_MOTION`，由武器退出招式。私有 HTS 可使用 `CachedHitShape` 持有缓存引用，攻击时取得独立引用，未预加载时仍可按路径加载。见[预加载接口](../../crates/mhgu-sdk/src/weapon/style/preload.rs)和[形状缓存](../../crates/mhgu-sdk/src/combat/collision/shapes.rs)。
 
 私有片段不可用时，空中退出交回 GU 下落。GU 公共动作和狩技仍可使用原生动作库。见[扩展动作库回放](../../plugins/mhgu-sdk-runtime/tests/verify_expanded_motion.py)。
 

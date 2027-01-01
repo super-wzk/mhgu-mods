@@ -18,10 +18,15 @@ static BANKS: MotionBanks = MotionBanks::new([
     c"player\\mot\\frontier_ls\\4",
 ]);
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1002, 1211, 1415]);
+    crate::collision::require_shapes(resources);
+}
+
 pub(super) unsafe extern "C" fn preload(_actor: u32) {
     unsafe {
-        BANKS.preload_for_hunt(1415);
-        crate::collision::preload();
         crate::sound::preload();
         crate::fx::preload();
         crate::hud::preload();

@@ -24,11 +24,10 @@ static MELEE: [CachedHitShape; 8] = [
 static BIND_FINISHER: CachedHitShape =
     CachedHitShape::new(c"player\\hit\\frontier_ms\\bind_finisher");
 
-pub unsafe fn preload() {
-    for shape in &MELEE {
-        unsafe { shape.preload() };
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
+    for shape in MELEE.iter().chain([&BIND_FINISHER]) {
+        resources.shape(shape);
     }
-    unsafe { BIND_FINISHER.preload() };
 }
 
 pub unsafe fn events(

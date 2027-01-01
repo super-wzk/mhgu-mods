@@ -60,7 +60,7 @@ impl Drop for HitShape {
 
 /// A fixed style HTS that can be retained for the life of the process.
 pub struct CachedHitShape {
-    path: &'static CStr,
+    pub(crate) path: &'static CStr,
     resource: AtomicU32,
 }
 

@@ -327,6 +327,13 @@ pub unsafe fn bind_peer_banks(actor: u32) {
     unsafe { BANKS.bind_for_hunt(actor, [1001, 1201, 1401]) };
 }
 
+pub(super) unsafe extern "C" fn required(
+    resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+) {
+    BANKS.require(resources, [1001, 1201, 1401]);
+    crate::media::require_shapes(resources);
+}
+
 pub unsafe extern "C" fn preload(actor: u32) {
     if hunter::party::member(actor).is_some_and(|m| m.role.controlled()) {
         ROLL.clear_for(actor);
@@ -334,8 +341,6 @@ pub unsafe extern "C" fn preload(actor: u32) {
         crate::gauge::reset(actor);
     }
     unsafe {
-        // Bind all 3 motion banks for this hunt using representative existing slots
-        BANKS.bind_for_hunt(actor, [1001, 1201, 1401]);
         crate::media::preload();
     }
 }

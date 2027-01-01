@@ -82,6 +82,7 @@ fn register() -> Result<(), RegisterError> {
             dependency: None,
         },
         rules: &RULES,
+        required: motion::required,
         preload: motion::preload,
         playback: &battle::PLAYBACK,
         sheathe: Some(&motion::SHEATHE),

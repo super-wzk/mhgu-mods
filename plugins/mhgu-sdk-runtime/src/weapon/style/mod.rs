@@ -1,5 +1,5 @@
 //! Registered hunting styles and their shared GU action hooks.
-use super::{inventory, local_hunter, party, profile};
+use super::{inventory, local_hunter, party, profile, read, records, resource};
 use crate::save::CHARACTER;
 use alloc::{boxed::Box, ffi::CString, format};
 use core::{
@@ -56,7 +56,7 @@ pub(crate) struct Entry {
     sharpness_policy: AtomicPtr<()>,
     hit: mhgu_sdk::sync::Shared<attack::Bindings>,
     particle_release: AtomicPtr<()>,
-    prepare: AtomicPtr<()>,
+    preload: mhgu_sdk::sync::Shared<Option<HuntPreload>>,
     pub(super) part_motion: AtomicPtr<part_motion::Motions>,
     pub(super) meter: AtomicPtr<()>,
     rules: AtomicPtr<rules::Rules>,
@@ -139,7 +139,7 @@ pub(super) unsafe fn register_entry(
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             hit: mhgu_sdk::sync::Shared::new(attack::Bindings::default()),
             particle_release: AtomicPtr::new(ptr::null_mut()),
-            prepare: AtomicPtr::new(ptr::null_mut()),
+            preload: mhgu_sdk::sync::Shared::new(None),
             part_motion: AtomicPtr::new(ptr::null_mut()),
             meter: AtomicPtr::new(ptr::null_mut()),
             rules: AtomicPtr::new(ptr::null_mut()),
@@ -416,14 +416,89 @@ unsafe extern "C" fn bind_rules(id: u32, rules: *const rules::Rules) -> bool {
     true
 }
 
-static PRELOAD: preload::Service = preload::Service(bind_preload);
+#[derive(Clone, Copy)]
+struct HuntPreload {
+    required: Option<preload::Required>,
+    prepare: preload::Prepare,
+}
 
 unsafe extern "C" fn bind_preload(id: u32, prepare: preload::Prepare) -> bool {
+    register_preload(id, None, prepare)
+}
+
+unsafe extern "C" fn bind_resources(
+    id: u32,
+    required: preload::Required,
+    prepare: preload::Prepare,
+) -> bool {
+    register_preload(id, Some(required), prepare)
+}
+
+fn register_preload(
+    id: u32,
+    required: Option<preload::Required>,
+    prepare: preload::Prepare,
+) -> bool {
+    static READY_HOOK: AtomicBool = AtomicBool::new(false);
     let Some(entry) = registered_entry(id) else {
         return false;
     };
-    entry.prepare.store(prepare as *mut (), Ordering::Release);
+    entry
+        .preload
+        .with(|slot| *slot = Some(HuntPreload { required, prepare }));
+    if (required.is_some() || entry.kind.is_some()) && !READY_HOOK.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), hunter_ready);
+    }
     true
+}
+
+unsafe fn request_archive(actor: u32) -> Option<resource::Load> {
+    let display = unsafe { records::display(inventory::actor_equipment(actor)) }?;
+    Some(resource::request_async(
+        0x2124df0,
+        display.definition.model?.archive,
+    ))
+}
+
+unsafe extern "C" fn pending(kind: u32, path: *const c_char) -> bool {
+    let path = unsafe { CStr::from_ptr(path) };
+    if archive::deferred(path) {
+        return true;
+    }
+    match resource::request_async(kind, path) {
+        resource::Load::Ready(_) => false,
+        resource::Load::Pending => true,
+        resource::Load::Missing => archive::deferred(path),
+    }
+}
+
+// 29B65C checks virtual +136 after updating the parts, before calling 29B7D4
+// and advancing the quest hunter's initial state at +4. BCAD18 returns the
+// same pending ARC even to a synchronous caller. Let GU keep loading instead
+// of looking up the archive's motions and hit shapes as loose files.
+#[forge::hook(offset = 0x27c664)]
+unsafe fn hunter_ready(actor: u32) -> u32 {
+    let ready = original!(actor);
+    if ready == 1
+        && unsafe { read::<u8>(actor, 4) == 0 && read::<u32>(actor, 5064) == 0 }
+        && mhgu_sdk::service::on_game_thread()
+        && let Some(entry) = unsafe { controlled_entry(actor) }
+        && let Some(plan) = entry.preload.with(|p| *p)
+    {
+        if matches!(
+            unsafe { request_archive(actor) },
+            Some(resource::Load::Pending)
+        ) {
+            return 0;
+        }
+        if let Some(required) = plan.required {
+            unsafe { archive::poll_pending() };
+            if unsafe { preload::Resources::visit(actor, required, Some(pending)) } {
+                return 0;
+            }
+        }
+    }
+    ready
 }
 
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.
@@ -438,22 +513,17 @@ unsafe fn init_hunter(actor: u32) -> u32 {
         // box first. Apply the same expanded-weapon art compatibility there.
         validate_arts(actor, unsafe { inventory::actor_equipment(actor) });
     }
-    if let Some(entry) = unsafe { controlled_entry(actor) } {
-        let callback = entry.prepare.load(Ordering::Acquire);
-        if !callback.is_null() {
-            let equipment = unsafe { inventory::actor_equipment(actor) };
-            if entry.kind.is_some()
-                && let Some(display) =
-                    unsafe { crate::weapon::records::display(equipment) }
-                && let Some(model) = display.definition.model
-            {
-                // Expanded equipment can carry its private motions alongside
-                // the mesh. Queue it asynchronously so quest entry does not stall UI.
-                let _ = crate::weapon::resource::request_async(0x2124df0, model.archive);
-            }
-            let prepare: preload::Prepare = unsafe { core::mem::transmute(callback) };
-            unsafe { prepare(actor) };
+    if let Some(entry) = unsafe { controlled_entry(actor) }
+        && let Some(plan) = entry.preload.with(|p| *p)
+    {
+        // Direct reinitialization can skip the initial readiness check.
+        if entry.kind.is_some() {
+            let _ = unsafe { request_archive(actor) };
         }
+        if let Some(required) = plan.required {
+            unsafe { preload::Resources::visit(actor, required, None) };
+        }
+        unsafe { (plan.prepare)(actor) };
     }
     if actor != 0 && unsafe { local_hunter() == actor && hunter::is_quest(actor) } {
         unsafe { crate::equipment::effects::on_quest_preload(actor) };
@@ -866,7 +936,10 @@ pub(super) fn install(base: u32) -> bool {
     forge::install_hook!(base, dispatch);
     forge::install_hook!(base, weapon_dispatch);
     forge::install_hook!(base, change_action);
+    static PRELOAD: preload::Service = preload::Service(bind_preload);
+    static PRELOAD_V2: preload::ServiceV2 = preload::ServiceV2(bind_resources);
     if unsafe { preload::publish(&PRELOAD) } {
+        unsafe { preload::publish_v2(&PRELOAD_V2) };
         forge::install_hook!(base, init_hunter);
     }
     multiplayer::install(base);

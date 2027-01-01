@@ -60,6 +60,20 @@ fn routes() -> impl Iterator<Item = &'static BoundRoute> {
     core::iter::successors(unsafe { ROUTES.load(Acquire).as_ref() }, |item| item.next)
 }
 
+fn route_for(path: &CStr) -> Option<&'static BoundRoute> {
+    // Skip the file name. The nearest matching directory owns the resource.
+    path.to_bytes()
+        .rsplit(|&byte| byte == b'\\')
+        .skip(1)
+        .find_map(|part| routes().find(|r| r.route.namespace.to_bytes() == part))
+}
+
+// An asynchronous inner lookup returns null while its archive or dependency
+// is loading. Only this route may delay the hunter, not other pending routes.
+pub(super) fn deferred(path: &CStr) -> bool {
+    PENDING_ROUTES.load(Acquire) && route_for(path).is_some_and(|r| r.wanted.load(Acquire))
+}
+
 fn bind_archive(path: &'static CStr) -> &'static Archive {
     if let Some(archive) = archives().find(|item| item.path == path) {
         return archive;
@@ -221,11 +235,7 @@ unsafe fn load_resource(manager: u32, kind: usize, path: *const c_char, flags: u
         }
     }
     if !path.is_null() && !ROUTES.load(Acquire).is_null() && !LOADING.load(Relaxed) {
-        let path_bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
-        let mut parts = path_bytes.split(|&byte| byte == b'\\').rev();
-        parts.next(); // The last component is the resource name.
-        if let Some(route) =
-            parts.find_map(|part| routes().find(|r| r.route.namespace.to_bytes() == part))
+        if let Some(route) = route_for(unsafe { CStr::from_ptr(path) })
             && on_game_thread()
         {
             let mode = if flags == 2 { 2 } else { 1 };

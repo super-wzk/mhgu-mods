@@ -51,10 +51,13 @@ static SHAPES: [CachedHitShape; 16] = [
     CachedHitShape::new(cr"player\hit\xr_ax\slam"),
 ];
 
-pub unsafe fn preload() {
-    for s in &SHAPES {
-        unsafe { s.preload() };
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
+    for shape in &SHAPES {
+        resources.shape(shape);
     }
+}
+
+pub unsafe fn preload() {
     unsafe {
         crate::sound::preload();
         crate::fx::preload();

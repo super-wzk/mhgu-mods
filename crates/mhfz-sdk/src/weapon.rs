@@ -66,6 +66,7 @@ pub extern "C" fn fixed_weights<const PAIR: u16>(
 pub struct Components {
     pub rules: &'static rules::Rules,
     pub strike_weights: melee::StrikeWeights,
+    pub required: preload::Required,
     pub preload: preload::Prepare,
     pub playback: &'static remote::Playback,
     pub sheathe: Option<&'static remote::Sheathe>,
@@ -110,7 +111,7 @@ impl Components {
         let id = style.id;
         let manual = manual::bind(id, self.manual);
         let rules = rules::bind(id, self.rules);
-        let preload = unsafe { preload::bind(id, self.preload) };
+        let preload = unsafe { preload::bind_with_resources(id, self.required, self.preload) };
         let sheathe = self
             .sheathe
             .is_none_or(|s| unsafe { remote::bind_sheathe(id, s) });

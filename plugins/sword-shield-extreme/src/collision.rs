@@ -26,11 +26,9 @@ static SHAPES: [CachedHitShape; 5] = [
     CachedHitShape::new(cr"player\hit\frontier_sns\blade_28"),
     CachedHitShape::new(cr"player\hit\frontier_sns\blade_29"),
 ];
-pub unsafe fn preload() {
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
     for shape in SHAPES.iter().chain([&RING_SHAPE]) {
-        unsafe {
-            shape.preload();
-        }
+        resources.shape(shape);
     }
 }
 pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, deflect: bool) {

@@ -4,6 +4,8 @@ MHXR 内容插件使用的 `no_std` Rust 库，唯一直接依赖为 [mhgu-sdk](
 
 [多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)武器在完成登记后调用 `party::enable_style`。`DrawnRoll` 在 ARM 运行时按猎人缓存本次回避片段，宿主工具用 `clip_for_yaw` 检查方向映射。
 
+使用 [StylePreloadV2](../mhgu-sdk/docs/style.md) 时，`Components.required` 用 `MotionBanks::require` 声明三组片段，并列出所需的命中形状。`Components.preload` 只做一次性初始化和表现资源预读。
+
 | 模块 | 职责 |
 | --- | --- |
 | [weapon](src/weapon.rs) | `MHXR` 装备组优先级为 0，成员 ID 等于风格 ID。类型登记成功后用 `Components::bind` 绑定私有归档、规则、手册、预读、收刀与远端回放 |

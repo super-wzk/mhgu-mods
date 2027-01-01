@@ -105,10 +105,13 @@ fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
     })
 }
 
-pub(super) unsafe fn preload() {
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
     for shape in &SHAPES {
-        unsafe { shape.preload() };
+        resources.shape(shape);
     }
+}
+
+pub(super) unsafe fn preload() {
     for bank in &BANKS {
         unsafe { bank.preload() };
     }

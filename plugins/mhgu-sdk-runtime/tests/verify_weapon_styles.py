@@ -154,7 +154,8 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     tick = g.style_update(desc)
     banks = actor + 3844 + 8 * 4
     g.put(banks + 7 * 4, 0x1234)  # An occupied slot stays owned by its original bank.
-    before = bytes(g.cpu.mem_read(banks, 8 * 4))
+    def bound():
+        return [g.get(banks + i * 4) for i in range(8)]
 
     # The hook preserves native setup for stock and remote actors.
     g.cpu.mem_write(equipped + 1241, b"\x05")
@@ -165,7 +166,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     g.cpu.mem_write(equipped + 1236, bytes([weapon_id]))
     assert g.run(GAME_STYLE, actor) == 0 and g.run(GAME_STYLE, remote) == 5
     assert g.run(init, remote) == 7
-    assert not paths
+    assert not paths and bound() == [0] * 7 + [0x1234]
     assert g.run(init, actor) == 7
     prefix = f"player/mot/frontier_{tag}"
     attack_bank = f"{prefix}/4.lmt"
@@ -190,6 +191,10 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     assert paths[-len(background):] == background
     assert all(g.get(resources[path] + 80) == 0 for path in background)
     prepared = list(paths)
+    # GU owns slot 15. Bind all three hunter banks before the first encode.
+    # Gunlance's fourth bank belongs to the weapon model only.
+    expected_slots = [0] * 4 + [resources[f"{prefix}/{i}.lmt"] for i in (4, 2, 0)] + [0x1234]
+    assert bound() == expected_slots, (name, bound(), expected_slots)
     assert g.run(init, actor) == 7 and paths == prepared
 
     # A failed request gives up its retained reference and can be queued again.
@@ -198,10 +203,10 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     assert g.run(init, actor) == 7 and paths == [*prepared, particles]
     assert released == [failed] and resources[particles] != failed
     prepared = list(paths)
-    assert bytes(g.cpu.mem_read(banks, 8 * 4)) == before
+    assert bound() == expected_slots
 
-    assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xE00 | (clip % 100)
-    assert g.get(banks + 6 * 4) == resources[attack_bank]
+    assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xC00 | (clip % 100)
+    assert bound() == expected_slots
     strikes = []
     g.stub(hits_api.submit(g), lambda _, data, *__: strikes.append(g.get(data + 16)) or 1)
     g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
@@ -272,8 +277,8 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     resource = resources[attack_bank]
     if g.run(0xB49E54, resource, variant):
         slot = variant
-    assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xE00 | slot
-    assert g.get(banks + 6 * 4) == resource and g.get(banks + 5 * 4) == 0
+    assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xC00 | slot
+    assert bound() == expected_slots
     assert paths == prepared
 
 

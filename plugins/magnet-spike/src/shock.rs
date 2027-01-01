@@ -188,8 +188,8 @@ impl Sequence {
     }
 }
 
-pub(super) unsafe fn preload() {
-    unsafe { SHAPE.preload() };
+pub(super) fn require_shapes(resources: &mut mhgu_sdk::weapon::style::preload::Resources) {
+    resources.shape(&SHAPE);
 }
 
 pub(super) unsafe fn start(actor: u32, enhanced: bool) {

@@ -106,6 +106,7 @@ mod entry {
         let components = mhfz_sdk::weapon::Components {
             strike_weights: super::program::strike_weights,
             rules: &RULES,
+            required: motion::required,
             preload: motion::preload,
             playback: &battle::PLAYBACK,
             sheathe: Some(&motion::SHEATHE_MOTIONS),

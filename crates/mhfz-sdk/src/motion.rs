@@ -52,6 +52,19 @@ impl MotionBanks {
         Self(GuMotionBanks::new(paths))
     }
 
+    /// Declare representative clips for hunt loading and pre-dispatch binding.
+    pub fn require(
+        &self,
+        resources: &mut mhgu_sdk::weapon::style::preload::Resources,
+        clips: [u16; 3],
+    ) {
+        for clip in clips {
+            if let Some((group, slot)) = clip_slot(clip) {
+                resources.motion(&self.0, group, slot);
+            }
+        }
+    }
+
     /// # Safety
     /// The actor must be a live GU hunter with equipped gear on the game thread.
     pub unsafe fn encode(&self, actor: u32, source: u16) -> Option<u16> {
