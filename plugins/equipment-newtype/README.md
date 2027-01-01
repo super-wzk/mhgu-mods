@@ -70,6 +70,8 @@
 
 在「输出与控制」中可生产钝器珠【2】。一颗即可发动「钝器能手」，与骨制X腕甲α或银峰腕甲α合用时仍为 1 级。
 
+「最爱蘑菇」按出发配装生效。把菇放进随身袋，进入任务后在战斗道具栏切换使用。Lv.1 可用青菇、毒菇，Lv.2 追加爆炸菇、麻痹菇，Lv.3 追加曼陀罗、疲劳菇和心跳加速菇。毒菇和心跳加速菇原本就能选中，到对应等级才会改用 GU 的食菇效果。
+
 「武器与弹药」中的[三种弓弩珠](../../docs/design/newtype-world/single.md#弩与弓)均占 1 级孔，每颗提供 1 级技能。装填与反动按弹种分别结算，达到最快装填或最小硬直后，再加等级不会继续加快。
 
 | 装饰品 | 技能 | GU 原生效果 |
@@ -365,7 +367,7 @@ swift plugins/equipment-newtype/tests/render_panels.swift
 | [`branch`](tests/verify_world.py) | 碎光击剑的直接生产与破岩爆破大剑分支，核对跨行选择、缺前置武器、取消、扣料、原编号和穿戴状态 |
 | [`notices`、`condition`](tests/world_condition.py) | 拔刀术【技】三档会心、拔刀防御、纳刀与 5 秒边界。无伤与精神抖擞的发动、耗耐宽限、结束与重新发动，同帧多条通知、重复刷新、超时和离场清理。对照原生加成，核对任务切换和换区 |
 | [`gauges`、`shots`](tests/verify_world.py)、[`defense`](tests/world_defense.py)、[`impact`](tests/world_impact.py)、[`movement`](tests/world_movement.py) | 体力上限与血条、受击与回复、弹与瓶、同帧不同猎人的破坏积蓄、耐力和动作 |
-| [`utility`](tests/world_utility.py)、[`sharing`](tests/world_sharing.py)、[`weapon`](tests/world_weapon.py) | 道具、采集和武器效果。两端按出发时的广域化、吹笛名人、集中与强化持续等级计算，对照 Classic、换装、断线与失效绑定 |
+| [`utility`](tests/world_utility.py)、[`sharing`](tests/world_sharing.py)、[`weapon`](tests/world_weapon.py) | 最爱蘑菇各级的道具栏计数、双向切换、使用判定、青菇与曼陀罗回复及离场回退。另查采集和武器效果。两端按出发时的广域化、吹笛名人、集中与强化持续等级计算，对照 Classic、换装、断线与失效绑定 |
 | [`feedback`](tests/feedback_cases.py) | 执行 GU 系统音效分发和队列写入，核对手柄、鼠标、无效输入、退回原版、扣料失败和仅够生产一次时立即穿戴。实际音量与听感需在游戏中验证 |
 | [`keyboard`](tests/keyboard_cases.py) | 两种加载顺序下运行 GU 内联键盘驱动与 UTF-8 回调，检查原名、实时输入、长度、取消、鼠标确认、出发准备、强制关闭与两类组合存档。无鼠标扩展时的系统键盘由 `panels` 和 `armor` 覆盖 |
 | [`mouse`](tests/mouse_cases.py) | 检查 NRO 弱导入，模拟完整和缺失接口。覆盖悬停、点击、滚轮、手柄优先、遮挡、扣费、原生返回和强制释放 |

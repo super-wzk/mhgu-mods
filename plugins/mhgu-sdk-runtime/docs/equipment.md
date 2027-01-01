@@ -390,6 +390,8 @@ V1 没有给原生装备保存独立指纹。第一次迁移只能按当时的�
 | [武器](../src/weapon/projection/modifiers/weapon.rs) | 分别调整蓄力时间、武器槽、强化时长、弹仓和瓶容量。磨刀成功走 `0x2D6870`，演奏期间由 `0x12AD80` 读取旋律副本，不改全局表 |
 | [道具与场地](../src/weapon/projection/modifiers/utility.rs) | 道具使用、同区支援、采集点和怪物目标判定。按使用者、采集者或本机管理的怪物匹配，保留原有归属和同步 |
 
+[战斗道具栏](../src/weapon/projection/modifiers/utility/items.rs)的计数（`0x19CEA4`）和双向切换（`0x19BFCC`）都经 `0x194250` 筛选。这里的 `0x275A30` 取管理器装备，可能与任务猎人绑定的装备不同。仅当本机任务猎人绑定了非零 `edible_mushrooms` 且候选为 GU 菇类时，`0x1942B0` 按道具编号替代技能 232 和 304 的合并判断，回到 `0x1942E8` 保留调用方标志和原表可见性。其他情况及离场后走 GU 原判定。见[道具栏回放](../../equipment-newtype/tests/world_utility.py)。
+
 [条件采样](../src/weapon/projection/modifiers/condition.rs)区分配装重置和猎人首次存活。临时技能写入私有技能位表，重算基础值时保留，结束时只清除临时贡献。正向病毒进度在 `0x2F4648` 按比例保留余数。已存在的原生轻泡沫到期后由剩余效果接续，保留原生重度状态。GU 先算攻击再算防御。订阅 `DEFENSE_CHANGE` 时，防御重算有变化会补一次零时间采样。订阅 `STANCE_CHANGE` 时，`0x2A2560` 切换持刀状态后也会立即采样，重复设置同一状态不触发。
 
 [动态抗性](../src/weapon/projection/modifiers/defense/reactions.rs)通过 `EquipmentSessionV3` 注册结构末尾的可选回调启用，沿用 `EquipmentProjectionV1` 的配装参数。仅对请求 `REACTIONS` 的本机任务猎人查询。同时请求 `ENRAGED` 时，用 `0x694D0` 查询同区大型怪物，覆盖猎人更新之间的状态变化。旧注册、未订阅、力尽或失去绑定时不提供额外抗性。

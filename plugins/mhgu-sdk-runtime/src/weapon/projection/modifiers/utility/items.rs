@@ -26,6 +26,7 @@ pub(super) fn install_sharing(base: u32) {
 }
 
 pub(super) fn install(base: u32) {
+    inline(base, 0x1942b0, pouch_skill);
     // 2FD67C takes and returns the duration in S0, unlike Forge's soft ABI.
     unsafe {
         forge::sys::hook::forge_hook_create(
@@ -228,6 +229,29 @@ unsafe fn companion_share(target: u32, effect: u32, amount: u32, source: u32) ->
 
 fn mushroom(mask: u16, item: u32) -> bool {
     (292..=301).contains(&item) && mask & (1 << (item - 292)) != 0
+}
+
+// 194250 counts and cycles pouch items using the manager's cEquip (275A30),
+// which can differ from the local quest hunter's. R5 holds the candidate ID.
+#[unsafe(naked)]
+unsafe extern "C" fn pouch_skill() {
+    core::arch::naked_asm!(
+        "mov r1, r5", "bl {query}", "cmp r0, #0", "bx r1",
+        query = sym pouch_mushroom,
+    );
+}
+
+unsafe extern "C" fn pouch_mushroom(equipment: u32, item: u32) -> u64 {
+    if unsafe { gu!(0x19435c, 0, item) } != 0
+        && mhgu_sdk::service::on_game_thread()
+        && let Some(mask) = local(|m| m.utility.sharing.edible_mushrooms)
+        && mask != 0
+    {
+        // Replace both stock checks (232 and 304), then let GU handle the
+        // caller's include-all flag and items already visible without a skill.
+        return resume(0x1942e8, u32::from(mushroom(mask, item)));
+    }
+    resume(0x1942b8, unsafe { gu!(0x26fe08, equipment, 232) })
 }
 
 #[forge::hook(offset = 0x54ebfc)]

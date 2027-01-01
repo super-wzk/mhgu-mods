@@ -74,6 +74,7 @@ HOOKS = SHARING_HOOKS | {
     0xC3144,
 }
 INLINE = SHARING_INLINE | {
+    0x1942B0,
     0x45F654,
     0x764B4,
     0x2A368C,
@@ -211,6 +212,67 @@ class Hunt(Replay):
         return struct.unpack("<f", struct.pack("<I", self.cpu.reg_read(reg)))[0]
 
 
+def load_items(g, items):
+    # Only copy the fields the pouch and gathering read from GU's 56-byte
+    # rItemData rows (185694). The icon starts at file offset 16.
+    raw = (g.rom_root / "table/itemData.itm").read_bytes()
+    width = (len(raw) - 8) // struct.unpack_from("<I", raw, 4)[0]
+    records = g.get(g.get(g.get(0x18583A8) + 28) + 108)
+    for item in items:
+        start = 8 + width * item
+        row = records + 56 * item
+        g.cpu.mem_write(row + 8, raw[start : start + 7])
+        g.cpu.mem_write(row + 18, raw[start + 9 : start + 13])
+        g.cpu.mem_write(row + 24, raw[start + 16 : start + 19])
+
+
+def check_pouch(g):
+    # 275A30 still returns Classic even when the quest hunter has native 232.
+    assert g.run(0x275A30, g.manager) == g.classic
+    assert not g.skill(g.classic, 232)
+    items = [9, *range(292, 302), 2054, 246]
+    load_items(g, items)
+    pouch, data = g.alloc(256), g.get(0x18583A8)
+    # Toadstool and Exciteshroom are selectable even without the skill.
+    visible = {9, 295, 297, 246}
+    for level, extra in enumerate(({292}, {293, 294}, {296, 298}), 1):
+        if g.level >= level:
+            visible.update(extra)
+    slots = []
+    for slot, item in enumerate(items):
+        g.write(pouch + 26 + 4 * slot, "HH", item, 1)
+        if item in visible:
+            slots.append(slot)
+    assert g.run(0x19CEA4, pouch, 0) == len(slots), (g.level, slots)
+    assert g.run(0x19CEA4, pouch, 1) == len(slots) - 1  # Exclude the Alchemy Barrel.
+    for left, right in zip(slots, slots[1:]):
+        assert g.run(0x19BFCC, pouch, left, 0) == right, (g.level, left, right)
+        assert g.run(0x19BFCC, pouch, right, 1) == left, (g.level, left, right)
+    assert g.run(0x194250, data, 299, 1) == 1  # GU's include-all flag.
+    assert g.run(0x194250, data, 2991, 0) == 0
+
+
+def check_pouch_release(g):
+    data = g.get(0x18583A8)
+
+    def check(bound):
+        # Neither Classic skill can unlock extra mushrooms for a private hunter.
+        assert g.run(0x194250, data, 292, 0) == bound
+        for skill in (232, 304):
+            word = g.get(g.classic + 396) + 988 + 4 * (skill // 32)
+            old = g.get(word)
+            g.put(word, old | (1 << (skill % 32)))
+            assert g.run(0x194250, data, 292, 0) == 1
+            assert g.run(0x194250, data, 2054, 0) == (not bound)
+            g.put(word, old)
+
+    if g.level:
+        check(True)
+        g.run(0x27A858, g.actor)
+        g.put(g.actor + 5060, g.classic)
+    check(False)
+
+
 def check_items(g):
     level = g.level
     selected = {230, 244, 257, 207, 219 if level == 5 else 220} if level else set()
@@ -265,12 +327,14 @@ def check_items(g):
             (2054, 99),
         ):
             assert g.run(0x54EBFC, item, actor) == (n >= minimum), (item, n)
+            usable = n >= minimum or item in (295, 297)
+            assert g.run(0x2F9238, actor, item, 0) == usable, (item, n)
             g.write(actor + 9504, "H", item)
             g.put(row + 4, item)
             g.put(row + 8, item)
-            for pc in (0x19BA80, 0x54EB10, 0x2FABDC, 0x2FB0A0, 0x2FD7C8):
+            for pc in (0x19BA80, 0x54EB10, 0x2FB0A0, 0x2FD7C8):
                 g.cpu.reg_write(arm.UC_ARM_REG_R5, row)
-                g.cpu.reg_write(arm.UC_ARM_REG_R7, item if pc == 0x2FABDC else row)
+                g.cpu.reg_write(arm.UC_ARM_REG_R7, row)
                 assert g.run(pc, actor, 232, until=pc + 8) == (n >= minimum), (
                     hex(pc),
                     item,
@@ -356,6 +420,13 @@ def check_sharing(g):
         g.write(g.actor + 9504, "HH", 292, 25)
         g.run(0x2FAFC4, g.actor)
         assert received == [(g.actor, 30), (g.other, amount)]
+    if g.level >= 3:
+        received.clear()
+        used.clear()
+        g.write(g.actor + 9504, "HH", 298, 25)
+        g.run(0x2FAFC4, g.actor)
+        assert used == [(298, 0xFFFFFFFF)]
+        assert received == [(g.actor, 150)]
     cat = g.alloc(16000)
     g.put(cat, g.table)
     g.put(cat + 13096, g.alloc(1100))
@@ -371,10 +442,6 @@ def check_sharing(g):
 def check_field(g):
     received = []
     g.callback(868, lambda _, item, kind, count: received.append((item, count)) or 3)
-    # Load just the rItemData fields read during gathering (GU 185694).
-    raw = (g.rom_root / "table/itemData.itm").read_bytes()
-    width = (len(raw) - 8) // struct.unpack_from("<I", raw, 4)[0]
-    records = g.get(g.get(g.get(0x18583A8) + 28) + 108)
     samples = {
         272: 1,
         302: 2,
@@ -389,10 +456,7 @@ def check_field(g):
         2105: 99,
         320: 99,
     }
-    for item in samples:
-        start = 8 + width * item
-        g.write(records + 56 * item + 18, "B", raw[start + 9])
-        g.cpu.mem_write(records + 56 * item + 24, raw[start + 16 : start + 19])
+    load_items(g, samples)
     for actor, n in ((g.actor, g.level), (g.other, 0)):
         for mode in (0, 1, 2):
             g.put(actor + 4, 0)
@@ -587,6 +651,7 @@ def verify(image):
     cases = [(n, ["sdk", "plugin"] if n % 2 else ["plugin", "sdk"]) for n in range(6)]
     for level, order in [*cases, (0, ["sdk"])]:
         g = Hunt(image, level, order)
+        check_pouch(g)
         check_items(g)
         check_transport(g, bool(level))
         check_sharing(g)
@@ -594,6 +659,7 @@ def verify(image):
         check_projectiles(g)
         check_perception(g)
         check_insects(g)
+        check_pouch_release(g)
         print("utility", level, order, "passed")
 
 
