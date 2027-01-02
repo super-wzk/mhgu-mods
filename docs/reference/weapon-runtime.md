@@ -53,7 +53,7 @@
 
 ### 扩展动作库预读
 
-六种极之型、磁斩锤、穿龙棍、爆速斧和褪色者共用[任务预读接口](../../crates/mhgu-sdk/docs/style.md)。Classic 和 Newtype 都按当前受控猎人的实装风格选择资源。GU 先更新武器部件。随后 SDK 在[猎人就绪检查](../../plugins/mhgu-sdk-runtime/docs/network.md#资源与渲染)里等待对应归档、动作库与私有命中形状完成加载。音效、粒子和 HUD 贴图可稍后就绪。
+六种极之型、磁斩锤、穿龙棍、爆速斧和褪色者共用[任务预读接口](../../crates/mhgu-sdk/docs/style.md)。Classic 和 Newtype 都按当前受控猎人的实装风格选择资源。SDK 在 GU 的[首次资源加载阶段](../../plugins/mhgu-sdk-runtime/docs/network.md#资源与渲染)等待对应归档、动作库与私有命中形状。随后由 GU 更新部件和判断猎人是否就绪，扩展资源不会再次阻止入场。音效、粒子和 HUD 贴图可稍后就绪。
 
 GU 的动作槽保存已加载的资源引用。风格提供私有文件路径，注册器在 `29B7D4` 之后、首次动作更新之前调用 GU `957400` 绑定猎人空闲槽 8–15，保留已占用的槽。边境与探险武器各绑定移动、地形、攻击三组。铳枪装填库由武器部件使用，不占猎人槽。褪色者按当前武器的动作集准备一组。见[按文件延迟加载回放](../../plugins/mhgu-sdk-runtime/tests/verify_hunt_preload.py)。
 

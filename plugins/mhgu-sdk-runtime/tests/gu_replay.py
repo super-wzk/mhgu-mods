@@ -47,6 +47,20 @@ mhgu-forge = "1.5.0"
     return directory / f"{crate_name.replace('-', '_')}.nro"
 
 
+def stub_hunter_loading(g, vt):
+    """Keep GU 27B9C8, the 35 ticket checks, state transitions and +136 live."""
+    events = []
+    for offset, label in ((324, "start"), (328, "finish"), (336, "refresh")):
+        g.stub(g.get(vt + offset), lambda *_, event=label: events.append(event))
+    # Isolate model clocks, mesh submission and stat updates from the loader.
+    for addr in (0x303754, 0x53A058, g.get(vt + 320), 0x2861F0, 0x288954, 0x3F8678,
+                 g.get(vt + 360), 0x26FCA4, 0xE79A0, 0xE1FE4):
+        target = g.trampolines.get(addr, addr)
+        if target not in g.traps:
+            g.stub(target, lambda *_: 0)
+    return events
+
+
 def motion_loader(g):
     # Load each LMT with GU's rMotionList loader, including compressed key data.
     heap = g.run(0x7AA47C, 0x2125210)

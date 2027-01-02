@@ -14,6 +14,7 @@ from verify_style import (
     boot, character_save, select_character, setup_controller,
 )
 from verify_climbing import create_expanded_hunter
+from gu_replay import stub_hunter_loading
 
 PRIVATE = 0x10000
 NO_MOTION = 0xFFFF
@@ -103,27 +104,33 @@ def verify(name, equipment, namespace, clips, action, carrier=None):
     if not carrier:
         # Native readiness is unchanged outside the controlled hunter's first
         # quest update. Failed/cancelled archives must not keep the gate closed.
-        ready = g.hooks[READY]
-        g.put(actor + 5072, 3)
+        assert READY not in g.hooks
+        stub_hunter_loading(g, vtable)
+
+        def initial_load():
+            g.put(actor + 5072, 1)
+            g.run(0x27B9C8, actor)
+            return g.run(READY, actor)
+
         g.cpu.mem_write(actor + 5076, b"\x01")
         g.put(actor + 9472, 0x200)
         g.put(actor + 5064, 1)
-        assert g.run(ready, actor) == 1
+        assert initial_load() == 1
         g.put(actor + 5064, 0)
         g.put(actor + 5060, g.alloc(1376))
-        assert g.run(ready, actor) == 1
+        assert initial_load() == 1
         g.put(actor + 5060, equip)
         g.put(actor + 4, 1)
-        assert g.run(ready, actor) == 1
+        assert initial_load() == 1
         g.put(actor + 4, 0)
-        assert g.run(ready, actor) == 0
+        assert initial_load() == 0
         assert not queued and not binds
         for flags in (0x10, 0x40):
             g.put(archive + 80, flags)
-            assert g.run(ready, actor) == 1
+            assert initial_load() == 1
         assert queued == list(banks) and not binds
         g.put(actor + 9472, 0)
-        assert g.run(ready, actor) == 0
+        assert g.run(READY, actor) == 0
     g.put(archive + 80, 1)
 
     # Occupied native and optional upper slots must survive hunt preload.

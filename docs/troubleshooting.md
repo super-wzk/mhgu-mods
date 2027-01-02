@@ -53,7 +53,7 @@
 | 现象 | 已有案例与排查方法 |
 | --- | --- |
 | 压缩资源版进任务后缺动作、特效或声音 | 检查同次构建的 `0-mhgu-sdk/` 和 `1-frontier-weapons/`（含 `common.arc` 与各武器 ARC）是否完整安装，并确认武器完成归档路由及粒子渲染器注册。首次资源请求应先读取共用 ARC，再读取武器 ARC。档内贴图应早于 MRL，模型应早于 EFL，EFL 应早于 PEL，音频样本应早于 SBKR 和 SRQR。用[发布包回放](../tools/tests/verify_packed_release.py)核对顺序和引用。 |
-| 读档后第一次进图无动作，或首次拔刀才卡 | 确认 SDK 与武器 NRO 配套。检查 GU `27C664` 等待期间的归档依赖、私有 LMT 和 HTS 异步请求，以及 `29B7D4` 后猎人槽 8–15 的绑定。资源 `+80` 若持续显示加载中，核查具体文件和归档。音效、粒子和 HUD 无需参与等待。见[延迟加载回放](../plugins/mhgu-sdk-runtime/tests/verify_hunt_preload.py)与[Newtype 磁斩锤读档](../plugins/magnet-spike/tests/verify_newtype_reload.py)。 |
+| 读档后第一次进图无动作，或首次拔刀才卡 | 确认 SDK 与武器 NRO 配套。检查 GU `27BB2C` 首次加载期间的归档依赖、私有 LMT 和 HTS 请求，以及 `29B7D4` 后猎人槽 8–15 的绑定。若已经进入状态 3，核对原生部件就绪位和动作状态，风格预读不会再改写 `27C664` 的结果。资源 `+80` 若持续显示加载中，核查具体文件和归档。音效、粒子和 HUD 无需参与等待。见[延迟加载回放](../plugins/mhgu-sdk-runtime/tests/verify_hunt_preload.py)与[Newtype 磁斩锤读档](../plugins/magnet-spike/tests/verify_newtype_reload.py)。 |
 | 固定配装任务的专属狩技消失 | 在 GU `29B7D4` 返回后核对猎人的实际装备记录。只有该记录属于本地角色且已选择扩展武器时，SDK 才调用 `286318` 按扩展武器校验狩技。任务配发记录沿用 GU 的狩技配置。[固定配装与扩展武器狩技回放](../plugins/great-sword-extreme/tests/verify_menu.py) |
 | 联机结算后猎人防具或脸发缺失 | 检查队友装备包写入后、`26FC24` 重算前，已占用房间装备的 `+1292` 是否仍指向使用它的猎人。`26E964` 依靠这个引用登记防具变更。`27B9C8` 每帧先运行 `2861F0`，再运行 `288954`。目标部件忙时应保留猎人 `+9344` 的变更位。脸发由 `276478` 直接请求，等身体通过阶段 3 后再准备。回放统计各部件实际进入 `2899FC` 的次数。[人物部件回放](../plugins/magnet-spike/tests/verify_lobby_model.py) |
 | 返回集会所后扩展武器缺失，或仍显示原版底座 | 已知装备应在 `288D10` 等到所需模型就绪后才离开阶段 3。核对 `289670` 首次绑定的主副手模型。若队友资料晚到，检查新身份是否登记了一次装备变更。房间槽位复用时，即使旧猎人仍在加载，新装备也应绑到 `26FD90` 登记的新猎人。[集会所模型回放](../plugins/magnet-spike/tests/verify_lobby_model.py) |

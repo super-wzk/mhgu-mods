@@ -439,15 +439,15 @@ fn register_preload(
     required: Option<preload::Required>,
     prepare: preload::Prepare,
 ) -> bool {
-    static READY_HOOK: AtomicBool = AtomicBool::new(false);
+    static LOAD_HOOK: AtomicBool = AtomicBool::new(false);
     let Some(entry) = registered_entry(id) else {
         return false;
     };
     entry
         .preload
         .with(|slot| *slot = Some(HuntPreload { required, prepare }));
-    if (required.is_some() || entry.kind.is_some()) && !READY_HOOK.swap(true, Ordering::AcqRel) {
-        forge::install_hook!(forge::mem::text_addr(), hunter_ready);
+    if (required.is_some() || entry.kind.is_some()) && !LOAD_HOOK.swap(true, Ordering::AcqRel) {
+        crate::gu::inline(forge::mem::text_addr(), 0x27bb2c, initial_load);
     }
     true
 }
@@ -472,15 +472,31 @@ unsafe extern "C" fn pending(kind: u32, path: *const c_char) -> bool {
     }
 }
 
-// 29B65C checks virtual +136 after updating the parts, before calling 29B7D4
-// and advancing the quest hunter's initial state at +4. BCAD18 returns the
-// same pending ARC even to a synchronous caller. Let GU keep loading instead
-// of looking up the archive's motions and hit shapes as loose files.
-#[forge::hook(offset = 0x27c664)]
-unsafe fn hunter_ready(actor: u32) -> u32 {
-    let ready = original!(actor);
-    if ready == 1
-        && unsafe { read::<u8>(actor, 4) == 0 && read::<u32>(actor, 5064) == 0 }
+// 27B9C8, initial load only (+5072 == 1). R4 combines the 35 GU ticket
+// checks, R10 is the hunter. Replace "tst r4,#1 / beq 27BB44". Never change
+// virtual +136: GU can observe readiness before 29B65C advances +4.
+#[unsafe(naked)]
+unsafe extern "C" fn initial_load() {
+    core::arch::naked_asm!(
+        "mov r0, r10",
+        "mov r1, r4",
+        "bl {next}",
+        "bx r0",
+        next = sym next_load_step,
+    );
+}
+
+unsafe extern "C" fn next_load_step(actor: u32, tickets: u32) -> u32 {
+    let base = forge::mem::text_addr();
+    if tickets & 1 != 0 || unsafe { hunt_pending(actor) } {
+        base + 0x27bb34 // GU retries state 1 on the next update.
+    } else {
+        base + 0x27bb44 // Virtual +328, then GU commits state 3.
+    }
+}
+
+unsafe fn hunt_pending(actor: u32) -> bool {
+    if unsafe { read::<u8>(actor, 4) == 0 && read::<u32>(actor, 5064) == 0 }
         && mhgu_sdk::service::on_game_thread()
         && let Some(entry) = unsafe { controlled_entry(actor) }
         && let Some(plan) = entry.preload.with(|p| *p)
@@ -489,16 +505,14 @@ unsafe fn hunter_ready(actor: u32) -> u32 {
             unsafe { request_archive(actor) },
             Some(resource::Load::Pending)
         ) {
-            return 0;
+            return true;
         }
         if let Some(required) = plan.required {
             unsafe { archive::poll_pending() };
-            if unsafe { preload::Resources::visit(actor, required, Some(pending)) } {
-                return 0;
-            }
+            return unsafe { preload::Resources::visit(actor, required, Some(pending)) };
         }
     }
-    ready
+    false
 }
 
 // GU 29B7D4 finishes hunt setup, including the weapon-specific initializer.

@@ -10,7 +10,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
 | [战斗与格挡](docs/combat.md) | [猎人攻击结算链](docs/combat.md#猎人攻击结算链)、斩打权重、部位优先级、受制和命中反馈 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
-| [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、任务就绪检查、动作库预读与绑定、绘制回调 |
+| [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、首次入场加载、动作库预读与绑定、绘制回调 |
 | [私有装备会话](docs/equipment.md#私有装备会话) | 共享原生表查询、菜单、扣料、[队友装备、风格与狩技](docs/network.md#私有配装与队友详情)、[配装参数](docs/equipment.md#私有配装的原生结算)、任务绑定与退出清理 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |

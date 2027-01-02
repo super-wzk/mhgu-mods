@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/equipment-newtype/tests"))
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from verify_newtype import FILE, Replay, enter_quest, find_service, stub_hunter_factory, unpack
-from gu_replay import motion_loader
+from gu_replay import motion_loader, stub_hunter_loading
 from verify_packed_release import KINDS, LOAD, assets
 from verify_style import ENCODE, INIT_HUNTER
 
@@ -17,7 +17,7 @@ MOTIONS = [rf"player\mot\frontier_ms\{i}" for i in (0, 2, 4)]
 
 
 class Start(Replay):
-    grid_hooks = Replay.grid_hooks | {READY, INIT_HUNTER}
+    grid_hooks = Replay.grid_hooks | {INIT_HUNTER}
     inline_hooks = Replay.inline_hooks | grid_hooks
 
     def open_menu(self):
@@ -41,11 +41,11 @@ def verify(image, files, resources, order, *, warm):
     assert g.run(g.get(registry + 4), 0x10010) == 16
     assert g.run(0xDB7E0, eq + 24) == 320
     vt = 0x1749A88
-    assert g.get(vt + 136) == READY
+    assert g.get(vt + 136) == READY and READY not in g.hooks
     g.put(actor, vt)
     g.put(g.run(g.get(vt + 20)) + 16, 0x1886BB8)
     g.put(actor + 5068, 1)
-    g.put(actor + 5072, 3)
+    g.put(actor + 5072, 0)
     g.put(actor + 5076, 1 | 100 << 16)
     g.put(actor + 5104, 1)
     g.put(actor + 9478, 1)
@@ -63,7 +63,8 @@ def verify(image, files, resources, order, *, warm):
     g.put(manager, methods)
     g.put(methods + 48, g.hooks[LOAD])
     g.put(archive + 80, int(warm))
-    requests, bound, updates = [], [], []
+    requests, bound = [], []
+    updates = stub_hunter_loading(g, vt)
 
     def request(_, kind, path, mode):
         name = g.string(path)
@@ -89,35 +90,44 @@ def verify(image, files, resources, order, *, warm):
 
     g.stub(LOAD, request)
     g.stub(0x957400, bind)
-    g.stub(0x27B9C8, lambda *_: updates.append("parts"))
     g.stub(g.trampolines[INIT_HUNTER], lambda *_: updates.append("init"))
     g.stub(0x29B8E8, action)
 
-    def tick():
-        # GU checks native part readiness, calls virtual +136, runs the one-time
-        # initializer and advances +4 before entering the first action update.
-        g.run(0x29B65C, actor, until=0x29B6C0)
+    def waiting():
+        # Execute the whole GU loading loop and the early exit through 27C638.
+        g.run(0x29B65C, actor)
+        assert g.get(actor + 5072) == 1 and g.run(READY, actor) == 0
+        assert updates == ["start"] and not bound
+        assert g.cpu.mem_read(actor + 4, 1) == b"\0"
 
-    assert g.run(READY, actor) == 0 and not requests
-    g.put(actor + 9472, 0x200)
+    ticket = g.alloc(176)
+    g.put(actor + 9796 + 34 * 4, ticket)  # Last of GU's 35 native tickets.
+    g.put(actor + 9472, 0)
+    waiting()
+    waiting()
+    assert not requests
+    g.put(ticket + 80, 1)
     if not warm:
         for _ in range(3):
-            tick()
-        assert updates == ["parts"] * 3 and not bound
+            waiting()
         assert requests == [(ARC, 2)], requests
-        assert g.cpu.mem_read(actor + 4, 1) == b"\0"
         g.put(archive + 80, 1)
-        tick()
-        assert updates == ["parts"] * 4 and not bound
+        waiting()
         count = len(requests)
         g.put(banks[MOTIONS[-1]] + 80, 1)
-        tick()
-        assert updates == ["parts"] * 5 and not bound and len(requests) == count
+        waiting()
+        assert len(requests) == count
         for shape in shapes.values():
             g.put(shape + 80, 1)
-    updates.clear()
-    tick()
-    assert updates == ["parts", "init", "action"]
+    # GU can still be waiting for parts after completing the resource phase.
+    g.run(0x29B65C, actor)
+    assert g.get(actor + 5072) == 3 and g.run(READY, actor) == 0
+    assert updates == ["start", "finish"] and not bound
+    g.put(actor + 9472, 0x200)
+    assert g.run(READY, actor) == 1
+    g.run(0x29B65C, actor, until=0x29B6C0)
+    assert updates == ["start", "finish", "init", "action"]
+    assert g.get(actor + 5072) == 3 and g.run(READY, actor) == 1
     # The model request and the frontier_ms route share the same native ARC.
     assert requests[:3] == [(ARC, 2), (ARC, 2), (MOTIONS[0], 2)], requests
     for mode in (2, 1):
@@ -127,8 +137,9 @@ def verify(image, files, resources, order, *, warm):
     assert g.run(g.hooks[ENCODE], actor, 0x10000 | 1440) == 0xD28
     assert g.run(g.hooks[ENCODE], actor, 0x10000 | 1023) == 0xF17
     count = len(requests)
-    tick()
-    assert updates == ["parts", "init", "action", "parts", "action"]
+    g.put(archive + 80, 0)  # Late changes cannot re-enter the initial wait.
+    g.run(0x29B65C, actor, until=0x29B6C0)
+    assert updates == ["start", "finish", "init", "action", "action"]
     assert len(requests) == count and g.files[FILE] == files[FILE]
     print("Newtype Magnet Spike reload, first draw and both forms passed", order, "warm" if warm else "cold")
 

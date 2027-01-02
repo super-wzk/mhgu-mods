@@ -15,7 +15,7 @@ python3 plugins/magnet-spike/tests/verify_fx.py
 
 ## 预读、装备与姿势
 
-准备好 [Newtype 成品](../../equipment-newtype/README.md#离线回放)后，运行 `python3 plugins/magnet-spike/tests/verify_newtype_reload.py`。回放佩戴试作型Ⅷ（装备 4097、类型和风格 16）存档，重新加载插件，在村庄猎人生成前读档，不开装备箱直接出发。磁斩锤将 `frontier_ms` 登记到 `arc/frontier/magnet_spike.arc`。分别回放资源立即就绪和归档延迟三次更新的情况。后者再依次延迟攻击动作库与十份私有命中形状，检查 GU `29B65C` 在首次动作更新前已绑定 0、2、4 三组猎人动作库，并核对原地拔刀 1002、移动拔刀斩 1440 和打击拔刀 1023。实机复测时重启游戏，读档后直接接任务，再分别测试三种拔刀。
+准备好 [Newtype 成品](../../equipment-newtype/README.md#离线回放)后，运行 `python3 plugins/magnet-spike/tests/verify_newtype_reload.py`。回放佩戴试作型Ⅷ（装备 4097、类型和风格 16）存档，重新加载插件，在村庄猎人生成前读档，不开装备箱直接出发。磁斩锤将 `frontier_ms` 登记到 `arc/frontier/magnet_spike.arc`。执行 GU `27B9C8` 的首次加载循环，延迟最后一个原生资源槽，再分别回放扩展资源立即就绪和归档延迟三次更新的情况。后者再依次延迟攻击动作库与十份私有命中形状，检查 GU `29B65C` 在首次动作更新前已绑定 0、2、4 三组猎人动作库，并核对原地拔刀 1002、移动拔刀斩 1440 和打击拔刀 1023。核对原生部件就绪后只初始化一次。实机复测时重启游戏，读档后直接接任务，确认入场后能持续移动并分别测试三种拔刀。
 
 检查本地猎人预绑定与缺片段时的退出路径，见[扩展动作库预读](../../../docs/reference/weapon-runtime.md#扩展动作库预读)。
 
